@@ -33,7 +33,7 @@ const startResult = v.union(
   v.object({ status: v.union(v.literal("alreadyUpdating"), v.literal("notSetUp"), v.literal("noSeason"), v.literal("off"), v.literal("tooManyRequests")), message: v.string() }),
 );
 
-type Begin = { status: "started"; runId: Id<"sheetExportRuns"> } | { status: "alreadyUpdating" | "notSetUp" | "noSeason" | "off" | "skipped" };
+type Begin = { status: "started"; runId: Id<"sheetExportRuns">; ignored?: Id<"events">[] } | { status: "alreadyUpdating" | "notSetUp" | "noSeason" | "off" | "skipped" };
 
 /** One file of a run: a team file is its kind name; an event file also names its event. */
 export type RunItem = SheetFileKind | { kind: SheetFileKind; eventId: Id<"events"> };
@@ -58,21 +58,36 @@ export async function qualifyingEvents(ctx: QueryCtx, seasonId: Id<"seasons">, n
 /** Most events read by the one-time refresh of past events (a season holds far fewer; repeating meetings are read and dropped). */
 const REFRESH_SCAN_LIMIT = 1000;
 
+/** Most events one refresh may be asked to make files for (`makeFor`). */
+export const MAX_MAKE_FOR = 20;
+
+/** What a refresh is asked to do: where its batch starts, and the old events that get files made even though they have none (`makeFor`). */
+export type RefreshRequest = { offset: number; makeFor?: Id<"events">[] };
+
 /**
  * The one-time refresh of past events: every event kind file of each event of the season that is not canceled, not a regular Team meeting or
  * repeating-meeting occurrence and not more than 60 days away, soonest first. An event outside the normal window only gets the files already
- * made for it (the refresh never makes new files for old events). The items from `offset` on, at most MAX_FILES_PER_RUN of them, are the run;
- * `nextOffset` is where the next run starts, absent when nothing is left.
+ * made for it (the refresh never makes new files for old events), unless it is listed in `makeFor`: then its files are planned even when none
+ * exist yet. `make` holds the listed events that are in the season and refreshable; the rest come back as `ignored`. The items from
+ * `offset` on, at most MAX_FILES_PER_RUN of them, are the run; `nextOffset` is where the next run starts, absent when nothing is left.
  */
-export async function planRefresh(ctx: QueryCtx, seasonId: Id<"seasons">, now: number, offset: number): Promise<{ pending: RunItem[]; nextOffset: number | undefined }> {
+export async function planRefresh(ctx: QueryCtx, seasonId: Id<"seasons">, now: number, request: RefreshRequest): Promise<{ pending: RunItem[]; nextOffset: number | undefined; make: Id<"events">[]; ignored: Id<"events">[] }> {
+  const { offset } = request;
   const eventKinds = readySheetKinds("event");
   const items: RunItem[] = [];
+  const make = new Set<Id<"events">>();
+  const ignored: Id<"events">[] = [];
+  for (const id of new Set(request.makeFor ?? [])) {
+    const listed = await ctx.db.get(id);
+    if (listed && listed.seasonId === seasonId && eventRefreshable(listed, now)) make.add(id);
+    else ignored.push(id);
+  }
   if (eventKinds.length) {
     const events = await ctx.db.query("events").withIndex("by_seasonId_and_startsAt", q => q.eq("seasonId", seasonId).lte("startsAt", now + EVENT_DAYS_AHEAD * 86_400_000)).take(REFRESH_SCAN_LIMIT);
     for (const event of events.filter(row => eventRefreshable(row, now))) {
       for (const definition of eventKinds) {
         if (!eventKindApplies(definition.kind, event)) continue;
-        if (!eventQualifies(event, now)) {
+        if (!eventQualifies(event, now) && !make.has(event._id)) {
           const made = await ctx.db.query("sheetExportFiles").withIndex("by_seasonId_and_kind_and_eventId", q => q.eq("seasonId", seasonId).eq("kind", definition.kind).eq("eventId", event._id)).first();
           if (!made || made.archivedAt) continue;
         }
@@ -81,7 +96,7 @@ export async function planRefresh(ctx: QueryCtx, seasonId: Id<"seasons">, now: n
     }
   }
   const end = offset + MAX_FILES_PER_RUN;
-  return { pending: items.slice(offset, end), nextOffset: items.length > end ? end : undefined };
+  return { pending: items.slice(offset, end), nextOffset: items.length > end ? end : undefined, make: [...make], ignored };
 }
 
 /**
@@ -97,7 +112,7 @@ export async function planRun(ctx: QueryCtx, seasonId: Id<"seasons">, now: numbe
 }
 
 /** Starts a run unless one is in progress (its lease has not expired). An expired lease is taken over. */
-async function beginRun(ctx: MutationCtx, trigger: "schedule" | "button" | "server", requestedBy: Id<"appUsers"> | undefined, now: number, refreshFrom?: number): Promise<Begin> {
+async function beginRun(ctx: MutationCtx, trigger: "schedule" | "button" | "server", requestedBy: Id<"appUsers"> | undefined, now: number, refresh?: RefreshRequest): Promise<Begin> {
   const season = await ctx.db.query("seasons").withIndex("by_status", q => q.eq("status", "active")).unique();
   const settings = await ctx.db.query("sheetExportSettings").first();
   if (!season) return { status: "noSeason" };
@@ -109,20 +124,20 @@ async function beginRun(ctx: MutationCtx, trigger: "schedule" | "button" | "serv
     await ctx.db.patch(latest._id, { state: "partial", finishedAt: now });
   } else if (trigger === "schedule" && latest?.trigger === "schedule" && now - latest.startedAt < 50 * 60_000) return { status: "skipped" };
   // A refresh of past events plans its own batch of event files; every other run plans the team files and the events in the window.
-  const planned = refreshFrom === undefined ? await planRun(ctx, season._id, now) : await planRefresh(ctx, season._id, now, refreshFrom);
+  const planned = refresh === undefined ? await planRun(ctx, season._id, now) : await planRefresh(ctx, season._id, now, refresh);
   const { pending } = planned;
   const skipped = "skipped" in planned ? planned.skipped : 0;
   const runId = await ctx.db.insert("sheetExportRuns", {
     seasonId: season._id, trigger, requestedBy, startedAt: now, leaseExpiresAt: now + LEASE_MS, pending, total: pending.length, done: 0, failed: 0,
-    ...(skipped ? { skipped } : {}), ...("nextOffset" in planned ? { pastEvents: { nextOffset: planned.nextOffset } } : {}), state: pending.length ? "running" : "done", ...(pending.length ? {} : { finishedAt: now }),
+    ...(skipped ? { skipped } : {}), ...("nextOffset" in planned ? { pastEvents: { nextOffset: planned.nextOffset, ...(planned.make.length ? { makeFor: planned.make } : {}) } } : {}), state: pending.length ? "running" : "done", ...(pending.length ? {} : { finishedAt: now }),
   });
   if (pending.length) await ctx.scheduler.runAfter(0, internal.sheetExportActions.runOne, { runId });
-  return { status: "started", runId };
+  return { status: "started", runId, ...("ignored" in planned ? { ignored: planned.ignored } : {}) };
 }
 
 /** When a refresh of past events finishes and files are left, the next batch starts as a new run (every run holds the usual lease). */
 async function continueRefresh(ctx: MutationCtx, run: Doc<"sheetExportRuns">) {
-  if (run.pastEvents?.nextOffset !== undefined) await ctx.scheduler.runAfter(0, internal.sheetExports.refreshNextBatch, { offset: run.pastEvents.nextOffset, attempt: 0 });
+  if (run.pastEvents?.nextOffset !== undefined) await ctx.scheduler.runAfter(0, internal.sheetExports.refreshNextBatch, { offset: run.pastEvents.nextOffset, attempt: 0, ...(run.pastEvents.makeFor ? { makeFor: run.pastEvents.makeFor } : {}) });
 }
 
 /** Any Coach or Travel Lead (a Parent acting as Travel Lead included) refreshes every file, even ones they cannot open. */
@@ -165,7 +180,8 @@ export const startNow = internalMutation({
   },
 });
 
-const refreshResult = v.object({ status: v.union(v.literal("started"), v.literal("alreadyUpdating"), v.literal("notSetUp"), v.literal("noSeason"), v.literal("off")), files: v.number(), moreToCome: v.boolean() });
+/** `ignored` (listed events that are in another season or cannot have files) is present only when `makeFor` was given and the refresh started. */
+const refreshResult = v.object({ status: v.union(v.literal("started"), v.literal("alreadyUpdating"), v.literal("notSetUp"), v.literal("noSeason"), v.literal("off")), files: v.number(), moreToCome: v.boolean(), ignored: v.optional(v.array(v.id("events"))) });
 
 /**
  * One-time catch-up for event files that stopped updating when their event ended (owner or operator use, development first):
@@ -174,23 +190,30 @@ const refreshResult = v.object({ status: v.union(v.literal("started"), v.literal
  * ordinary update (trigger "server"); it does nothing while updates are off or another update is running, so it never collides with the
  * 5 AM / 6 PM run (run it again when that one is done). At most 150 files per run; when more are left, the next batch starts by itself.
  * Afterwards files outside the window are frozen again, because ordinary runs only plan events inside the window.
+ *
+ * `makeFor` (at most 20 event ids) is the one-time backfill: `npx convex run sheetExports:refreshPastEvents '{"makeFor":["<id>","<id>"]}'`. For
+ * each listed event of the active season that could have files (not canceled, not Team or repeating), the files a normal in-window update would
+ * make (the event file, plus Fees and Travel emergency where they apply) are made even though the event is past the window and has none. Other
+ * old events keep the rule above. Listed events in another season or that cannot have files are skipped and come back in `ignored`. The list
+ * rides along to the next batches. Made files go in the normal folders with the normal names and are frozen after the run.
  */
 export const refreshPastEvents = internalMutation({
-  args: {}, returns: refreshResult,
-  handler: async ctx => {
-    const begun = await beginRun(ctx, "server", undefined, Date.now(), 0);
+  args: { makeFor: v.optional(v.array(v.id("events"))) }, returns: refreshResult,
+  handler: async (ctx, args) => {
+    if ((args.makeFor?.length ?? 0) > MAX_MAKE_FOR) throw new ConvexError(`makeFor lists at most ${MAX_MAKE_FOR} events; run it again for the rest.`);
+    const begun = await beginRun(ctx, "server", undefined, Date.now(), { offset: 0, makeFor: args.makeFor });
     if (begun.status !== "started") return { status: begun.status === "skipped" ? "notSetUp" as const : begun.status, files: 0, moreToCome: false };
     const run = (await ctx.db.get(begun.runId))!;
-    return { status: "started" as const, files: run.pending.length, moreToCome: run.pastEvents?.nextOffset !== undefined };
+    return { status: "started" as const, files: run.pending.length, moreToCome: run.pastEvents?.nextOffset !== undefined, ...(args.makeFor ? { ignored: begun.ignored ?? [] } : {}) };
   },
 });
 
 /** The next batch of a refresh. A run that holds the update at that moment (for example the scheduled one) is waited out: tried again in 5 minutes, up to 12 times. */
 export const refreshNextBatch = internalMutation({
-  args: { offset: v.number(), attempt: v.number() }, returns: v.null(),
+  args: { offset: v.number(), attempt: v.number(), makeFor: v.optional(v.array(v.id("events"))) }, returns: v.null(),
   handler: async (ctx, args) => {
-    const begun = await beginRun(ctx, "server", undefined, Date.now(), args.offset);
-    if (begun.status === "alreadyUpdating" && args.attempt < 12) await ctx.scheduler.runAfter(5 * 60_000, internal.sheetExports.refreshNextBatch, { offset: args.offset, attempt: args.attempt + 1 });
+    const begun = await beginRun(ctx, "server", undefined, Date.now(), { offset: args.offset, makeFor: args.makeFor });
+    if (begun.status === "alreadyUpdating" && args.attempt < 12) await ctx.scheduler.runAfter(5 * 60_000, internal.sheetExports.refreshNextBatch, { offset: args.offset, attempt: args.attempt + 1, ...(args.makeFor ? { makeFor: args.makeFor } : {}) });
     return null;
   },
 });
@@ -258,7 +281,7 @@ export const setupActor = internalQuery({
 const claimValidator = v.union(v.null(), v.object({
   kind: sheetFileKind, eventId: v.union(v.id("events"), v.null()), event: v.union(v.null(), v.object({ name: v.string(), startsAt: v.number() })),
   seasonId: v.id("seasons"), seasonName: v.string(), driveId: v.string(), folder: sheetFolder, folderId: v.string(),
-  /** True for a file of an event outside the normal window during a refresh: it is only rewritten, never made again if it is gone from Drive. */
+  /** True for a file of an event outside the normal window during a refresh (unless the event is listed in `makeFor`): it is only rewritten, never made again if it is gone from Drive. */
   noCreate: v.boolean(),
   file: v.union(v.null(), v.object({ spreadsheetId: v.string(), name: v.string(), tabs: v.array(v.object({ title: v.string(), sheetId: v.number() })), fingerprint: v.union(v.string(), v.null()), folderId: v.string(), hadError: v.boolean() })),
 }));
@@ -299,7 +322,7 @@ export const claimNext = internalMutation({
       return {
         kind, eventId: eventId ?? null, event: event ? { name: event.name, startsAt: event.startsAt } : null,
         seasonId: run.seasonId, seasonName: season.name, driveId: settings.driveId, folder: definition.folder, folderId,
-        noCreate: !!run.pastEvents && !!event && !eventQualifies(event, now),
+        noCreate: !!run.pastEvents && !!event && !eventQualifies(event, now) && !run.pastEvents.makeFor?.includes(event._id),
         file: stored ? { spreadsheetId: stored.spreadsheetId, name: stored.name, tabs: stored.tabs, fingerprint: stored.fingerprint ?? null, folderId: stored.folderId, hadError: stored.lastError !== undefined } : null,
       };
     }
