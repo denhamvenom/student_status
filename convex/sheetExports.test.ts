@@ -743,6 +743,95 @@ describe("per-event spreadsheets", () => {
     expect(google.state.files.get(eventSheet)!.trashed).toBe(false);
   });
 
+  // Reproduces the production bug: the end-of-event sweep archives an event the minute it ends, which used to stop its files.
+  it("keeps updating an event's file after the sweep archives it, until 7 days after it ended", async () => {
+    enable(SHEET_REGISTRY.event.definition);
+    const f = await fixture();
+    const ended = await addEvent(f, "Synthetic Sale", -3, { archived: true });
+    const canceled = await addEvent(f, "Canceled sale", -3, { archived: true, cancelled: true });
+    await f.coach.mutation(api.sheetExports.requestUpdate, {});
+    expect((await latestRun(f))!.pending).toEqual(["studentRoster", "shirtSizes", { kind: "event", eventId: ended }]);
+    await finishRun(f);
+    expect(eventFiles(await f.coach.query(api.sheetExports.status, {}))).toEqual([expect.objectContaining({ eventId: ended, current: true })]);
+    expect((await files(f)).some(file => file.eventId === canceled)).toBe(false);
+    // It ended one day ago; eight days after that it is out of the window.
+    vi.setSystemTime(NOW + 7 * DAY);
+    expect((await press(f)).total).toBe(2);
+    expect(eventFiles(await f.coach.query(api.sheetExports.status, {}))).toEqual([expect.objectContaining({ eventId: ended, current: false })]);
+  });
+
+  describe("the one-time refresh of past events", () => {
+    const start = (f: Fixture) => f.t.mutation(internal.sheetExports.refreshPastEvents, {});
+    it("rewrites the files of events past the window, but only those already made, and never canceled or Team events", async () => {
+      enable(SHEET_REGISTRY.event.definition);
+      const f = await fixture();
+      const old = await addEvent(f, "Old sale", -40, { archived: true });
+      const canceled = await addEvent(f, "Canceled sale", -40, { archived: true });
+      await addEvent(f, "Never written", -40, { archived: true });
+      const team = await addEvent(f, "Old meeting", -40, { archived: true, type: "Team" });
+      // Files made while the events were current; the one for "Never written" was never made.
+      for (const id of [old, canceled, team]) await f.t.run(ctx => ctx.db.insert("sheetExportFiles", { seasonId: f.ids.season, kind: "event", eventId: id, folder: "events", folderId: FOLDERS.events, name: "old", spreadsheetId: "sheet-old", tabs: [], frozen: false }));
+      await f.t.run(ctx => ctx.db.patch(canceled, { cancelled: true }));
+      expect(await start(f)).toEqual({ status: "started", files: 1, moreToCome: false });
+      expect(await latestRun(f)).toMatchObject({ trigger: "server", pending: [{ kind: "event", eventId: old }], pastEvents: {} });
+      // An ordinary update afterwards plans only the team files: the old event is frozen again.
+      expect((await press(f)).total).toBe(2);
+    });
+
+    it.each([
+      ["gone from Drive", undefined],
+      ["in the trash", { trashed: true, parents: [FOLDERS.events] }],
+      ["moved out of its folder", { trashed: false, parents: [FOLDERS.general] }],
+    ])("never makes a new file for an old event whose spreadsheet is %s, but still makes one for an event in the window", async (_name, drive) => {
+      enable(SHEET_REGISTRY.event.definition);
+      const f = await fixture();
+      const old = await addEvent(f, "Old sale", -40, { archived: true });
+      const current = await addEvent(f, "Current sale", 1);
+      await f.t.run(ctx => ctx.db.insert("sheetExportFiles", { seasonId: f.ids.season, kind: "event", eventId: old, folder: "events", folderId: FOLDERS.events, name: "old", spreadsheetId: "sheet-old", tabs: [], frozen: false }));
+      if (drive) google.state.files.set("sheet-old", { key: "old", name: "old", ...drive });
+      expect(await start(f)).toEqual({ status: "started", files: 2, moreToCome: false });
+      const run = await finishRun(f);
+      expect(run).toMatchObject({ state: "done", done: 1, failed: 0, total: 1, pending: [], pastEvents: { notFound: 1 } });
+      expect(google.state.creates).toBe(1);
+      expect((await files(f)).map(file => [file.eventId, file.spreadsheetId === "sheet-old"]).sort()).toEqual([[current, false], [old, true]].sort());
+    });
+
+    it("does not start while another update is running or updates are off", async () => {
+      enable(SHEET_REGISTRY.event.definition);
+      const f = await fixture();
+      await f.coach.mutation(api.sheetExports.requestUpdate, {});
+      expect(await start(f)).toEqual({ status: "alreadyUpdating", files: 0, moreToCome: false });
+      vi.stubEnv("GOOGLE_SHEETS_EXPORT_ENABLED", "false");
+      await resetRuns(f);
+      expect(await start(f)).toEqual({ status: "off", files: 0, moreToCome: false });
+    });
+
+    it("works through more than 150 files in batches, starting the next batch when one ends", async () => {
+      enable(SHEET_REGISTRY.event.definition);
+      const f = await fixture();
+      const ids: Id<"events">[] = [];
+      await f.t.run(async ctx => {
+        for (let index = 0; index < 160; index++) ids.push(await ctx.db.insert("events", {
+          seasonId: f.ids.season, name: `Event ${index}`, type: "Competition", startsAt: NOW + DAY + index * 3600_000 * 8, endsAt: NOW + DAY + index * 3600_000 * 8 + 3600_000, destination: "Synthetic Arena", travel: "Charter Bus",
+          overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false,
+        }));
+      });
+      expect(await start(f)).toEqual({ status: "started", files: 150, moreToCome: true });
+      const first = (await latestRun(f))!;
+      expect(first.pastEvents).toEqual({ nextOffset: 150 });
+      // Cancel the one file left in the run so the step drops it and the run ends.
+      await f.t.run(async ctx => { await ctx.db.patch(ids[0], { cancelled: true }); await ctx.db.patch(first._id, { pending: [{ kind: "event", eventId: ids[0] }], total: 1 }); });
+      await f.t.action(internal.sheetExportActions.runOne, { runId: first._id });
+      expect((await latestRun(f))!.state).toBe("done");
+      const queued = await f.t.run(async ctx => (await ctx.db.system.query("_scheduled_functions").take(50)).filter(job => job.name.includes("refreshNextBatch")).map(job => job.args[0]));
+      expect(queued).toEqual([{ offset: 150, attempt: 0 }]);
+      await f.t.mutation(internal.sheetExports.refreshNextBatch, { offset: 150, attempt: 0 });
+      const second = (await latestRun(f))!;
+      expect(second._id).not.toBe(first._id);
+      expect([second.pending.length, second.pastEvents]).toEqual([9, {}]);
+    });
+  });
+
   it("drops an event file from a run when the event is canceled while the run is under way", async () => {
     enable(SHEET_REGISTRY.event.definition);
     const f = await fixture();

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { definition, eventTabs, type Data } from "./event";
 
+const when = (at: number) => new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }).format(at).replace(/s+/g, " ");
+
 const H = 3_600_000;
 const T0 = Date.UTC(2027, 0, 15, 15, 0);
 const base: Data = {
@@ -61,7 +63,63 @@ describe("event spreadsheet tabs", () => {
     expect(tabs[0].rows[0]).toEqual(["Detail", "Answer"]);
     expect(att.rows.slice(1).map(r => [r[0], r[2], r[3], r[6], r[7], r[8]])).toEqual([["Ann", "Yes", "Yes", 1.5, 2, ""], ["Bo", "Yes", "No", "", 0, "No-show"], ["Zed", "No", "Yes", 1, 1, "Walk-in"]]);
     const summary = new Map(tabs[0].rows.map(r => [r[0], r[1]]));
-    expect([summary.get("Showed up"), summary.get("No-shows"), summary.get("Walk-ins")]).toEqual([2, 1, 1]);
+    expect([summary.get("Clocked in (any time)"), summary.get("Showed up (1 hour or more)"), summary.get("No-shows"), summary.get("Walk-ins")]).toEqual([2, 2, 1, 1]);
+  });
+
+  describe("Who's going with clock-ins", () => {
+    const M = 60_000;
+    const going = (people: ReturnType<typeof clocked>[]) => {
+      const tabs = eventTabs({ ...base, participants: [person("a", "Ann", "confirmed"), person("b", "Bo", "confirmed"), person("c", "Cy", "confirmed"), person("d", "Di", "waitlist")], attendance: { sessionState: "closed", people } });
+      return { tabs, rows: tabs.find(t => t.title === "Who's going")!.rows, summary: new Map(tabs[0].rows.map(r => [r[0], r[1]])) };
+    };
+
+    it("counts an hour across several clock-ins, not each clock-in alone, and 60 minutes exactly is enough", () => {
+      const { rows, summary } = going([
+        clocked("a", "Ann", [{ inAt: T0, outAt: T0 + 59 * M }]),
+        clocked("b", "Bo", [{ inAt: T0 + 2 * H, outAt: T0 + 2 * H + 30 * M }, { inAt: T0, outAt: T0 + 31 * M }]),
+        clocked("c", "Cy", [{ inAt: T0, outAt: T0 + 60 * M }]),
+      ]);
+      expect(rows[0]).toEqual(["Student", "Subteam", "Status", "Ready (not counting fees)", "What's missing", "Showed up (1 hour or more)", "First clock-in", "Last clock-out"]);
+      expect(rows.slice(1).map(r => [r[0], r[5]])).toEqual([["Ann", "No"], ["Bo", "Yes"], ["Cy", "Yes"], ["Di", "No"]]);
+      expect(summary.get("Showed up (1 hour or more)")).toBe(2);
+    });
+
+    it("counts overlapping clock-ins once, in Who's going and in Total hours", () => {
+      // 40 + 40 minutes overlapping by 30 is 50 minutes, not 80.
+      const people = [clocked("a", "Ann", [{ inAt: T0, outAt: T0 + 40 * M }, { inAt: T0 + 10 * M, outAt: T0 + 50 * M }])];
+      const { tabs, rows } = going(people);
+      expect(rows.find(r => r[0] === "Ann")![5]).toBe("No");
+      expect(tabs.find(t => t.title === "Attendance")!.rows[1][6]).toBe(0.83);
+      // A clock-in inside another adds nothing; a later one adds its own time.
+      const more = going([clocked("a", "Ann", [{ inAt: T0, outAt: T0 + 50 * M }, { inAt: T0 + 5 * M, outAt: T0 + 20 * M }, { inAt: T0 + 2 * H, outAt: T0 + 2 * H + 10 * M }])]);
+      expect([more.rows.find(r => r[0] === "Ann")![5], more.tabs.find(t => t.title === "Attendance")!.rows[1][6]]).toEqual(["Yes", 1]);
+    });
+
+    it("shows the first clock-in and the last clock-out, and leaves them empty for a student who never clocked in", () => {
+      const intervals = [{ inAt: T0 + 3 * H, outAt: T0 + 4 * H }, { inAt: T0 + H, outAt: T0 + 2 * H }];
+      const { tabs, rows } = going([clocked("b", "Bo", intervals)]);
+      const att = tabs.find(t => t.title === "Attendance")!.rows[1];
+      const bo = rows.find(r => r[0] === "Bo")!;
+      expect([bo[6], bo[7]]).toEqual([att[4], att[5]]);
+      expect(bo[6]).not.toBe(bo[7]);
+      expect(rows.find(r => r[0] === "Ann")!.slice(5)).toEqual(["No", "", ""]);
+    });
+
+    it("says Still clocked in, and stays blank under an hour, while a clock-in is open", () => {
+      const open = (studentId: string, name: string, minutes: number) => ({ ...clocked(studentId, name, [{ inAt: T0, outAt: T0 + minutes * M }]), stillIn: true });
+      const tabs = eventTabs({ ...base, participants: [person("a", "Ann", "confirmed"), person("b", "Bo", "confirmed")], attendance: { sessionState: "open", people: [open("a", "Ann", 30), open("b", "Bo", 90)] } });
+      const rows = tabs.find(t => t.title === "Who's going")!.rows;
+      expect(rows.find(r => r[0] === "Ann")!.slice(5)).toEqual(["", when(T0), "Still clocked in"]);
+      expect(rows.find(r => r[0] === "Bo")!.slice(5)).toEqual(["Yes", when(T0), "Still clocked in"]);
+      // The Attendance tab keeps its columns.
+      expect(tabs.find(t => t.title === "Attendance")!.rows[0]).toEqual(["Student", "Subteam", "Signed up", "Clocked in", "Time in", "Time out", "Total hours", "Times fixed by a Coach", "Note"]);
+    });
+
+    it("leaves the columns out when the event has no clock-in data", () => {
+      const rows = eventTabs({ ...base, participants: [person("a", "Ann", "confirmed")] }).find(t => t.title === "Who's going")!.rows;
+      expect(rows[0]).toEqual(["Student", "Subteam", "Status", "Ready (not counting fees)", "What's missing"]);
+      expect(rows[1]).toHaveLength(5);
+    });
   });
 
   it("does not call a missing clock-in a No-show while the session is still open", () => {

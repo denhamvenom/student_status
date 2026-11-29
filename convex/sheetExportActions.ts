@@ -28,6 +28,8 @@ export function plainSheetError(error: unknown): string {
 
 /** This run was replaced or ended while it was working (or its season was archived); it stops without writing anything more. */
 class LeaseLost extends Error {}
+/** A refresh of a past event found its spreadsheet gone from Drive (missing, in the trash or moved); it never makes a new file for an old event. */
+class NotMadeAgain extends Error {}
 type SaveFields = { name?: string; spreadsheetId: string; tabs: { title: string; sheetId: number }[]; fingerprint?: string; updatedAt?: number; checkedAt: number; frozen: boolean; recreated: "missing" | "moved" | null };
 
 /** Errors from Google or the key are already logged where they happen; anything else is logged here (names only, never data values). */
@@ -74,6 +76,7 @@ export const runOne = internalAction({
         // carry an older name, so it is treated as unknown and renamed.
         const knownNames = new Map<string, string>(spreadsheetId && claim.file ? [[spreadsheetId, claim.file.name]] : []);
         const make = async () => {
+          if (claim.noCreate) throw new NotMadeAgain();
           await stillMine();
           const found = await findByKey(token, claim.driveId, claim.folderId, appKey);
           if (found) { unsaved.file = { spreadsheetId: found, name, checkedAt: now }; return found; }
@@ -116,6 +119,10 @@ export const runOne = internalAction({
       }
       await ctx.runMutation(internal.sheetExports.completeOne, { runId: args.runId, kind: claim.kind, ...item });
     } catch (error) {
+      if (error instanceof NotMadeAgain) {
+        await ctx.runMutation(internal.sheetExports.completeOne, { runId: args.runId, kind: claim.kind, ...item, notFound: true });
+        return null;
+      }
       if (error instanceof LeaseLost) {
         // Close the step out now (no 15-minute hold), and record a file this step made but could not save.
         const made = unsaved.file;
