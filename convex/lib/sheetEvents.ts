@@ -10,18 +10,28 @@ export const LONGEST_EVENT_DAYS = 30;
 /** At most this many files are written in one update; the files for the events furthest away wait until they get closer, and the card says so. */
 export const MAX_FILES_PER_RUN = 150;
 
-export type SheetEventFields = Pick<Doc<"events">, "startsAt" | "endsAt" | "archived" | "cancelled" | "type" | "seriesId">;
+/** `archived` is not here on purpose: the end-of-event sweep sets it the minute an event ends, so it says nothing the end time does not (see `eventQualifies`). */
+export type SheetEventFields = Pick<Doc<"events">, "startsAt" | "endsAt" | "cancelled" | "type" | "seriesId">;
 /** What decides whether an event needs a Travel emergency file. */
 export type SheetTravelFields = Pick<Doc<"events">, "travel" | "transportEnabled" | "onsite" | "locationType" | "overnight" | "permissionRequired">;
 
 /**
- * Whether an event gets per-event spreadsheets right now: not canceled or archived, not a regular Team meeting (type Team) or an
- * occurrence of a repeating meeting, starting within the next 60 days or ended within the last 7 (an event in progress counts).
+ * Whether an event can have per-event spreadsheets at all, whatever the date: not canceled, not a regular Team meeting (type Team) or an
+ * occurrence of a repeating meeting, and starting within the next 60 days. The one-time refresh of past events uses this alone.
+ */
+export function eventRefreshable(event: SheetEventFields, now: number): boolean {
+  if (event.cancelled === true) return false;
+  if (event.type === "Team" || event.seriesId !== undefined) return false;
+  return event.startsAt <= now + EVENT_DAYS_AHEAD * DAY;
+}
+
+/**
+ * Whether an event gets per-event spreadsheets right now: refreshable (see above) and ended no more than 7 days ago (an event in progress
+ * counts). Whether the event is archived does not matter: the end-of-event sweep archives every event the minute it ends, and clock-ins
+ * and corrections for it arrive after that, so its files keep updating until the 7 days are up.
  */
 export function eventQualifies(event: SheetEventFields, now: number): boolean {
-  if (event.archived || event.cancelled === true) return false;
-  if (event.type === "Team" || event.seriesId !== undefined) return false;
-  return event.startsAt <= now + EVENT_DAYS_AHEAD * DAY && event.endsAt >= now - EVENT_DAYS_AFTER * DAY;
+  return eventRefreshable(event, now) && event.endsAt >= now - EVENT_DAYS_AFTER * DAY;
 }
 
 /**
