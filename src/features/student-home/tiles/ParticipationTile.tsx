@@ -18,9 +18,9 @@ export function ParticipationTile({ attendance }: { attendance: HomeAttendance }
   const hours = formatHours(view.build.minutes)
   const stats: Stat[] = [
     view.meetings.percent === null
-      ? { key: 'meetings', dot: 'bg-vs-gold', label: copy.meetings, value: copy.noMeetings, text: true, detail: null }
-      : { key: 'meetings', dot: 'bg-vs-gold', label: copy.meetings, value: copy.percent(view.meetings.percent), text: false, detail: copy.attended(view.meetings.attended, view.meetings.held) },
-    { key: 'outreach', dot: 'bg-vs-accent', label: copy.outreach, value: String(view.outreach.attended), text: false, detail: copy.ofEvents(view.outreach.held) },
+      ? { key: 'meetings', dot: 'bg-vs-primary', label: copy.meetings, value: copy.noMeetings, text: true, detail: null }
+      : { key: 'meetings', dot: 'bg-vs-primary', label: copy.meetings, value: copy.percent(view.meetings.percent), text: false, detail: copy.attended(view.meetings.attended, view.meetings.held) },
+    { key: 'outreach', dot: 'bg-vs-accent-text', label: copy.outreach, value: String(view.outreach.attended), text: false, detail: copy.ofEvents(view.outreach.held) },
     view.build.started
       ? { key: 'build', dot: 'bg-vs-success-fill', label: copy.buildHours, value: copy.hours(hours), text: false, detail: view.build.target ? copy.ofTarget(view.build.target) : copy.sinceKickoff }
       : { key: 'build', dot: 'bg-vs-success-fill', label: copy.buildHours, value: copy.startsAtKickoff, text: true, detail: null },
@@ -39,8 +39,8 @@ export function ParticipationTile({ attendance }: { attendance: HomeAttendance }
     {attendance.state === 'unavailable' && <p className="mt-0.5 text-[13px] text-vs-muted">{copy.unavailable}</p>}
     <div className="mt-4 flex items-center gap-[18px] lg:mt-3.5 lg:gap-9">
       <ProgressRings label={ringsLabel} rings={[
-        { key: 'meetings', fraction: view.meetings.fraction, className: 'stroke-vs-gold' },
-        { key: 'outreach', fraction: view.outreach.fraction, className: 'stroke-vs-accent' },
+        { key: 'meetings', fraction: view.meetings.fraction, className: 'stroke-vs-primary' },
+        { key: 'outreach', fraction: view.outreach.fraction, className: 'stroke-vs-accent-text' },
         { key: 'build', fraction: view.build.fraction, className: 'stroke-vs-success-fill' },
       ]} />
       <dl className="m-0 flex min-w-0 flex-1 flex-col gap-3.5 lg:grid lg:grid-cols-3 lg:gap-0">

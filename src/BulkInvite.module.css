@@ -1,6 +1,6 @@
 .workspace{display:grid;gap:20px}
 .upload{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 16px;border:1px solid var(--purple-700);border-radius:4px;color:var(--accent-text);font-size:14px;font-weight:700;cursor:pointer}
-.upload:focus-within{outline:3px solid var(--gold-500);outline-offset:2px}
+.upload:focus-within{outline:3px solid var(--venom-focus);outline-offset:2px}
 .upload input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
 .reviewList,.batchList{display:grid;gap:12px}
 .reviewRow,.batch{border:1px solid var(--border-default);border-radius:6px;padding:16px;min-width:0}

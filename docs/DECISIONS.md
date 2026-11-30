@@ -158,6 +158,20 @@ November 10, 2026 owner decisions, implemented on `feat/usability-audit` (not me
 - Rollout (owner decision, November 12, 2026): deploy to production with `GOOGLE_SHEETS_EXPORT_ENABLED` off; turn updates on only after the owner confirms the sharing of the General, Money, Health and Events folders.
 - Drive files and their version history are part of the yearly retention review (see Retention).
 
+## Brand alignment (November 30, 2026)
+
+Owner decisions; design in [BRAND_ALIGNMENT.md](design/BRAND_ALIGNMENT.md). Branch `feat/brand-alignment`, not yet released.
+
+- Venom Status and VenomTime share the VenomFab look: dark `#0b0d10` page, `#111419` cards, `#292f38` borders in dark mode; theme choices (light, dark, system) and the default (system) are unchanged.
+- Purple (`#7650b7`) is the primary, selected and focus color. Gold `#f2c94c` is reserved for the wordmark suffix, warnings and counts; it is no longer used for buttons, links, current navigation or focus rings. In dark mode, links are light purple (`#c3aef2`).
+- Headings use Nasalization. It is not used for money, tables, buttons, chips, labels, small text or PDFs. Canaith and Anton are removed.
+- Wordmark: **VenomStatus** and **VenomTime** appear only in app headers and as installed-app names; everywhere else it is "Venom Status" (see LANGUAGE.md). The Timeclock app is shown to people as **VenomTime**; folder, package, Worker, function, table and storage names keep "timeclock".
+- The Student shell uses the dark bar instead of the purple gradient (replaces the October 26-27 gradient header; the light lavender surfaces stay). Sign-in and public pages get a dark brand band so the gold suffix never sits on white.
+- In Venom Status the avatar menu holds Dark mode and Sign out ("Account menu"). VenomTime has no avatar menu: it is a shared device, so it keeps its own dark-mode switch and PIN sign-out.
+- Body font is `Helvetica, Arial, "Segoe UI", system-ui, sans-serif`. "Helvetica Neue" is left out: it rendered wide on a team Windows machine, and the VenomFab font files are not licensed for our apps.
+- VenomTime gets a web manifest (name and short name "VenomTime", theme and background `#0b0d10`) and the page title "VenomTime". This overrides the brief's section 5, which said to add none. Venom Status installs as "VenomStatus".
+- Not changed: strings returned from `convex/` that say "Timeclock" wait for a backend sync decided by the integration owner.
+
 ## Retention
 
 - Five years runs from the latest archival after reactivation and triggers review, not automatic erasure. Automatic deletion remains unauthorized.

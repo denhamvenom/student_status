@@ -64,8 +64,8 @@ function DueRow({ due, urgent, eventDate }: { due: HighlightDue; urgent: boolean
 }
 
 /**
- * One Highlights to-do card in the room choice card's visual language: pill row, Anton title, icon tile
- * (desktop), a short text in the inset panel, and the button. Urgent (gold border, red pill) when overdue,
+ * One Highlights to-do card in the room choice card's visual language: pill row, display-font title, icon tile
+ * (desktop), a short text in the inset panel, and the button. Urgent (red stripe, red pill) when overdue,
  * due within seven days, or Invite a parent.
  */
 export function ActionCard({ action, fundraiserLinked, balanceDueCents }: { action: HighlightAction; fundraiserLinked: boolean; balanceDueCents: number | null }) {
@@ -74,20 +74,20 @@ export function ActionCard({ action, fundraiserLinked, balanceDueCents }: { acti
   const Icon = icons[action.kind]
   const { urgent, due } = action
   const amount = action.kind === 'requiredPayment' && balanceDueCents !== null && balanceDueCents > 0 ? balanceDueCents : null
-  return <DashboardTile surface="hero" tone={urgent ? 'hero' : 'quiet'} aria-labelledby={titleId} className={cn(urgent && 'border-2 border-vs-gold lg:border lg:border-[color-mix(in_srgb,var(--vs-gold)_32%,transparent)]')}>
+  return <DashboardTile surface="hero" tone={urgent ? 'overdue' : 'quiet'} aria-labelledby={titleId} >
     <div className="flex items-start justify-between gap-4">
       <div className="min-w-0">
         {due && <DueRow due={due} urgent={urgent} eventDate={action.item.dateKind === 'eventStart'} />}
-        <h2 id={titleId} className={cn('mb-0! font-heading! text-[28px]! leading-[1.05]! font-normal! tracking-normal! break-words text-vs-heading lg:text-[30px]! lg:tracking-[0.01em]!', due ? 'mt-2.5! lg:mt-2!' : 'mt-0!')}>{content.title}</h2>
+        <h2 id={titleId} className={cn('mb-0! font-heading! text-[1.25rem]! leading-[1.2]! font-normal! tracking-[0.02em]! break-words text-vs-heading lg:text-[1.5rem]!', due ? 'mt-2.5! lg:mt-2!' : 'mt-0!')}>{content.title}</h2>
       </div>
-      <span aria-hidden="true" className="hidden size-[54px] shrink-0 items-center justify-center rounded-[14px] border border-vs-border bg-vs-inset-raised text-vs-purple lg:inline-flex dark:border-[color-mix(in_srgb,var(--vs-gold)_25%,transparent)] dark:bg-[color-mix(in_srgb,var(--vs-gold)_10%,transparent)] dark:text-vs-gold"><Icon size={28} strokeWidth={2} /></span>
+      <span aria-hidden="true" className="hidden size-[54px] shrink-0 items-center justify-center rounded-[14px] border border-vs-border bg-vs-inset-raised text-vs-purple lg:inline-flex dark:border-[color-mix(in_srgb,var(--venom-purple)_35%,transparent)] dark:bg-[var(--venom-purple-soft)] dark:text-vs-accent-text"><Icon size={28} strokeWidth={2} /></span>
     </div>
 
     {(content.text || amount !== null) && <div className={cn(inset, 'mt-3.5 px-3.5 py-[11px] lg:mt-[18px] lg:flex lg:flex-col lg:self-start lg:rounded-xl lg:px-[18px] lg:py-4')}>
       {content.text && <p className="text-[15px] leading-[1.45] text-vs-text-2 lg:max-w-[46ch] lg:text-[17px]">{content.text}</p>}
       {amount !== null && <div className={cn(content.text && 'mt-3 border-t border-vs-border-subtle pt-3 lg:mt-4 lg:pt-4')}>
         <p className={eyebrow}>{copy.payment.amount}</p>
-        <p className="mt-1 font-heading text-[28px] leading-none text-vs-urgent lg:text-[30px]">{formatMoney(amount)}</p>
+        <p className="mt-1 font-sans text-[24px] leading-none font-bold tabular-nums text-vs-urgent lg:text-[26px]">{formatMoney(amount)}</p>
       </div>}
     </div>}
 

@@ -1,12 +1,14 @@
 # Language
 
-The agreed words for Student Status. Owner-approved October 25, 2026, from the "Student Status Language Dictionary" workbook (extracted at `749005e`). Timeclock and the `?review=` fixture screens are out of scope.
+The agreed words for Student Status. Owner-approved October 25, 2026, from the "Student Status Language Dictionary" workbook (extracted at `749005e`). The `?review=` fixture screens are out of scope. The Timeclock app is shown to people as **VenomTime** (November 30).
 
 Write every new or changed user-facing string to this page. Rewrite screen by screen with the screenshot beside the change, never as a find-and-replace (typography in "Writing rules" is the one exception).
 
 ## Writing rules
 
-- The app is **Venom Status** (renamed from Student Status, owner decision October 25). Use "VENOM STATUS" where the design uses capitals. Repository, Convex project, Worker and domain names are unchanged.
+- The app is **Venom Status** (renamed from Student Status, owner decision October 25). Repository, Convex project, Worker and domain names are unchanged.
+- Wordmark (November 30): **VenomStatus** and **VenomTime** (one word, "Venom" plus a gold suffix) appear only in app headers and as the installed-app names. Everywhere else, in sentences, page titles, emails and PDFs, write **Venom Status** with a space. The header link's accessible name stays "Venom Status". "VENOM STATUS" in capitals is retired.
+- The Timeclock app is called **VenomTime** wherever people read its name ("Check VenomTime attendance", "VenomTime meeting"). Say "clock in" for the action and keep "Timeclock" only in file, folder and code names and in text that comes from the backend (see below).
 
 - US spelling: canceled, canceling; "cancellation" is also correct.
 - Use the ellipsis character `…`, never three dots, in "Loading…", "Saving…".
@@ -101,7 +103,7 @@ Owner-approved October 26–27 for the redesigned Student Home. Strings live in 
 | Balance due | Balance due; Your parent needs to review the payment due.; Fundraise (only when the Student has a fundraiser link); Available funds {amount}; Money is updating. Check back in a few minutes. | Pay now (on Home), Balance (alone) |
 | Participation | Participation; Required meetings; Outreach; Build hours; {a} / {h} attended; of {n} events; {h}h; of {t} target; since kickoff; Starts at kickoff; No required meetings yet; Updating; Participation shows here once required meetings start. | practices, sessions, Meetings (alone) |
 | Errors | {Tile} could not load. Try again. If it keeps happening, contact a Coach. | Retry |
-| Student shell | VENOM STATUS; Team 8044 (account footer); Dark mode; Profile (avatar link) | |
+| Student shell | VenomStatus (wordmark, header and sidebar); Team 8044 (account footer); Dark mode; Profile (avatar link) | |
 | Event status for Students and Parents | Signed up; Waiting for approval; Waitlisted; Not signed up; Withdrawn (staff keep Pending approval) | Confirmed, Pending, Waitlist, Not registered |
 | Parent invitations | Waiting for your parent to accept · expires {date} (Student); Waiting for the parent to accept · expires {date} (staff); Expired · {date}; Accepted · {date}; Revoked; Replaced by a newer invitation | pending (lowercase status) |
 | Announcements page (Coach, Travel Lead) | Announcements; Pin up to five messages to Student Home. Students see the newest pin first.; New announcement; Edit announcement; Title (optional); Message; {n} of 500 characters; Show until (optional); Pin to Student Home; Pinned ({n} of 5); Not pinned ({n}); Pin; Unpin; Edit; Remove; Five announcements are already pinned. Unpin one first. | |
@@ -184,3 +186,21 @@ Every tab and column heading in the Google spreadsheets Venom Status writes (che
 Tabs on the Event spreadsheet appear only when they apply (Question answers, Mentors, Rooming, Rides, Shifts, Attendance).
 
 Statuses and phrases in these files: Paid, Partly paid, Unpaid, Canceled (fees); Main fee, Extra fee, Other fee; Active, Canceled (fee settings); No-show, Walk-in; See the Money folder; Ready (not counting fees); No limit; Unavailable; Accepted, Declined and the other signup words come from the app's own status names.
+
+## Wordmark and VenomTime (November 30)
+
+Owner-approved with the brand alignment. Strings live in `src/lib/ui-copy.ts`, `src/features/design-review/readinessCopy.ts` and `apps/timeclock/src/main.tsx`.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Header wordmark (Venom Status) | VenomStatus (white "Venom", gold "Status"); link name "Venom Status" | VENOM STATUS, 8044 Denham Venom (as a header line) |
+| Header wordmark (VenomTime) | VenomTime (the page heading; tab title "VenomTime") | Timeclock |
+| Installed-app names | VenomStatus; VenomTime | Denham Venom · Venom Status |
+| Avatar menu (Venom Status header) | Account menu (button name); Switch role; Dark mode; Sign out | |
+| VenomTime header and footer | FIRST TEAM 8044 (small note; " · DEVELOPMENT" on development builds); Denham Venom · VenomTime; About; Privacy; Terms | |
+| VenomTime access | Access unavailable; VenomTime is available only to approved Coaches, Mentors, and Travel Leads. Contact the Coach if you need access.; Sign out and use another account | Timeclock is available only to… |
+| VenomTime sign-out | Enter the operator PIN to sign out of VenomTime. | sign out of Timeclock |
+| VenomTime unavailable | VenomTime is unavailable. Please contact the Coach for help. | Timeclock is unavailable |
+| Venom Status pages that name the app | VenomTime roster names; Check VenomTime attendance and fix mistakes.; the separate VenomTime app; VenomTime meeting; No VenomTime meetings have been opened in this season.; Attendance from VenomTime (Reports); Check VenomTime for the full list. (Mentor Home) | Timeclock roster names, Timeclock meeting |
+
+Still to change (needs a backend sync): strings returned from `convex/` that say "Timeclock" (errors, the Event spreadsheet note "more than one Timeclock session"). Not yet changed in the app because they are outside the brand-alignment scope: the About, Privacy and Terms sentences in `src/PublicPages.tsx`, and `src/features/attendance-report/copy.ts`.

@@ -89,12 +89,12 @@ export const mentorHomeCopy = {
     canceled: 'Canceled',
     seriesTitle: 'Repeating meetings',
   },
-  /** Who's here now: students of the Mentor's subteams clocked in at Timeclock. */
+  /** Who's here now: students of the Mentor's subteams clocked in at VenomTime. */
   here: {
     title: 'Who’s here now',
     count: (subteam: string, count: number) => `${subteam} · ${count} clocked in`,
     noSubteams: 'A Coach sets your subteams. Then you’ll see who from them is clocked in.',
-    truncated: 'Some clocked-in students may be missing. Check Timeclock for the full list.',
+    truncated: 'Some clocked-in students may be missing. Check VenomTime for the full list.',
     /** A subteam with nobody clocked in; and the line above the list. */
     nobody: (subteam: string) => `${subteam} · nobody clocked in`,
     nobodyAll: 'Nobody from your subteams is clocked in right now.',

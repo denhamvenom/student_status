@@ -9,7 +9,7 @@ export const studentNavItems = menu.student.map(([label, path]) => ({ label, pat
 export const studentBarPaths: readonly string[] = ['/', '/events', '/finances', '/profile']
 
 export const studentShellCopy = {
-  product: uiCopy.brand.product,
+  product: uiCopy.brand.product, // "Venom Status"; the wordmark component draws "VenomStatus".
   team: 'Team 8044',
   more: navigationCopy.groups.more,
   darkMode: uiCopy.theme.dark,

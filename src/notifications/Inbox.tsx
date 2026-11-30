@@ -57,7 +57,7 @@ function EntryList({ entries, now, open, toggle, markEntryRead }: { entries: Inb
   return <ul className="card m-0 flex list-none flex-col p-0">
     {entries.map(entry => {
       const { item } = entry
-      const highlight = entry.unread ? 'bg-[var(--gold-100)]/40' : 'bg-transparent'
+      const highlight = entry.unread ? 'bg-[var(--purple-100)]' : 'bg-transparent'
       if (opensInPlace(item)) {
         const expanded = open.has(item._id)
         return <li key={item._id} className="border-b border-[var(--border-default)] last:border-b-0">

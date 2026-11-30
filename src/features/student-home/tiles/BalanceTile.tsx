@@ -30,7 +30,7 @@ export function BalanceTile({ finance, fundraiserLinked }: { finance: Exclude<Ho
     <div className="flex items-center justify-between gap-3">
       <div className="min-w-0">
         <h2 id={titleId} className={labelClass}>{copy.label}</h2>
-        <p className={cn('mt-1 font-heading text-[28px] leading-none lg:text-[30px]', due ? 'text-vs-urgent' : 'text-vs-muted')}>{formatMoney(Math.max(0, finance.dueCents))}</p>
+        <p className={cn('mt-1 font-sans text-[26px] leading-none font-bold tabular-nums lg:text-[28px]', due ? 'text-vs-urgent' : 'text-vs-muted')}>{formatMoney(Math.max(0, finance.dueCents))}</p>
       </div>
       {due
         ? fundraiserLinked && <Link to={FUNDRAISER_PATH} className={cn(dashboardButtonVariants({ tone: 'urgent', size: 'sm' }), 'px-4')}>{copy.fundraise}</Link>
