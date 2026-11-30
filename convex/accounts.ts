@@ -11,10 +11,9 @@ import { availableRoles } from "./lib/access";
 import { deleteUserPushSubscriptions } from "./lib/notify";
 import { getAuthSessionId } from "@convex-dev/auth/server";
 import { newToken, tokenHash, verifiedAdult } from "./lib/invitationIdentity";
+import { adultInviteBlock, createAdultInvitation, resendAvailableAt } from "./lib/adultInvitations";
 import { isMentorCapable, removeLostMentorSignups } from "./lib/mentorMeetings";
 
-const RESEND_COOLDOWN_MS = 60 * 60_000;
-const resendAvailableAt = (row: Doc<"adultInvitations">) => Math.max(row.emailQueuedAt ?? row.createdAt, row.emailSentAt ?? row.createdAt) + RESEND_COOLDOWN_MS;
 const emailStatus = v.union(v.literal("queued"), v.literal("sent"), v.literal("failed"), v.literal("not_sent"));
 const adultRole = v.union(v.literal("coach"), v.literal("mentor"));
 const staffAccess = v.union(v.literal("mentor"), v.literal("travelLead"));
@@ -85,11 +84,11 @@ export const workspace = query({
 });
 
 export const invitations = query({
-  args: { paginationOpts: paginationOptsValidator }, returns: paginationResultValidator(v.object({ invitationId: v.id("adultInvitations"), email: v.string(), ...grantFields, status: v.union(v.literal("pending"), v.literal("accepted"), v.literal("revoked"), v.literal("replaced")), createdAt: v.number(), expiresAt: v.number(), emailStatus, emailError: v.union(v.string(), v.null()), resendAvailableAt: v.number() })),
+  args: { paginationOpts: paginationOptsValidator }, returns: paginationResultValidator(v.object({ invitationId: v.id("adultInvitations"), email: v.string(), name: v.union(v.string(), v.null()), ...grantFields, status: v.union(v.literal("pending"), v.literal("accepted"), v.literal("revoked"), v.literal("replaced")), createdAt: v.number(), expiresAt: v.number(), emailStatus, emailError: v.union(v.string(), v.null()), resendAvailableAt: v.number() })),
   handler: async (ctx, args) => {
     const actor = await viewer(ctx); requireRole(actor, "coach");
     const result = await ctx.db.query("adultInvitations").withIndex("by_email_and_status").paginate(args.paginationOpts);
-    return { ...result, page: result.page.map(row => ({ invitationId: row._id, email: row.email, role: row.role, travelLead: row.travelLead, financialEdit: row.financialEdit, healthExport: row.healthExport, status: row.status, createdAt: row.createdAt, expiresAt: row.expiresAt, emailStatus: row.emailStatus ?? "not_sent" as const, emailError: row.emailError ?? null, resendAvailableAt: resendAvailableAt(row) })) };
+    return { ...result, page: result.page.map(row => ({ invitationId: row._id, email: row.email, name: row.name ?? null, role: row.role, travelLead: row.travelLead, financialEdit: row.financialEdit, healthExport: row.healthExport, status: row.status, createdAt: row.createdAt, expiresAt: row.expiresAt, emailStatus: row.emailStatus ?? "not_sent" as const, emailError: row.emailError ?? null, resendAvailableAt: resendAvailableAt(row) })) };
   },
 });
 
@@ -100,19 +99,10 @@ export const inviteAdult = mutation({
     if (!parentInviteEmailConfiguration()) throw adminContactError("inviteEmailNotConfigured", "Invitation email is not configured, so nothing was sent.");
     const email = normalizeEmail(args.email, "Account email");
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new ConvexError("Enter a valid email address, like name@example.com.");
-    const existing = await ctx.db.query("appUsers").withIndex("by_email", q => q.eq("email", email)).take(2);
-    if (existing.length) throw new ConvexError("This email already has an account. Change its access in the account list instead.");
-    const prior = await ctx.db.query("adultInvitations").withIndex("by_email_and_status", q => q.eq("email", email).eq("status", "pending")).take(101);
-    if (prior.length > 100) throw new ConvexError("This email has too many open invitations. Revoke them, then send a new one.");
-    const latest = await ctx.db.query("adultInvitations").withIndex("by_email_and_createdAt", q => q.eq("email", email)).order("desc").first();
-    if (latest && resendAvailableAt(latest) > Date.now()) throw new ConvexError("This invitation was sent less than one hour ago. Wait, then resend it.");
-    for (const row of prior) await ctx.db.patch(row._id, { status: "replaced" });
-    const token = newToken(); const now = Date.now(); const expiresAt = now + 7 * 86400000;
-    const invitationId = await ctx.db.insert("adultInvitations", { email, role: args.role, travelLead: args.travelLead, financialEdit: args.financialEdit, healthExport: args.healthExport, tokenHash: await tokenHash(token), status: "pending", createdBy: actor._id, createdAt: now, expiresAt, emailStatus: "queued", emailQueuedAt: now, emailAttempt: 0 });
-    await audit(ctx, actor, "adultInvitations", invitationId, "create", null, { email, role: args.role, travelLead: args.travelLead, financialEdit: args.financialEdit, healthExport: args.healthExport, expiresAt });
-    await ctx.scheduler.runAfter(0, internal.adultInviteEmail.send, { inviteId: invitationId, token, attempt: 1 });
-    await ctx.scheduler.runAfter(20 * 60_000, internal.adultInviteEmail.markStalled, { inviteId: invitationId, hash: await tokenHash(token) });
-    return { invitationId, expiresAt };
+    const now = Date.now();
+    const { block, prior } = await adultInviteBlock(ctx, email, now, false);
+    if (block) throw new ConvexError(block.message);
+    return await createAdultInvitation(ctx, actor, { ...args, email }, prior, now);
   },
 });
 
@@ -183,7 +173,11 @@ export const accept = mutation({
     const priorBulk = await ctx.db.query("bulkInviteConnectionRequests").withIndex("by_authUserId", q => q.eq("authUserId", who.authUserId)).take(21);
     if (priorJoins.length > 20 || priorBulk.length > 20 || priorJoins.some(request => request.status === "approved") || priorBulk.some(request => request.status === "approved")) throw new ConvexError("This sign-in was already used to join the team as a student, so it can't accept this invitation. Ask a Coach for help.");
     grants(row);
-    const userId = await ctx.db.insert("appUsers", { authUserId: who.authUserId, email: who.email, name: who.name, role: row.role, travelLead: row.travelLead, financialEdit: row.financialEdit, healthExport: row.healthExport, active: true, accessRevision: 0 });
+    // The name from the sign-in wins; the name a Coach typed on the invitation is used only when the sign-in has none.
+    // An email-code sign-in has no real name (its name is the address itself), so that counts as none.
+    const storedName = (await ctx.db.get(who.authUserId))?.name?.trim();
+    const signInName = storedName && storedName.toLowerCase() !== who.email ? storedName : undefined;
+    const userId = await ctx.db.insert("appUsers", { authUserId: who.authUserId, email: who.email, name: signInName || row.name || who.name, role: row.role, travelLead: row.travelLead, financialEdit: row.financialEdit, healthExport: row.healthExport, active: true, accessRevision: 0 });
     await ctx.db.patch(row._id, { status: "accepted", acceptedBy: userId, acceptedAt: Date.now() });
     const user = await ctx.db.get(userId);
     if (!user) throw new ConvexError("Your account could not be created. Open the invitation link again. If it keeps happening, contact a Coach.");

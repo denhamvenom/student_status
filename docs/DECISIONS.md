@@ -172,8 +172,22 @@ Owner decisions; design in [BRAND_ALIGNMENT.md](design/BRAND_ALIGNMENT.md). Bran
 - VenomTime gets a web manifest (name and short name "VenomTime", theme and background `#0b0d10`) and the page title "VenomTime". This overrides the brief's section 5, which said to add none. Venom Status installs as "VenomStatus".
 - Not changed: strings returned from `convex/` that say "Timeclock" wait for a backend sync decided by the integration owner.
 
+## Bulk adult invitations (November 30, 2026)
+
+Owner decisions; branch `feat/bulk-adult-invites`, not yet released. Behavior lives in `convex/adultBulkInvites.ts`, `convex/lib/adultInvitations.ts` and `shared/adult-invite-rows.ts`.
+
+- **Coach-only, Mentor and Travel Lead only.** A Coach can invite many adults from a CSV on Users & Roles. The file can invite only Mentors and Travel Leads; Coaches are still invited one at a time with the existing form, and a Coach row is refused with a clear message. The server decides every rule again; the page's review is only a preview.
+- **Columns.** Name, Email, Role (Mentor or Travel Lead), Money editing (Yes or No), Health export (Yes or No). Money editing access and Health export access are for Travel Leads only: a row that asks for them without Travel Lead is flagged for fixing, never changed silently. Headings, case, spacing and Yes/No words are read forgivingly; a byte order mark, CRLF and Windows-1252 files work.
+- **Name.** The Name is stored on the invitation, shown in the pending list and used in the email greeting. A name is plain text only: no control, bidirectional or other invisible characters (zero-width joiners and non-joiners are allowed, for Persian and Indic names), no web or email addresses, at most 100 characters. When the invitation is accepted, the sign-in name wins; the invitation Name is used only when the account has no real name. An email-code sign-in names the account by its address, which counts as no name.
+- **Existing people.** An email that already has an account or an open (unexpired) invitation is skipped and shown on the review step; nothing is replaced. An email invited less than an hour ago is skipped too, like the single form's one-hour wait. An expired invitation is replaced, as the single form does. The same email twice in one file is flagged.
+- **Template.** A blank template with the heading row and one fictional example row (`example.invalid`). A row with an `@example.invalid` address can never be sent, on the page or on the server.
+- **Limits.** At most 50 people per file and 100 invitations per Coach at once, with the allowance refilling gradually (about four an hour, so fully back after a day) rather than resetting at a fixed time (only invitations actually created count; the single form is not counted). Queued emails are spaced 600 ms apart.
+- **Safety.** The upload is a step-by-step wizard (choose a file, then review and send). The review lists every Travel Lead and every Money editing access and Health export access grant by name and email before sending. A repeated submit with the same key returns the first result and creates nothing twice. Each invitation writes the same audit entry as a single invitation. A Coach sees the results only of their own uploads.
+- **Upload records are deleted after 30 days.** The record of each upload (it holds email addresses, including skipped people) is deleted 30 days after it is created, by a daily cleanup (`purgeOldBatches` in `convex/adultBulkInvites.ts`). After that the results screen says the results are no longer available and points to the Invitations list. The invitations themselves are not affected.
+
 ## Retention
 
+- Bulk adult invitation upload records (emails, including skipped people) are deleted automatically 30 days after creation (owner decision, November 30, 2026). Invitations are not affected and keep their own rules. This is separate from the five-year review below.
 - Five years runs from the latest archival after reactivation and triggers review, not automatic erasure. Automatic deletion remains unauthorized.
 - Review profile/contact/health, attendance, participation, financial history and permission evidence together. Preserve shared Parent/other-student records, Coach-reasoned holds and immutable signing history. An unresolved balance, dispute, safety incident or preservation requirement pauses relevant disposal until a recorded review/release decision.
 - DS Robotics Foundation operates Denham Venom Team 8044; admin@team8044.org handles verified requests.

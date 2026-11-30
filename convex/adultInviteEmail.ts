@@ -13,14 +13,16 @@ function offeredRole(row: { role: "coach" | "mentor"; travelLead: boolean }): Of
 }
 
 // Each role gets its own subject and heading so it never reads like the parent invitation.
-function adultInvitationEmail(role: OfferedRole, link: string) {
+const escapeHtml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+function adultInvitationEmail(role: OfferedRole, link: string, name: string | null) {
+  const hello = name ? `Hi ${name},\n\n` : "";
   const offer = `You have been invited to join Venom Status, the Denham Venom team app, as a ${role}.`;
   const steps = "Choose Open private invitation, sign in with Google or an email code sent to this address, then accept the invitation. This invitation expires in 7 days.";
   const ignore = "If you were not expecting this invitation, you can ignore this email.";
   return {
     subject: `${role} invitation to Venom Status`,
-    text: `${offer}\n\nOpen this private link, sign in with Google or an email code sent to this address, then accept the invitation: ${link}\n\nThis invitation expires in 7 days.\n\n${ignore}`,
-    html: `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#172431"><h1>${role} invitation</h1><p>${offer}</p><p><a href="${link}" style="display:inline-block;background:#f5c400;color:#211432;padding:12px 18px;text-decoration:none;border-radius:6px">Open private invitation</a></p><p>${steps}</p><p>${ignore}</p></div>`,
+    text: `${hello}${offer}\n\nOpen this private link, sign in with Google or an email code sent to this address, then accept the invitation: ${link}\n\nThis invitation expires in 7 days.\n\n${ignore}`,
+    html: `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#172431"><h1>${role} invitation</h1>${name ? `<p>Hi ${escapeHtml(name)},</p>` : ""}<p>${offer}</p><p><a href="${link}" style="display:inline-block;background:#f5c400;color:#211432;padding:12px 18px;text-decoration:none;border-radius:6px">Open private invitation</a></p><p>${steps}</p><p>${ignore}</p></div>`,
   };
 }
 
@@ -37,7 +39,7 @@ export const markStalled = internalMutation({
 
 export const prepareSend = internalMutation({
   args: { inviteId: v.id("adultInvitations"), hash: v.string(), attempt: v.number() },
-  returns: v.union(v.object({ email: v.string(), role: v.union(v.literal("Coach"), v.literal("Mentor"), v.literal("Travel Lead")) }), v.null()),
+  returns: v.union(v.object({ email: v.string(), name: v.union(v.string(), v.null()), role: v.union(v.literal("Coach"), v.literal("Mentor"), v.literal("Travel Lead")) }), v.null()),
   handler: async (ctx, args) => {
     const row = await ctx.db.get(args.inviteId);
     if (!row || row.emailStatus !== "queued" || row.tokenHash !== args.hash ||
@@ -55,7 +57,7 @@ export const prepareSend = internalMutation({
       return null;
     }
     await ctx.db.patch(row._id, { emailAttempt: args.attempt });
-    return { email: row.email, role: offeredRole(row) };
+    return { email: row.email, name: row.name ?? null, role: offeredRole(row) };
   },
 });
 
@@ -82,7 +84,7 @@ export const send = internalAction({
   returns: v.null(),
   handler: async (ctx, args) => {
     const hash = await tokenHash(args.token);
-    const ready: { email: string; role: OfferedRole } | null = await ctx.runMutation(internal.adultInviteEmail.prepareSend, { inviteId: args.inviteId, hash, attempt: args.attempt });
+    const ready: { email: string; name: string | null; role: OfferedRole } | null = await ctx.runMutation(internal.adultInviteEmail.prepareSend, { inviteId: args.inviteId, hash, attempt: args.attempt });
     if (!ready) return null;
     const config = parentInviteEmailConfiguration();
     if (!config) {
@@ -95,7 +97,7 @@ export const send = internalAction({
       from: config.from,
       reply_to: config.replyTo,
       to: [ready.email],
-      ...adultInvitationEmail(ready.role, link),
+      ...adultInvitationEmail(ready.role, link, ready.name),
     });
     let outcome: "sent" | "retry" | "failed";
     try {
