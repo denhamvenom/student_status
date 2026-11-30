@@ -1,6 +1,6 @@
 # Brand alignment: VenomStatus and VenomTime
 
-Implementation brief, November 30, 2026. Goal: Venom Status and the Timeclock app (renamed **VenomTime**) share the look of VenomFab and VenomParts. Source of the shared values: VenomFab `src/styles/tokens.css`, `src/styles/framework.css`, `src/styles/app.css`, `src/styles/manufacturing.css`, `src/navigation/prepare-typography.ts`, `index.html` (framework 4.3.0). Contrast figures below were calculated (WCAG 2.x relative luminance); nothing here has been checked on a screen yet.
+Implementation brief, November 30, 2026. **Status: phases A to D done on `feat/brand-alignment` (not released); where the build differs from this brief, the notes below and `docs/DECISIONS.md` win.** Goal: Venom Status and the Timeclock app (renamed **VenomTime**) share the look of VenomFab and VenomParts. Source of the shared values: VenomFab `src/styles/tokens.css`, `src/styles/framework.css`, `src/styles/app.css`, `src/styles/manufacturing.css`, `src/navigation/prepare-typography.ts`, `index.html` (framework 4.3.0). Contrast figures below were calculated (WCAG 2.x relative luminance); nothing here has been checked on a screen yet.
 
 ## 0. Owner decisions (fixed)
 
@@ -29,13 +29,13 @@ VenomFab's own rule "every VenomApps surface is dark-only" does **not** apply he
 | Text | `--color-foreground` | `#f3f4f6` |
 | Muted text | `--color-muted` | `#929aa6` |
 | Border / strong border / input border | `--color-border` / `-strong` / `--color-input` | `#292f38` / `#3a424e` / `#343b46` |
-| Focus ring | `--color-focus`, `--ring` | `#9b75db` |
+| Focus ring | `--color-focus`, `--ring` | `#9b75db` (built: `--venom-focus` is `#7650b7` in light and `#9b75db` in dark) |
 | Success / warning / danger / info | `--color-success` … | `#54d494` / `#f2c94c` / `#ff6f7c` / `#4981e5` (info as text: `#7aa7ff`) |
 | Radii (plain CSS) | `--radius-sm/md/lg/xl` | 7 / 9 / 12 / 14px; shadcn `--radius: 0.625rem` |
 | Shadows | `--shadow-card` / `--shadow-popup` | `0 8px 24px rgb(0 0 0 / 12%)` / `0 20px 55px rgb(0 0 0 / 55%)` |
 | Header height | `--header-height` | 60px |
 | Display font | `--font-display` | `"Nasalization", ui-sans-serif, system-ui, sans-serif` |
-| Body font | `--font-body` | `"Venom Helvetica Neue", "Helvetica Neue", Helvetica, Arial, sans-serif` |
+| Body font | `--font-body` | VenomFab: `"Venom Helvetica Neue", "Helvetica Neue", Helvetica, Arial, sans-serif`; built here as `Helvetica, Arial, "Segoe UI", system-ui, sans-serif` (see 1.6) |
 
 All VenomFab colors are hex; it defines no oklch values. Our `src/shadcn.css` and `apps/timeclock/src/theme.css` oklch defaults are replaced by the mappings below, not converted.
 
@@ -112,7 +112,7 @@ Gold is no longer used for: primary buttons, selected/current nav, switch tracks
 - Port VenomFab's `prepareTypography()` as `src/lib/prepare-typography.ts`: `await Promise.race([document.fonts.load('16px "Nasalization"'), 1500 ms timer])` inside try/catch, then render. A slow or failed font must never block the app; after 1.5 s it renders in the fallback. Await it before `createRoot(...).render` in `src/main.tsx` and `apps/timeclock/src/main.tsx`.
 - Service worker: add the font path to `PRECACHE` in `public/sw.js` and bump `VERSION`. `public/offline.html` gets the same `@font-face` in its inline style and drops Anton.
 - VenomTime serves its own `public/`: copy the file to `apps/timeclock/public/assets/fonts/Nasalization.ttf`.
-- Body font: VenomFab bundles 11 Helvetica Neue files. Do not copy them (license not established, R5). Use `--font-body: "Helvetica Neue", "Segoe UI", system-ui, -apple-system, Arial, sans-serif`.
+- Body font: VenomFab bundles 11 Helvetica Neue files. Do not copy them (license not established, R5). Built as `--font-body: Helvetica, Arial, "Segoe UI", system-ui, sans-serif` (also in `public/offline.html`). "Helvetica Neue" was dropped after it rendered wide on a team Windows machine.
 
 ## 2. Headers
 
@@ -204,7 +204,7 @@ Change (what people see):
 
 - `apps/timeclock/index.html`: `<title>VenomTime · Denham Venom</title>`; add `theme-color` `#0b0d10`, a favicon link and the font preload.
 - `apps/timeclock/src/main.tsx`: header `<h1>` (wordmark), footer "Denham Venom · VenomTime", and the sentences at lines 134, 339 and 364 ("Timeclock is available only to…", "…sign out of Timeclock.", "Timeclock is unavailable…").
-- There is no web manifest or service worker in `apps/timeclock`; none is added.
+- **Built differently (owner decision, November 30):** VenomTime gets `apps/timeclock/public/manifest.webmanifest` (name and short name "VenomTime", `theme_color` and `background_color` both `#0b0d10`, matching `index.html`), icons, and the title "VenomTime". Venom Status installs as "VenomStatus". There is still no service worker in `apps/timeclock`.
 - Venom Status copy that names the other app to people: `src/copy/mentor-home-copy.ts`, `src/features/attendance-report/copy.ts`, `src/lib/operations-copy.ts`, `src/lib/report-copy.ts`, `src/PublicPages.tsx`, `src/features/operations/AttendanceOperations.tsx`. Review each hit of `rg -n Timeclock src --glob '!*.test.ts'` on its screen; do not find-and-replace.
 - Docs: `AGENTS.md` overview and Timeclock section, `README.md`, `docs/LANGUAGE.md` (add: the Timeclock app is shown as "VenomTime"; update the Student shell row from "VENOM STATUS" to the wordmark), a dated entry in `docs/DECISIONS.md`, `HANDOFF.md`.
 
@@ -216,7 +216,7 @@ Deferred (needs a backend sync, so the integration owner decides): strings retur
 
 Order: A first, then B and C in parallel, then D. No phase touches `convex/`, `package.json` or the lockfile.
 
-### Phase A: tokens, fonts and headers for Venom Status
+### Phase A: tokens, fonts and headers for Venom Status (done)
 
 Files: `src/styles.css`, `src/shadcn.css`, `src/main.tsx`, new `src/lib/prepare-typography.ts`, `index.html`, `public/sw.js`, `public/offline.html`, `public/assets/fonts/` (remove Canaith), `src/components/ui/button.tsx`, `src/components/ui/badge.tsx`, `src/components/dashboard/StatusBadge.tsx`, `src/components/dashboard/Avatar.tsx`, `src/AppShell.tsx`, `src/features/design-review/ReadinessReview.module.css`, `src/features/design-review/readinessCopy.ts`, `src/lib/ui-copy.ts`, `src/components/student-shell/StudentShell.tsx`, `StudentShell.module.css`.
 
@@ -230,7 +230,7 @@ Accept when:
 
 Screens (light and dark, phone and desktop): sign-in, Coach Team home, Events list and one event workspace (sticky sub-navigation), Money, Student Home, Student More sheet, Parent Home, Inbox bell with a count, the avatar menu, offline page.
 
-### Phase B: replace hardcoded Anton and gold in the remaining modules
+### Phase B: replace hardcoded Anton and gold in the remaining modules (done)
 
 Files: every `src/**/*.module.css` and `.tsx` not listed in A that contains `Anton`, `gold-500`, `gold-600` or `#fdd023`. Anton today: `DashboardReports`, `features/operations/Operations`, `FamilyDashboard`, `Fundraising`, `StaffSetupWizard`, `SetupWizard`, `SeasonAdministration`, `PermissionWorkflow`, `FeeAdministration`, `AdultProfile`, `features/operations/FinanceOperations`, `ZeffySync`, `PublicPages`, `NewEvent`, `DriverOwnerReconciliation`, `ChargeAdministration` (all `.module.css`), `features/student-home/tiles/ActionCard.tsx`, `components/dashboard/DashboardTile.tsx`. Gold-only: `features/event-setup/EventSetup.module.css`, `features/event-setup/audience/Audience.module.css`, `FamilyOperations.module.css`, `BulkInvite.module.css`, `pwa/OfflineBanner.tsx`, `notifications/NotificationBell.tsx`.
 
@@ -240,7 +240,7 @@ Accept when: `rg -l Anton src` returns nothing; every remaining `gold` hit is a 
 
 Screens: Reports, Attendance report, Fee settings, Add a fee, Season, Setup wizard (Parent) and Staff setup wizard, Permission form flow, Fundraising, New event wizard, Zeffy, public About / Privacy / Terms, Parent profile.
 
-### Phase C: VenomTime
+### Phase C: VenomTime (done)
 
 Files: `apps/timeclock/index.html`, `apps/timeclock/src/theme.css`, `style.css`, `main.tsx`, `components/ui/button.tsx`, `apps/timeclock/public/assets/fonts/Nasalization.ttf`. Sections 1.2, 1.6, 2.4, 3, 4 and the app-side items of 5. C copies the values rather than importing from `src/`.
 
@@ -248,7 +248,9 @@ Accept when: tab title and header read VenomTime; no "Timeclock" remains in visi
 
 Screens (light and dark, tablet landscape and phone): sign-in, event selection, the clock console with students in and out, PIN dialog, sign-out dialog, access-unavailable message.
 
-### Phase D: words and documents
+### Phase D: words and documents (done)
+
+Done: `LANGUAGE.md` wordmark rule and VenomTime strings, `DECISIONS.md` entry, this brief, `CHANGELOG.md`, release note, and Venom Status copy that names the app now says VenomTime in `src/lib` and `src/copy`. Still open: `src/PublicPages.tsx` About/Privacy/Terms wording, `src/features/attendance-report/copy.ts`, backend-provided strings, `README.md`, `AGENTS.md`, `HANDOFF.md` (integration owner).
 
 Files: the Venom Status copy files and docs listed in section 5. Accept when each changed string was checked on its screen and `LANGUAGE.md` / `DECISIONS.md` record the wordmark and the VenomTime name.
 
@@ -258,7 +260,7 @@ Files: the Venom Status copy files and docs listed in section 5. Accept when eac
 - **R2 Wordmark on a light surface.** Gold on white is 1.59:1. This brief keeps the wordmark on dark surfaces only (header bar; give the sign-in and public pages a dark brand band). If it must sit on light, the suffix needs `#8a6500` (5.33:1), which is not the brand gold. Owner call.
 - **R3 Gold value.** VenomFab gold is `#f2c94c`; ours is `#fdd023` and the hornet PNGs differ slightly in tone (same mark). This brief moves `--gold-500` to `#f2c94c` and keeps our logo files. Icons and `manifest.webmanifest` `theme_color` (`#461D7C`) are left alone.
 - **R4 Input and card borders in dark.** VenomFab's `#343b46` input border is 1.53:1 against its fill, below the 3:1 expected for a control boundary. This brief uses `#6b7686` (3.75:1) for input borders only, a small deviation from VenomFab.
-- **R5 Body font.** VenomFab ships Helvetica Neue files; their license for our apps is not established, so we use a system stack. Windows users see Segoe UI, Apple users Helvetica Neue.
+- **R5 Body font.** VenomFab ships Helvetica Neue files; their license for our apps is not established, so we use a system stack. The built stack puts Helvetica and Arial first, so Windows shows Arial and Apple devices Helvetica; Segoe UI is the next fallback.
 - **R6 Avatar menu** moves Dark mode and Sign out behind one more tap for staff and Parents. Fallback in 2.2.
 - **R7 Nasalization glyphs.** Coverage of `$ % · … — ’` and accented letters was not verified. Missing glyphs fall back per character and look uneven; check "What's left", "{name}'s profile" and countdown tiles.
 - **R8 Width.** Long headings (Parent pages with a student's name, "Waiting for Coach or Travel Lead approval") will wrap more than in Anton. Check at 360px.

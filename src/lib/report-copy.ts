@@ -11,7 +11,7 @@ export const reportCopy = {
   buildWeekday: 'Weekday Build meetings', buildSaturday: 'Saturday Build meetings',
   buildNamedEvents: 'Build meetings have Build in the title. Weekday or Saturday comes from the scheduled start in Central Time.',
   buildSundaySeparate: (held:number)=>`${held} Sunday Build meeting${held===1?'':'s'} held. Sunday policy remains undecided; these are separate from weekday and Saturday totals.`,
-  verified: 'Attendance from the Timeclock', 
+  verified: 'Attendance from VenomTime', 
   verifiedNote: 'Completed meetings count after a full hour with no breaks during the scheduled time. Meetings still open or needing review are excluded from totals.',
   tuesday: 'Tuesday meetings', thursday: 'Thursday meetings', outreach: 'Outreach', goal: '80% goal',
   attendedCount: (attended:number,held:number)=>`${attended} attended of ${held} held`, meetingsAttended: 'Meetings attended', goalReached: 'At or above the 80% goal', goalPending: 'Below the 80% goal',
@@ -33,6 +33,6 @@ export const reportCopy = {
   reportUpdating: 'Financial totals are updating.', reportFailed: 'Financial reports need review.', rebuild: 'Rebuild financial reports', rebuilding: 'Starting rebuild…', rebuildProgress: 'Student accounts processed:', rebuildFailed: 'Unable to start the report rebuild.',
   attendanceUpdating: 'Attendance report updating…', attendanceFailed: 'Attendance records need Coach review.', attendanceUpdatingNote: 'Earlier checkmarks and available meeting details remain below. Contact a Coach if reports need review.',
   
-  attendanceReportMaintenance: 'Attendance reports', rebuildAttendance: 'Recalculate attendance', attendanceRebuildFailed: 'Unable to start attendance report rebuilding.', attendanceRebuildDescription: 'Count all attendance again. This uses the Timeclock and your fixes. Totals may say Unavailable until it is done.',
+  attendanceReportMaintenance: 'Attendance reports', rebuildAttendance: 'Recalculate attendance', attendanceRebuildFailed: 'Unable to start attendance report rebuilding.', attendanceRebuildDescription: 'Count all attendance again. This uses VenomTime attendance and your fixes. Totals may say Unavailable until it is done.',
   attendanceCoverage: { uninitialized: 'Not run yet', running: 'Recalculating attendance. Meetings checked:', failed: 'Attendance needs review. Meetings checked:', complete: 'Attendance is ready. Meetings checked:' },
 } as const
