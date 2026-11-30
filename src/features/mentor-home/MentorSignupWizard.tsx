@@ -10,6 +10,7 @@ import { mentorHomeCopy } from '@/copy/mentor-home-copy'
 import { eventSchedule } from '@/lib/event-schedule'
 import { userFacingError } from '@/lib/error-message'
 import { formatWhen } from '../student-home/agenda'
+import { userTitleFont } from '@/lib/title-font'
 import type { MentorMeeting } from './contract'
 import { meetingPlace, typeLabel } from './logic'
 import {
@@ -227,7 +228,7 @@ export function MentorSignupWizard({ meeting, mode, actions, onClose }: { meetin
   const open = mode !== null
   const change = (next: boolean) => { if (!next && !busy) onClose() }
   const body = <Steps meeting={meeting} mode={mode ?? shown} actions={actions} onBusyChange={setBusy} onClose={onClose} />
-  const title = 'm-0! min-w-0 flex-1 pt-2 font-heading! text-[24px]! leading-[1.2]! font-normal! tracking-normal! text-vs-heading'
+  const title = cn('m-0! min-w-0 flex-1 pt-2 text-[1.25rem]! leading-[1.2]! tracking-[0.02em]! text-vs-heading', userTitleFont(meeting.title))
   if (desktop) return <Dialog open={open} disablePointerDismissal={busy} onOpenChange={change}>
     <DialogContent showCloseButton={false} className="flex max-h-[min(760px,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden border border-vs-border bg-vs-card p-0 text-vs-text shadow-vs-hero sm:max-w-[480px]">
       <div className="flex items-start gap-2 px-5 pt-4 pb-2">

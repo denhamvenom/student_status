@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react'
 import { useMutation, useQueries, useQuery } from 'convex/react'
 import { toast } from 'sonner'
 import { cn } from 'cn'
+import { userTitleFont } from '@/lib/title-font'
 import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 import { DashboardTile, TileTitle } from '@/components/dashboard/DashboardTile'
@@ -67,7 +68,7 @@ function Meeting({ detail }: { detail: MentorMeetingDetail }) {
   const mentorsId = useId(), studentsId = useId()
   return <>
     <DashboardTile surface="hero" tone={meeting.cancelled ? 'overdue' : 'quiet'} className="gap-3 lg:px-8">
-      <h1 className={cn('m-0! font-heading! text-[28px]! font-normal! text-vs-heading lg:text-[36px]!', meeting.cancelled && 'line-through')}>{meeting.title}</h1>
+      <h1 className={cn('m-0! text-[1.55rem]! leading-[1.15]! tracking-[0.02em]! text-vs-heading lg:text-[2rem]!', userTitleFont(meeting.title), meeting.cancelled && 'line-through')}>{meeting.title}</h1>
       <MeetingBadges meeting={meeting} />
       {meeting.cancelled && <p role="status" className="m-0 text-[14px] font-semibold text-vs-urgent">{copy.meeting.canceled}</p>}
       <dl className="m-0 grid gap-3 sm:grid-cols-2">

@@ -28,10 +28,10 @@
 .menuItem{min-height:44px;padding-top:0!important;padding-bottom:0!important;gap:10px!important;font-size:14px!important;font-weight:600;cursor:pointer!important}
 .roleMenuItem{display:none!important}
 .themeError{margin:0;padding:8px 24px;background:#0b0d10;color:#ff6f7c;font-size:13px}
-.groupNav{min-width:0;justify-self:center}
+.groupNav{min-width:0;max-width:100%;justify-self:center;overflow-x:auto;padding-inline:20px;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,transparent,#000 20px,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(90deg,transparent,#000 20px,#000 calc(100% - 20px),transparent)}.groupNav::-webkit-scrollbar{display:none}
 .navInner{display:flex;flex-wrap:wrap;gap:4px;max-width:1280px;margin:auto;padding:0}
 .groupNav a,.subNav a{display:inline-flex;align-items:center;min-height:44px;white-space:nowrap;text-decoration:none}
-.groupNav .navInner{flex-wrap:nowrap}
+.groupNav .navInner{flex-wrap:nowrap;width:max-content;min-width:100%;justify-content:center}
 .groupNav a{padding:0 13px;border-radius:9px;color:#929aa6;font:700 15px var(--font-display)}
 .groupNav a:hover,.groupNav a[aria-current=page]{background:rgb(118 80 183 / 15%);color:#f3f4f6}
 .subNav{background:var(--rr-metal);border-bottom:1px solid var(--rr-border)}

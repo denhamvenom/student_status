@@ -55,7 +55,7 @@ export function RoomChoiceCard({ room, now }: { room: RoomChoice; now: number })
               <Avatar initials={invite.initials} />
               <div className="min-w-0">
                 <p className="truncate text-[13px] font-medium text-vs-text-2">{copy.invitedYou(invite.fromName)}</p>
-                <p className="text-[11px] font-semibold text-vs-purple dark:text-vs-gold">{copy.waitingForReply}</p>
+                <p className="text-[11px] font-semibold text-vs-bar-active">{copy.waitingForReply}</p>
               </div>
             </li>)}</ul>
           : <p className="mt-2 text-[13px] text-vs-muted">{copy.noInvitations}</p>}

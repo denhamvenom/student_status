@@ -23,7 +23,7 @@ export function CountdownCard({ target, summary, now }: { target: CountdownTarge
     {/* On desktop the hero fills the column: the countdown sits in the middle, milestones at the bottom. */}
     <div className="flex flex-col lg:flex-1 lg:justify-center lg:py-6">
     <p className="mt-3 flex flex-col items-center text-center lg:mt-0 lg:flex-row lg:items-center lg:gap-4 lg:text-left">
-      <span className="font-heading text-[64px] leading-none text-vs-purple lg:text-[96px] lg:tracking-[-0.01em] dark:text-vs-gold dark:drop-shadow-[0_0_24px_color-mix(in_srgb,var(--vs-gold)_25%,transparent)]">{value}</span>
+      <span className="font-heading text-[64px] leading-none text-vs-bar-active lg:text-[96px] lg:tracking-[-0.01em] dark:drop-shadow-[0_0_24px_color-mix(in_srgb,var(--vs-bar-active)_25%,transparent)]">{value}</span>
       <span className="mt-1.5 text-[11px] font-bold tracking-[0.12em] text-vs-muted uppercase lg:mt-0 lg:max-w-[18ch] lg:text-[14px] lg:leading-[1.3] lg:font-bold lg:tracking-[0.08em]">
         {copy.unit(unit, value)} {target.kind === 'kickoff' ? copy.toKickoff : copy.toGo}
         {target.kind === 'competition' && <span className="mt-0.5 block text-[10px] font-semibold tracking-[0.06em] normal-case lg:max-w-none lg:font-sans lg:text-[12px] lg:tracking-normal">{target.name}</span>}
@@ -35,7 +35,7 @@ export function CountdownCard({ target, summary, now }: { target: CountdownTarge
     </div>
     <div className="mt-1.5 flex items-baseline justify-between gap-3 text-[10px] lg:mt-2 lg:text-[11px]">
       <span className="text-vs-muted">{copy.now}</span>
-      <span className="text-right font-bold text-vs-heading dark:text-vs-gold">{copy.target(targetName, formatMonthDay(target.at))}</span>
+      <span className="text-right font-bold text-vs-heading dark:text-vs-bar-active">{copy.target(targetName, formatMonthDay(target.at))}</span>
     </div>
     </div>
 
