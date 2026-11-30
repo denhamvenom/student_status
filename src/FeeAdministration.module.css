@@ -20,8 +20,6 @@
 .checkbox :global([data-slot=checkbox]){flex-shrink:0}
 .actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .root :global([data-slot=button]){min-width:44px;min-height:44px;border-radius:4px;font-weight:700;white-space:normal}
-.root :global([data-slot=button][class*='bg-primary']){background:var(--gold-500);color:var(--primary-foreground)}
-.root :global([data-slot=button][class*='bg-primary']:hover){background:var(--gold-600)}
 .notice{padding:12px 14px;border:1px solid var(--gold-600);border-radius:6px;background:var(--gold-100);font-size:14px;overflow-wrap:anywhere}
 .error{padding:12px 14px;border:1px solid var(--stop-dot);border-radius:6px;color:var(--stop-dot);background:var(--stop-bg);font-size:14px;overflow-wrap:anywhere}
 .status{display:inline-flex;align-self:start;justify-self:start;padding:4px 10px;border-radius:18px;background:var(--surface-metal);font-size:12px;font-weight:700}

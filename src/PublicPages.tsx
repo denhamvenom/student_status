@@ -1,14 +1,15 @@
 import { Link } from 'react-router'
 import styles from './PublicPages.module.css'
 import { PublicFooter } from './PublicFooter'
+import { Wordmark, brandLogo, brandName } from './components/Wordmark'
 
 function PublicLayout({ children }: { children: React.ReactNode }) {
   return <div className={styles.page}>
     <header className={styles.header}>
       <div className={styles.headerInner}>
-        <Link to="/" className={styles.brand} aria-label="Denham Venom home">
-          <img src="/assets/logos/logo-mark-white-text.png" alt="Denham Venom" />
-          <span>VENOM STATUS</span>
+        <Link to="/" className={styles.brand} aria-label={`${brandName} home`}>
+          <img src={brandLogo} alt="" />
+          <Wordmark />
         </Link>
         <nav className={styles.navigation} aria-label="Public pages">
           <Link to="/">Sign in</Link>

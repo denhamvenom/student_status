@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Denham Venom · Venom Status",
-  "short_name": "Denham Venom",
+  "name": "VenomStatus",
+  "short_name": "VenomStatus",
   "description": "Team 8044 Denham Venom events, money, forms and messages.",
   "lang": "en",
   "dir": "ltr",

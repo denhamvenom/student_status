@@ -22,7 +22,7 @@
 .radio{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:18px;height:18px;border:1px solid var(--border-default);border-radius:50%;background:var(--surface-card)}
 .radio[data-checked]{border-color:var(--purple-700);background:var(--purple-700)}
 .radio:focus-visible{outline:2px solid var(--accent-text);outline-offset:3px}
-.radioDot{width:8px;height:8px;border-radius:50%;background:var(--secondary-foreground)}
+.radioDot{width:8px;height:8px;border-radius:50%;background:#fff}
 .tableWrap{overflow:auto}
 .table{width:100%;border-collapse:collapse;font-size:14px}
 .table th,.table td{padding:12px 18px;text-align:left;border-bottom:1px solid var(--border-default)}
@@ -35,8 +35,6 @@
 .shares{display:flex;justify-content:space-between;gap:12px;font-size:13px}
 .actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:16px 18px}
 .root :global([data-slot=button]){min-height:44px;min-width:44px;border-radius:4px;font-weight:700;white-space:normal}
-.root :global([data-slot=button][class*='bg-primary']){background:var(--gold-500);color:var(--primary-foreground)}
-.root :global([data-slot=button][class*='bg-primary']:hover){background:var(--gold-600)}
 .notice{padding:12px 14px;border:1px solid var(--gold-600);border-radius:6px;background:var(--gold-100);font-size:14px}
 .error{padding:12px 14px;border:1px solid var(--stop-dot);border-radius:6px;color:var(--stop-dot);background:var(--stop-bg);font-size:14px;overflow-wrap:anywhere}
 .status{display:inline-flex;justify-self:start;align-self:start;padding:4px 10px;border-radius:18px;background:var(--surface-metal);font-size:12px;font-weight:700}

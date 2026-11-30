@@ -2,11 +2,11 @@
 // Venom Status service worker: offline app shell, cached build assets, and push notifications.
 // Hand-written; registered from src/pwa/register.ts in production builds only.
 // Only static files are cached. Convex data (cross-origin HTTP and websocket) never passes through here.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL_CACHE = `venom-shell-${VERSION}`;
 const ASSET_CACHE = `venom-assets-${VERSION}`;
 const MAX_ASSET_ENTRIES = 150;
-const PRECACHE = ['/', '/offline.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/maskable-512.png', '/icons/apple-touch-icon-180.png', '/icons/favicon-32.png', '/icons/badge-96.png'];
+const PRECACHE = ['/', '/offline.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/maskable-512.png', '/icons/apple-touch-icon-180.png', '/icons/favicon-32.png', '/icons/badge-96.png', '/assets/fonts/Nasalization.ttf'];
 const ICON = '/icons/icon-192.png';
 const BADGE = '/icons/badge-96.png';
 
@@ -95,7 +95,7 @@ function readPayload(event) {
 
 self.addEventListener('push', event => {
   const payload = readPayload(event);
-  const title = payload ? payload.title : 'Denham Venom';
+  const title = payload ? payload.title : 'Venom Status';
   const options = {
     body: payload && typeof payload.body === 'string' ? payload.body : 'You have a new update in Venom Status.',
     icon: ICON,

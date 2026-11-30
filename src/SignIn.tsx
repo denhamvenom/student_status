@@ -1,4 +1,5 @@
 import { userFacingError } from '@/lib/error-message'
+import { BrandBand } from './components/Wordmark'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useAuthActions } from '@convex-dev/auth/react'
 import { Button } from './components/ui/button'
@@ -40,7 +41,7 @@ export default function SignIn({ oauthReturn, onDismissReturn }: { oauthReturn?:
   const intentFor = (value: typeof screen): GoogleSignInIntent | null => value === 'student' || value === 'adult' ? value : null
   const finishing = oauthReturn !== undefined
   const title = oauthReturn === 'pending' ? 'Finishing sign-in…' : oauthReturn === 'finish' ? 'Almost there' : screen==='choose'?'How are you signing in?':screen==='student'?'Student sign-in':screen==='adult'?'Parent or team staff sign-in':'Sign in by email'
-  return <main className="signin"><div className="signin-brand"><img src="/assets/logos/logo-mark-white-text.png" alt={liveCopy.brand.imageAlt}/></div><div className="signin-content"><p className="eyebrow">{liveCopy.brand.team}</p><h1>{liveCopy.signIn.title}</h1><p>{liveCopy.signIn.description}</p><section className="signin-card" aria-labelledby="signin-heading" aria-busy={oauthReturn === 'pending'}>
+  return <main className="signin"><BrandBand/><div className="signin-content"><p className="eyebrow">{liveCopy.brand.team}</p><h1>{liveCopy.signIn.title}</h1><p>{liveCopy.signIn.description}</p><section className="signin-card" aria-labelledby="signin-heading" aria-busy={oauthReturn === 'pending'}>
     <h2 id="signin-heading" ref={heading} tabIndex={-1}>{title}</h2>
     {oauthReturn === 'pending' ? <p role="status">{liveCopy.states.connecting}</p> : oauthReturn === 'finish' ? <>
       <p>Tap below to finish signing in with Google.</p>

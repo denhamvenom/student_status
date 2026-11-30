@@ -1,7 +1,8 @@
 export const readinessCopy = {
   title: 'Event readiness',
-  brand: '8044 Denham Venom',
-  product: 'VENOM STATUS',
+  brand: 'Venom Status',
+  accountMenu: 'Account menu',
+  switchRole: 'Switch role',
   seasonFallback: 'Current season',
   development: 'Development workspace — synthetic data only',
   role: 'Coach',

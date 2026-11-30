@@ -5,8 +5,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-    --font-heading: 'Anton', Impact, sans-serif;
-    --font-sans: 'Segoe UI', system-ui, sans-serif;
+    --font-heading: var(--font-display);
+    --font-sans: var(--font-body);
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -38,7 +38,7 @@
     --color-card: var(--card);
     --color-foreground: var(--foreground);
     --color-background: var(--background);
-    --radius-sm: 4px;
+    --radius-sm: calc(var(--radius) - 4px);
     --radius-md: calc(var(--radius) * 0.8);
     --radius-lg: var(--radius);
     --radius-xl: calc(var(--radius) * 1.4);
@@ -124,20 +124,21 @@
     --card-foreground: var(--text-body);
     --popover: var(--surface-card);
     --popover-foreground: var(--text-body);
-    --primary: var(--gold-500);
-    --primary-foreground: var(--text-on-gold, #222);
-    --secondary: var(--purple-700);
-    --secondary-foreground: var(--text-on-purple, #fff);
+    --primary: var(--venom-purple);
+    --primary-foreground: #fff;
+    --secondary: var(--surface-metal);
+    --secondary-foreground: var(--text-body);
     --muted: var(--surface-metal);
     --muted-foreground: var(--text-muted);
     --accent: var(--purple-100);
-    --accent-foreground: var(--accent-text);
+    --accent-foreground: var(--text-body);
     --destructive: var(--stop-dot);
     --border: var(--border-default);
-    --input: var(--border-default);
-    --ring: var(--accent-text);
-    --radius: 0.5rem;
+    --input: var(--venom-input-border);
+    --ring: var(--venom-focus);
+    --radius: 0.625rem;
 }
+.dark { --popover: var(--venom-surface-raised); }
 
 @layer base {
   * {
@@ -155,8 +156,8 @@
  * Student redesign tokens (Claude Design "Student Home - chosen direction", 2026-10-26).
  * Values come from the artboards; small text is lightened or darkened only where the
  * drawn color missed WCAG AA (4.5:1). Phone (<1024px) and desktop (>=1024px) artboards
- * differ in light mode: lavender cards with gold buttons on phone, white cards with
- * purple buttons on desktop. Dark mode is the same deep purple at both widths.
+ * differ in light mode (lavender cards on phone, white on desktop). Primary buttons are purple everywhere and dark mode is
+ * the shared VenomApps palette (docs/design/BRAND_ALIGNMENT.md, 2026-11-30); the header and sidebar are the shared dark bar.
  * The --vs-* tokens are always defined; existing app variables are remapped only while
  * a Student is signed in (AppShell sets data-design="student" on <html>).
  */
@@ -232,15 +233,15 @@
     --vs-muted: #6b52a0;
     --vs-border: #d8cef0;
     --vs-border-subtle: #d0c4ec;
-    --vs-gold: #fdd023;
-    --vs-gold-hover: #e6bc0f;
+    --vs-gold: #f2c94c;
+    --vs-gold-hover: #e0b73a;
     --vs-on-gold: #161616;
     --vs-purple: #461d7c;
     --vs-purple-deep: #2e1352;
-    --vs-primary: #fdd023;
-    --vs-primary-hover: #e6bc0f;
-    --vs-on-primary: #161616;
-    --vs-primary-fill: linear-gradient(180deg, #ffe044, #fdd023);
+    --vs-primary: #7650b7;
+    --vs-primary-hover: #6541a5;
+    --vs-on-primary: #ffffff;
+    --vs-primary-fill: #7650b7;
     --vs-urgent: #c81e1e;
     --vs-urgent-fill: #b3261e;
     --vs-on-urgent: #ffffff;
@@ -254,14 +255,14 @@
     --vs-accent: #7c3aed;
     --vs-accent-text: #5b21b6;
     --vs-ring-track: rgba(70, 29, 124, 0.08);
-    --vs-header: linear-gradient(135deg, #2e1352, #461d7c);
-    --vs-sidebar: linear-gradient(180deg, #2e1352 0%, #1c0d3a 100%);
-    --vs-sidebar-text: rgba(255, 255, 255, 0.88);
-    --vs-sidebar-muted: #a99fc6;
-    --vs-sidebar-border: rgba(255, 255, 255, 0.08);
+    --vs-header: #0b0d10;
+    --vs-sidebar: #0b0d10;
+    --vs-sidebar-text: #f3f4f6;
+    --vs-sidebar-muted: #929aa6;
+    --vs-sidebar-border: #292f38;
     --vs-bar: #f4eeff;
     --vs-bar-border: #d0c4ec;
-    --vs-bar-active: #8a5a00;
+    --vs-bar-active: #461d7c;
     --vs-bar-muted: #6f5fa3;
     --vs-shadow-card: 0 2px 14px rgba(70, 29, 124, 0.09);
     --vs-shadow-hero: 0 4px 24px rgba(70, 29, 124, 0.12);
@@ -282,10 +283,10 @@
         --vs-text-2: #1c0d3a;
         --vs-border: rgba(70, 29, 124, 0.13);
         --vs-border-subtle: rgba(107, 82, 160, 0.12);
-        --vs-primary: #461d7c;
-        --vs-primary-hover: #2e1352;
+        --vs-primary: #7650b7;
+        --vs-primary-hover: #6541a5;
         --vs-on-primary: #ffffff;
-        --vs-primary-fill: #461d7c;
+        --vs-primary-fill: #7650b7;
         --vs-urgent-fill: #dc2626;
         --vs-urgent-soft: rgba(220, 38, 38, 0.08);
         --vs-urgent-border: rgba(220, 38, 38, 0.18);
@@ -299,52 +300,49 @@
     }
 }
 
-/* Dark artboards (Direction1, Direction1Quiet, DesktopDarkBusy, DesktopDarkQuiet): deep purple, never black. */
+/* Dark: the shared VenomApps palette (page #0b0d10, card #111419, border #292f38), brand alignment 2026-11-30. */
 :root.dark {
-    --vs-page: #0f0c1c;
-    --vs-card: #1e1b32;
-    --vs-card-fill: linear-gradient(150deg, #1e1b32 0%, #161428 100%);
-    --vs-hero-fill: linear-gradient(150deg, #201c35 0%, #161326 100%);
-    --vs-compact: #140f28;
-    --vs-inset: #110e20;
-    --vs-inset-raised: #181530;
-    --vs-heading: #e8e2fa;
-    --vs-text: #e8e2fa;
-    --vs-text-2: #d8d0f0;
-    --vs-muted: #9080c8;
-    --vs-border: rgba(120, 80, 200, 0.22);
-    --vs-border-subtle: rgba(120, 80, 200, 0.16);
-    --vs-primary: #fdd023;
-    --vs-primary-hover: #e6bc0f;
-    --vs-on-primary: #161616;
-    --vs-primary-fill: linear-gradient(180deg, #ffe044, #fdd023);
-    --vs-urgent: #f25c5c;
+    --vs-page: #0b0d10;
+    --vs-card: #111419;
+    --vs-card-fill: #111419;
+    --vs-hero-fill: #111419;
+    --vs-compact: #111419;
+    --vs-inset: #171b21;
+    --vs-inset-raised: #1d222a;
+    --vs-heading: #f3f4f6;
+    --vs-text: #f3f4f6;
+    --vs-text-2: #f3f4f6;
+    --vs-muted: #929aa6;
+    --vs-border: #292f38;
+    --vs-border-subtle: #292f38;
+    --vs-primary: #7650b7;
+    --vs-primary-hover: #6541a5;
+    --vs-on-primary: #ffffff;
+    --vs-primary-fill: #7650b7;
+    --vs-urgent: #ff6f7c;
     --vs-urgent-fill: #dc2626;
     --vs-on-urgent: #ffffff;
     --vs-urgent-soft: rgba(239, 68, 68, 0.1);
     --vs-urgent-border: rgba(239, 68, 68, 0.22);
-    --vs-warning: #f59e0b;
-    --vs-success: #4ade80;
+    --vs-warning: #f2c94c;
+    --vs-success: #54d494;
     --vs-success-fill: #34d399;
     --vs-success-soft: rgba(74, 222, 128, 0.1);
     --vs-success-border: rgba(74, 222, 128, 0.2);
-    --vs-accent: #8b5cf6;
-    --vs-accent-text: #a78bfa;
+    --vs-accent: #8a61cc;
+    --vs-accent-text: #c3aef2;
     --vs-ring-track: rgba(255, 255, 255, 0.06);
-    --vs-sidebar: linear-gradient(180deg, #1c0d3a 0%, #120a2e 100%);
-    --vs-sidebar-text: #e8e2fa;
-    --vs-sidebar-muted: #9585c8;
-    --vs-sidebar-border: rgba(120, 80, 200, 0.2);
-    --vs-bar: #16112a;
-    --vs-bar-border: rgba(100, 70, 180, 0.25);
-    --vs-bar-active: #fdd023;
-    --vs-bar-muted: #8f7fc4;
+    --vs-sidebar: #0b0d10;
+    --vs-sidebar-text: #f3f4f6;
+    --vs-sidebar-muted: #929aa6;
+    --vs-sidebar-border: #292f38;
+    --vs-bar: #111419;
+    --vs-bar-border: #292f38;
+    --vs-bar-active: #c3aef2;
+    --vs-bar-muted: #929aa6;
     --vs-shadow-card: 0 4px 18px rgba(0, 0, 0, 0.5);
     --vs-shadow-hero: 0 6px 28px rgba(0, 0, 0, 0.55);
     --vs-shadow-compact: 0 2px 8px rgba(0, 0, 0, 0.35);
-}
-@media (min-width: 1024px) {
-    :root.dark { --vs-primary-fill: #fdd023; }
 }
 
 /* While a Student is signed in, existing pages and shadcn primitives use the redesign palette. */
@@ -366,20 +364,19 @@
     --popover-foreground: var(--vs-text);
     --primary: var(--vs-primary);
     --primary-foreground: var(--vs-on-primary);
-    --secondary: var(--vs-purple);
-    --secondary-foreground: #ffffff;
+    --secondary: var(--vs-inset);
+    --secondary-foreground: var(--vs-text);
     --muted: var(--vs-inset);
     --muted-foreground: var(--vs-muted);
     --accent: var(--vs-inset-raised);
     --accent-foreground: var(--vs-text);
     --destructive: var(--vs-urgent);
     --border: var(--vs-border);
-    --input: var(--vs-border);
-    --ring: var(--vs-accent-text);
+    --input: var(--venom-input-border);
+    --ring: var(--venom-focus);
 }
 :root.dark[data-design="student"] {
     color-scheme: dark;
-    --text-link: var(--vs-gold);
-    --purple-100: #2a2147;
-    --gold-100: #3a3216;
+    --text-link: #c3aef2;
+    --popover: var(--venom-surface-raised);
 }

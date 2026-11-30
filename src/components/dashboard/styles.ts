@@ -7,7 +7,7 @@ import { cva, type VariantProps } from 'class-variance-authority'
  */
 
 /** Visible focus that passes 3:1 on light and dark surfaces. */
-export const focusRing = 'focus-visible:outline-3! focus-visible:outline-solid! focus-visible:outline-offset-2! focus-visible:outline-vs-accent-text! dark:focus-visible:outline-vs-gold!'
+export const focusRing = 'focus-visible:outline-3! focus-visible:outline-solid! focus-visible:outline-offset-2! focus-visible:outline-(--venom-focus)!'
 
 /**
  * Warning text ("Closes Mon, Nov 2", "Due Thu, Oct 29", "2 due soon"). The light --vs-warning passes AA on

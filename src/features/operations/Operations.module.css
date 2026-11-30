@@ -11,9 +11,6 @@
 .root :global(.form-grid label),.root :global([data-slot=card-content] label){min-width:0;font-size:14px;font-weight:600}
 .root :global(.form-grid input),.root :global(.form-grid select),.root :global([data-slot=card-content] input),.root :global([data-slot=card-content] select){min-height:44px;max-width:100%;border-radius:4px;font-size:16px}
 .root :global([data-slot=button]),.root :global(.button){min-height:44px;min-width:44px;border-radius:4px;font-size:14px;font-weight:700}
-.root :global([data-slot=button]:not([class*='bg-']):not([class*='outline'])){background:var(--gold-500);color:#222}
-.root :global([data-slot=button][class*='bg-primary']){background:var(--gold-500);border-color:var(--gold-500);color:#222}
-.root :global([data-slot=button][class*='bg-primary']:hover){background:var(--gold-600)}
 .root :global([data-slot=button][class*='border-border']){border-color:var(--purple-700);background:var(--surface-card);color:var(--accent-text)}
 .root :global(.split-line){min-width:0;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:12px 0}
 .root :global(.split-line>span:first-child){min-width:0;overflow-wrap:anywhere}
