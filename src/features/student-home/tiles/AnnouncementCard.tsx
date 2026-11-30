@@ -12,7 +12,7 @@ import { announcementsCopy } from '../../announcements/copy'
 
 const copy = homeCopy.announcement
 
-const titleClass = 'm-0! font-heading! text-[20px]! leading-[1.15]! font-normal! tracking-normal! text-vs-heading lg:text-[34px]! lg:tracking-[0.01em]!'
+const titleClass = 'm-0! font-sans! text-[1.125rem]! leading-[1.25]! font-bold! tracking-normal! text-vs-heading lg:text-[1.25rem]!'
 
 /**
  * A pinned Coach or Travel Lead message. The body is plain text; line breaks are kept. Long messages

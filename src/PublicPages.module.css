@@ -8,8 +8,8 @@
 .navigation a{display:inline-flex;align-items:center;min-height:44px;color:#fff}
 .navigation a:hover{color:#c3aef2}
 .main{width:min(100%,1000px);margin:0 auto;padding:48px 24px 72px;flex:1}
-.main h1{font-size:clamp(34px,5vw,52px);margin-bottom:16px}
-.main h2{font-size:24px}
+.main h1{font-size:clamp(1.55rem,3vw,2rem);margin-bottom:16px}
+.main h2{font-size:1.25rem}
 .intro{max-width:680px;font-size:18px;line-height:1.6}
 .card{max-width:680px;margin:32px 0;padding:24px;border:1px solid var(--border-default);border-radius:8px;background:var(--surface-card);box-shadow:var(--shadow-sm)}
 .card p{margin-bottom:24px}

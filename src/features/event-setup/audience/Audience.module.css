@@ -14,7 +14,7 @@
 .choiceText strong{font-size:15px}
 .choiceText span{color:var(--text-muted);font-size:13px}
 .hint{margin:0;color:var(--text-muted);font-size:13px;font-weight:400}
-.note{margin:0;padding:10px 12px;border-left:3px solid var(--gold-500);background:var(--surface-card);font-size:14px}
+.note{margin:0;padding:10px 12px;border-left:4px solid var(--chip-warning);background:var(--surface-card);font-size:14px}
 .error{margin:0;color:var(--stop-dot);font-size:14px}
 .count{margin:0;font-size:14px;font-weight:600}
 .chips{display:flex;flex-wrap:wrap;gap:8px}

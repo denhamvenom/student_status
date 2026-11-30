@@ -3,9 +3,9 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from 'cn'
 
 /*
- * One card shell for every dashboard tile. Tone sets the 3px accent bar across the top:
- * urgent = gold, overdue = red, done = green, quiet = subtle purple, coach = announcement
- * gradient, hero = gold gradient (urgent hero cards), none = no bar.
+ * One card shell for every dashboard tile. Tone sets a 4px left stripe (docs/design/BRAND_ALIGNMENT.md,
+ * section 4): urgent = warning color, overdue = red. Every other tone (done, quiet, coach, none) has no
+ * stripe, and the card always also carries a chip or text, so the stripe never means anything alone.
  */
 const tileVariants = cva('relative isolate flex min-w-0 flex-col overflow-hidden border text-vs-text', {
   variants: {
@@ -18,16 +18,15 @@ const tileVariants = cva('relative isolate flex min-w-0 flex-col overflow-hidden
   defaultVariants: { surface: 'tile' },
 })
 
-const barVariants = cva('pointer-events-none absolute inset-x-0 top-0 h-[3px]', {
+const barVariants = cva('pointer-events-none absolute inset-y-0 left-0 w-1', {
   variants: {
     tone: {
       none: 'hidden',
-      urgent: 'bg-vs-gold shadow-[0_0_10px_color-mix(in_srgb,var(--vs-gold)_45%,transparent)]',
-      overdue: 'bg-vs-urgent-fill shadow-[0_0_10px_color-mix(in_srgb,var(--vs-urgent-fill)_40%,transparent)]',
-      done: 'bg-vs-success-fill',
-      quiet: 'bg-[rgba(120,80,200,0.4)]',
-      coach: 'bg-vs-coach-bar',
-      hero: 'h-1 bg-vs-hero-bar shadow-[0_0_14px_color-mix(in_srgb,var(--vs-gold)_50%,transparent)] lg:h-[3px]',
+      urgent: 'bg-vs-warning',
+      overdue: 'bg-vs-urgent-fill',
+      done: 'hidden',
+      quiet: 'hidden',
+      coach: 'hidden',
     },
   },
   defaultVariants: { tone: 'none' },
@@ -49,7 +48,7 @@ export function DashboardTile({ tone = 'none', surface = 'tile', className, chil
   </section>
 }
 
-/** Tile heading: Anton 22px on phones, 18px on desktop (as drawn). */
+/** Tile heading: card-title scale (1rem), display font. */
 export function TileTitle({ className, ...props }: ComponentProps<'h2'>) {
-  return <h2 className={cn('m-0! font-heading! text-[22px]! leading-[1.35]! font-normal! tracking-normal! text-vs-heading lg:text-[18px]! lg:tracking-[0.01em]!', className)} {...props} />
+  return <h2 className={cn('m-0! font-heading! text-base! leading-[1.3]! font-normal! tracking-[0.02em]! text-vs-heading', className)} {...props} />
 }

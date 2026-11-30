@@ -215,7 +215,6 @@
 @utility bg-vs-primary-fill { background: var(--vs-primary-fill); }
 @utility bg-vs-sidebar { background: var(--vs-sidebar); }
 @utility bg-vs-header { background: var(--vs-header); }
-@utility bg-vs-hero-bar { background: linear-gradient(90deg, #fdd023, #f59e0b, #fdd023); }
 @utility bg-vs-coach-bar { background: linear-gradient(90deg, #7c3aed, #a78bfa); }
 
 /* Light, phone artboards (Direction1Light, Direction1QuietLight). */

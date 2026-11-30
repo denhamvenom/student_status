@@ -66,7 +66,7 @@ function Meeting({ detail }: { detail: MentorMeetingDetail }) {
   const { meeting, mentors, pendingMentors, students, studentsTruncated } = detail
   const mentorsId = useId(), studentsId = useId()
   return <>
-    <DashboardTile surface="hero" tone={meeting.cancelled ? 'overdue' : 'hero'} className="gap-3 lg:px-8">
+    <DashboardTile surface="hero" tone={meeting.cancelled ? 'overdue' : 'quiet'} className="gap-3 lg:px-8">
       <h1 className={cn('m-0! font-heading! text-[28px]! font-normal! text-vs-heading lg:text-[36px]!', meeting.cancelled && 'line-through')}>{meeting.title}</h1>
       <MeetingBadges meeting={meeting} />
       {meeting.cancelled && <p role="status" className="m-0 text-[14px] font-semibold text-vs-urgent">{copy.meeting.canceled}</p>}
