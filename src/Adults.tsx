@@ -5,7 +5,7 @@ import { ContactAdminFor } from './ContactAdminButton'
 import { userFacingError } from '@/lib/error-message'
 import { ParentEmailSignIn } from './ParentInvites'
 import { BulkAdultInvite } from './BulkAdultInvite'
-import { Component, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { Component, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, usePaginatedQuery } from 'convex/react'
 import { useAuthActions } from '@convex-dev/auth/react'
 import { Link, useNavigate } from 'react-router'
@@ -112,7 +112,12 @@ function InvitationList() {
   })}</div>}{status !== 'Exhausted' && status !== 'LoadingFirstPage' && <Button variant="outline" disabled={status === 'LoadingMore'} onClick={() => loadMore(20)}>{status === 'LoadingMore' ? copy.loadingMore : copy.loadMore}</Button>}{error !== null && <><p role="alert" className="open-text">{message(error)}</p><ContactAdminFor error={error}/></>}{saved && <p role="status" className="ready-text">{saved}</p>}</CardContent></Card>
 }
 
-export default function Adults() {return <div className={styles.page}><div className="page-head"><div><h1>{copy.title}</h1><p className="muted lead">{copy.description}</p></div></div><AccountsBoundary><AdultList/><ParentStaffAccess/><div className={styles.columns}><div className={styles.stack}><InviteAdult/><BulkAdultInvite/></div><InvitationList/></div></AccountsBoundary></div>}
+export default function Adults() {
+  const wizard = useRef<HTMLDivElement>(null)
+  // Takes a Coach straight to the file wizard and puts the screen reader on its heading.
+  const jumpToWizard = () => { const box = wizard.current; if (!box) return; box.scrollIntoView({block: 'start'}); box.querySelector<HTMLElement>('h3')?.focus({preventScroll: true}) }
+  return <div className={styles.page}><div className="page-head"><div><h1>{copy.title}</h1><p className="muted lead">{copy.description}</p></div><div className="head-action"><Button variant="outline" onClick={jumpToWizard}>{copy.bulk.jump}</Button></div></div><AccountsBoundary><AdultList/><ParentStaffAccess/><div className={styles.columns}><InviteAdult/><InvitationList/></div><div ref={wizard} className={styles.wizardRow}><BulkAdultInvite/></div></AccountsBoundary></div>
+}
 
 function readToken() {
   return readAdultInvitationToken(window.location.hash, window.sessionStorage)

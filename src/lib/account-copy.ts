@@ -25,6 +25,7 @@ export const accountCopy = {
     failed: 'This action could not be completed.', confirmation: 'Review the access below before accepting.',
     bulk: {
       title: 'Invite many people from a file',
+      jump: 'Invite many people from a file',
       intro: 'Invite up to 50 Mentors and Travel Leads at once. Coaches are invited one at a time with the form above.',
       step: (current: number, name: string) => `Step ${current} of 2 · ${name}`,
       stepChoose: 'Choose a file', stepReview: 'Review and send',
@@ -55,7 +56,7 @@ export const accountCopy = {
       travelLeadAccess: 'Travel Lead',
       chooseAnother: 'Choose a different file',
       whyFix: (count: number) => `Fix or remove the ${count === 1 ? 'row that needs a fix' : `${count} rows that need a fix`} to send.`,
-      whyNobody: 'Nobody is ready to invite. Remove the skipped rows, or choose a different file.',
+      whyNobody: 'Everyone in this file already has an account or an open invitation, so there’s nobody to send to.',
       confirm: (count: number) => `You are about to send ${count} invitation${count === 1 ? '' : 's'}. Each person gets an email with a private link that expires in 7 days. They sign in and accept it before they get access.`,
       skippedNote: (count: number) => `${count === 1 ? '1 person is' : `${count} people are`} skipped and not included.`,
       send: (count: number) => `Send ${count} invitation${count === 1 ? '' : 's'}`, sending: 'Sending…',

@@ -34,7 +34,9 @@
   .rolePicker { max-width: none; }
   .dialog { padding: 20px; }
 }
-.stack { display: grid; gap: 16px; min-width: 0; }
+.wizardRow { min-width: 0; scroll-margin-top: 72px; }
+.wizard { overflow: visible; }
+.summaryLine:focus-visible { outline: 2px solid var(--venom-purple); outline-offset: 2px; }
 .bulk { display: grid; gap: 14px; }
 .bulk > p { margin: 0; }
 .stepHeading { margin: 0; font-size: 18px; }
@@ -42,7 +44,7 @@
 .fileChoice { display: grid; gap: 6px; font-weight: 600; }
 .bulkActions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .reviewTable { width: 100%; overflow-x: auto; }
-.reviewTable table { min-width: 960px; }
+.reviewTable table { min-width: 900px; }
 .reviewTable td { vertical-align: top; }
 .reviewTable td:first-child { width: 48px; }
 .reviewTable input:not([type=checkbox]), .reviewTable select { width: 100%; min-width: 140px; }
@@ -59,14 +61,19 @@
   .reviewTable { overflow: visible; }
   .reviewTable table, .reviewTable tbody { display: block; width: 100%; min-width: 0; }
   .reviewTable thead { display: none; }
-  .reviewTable tr { display: flex; flex-direction: column; padding: 12px 8px; border-bottom: 1px solid var(--border-default); }
-  .reviewTable td { display: block; width: 100%; border: 0; padding: 6px 0; }
+  .reviewTable tr { display: flex; flex-direction: column; padding: 8px 4px; border-bottom: 1px solid var(--border-default); }
+  .reviewTable td { display: block; width: 100%; border: 0; padding: 3px 0; }
+  .reviewTable .cellAccess { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+  .reviewTable .cellAccess::before { flex-basis: 100%; }
+  .reviewTable .cellAccess > span:not(.check) { flex-basis: 100%; }
   .reviewTable td:first-child { width: 100%; }
   .reviewTable td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 700; color: var(--text-muted); }
   .cellRow { order: 0; } .cellName { order: 1; } .cellStatus { order: 2; max-width: none; } .cellMore { order: 3; } .cellRemove { order: 4; }
   .reviewTable .check { min-height: 44px; }
+  .bulk { gap: 10px; }
   .cellRemove button { width: 100%; min-height: 44px; }
   .bulkActions { flex-direction: column; align-items: stretch; }
   .bulkActions > button { width: 100%; }
-  .bar { position: sticky; bottom: 0; z-index: 1; background: var(--surface-card); padding: 12px 0; border-top: 1px solid var(--border-default); }
+  /* The page scrolls in the window; the phone's bottom tab bar is fixed, so the bar sits just above it. */
+  .bar { position: sticky; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); z-index: 1; background: var(--surface-card); padding: 12px 0; border-top: 1px solid var(--border-default); }
 }

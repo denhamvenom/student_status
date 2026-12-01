@@ -32,10 +32,15 @@ export function BulkAdultInvite() {
   const [batchId, setBatchId] = useState<Id<'adultInviteBatches'> | null>(null)
   const [reviewSkipped, setReviewSkipped] = useState<Array<{ email: string; reason: string }>>([])
   const heading = useRef<HTMLHeadingElement>(null)
-  const firstStep = useRef(true)
+  const summary = useRef<HTMLParagraphElement>(null)
+  const shownStep = useRef(step)
+  const refocusSummary = useRef(false)
   const reasonId = useId()
-  // Moving to the next step puts the screen reader on the new step's heading.
-  useEffect(() => { if (firstStep.current) { firstStep.current = false; return } heading.current?.focus() }, [step])
+  // Moving to another step puts the screen reader on the new step's heading. Comparing with the step already shown (rather than
+  // skipping the first run) keeps the page from jumping on load, even when React runs effects twice in development.
+  useEffect(() => { if (shownStep.current === step) return; shownStep.current = step; heading.current?.focus() }, [step])
+  // After rows are removed, focus moves to the summary line (or the step heading if no rows are left) instead of dropping to the page.
+  useEffect(() => { if (!refocusSummary.current) return; refocusSummary.current = false; (summary.current ?? heading.current)?.focus() }, [drafts])
 
   const reviews = useMemo(() => reviewAdultInviteDrafts(drafts), [drafts])
   const emails = useMemo(() => [...new Set(reviews.filter(review => review.problem === null).map(review => review.email))], [reviews])
@@ -45,6 +50,8 @@ export function BulkAdultInvite() {
   const count = (state: RowState) => states.filter(item => item === state).length
   const ready = count('ready'), needFix = count('fix'), skipped = count('skipped'), checking = count('checking')
   const whyDisabled = needFix > 0 ? text.whyFix(needFix) : checking > 0 ? text.checking : ready === 0 ? text.whyNobody : null
+  // Nothing to fix and nothing still checking, but nobody is ready: every row is skipped, so the only way forward is another file.
+  const nobodyToSend = needFix === 0 && checking === 0 && ready === 0
   const grants = drafts.flatMap((row, index) => states[index] === 'ready' && row.role === 'travelLead'
     ? [text.grantLine(row.name ? `${row.name} (${reviews[index].email})` : reviews[index].email, [...(row.financialEdit ? [copy.finance] : []), ...(row.healthExport ? [copy.health] : [])])]
     : [])
@@ -74,7 +81,7 @@ export function BulkAdultInvite() {
   const startOver = () => { setDrafts([]); setBatchId(null); setReviewSkipped([]); setError(null); setFileError(''); setStep('choose') }
   const stepHeading = step === 'choose' ? text.step(1, text.stepChoose) : step === 'review' ? text.step(2, text.stepReview) : text.doneTitle
 
-  return <Card className={styles.surface}><CardHeader><CardTitle>{text.title}</CardTitle></CardHeader><CardContent className={styles.bulk}>
+  return <Card className={`${styles.surface} ${styles.wizard}`}><CardHeader><CardTitle>{text.title}</CardTitle></CardHeader><CardContent className={styles.bulk}>
     <h3 ref={heading} tabIndex={-1} className={styles.stepHeading}>{stepHeading}</h3>
     {step === 'choose' && <>
       <p>{text.intro}</p><p className="muted">{text.chooseHelp}</p><p className="muted tiny">{text.saveHelp}</p><p className="muted tiny">{text.columnsHelp}</p>
@@ -85,8 +92,8 @@ export function BulkAdultInvite() {
     {step === 'review' && <>
       {drafts.length === 0 ? <><p className="muted">{text.noRows}</p><div className={styles.bulkActions}><Button onClick={startOver}>{text.chooseAnother}</Button></div></> : <>
         <p className="muted">{text.reviewHelp}</p>
-        <p role="status"><strong>{text.summary(ready, needFix, skipped)}</strong>{checking > 0 && <span className="muted"> · {text.checking}</span>}</p>
-        {needFix > 0 && <div className={styles.bulkActions}><Button variant="outline" onClick={() => setDrafts(rows => rows.filter((_, index) => states[index] !== 'fix'))}>{text.removeFix(needFix)}</Button></div>}
+        <p role="status" ref={summary} tabIndex={-1} className={styles.summaryLine}><strong>{text.summary(ready, needFix, skipped)}</strong>{checking > 0 && <span className="muted"> · {text.checking}</span>}</p>
+        {needFix > 0 && <div className={styles.bulkActions}><Button variant="outline" onClick={() => { refocusSummary.current = true; setDrafts(rows => rows.filter((_, index) => states[index] !== 'fix')) }}>{text.removeFix(needFix)}</Button></div>}
         <div className={styles.reviewTable} role="region" tabIndex={0} aria-label={text.reviewTable}><table><caption className="sr-only">{text.reviewTable}</caption><thead><tr><th>{text.colRow}</th><th>{text.colName}</th><th>{text.colEmail}</th><th>{text.colRole}</th><th>{text.colAccess}</th><th>{text.colStatus}</th><th><span className="sr-only">{text.remove}</span></th></tr></thead><tbody>{drafts.map((row, index) => {
           const state = states[index]
           const lead = row.role === 'travelLead'
@@ -95,7 +102,7 @@ export function BulkAdultInvite() {
             <td data-label={text.colName} className={styles.cellName}><Input aria-label={text.nameFor(row.line)} value={row.name} maxLength={200} onChange={event => change(row.id, { name: event.target.value })}/></td>
             <td data-label={text.colEmail} className={styles.cellMore}><Input type="email" autoComplete="off" aria-label={text.emailFor(row.line)} value={row.email} maxLength={254} onChange={event => change(row.id, { email: event.target.value })}/></td>
             <td data-label={text.colRole} className={styles.cellMore}><NativeSelect aria-label={text.roleFor(row.line)} value={row.role === 'coach' ? '' : row.role} onChange={event => change(row.id, { role: event.target.value as AdultInviteDraft['role'] })}><NativeSelectOption value="">{text.chooseRoleOption}</NativeSelectOption><NativeSelectOption value="mentor">{copy.mentor}</NativeSelectOption><NativeSelectOption value="travelLead">{copy.mentorLead}</NativeSelectOption></NativeSelect>{lead && <span className={styles.grantMark}>{text.extraAccess}</span>}</td>
-            <td data-label={text.colAccess} className={styles.cellMore}>
+            <td data-label={text.colAccess} className={`${styles.cellMore} ${styles.cellAccess}`}>
               {/* A ticked box stays tickable so it can be turned off; an unticked one opens only for a Travel Lead. */}
               <label className={styles.check}><Checkbox aria-label={text.moneyFor(row.line)} checked={row.financialEdit} disabled={!lead && !row.financialEdit} onCheckedChange={value => change(row.id, { financialEdit: value, unclearYesNo: { ...row.unclearYesNo, financialEdit: false } })}/><span>{copy.finance}</span></label>
               <label className={styles.check}><Checkbox aria-label={text.healthFor(row.line)} checked={row.healthExport} disabled={!lead && !row.healthExport} onCheckedChange={value => change(row.id, { healthExport: value, unclearYesNo: { ...row.unclearYesNo, healthExport: false } })}/><span>{copy.health}</span></label>
@@ -110,7 +117,7 @@ export function BulkAdultInvite() {
         {skipped > 0 && <p className="muted">{text.skippedNote(skipped)}</p>}
         {error !== null && <><p role="alert" className="open-text">{userFacingError(error, text.failed)}</p><ContactAdminFor error={error}/></>}
         {whyDisabled && <p id={reasonId} className="muted">{whyDisabled}</p>}
-        <div className={`${styles.bulkActions} ${styles.bar}`}><Button variant="outline" disabled={busy} onClick={startOver}>{text.chooseAnother}</Button><Button disabled={busy || whyDisabled !== null} aria-describedby={whyDisabled ? reasonId : undefined} onClick={() => void send()}>{busy ? text.sending : text.send(ready)}</Button></div>
+        <div className={`${styles.bulkActions} ${styles.bar}`}><Button variant={nobodyToSend ? 'default' : 'outline'} disabled={busy} onClick={startOver}>{text.chooseAnother}</Button><Button disabled={busy || whyDisabled !== null} aria-describedby={whyDisabled ? reasonId : undefined} onClick={() => void send()}>{busy ? text.sending : text.send(ready)}</Button></div>
       </>}
     </>}
     {step === 'done' && batchId && <BulkResult batchId={batchId} reviewSkipped={reviewSkipped} onAnother={startOver}/>}
