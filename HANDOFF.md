@@ -4,6 +4,7 @@ November 11, 2026 | main `fe73423`
 
 ## Student Status
 
+- Latest release: bulk adult invitations by CSV (Coach-only, Mentors and Travel Leads), PR #104 (main `ea962df`, deployed to production Convex 2026-12-01; additive schema: optional `adultInvitations.name`, new `adultInviteBatches` table). Live email send not yet exercised; Student Status frontend build status to verify. [Receipt](docs/releases/RELEASE_2026-12-01_BULK_ADULT_INVITES.md)
 - Latest release: the usability audit, PR #88 (main `fe73423`, deployed to production Convex amicable-eel-413 on 2026-11-11; additive schema: `paymentEdits` table with three indexes and optional `requirements.kind`; 565 functions; both Workers Builds succeeded and both sites returned 200). [Receipt](docs/releases/RELEASE_2026-11-10_USABILITY_AUDIT.md)
 - Previous release: the November 2026 audit cleanup, PRs #81–#84 (main `ab7824b`, `4c9894a`, `08eb5e7`, `480b44e`) and receipt PR #85 (`18ffc06`, docs only). Production Convex amicable-eel-413 deployed from main after each code merge (no schema change, 577 to 554 functions); one strict Coach-or-Travel-Lead rule; removing `bulkInvites.previewCode` ends backend compatibility with the pre-2026-10-25 frontend. [Receipt](docs/releases/RELEASE_2026-11-08_AUDIT_CLEANUP.md)
 - Team Calendar meetings (PR #80, main `1e9768b`) has no receipt; its code reached production with the November 8 deploys from main. Behavior: [EVENT_CALENDAR_SYNC.md](docs/EVENT_CALENDAR_SYNC.md).
