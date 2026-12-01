@@ -194,6 +194,7 @@ export const operationsCopy = {
     "withdrawn": "Withdrawn",
     "putBackOnEvent": "Put back on event",
     "withdrawalInReview": "Withdrawal still in review",
+    "notOnList": "Not on this event's list. Add them with Edit students under Who it's for, then put them back.",
     "moneyNotReversed": "Money moved by the withdrawal decision is not reversed.",
     // Owner decision 2026-11-07: Put back never changes charges; the fee rule is deferred.
     "putBackNoCharges": "Putting a student back doesn't add fees. Check their fees for this event and add the fee if they should pay.",

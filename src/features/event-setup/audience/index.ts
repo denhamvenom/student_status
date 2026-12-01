@@ -1,4 +1,4 @@
-export { AudiencePicker } from './AudiencePicker'
+export { AudiencePicker, StudentChecklist } from './AudiencePicker'
 export { MentorInvitePicker } from './MentorInvitePicker'
 export { WherePicker } from './WherePicker'
 export { RepeatPicker } from './RepeatPicker'

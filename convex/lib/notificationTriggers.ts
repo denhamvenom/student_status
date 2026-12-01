@@ -181,10 +181,26 @@ export async function notifyWithdrawalDecision(ctx: MutationCtx, args: { request
 }
 
 /**
+ * The student and their Parents: a Coach removed the student from an event with Edit students and the fee was canceled
+ * (owner decision 2026-12-01). Sent when the money job finishes, instead of "Withdrawal approved". No student name (PII rule).
+ */
+export async function notifyRemovedFromEvent(ctx: MutationCtx, args: { requestId: Id<"withdrawalRequests"> }): Promise<void> {
+  const request = await ctx.db.get(args.requestId);
+  const event = request ? await ctx.db.get(request.eventId) : null;
+  if (!request || !event) return;
+  const { students, parents } = await studentsAndParents(ctx, [request.studentId]);
+  // The events list, not the event: once off it, the student and their Parents can no longer open it.
+  const base = { category: "events" as const, url: "/events", dedupeKey: `removed:${request._id}`, title: `Removed from ${event.name}` };
+  if (students.length) await notifyUsers(ctx, { ...base, userIds: students, body: "A Coach took you off this event. Its fee is canceled, and any money already paid goes back to your account." });
+  const parentIds = parents.filter(id => !students.includes(id));
+  if (parentIds.length) await notifyUsers(ctx, { ...base, userIds: parentIds, body: "A Coach took your student off this event. Its fee is canceled, and any money already paid goes back to their account." });
+}
+
+/**
  * Students (and their Parents) newly put on an event by a Coach: assigned at creation, a Whole Team enrollment batch, or
  * added later. Deduplicated per event, so repeated batches never notify anyone twice.
  */
-export async function notifyEventAssigned(ctx: MutationCtx, args: { eventId: Id<"events">; studentIds: Id<"students">[] }): Promise<void> {
+export async function notifyEventAssigned(ctx: MutationCtx, args: { eventId: Id<"events">; studentIds: Id<"students">[]; change?: string }): Promise<void> {
   const event = await ctx.db.get(args.eventId);
   if (!event || event.cancelled || ended(event) || !args.studentIds.length) return;
   // Only students now on the event: an enrollment batch skips students who withdrew earlier.
@@ -194,22 +210,27 @@ export async function notifyEventAssigned(ctx: MutationCtx, args: { eventId: Id<
     if (row && row.status !== "withdrawn") onEvent.push(studentId);
   }
   const { students, parents } = await studentsAndParents(ctx, onEvent);
-  const base = { category: "events" as const, url: eventUrl(event._id), dedupeKey: `assigned:${event._id}` };
+  // `change` (eventAudienceEdit) makes the key specific to one change, so a student added again after being removed hears again.
+  const base = { category: "events" as const, url: eventUrl(event._id), dedupeKey: `assigned:${event._id}${args.change ? `:${args.change}` : ""}` };
   const body = `${when(event.startsAt)}. Open the event for details.`;
   if (students.length) await notifyUsers(ctx, { ...base, userIds: students, title: `You're assigned to ${event.name}`, body });
   const parentIds = parents.filter(id => !students.includes(id));
   if (parentIds.length) await notifyUsers(ctx, { ...base, userIds: parentIds, title: `New event for your student: ${event.name}`, body });
 }
 
-/** Eligible students and their Parents: a new open or approval-signup event. */
-export async function notifyEventOpenForSignup(ctx: MutationCtx, args: { eventId: Id<"events"> }): Promise<void> {
+/**
+ * Eligible students and their Parents: a new open or approval-signup event. `studentIds` limits the notice to students
+ * just added to a "Specific students" event (eventAudienceEdit.change), and `change` makes its dedupe key specific to that
+ * change, so a student added again after being removed hears again.
+ */
+export async function notifyEventOpenForSignup(ctx: MutationCtx, args: { eventId: Id<"events">; studentIds?: Id<"students">[]; change?: string }): Promise<void> {
   const event = await ctx.db.get(args.eventId);
   if (!event || event.signupMode === "assigned" || event.cancelled || ended(event)) return;
   if (event.signupClosesAt !== undefined && event.signupClosesAt < Date.now()) return;
-  const { students, parents } = await studentsAndParents(ctx, await eventEligibleStudentIds(ctx, event));
+  const { students, parents } = await studentsAndParents(ctx, args.studentIds ?? await eventEligibleStudentIds(ctx, event));
   const title = `New event: ${event.name}, ${formatChicagoDay(event.startsAt)}`;
   const by = event.signupClosesAt === undefined ? "" : ` by ${when(event.signupClosesAt)}`;
-  const base = { category: "events" as const, url: eventUrl(event._id), dedupeKey: `open:${event._id}`, title };
+  const base = { category: "events" as const, url: eventUrl(event._id), dedupeKey: `open:${event._id}${args.change ? `:${args.change}` : ""}`, title };
   if (students.length) await notifyUsers(ctx, { ...base, userIds: students, body: `Sign up${by}. Open the event for details.` });
   const parentIds = parents.filter(id => !students.includes(id));
   if (parentIds.length) await notifyUsers(ctx, { ...base, userIds: parentIds, body: `Your student can sign up${by}. Open the event for details.` });

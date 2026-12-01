@@ -71,3 +71,46 @@ export const eventCreatorCopy = {
   createdBy: (name: string, role: string) => `Created by ${name} (${role})`,
   mentorMeeting: 'Mentor meeting',
 } as const
+
+const students = (count: number) => count === 1 ? '1 student' : `${count} students`
+
+/** Coach / Travel Lead event page: the students of a "Specific students" event, and Edit students (docs/LANGUAGE.md). */
+export const eventStudentsCopy = {
+  title: 'Students',
+  heading: (count: number) => `Students (${count})`,
+  loading: 'Loading students…',
+  unavailable: 'The students couldn’t be loaded. Reload the page to try again.',
+  none: 'No students chosen yet.',
+  signup: { confirmed: 'Signed up', pending: 'Pending approval', waitlist: 'Waitlisted', withdrawn: 'Withdrawn', none: 'Not signed up' },
+  edit: 'Edit students',
+  editTitle: 'Edit students',
+  editRequired: 'Check the students this event is for. Students you add are signed up automatically.',
+  editOptional: 'Check the students this event is for. Students you add can sign up for it themselves.',
+  continue: 'Continue',
+  reviewTitle: 'Check the changes',
+  reviewDescription: 'Nothing changes until you press Save changes.',
+  adding: (count: number) => `Adding ${students(count)}`,
+  removing: (count: number) => `Removing ${students(count)}`,
+  addedRequired: 'This is a required event, so students you add are signed up automatically and get a notice. If the event has a fee, it is added to each student’s account.',
+  addedOptional: 'This is an optional event, so students you add get a notice and can sign up for it. They are not signed up yet.',
+  removedNote: 'Students you remove come off this event’s list. Their signup, room and shifts for this event end too.',
+  noChanges: 'No changes yet. Check or uncheck students to change the list.',
+  back: 'Go back',
+  close: 'Close',
+  save: 'Save changes',
+  seriesDescription: 'This meeting is part of a series. Which meetings should get this change to the students?',
+  saving: 'Saving…',
+  saved: 'Students updated.',
+  savedFeesCanceling: (count: number) => `Students updated. ${count === 1 ? 'The removed student’s fee is' : 'Removed students’ fees are'} being canceled, and any money already paid goes back to ${count === 1 ? 'their account' : 'their accounts'} shortly.`,
+  beingRemoved: 'Being removed',
+  /** Owner decision 2026-12-01: a Coach removing a student with a fee or payment on a required event. */
+  removeFee: (name: string, paid: boolean, form: boolean, date: string | null) => `${name} has ${paid ? 'a payment' : 'a fee'} for this event${date ? ` on ${date}` : ''}. Removing them cancels the fee. Any money already paid goes back to their account shortly and pays their other open fees.${form ? ' Their permission form stays on record.' : ''}`,
+  removeForm: (name: string, date: string | null) => `${name} has a permission form for this event${date ? ` on ${date}` : ''}. Removing them keeps the form on record.`,
+  checking: 'Checking the changes…',
+  checkFailed: 'The changes couldn’t be checked. Go back, then try again.',
+  removalStopped: 'Removal stopped',
+  removalStoppedNote: 'The fee wasn’t canceled. A Coach can try it again on the Withdrawal requests page.',
+  needPutBack: (names: string[]) => `${names.join(', ')} withdrew from this event earlier, so they are listed again but not signed up. Use Put back on event under Signups and capacity to sign them up.`,
+  dismiss: 'Dismiss',
+  failed: 'The students were not changed. Please try again.',
+} as const

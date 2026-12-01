@@ -13,7 +13,7 @@ import { activeQuestions, checkAnswers, checkShifts, clearShifts, MAX_QUESTION_R
 import { teamTransportEnabled } from "./lib/transportation";
 import { studentCanAccessEvent } from "./lib/eventAudience";
 import { resolveAudience } from "./lib/eventAudienceRules";
-import { notifyEventAssigned, notifyWithdrawalDecision, queueMentorMeetingActivityDigest, queueSignupPendingDigest, queueWithdrawalRequestDigest } from "./lib/notificationTriggers";
+import { notifyEventAssigned, notifyRemovedFromEvent, notifyWithdrawalDecision, queueMentorMeetingActivityDigest, queueSignupPendingDigest, queueWithdrawalRequestDigest } from "./lib/notificationTriggers";
 
 import { ensureFinancialAccount, saveFinancialAccount } from "./lib/financialSources";
 import { makeFunctionReference } from "convex/server";
@@ -326,6 +326,8 @@ export const putBackOnEvent = mutation({
     if (resolveAudience(event).kind === "mentorsOnly") throw new ConvexError("This event is for Mentors only, so students can't be added to it.");
     if (event.signupMode === "assigned" && user.role !== "coach") throw new ConvexError("Only a Coach can change signups for a required event.");
     if (data.participant.status !== "withdrawn") throw new ConvexError("This student is already on this event. Reload to see the latest.");
+    // A "Specific students" event: a student taken off its list comes back through Edit students first.
+    if (event.audienceKind === "students" && !await ctx.db.query("eventAudienceStudents").withIndex("by_eventId_and_studentId", q => q.eq("eventId", event._id).eq("studentId", data.student._id)).first()) throw new ConvexError("This student is no longer on this event's list. Add them with Edit students first, then put them back.");
     if (data.requests.some(r => r.status === "pending" || r.status === "processing")) throw new ConvexError("A withdrawal for this student is still being reviewed. Finish it under Withdrawal requests first.");
     const blocker = await placeBlocker(ctx, event, "confirmed");
     if (blocker) throw new ConvexError(blocker);
@@ -351,7 +353,8 @@ export const putBackOnEvent = mutation({
   },
 });
 
-async function removeRoomState(ctx: MutationCtx, eventId: Id<"events">, studentId: Id<"students">, actor: Doc<"appUsers">) {
+/** Releases the student's room membership, room request and pending room invitations for the event (also used by eventAudienceEdit). */
+export async function removeRoomState(ctx: MutationCtx, eventId: Id<"events">, studentId: Id<"students">, actor: Doc<"appUsers">) {
   const member = await ctx.db.query("roomMemberships").withIndex("by_eventId_and_studentId", q => q.eq("eventId", eventId).eq("studentId", studentId)).unique();
   if (member) {
     await ctx.db.delete(member._id);
@@ -401,23 +404,63 @@ export const reviewWithdrawal = mutation({
     const returned = args.decision === "full" ? totalPaid : args.decision === "retain" ? 0 : args.returnCents;
     if (!Number.isSafeInteger(returned) || returned === undefined || returned < 0 || returned > totalPaid || args.decision === "partial" && returned === 0) throw new ConvexError("Enter an amount between $0.01 and the amount paid for this event.");
     if (args.decision !== "partial" && args.returnCents !== undefined) throw new ConvexError("Enter a custom amount only when returning part of the money.");
-    const account = await ensureFinancialAccount(ctx, request.studentId);
-    const key = `withdraw:${request._id}`;
-    const jobId = await ctx.db.insert("financialOperationJobs", { requiredFinancialProjectionVersion: 4, kind: "withdrawal", studentId: request.studentId, actorId: user._id, generation: account.generation, state: "running", step: 0, amountCents: returned, committedCents: 0, idempotencyKey: key, withdrawalRequestId: request._id, eventId: request.eventId, decision: args.decision, returnCents: returned, cancelUnpaidMain: args.cancelUnpaidMain, chargeCursor: null, reason: args.reason.trim(), updatedAt: Date.now() });
-    let remaining = returned;
-    const ordered = [...data.charges].sort((a, b) => (a.category ?? "main") === (b.category ?? "main") ? a.createdAt - b.createdAt : (a.category ?? "main") === "main" ? -1 : 1);
-    for (const charge of ordered) {
-      const refund = Math.min(remaining, charge.appliedCents); remaining -= refund;
-      const unpaid = effectiveChargeCents(charge) - charge.appliedCents;
-      await ctx.db.insert("financialWithdrawalCharges", { jobId, chargeId: charge._id, refundCents: refund, returnedCents: 0, cancelUnpaidCents: charge.category === "extra" || args.cancelUnpaidMain ? unpaid : 0, state: "pending" });
-    }
-    account.state = "posting"; account.operationJobId = jobId; await saveFinancialAccount(ctx, account);
-    await ctx.db.patch(request._id, { status: "processing", jobId, decision: args.decision, returnCents: returned, retainedCents: totalPaid - returned, cancelUnpaidMain: args.cancelUnpaidMain, reason: args.reason.trim(), decidedBy: user._id });
-    await audit(ctx, user, "withdrawalRequests", request._id, "startDisposition", { status: "pending" }, { status: "processing", returnedCents: returned, jobId }, args.reason.trim());
-    await ctx.runMutation(makeFunctionReference<"mutation">("financialOperationsWorker:processPage"), { jobId, step: 0 });
+    await startWithdrawalDisposition(ctx, user, request, data.charges, { decision: args.decision, returned, cancelUnpaidMain: args.cancelUnpaidMain, reason: args.reason.trim() });
     return null;
   },
 });
+
+/**
+ * Starts the money job for a decided (non-deny) withdrawal: the shared start used by reviewWithdrawal and by a Coach's
+ * removal with Edit students (startEditStudentsRemoval). It plans each of the event's fees (money to return, oldest main fee
+ * first; unpaid extras always canceled, unpaid main fees when `cancelUnpaidMain`), locks the student's account, marks the
+ * request processing and runs the first page. financialOperationsWorker finishes it (withdrawalStep, then finalizeWithdrawal
+ * and allocateUnapplied away from the event).
+ */
+export async function startWithdrawalDisposition(ctx: MutationCtx, user: Doc<"appUsers">, request: Doc<"withdrawalRequests">, charges: Doc<"charges">[], options: { decision: "full" | "retain" | "partial"; returned: number; cancelUnpaidMain: boolean; reason: string }) {
+  const totalPaid = charges.reduce((n, c) => n + c.appliedCents, 0);
+  const account = await ensureFinancialAccount(ctx, request.studentId);
+  const key = `withdraw:${request._id}`;
+  const jobId = await ctx.db.insert("financialOperationJobs", { requiredFinancialProjectionVersion: 4, kind: "withdrawal", studentId: request.studentId, actorId: user._id, generation: account.generation, state: "running", step: 0, amountCents: options.returned, committedCents: 0, idempotencyKey: key, withdrawalRequestId: request._id, eventId: request.eventId, decision: options.decision, returnCents: options.returned, cancelUnpaidMain: options.cancelUnpaidMain, chargeCursor: null, reason: options.reason, updatedAt: Date.now() });
+  let remaining = options.returned;
+  const ordered = [...charges].sort((a, b) => (a.category ?? "main") === (b.category ?? "main") ? a.createdAt - b.createdAt : (a.category ?? "main") === "main" ? -1 : 1);
+  for (const charge of ordered) {
+    const refund = Math.min(remaining, charge.appliedCents); remaining -= refund;
+    const unpaid = effectiveChargeCents(charge) - charge.appliedCents;
+    await ctx.db.insert("financialWithdrawalCharges", { jobId, chargeId: charge._id, refundCents: refund, returnedCents: 0, cancelUnpaidCents: charge.category === "extra" || options.cancelUnpaidMain ? unpaid : 0, state: "pending" });
+  }
+  account.state = "posting"; account.operationJobId = jobId; await saveFinancialAccount(ctx, account);
+  await ctx.db.patch(request._id, { status: "processing", jobId, decision: options.decision, returnCents: options.returned, retainedCents: totalPaid - options.returned, cancelUnpaidMain: options.cancelUnpaidMain, reason: options.reason, decidedBy: user._id });
+  await audit(ctx, user, "withdrawalRequests", request._id, "startDisposition", { status: "pending" }, { status: "processing", returnedCents: options.returned, jobId }, options.reason);
+  await ctx.runMutation(makeFunctionReference<"mutation">("financialOperationsWorker:processPage"), { jobId, step: 0 });
+}
+
+/**
+ * Owner decision 2026-12-01: the reason stored on a withdrawal a Coach starts by removing a student from a required
+ * "Specific students" event with Edit students (eventAudienceEdit.change). The record is marked by `source: "editStudents"`
+ * (never by this text, which staff could type too): the student and Parents get "Removed from {event}" instead of
+ * "Withdrawal approved".
+ */
+export const EDIT_STUDENTS_REMOVAL_REASON = "A Coach removed this student from the event with Edit students. The fee is canceled, and any money already paid goes back to the student's account.";
+export const isEditStudentsRemoval = (request: Doc<"withdrawalRequests">) => request.source === "editStudents";
+
+/**
+ * A Coach removes a student who has a fee or payment on the event (Edit students): a Coach-started withdrawal record, decided
+ * as full with unpaid fees canceled, through the same money job as Withdrawal requests (startWithdrawalDisposition). The
+ * caller has checked the event, the Coach, the signup (not withdrawn), that no withdrawal is on record and that the
+ * student's account has no money job running. The signup ends when the job finishes (finalizeWithdrawal), as for any
+ * approved withdrawal.
+ */
+export async function startEditStudentsRemoval(ctx: MutationCtx, user: Doc<"appUsers">, participant: Doc<"participants">) {
+  const charges = await ctx.db.query("charges").withIndex("by_eventId_and_studentId", q => q.eq("eventId", participant.eventId).eq("studentId", participant.studentId)).take(101);
+  if (charges.length > 100) throw new ConvexError("This student has too many fees on this event to remove them here. Choose fewer students, then try again.");
+  const now = Date.now();
+  const requestId = await ctx.db.insert("withdrawalRequests", { source: "editStudents", eventId: participant.eventId, studentId: participant.studentId, participantId: participant._id, status: "pending", requestedBy: user._id, requestedAt: now, idempotencyKey: `editStudents:${participant._id}:${now}` });
+  const request = (await ctx.db.get(requestId))!;
+  const paid = charges.reduce((n, c) => n + c.appliedCents, 0);
+  await audit(ctx, user, "withdrawalRequests", requestId, "editStudentsRemoval", null, { eventId: participant.eventId, studentId: participant.studentId, participation: participant.status, decision: "full", cancelUnpaidMain: true, paidCents: paid, feeCents: charges.reduce((n, c) => n + effectiveChargeCents(c), 0) }, EDIT_STUDENTS_REMOVAL_REASON);
+  await startWithdrawalDisposition(ctx, user, request, charges, { decision: "full", returned: paid, cancelUnpaidMain: true, reason: EDIT_STUDENTS_REMOVAL_REASON });
+  return { requestId, paidCents: paid };
+}
 
 export async function finalizeWithdrawal(ctx: MutationCtx, job: Doc<"financialOperationJobs">, user: Doc<"appUsers">) {
   if (!job.withdrawalRequestId || !job.eventId) throw new ConvexError("Withdrawal job is missing its frozen request.");
@@ -432,7 +475,9 @@ export async function finalizeWithdrawal(ctx: MutationCtx, job: Doc<"financialOp
     await ctx.db.patch(participant._id, { status: "withdrawn", updatedAt: Date.now() });
   }
   await ctx.db.patch(request._id, { status: "approved", decidedBy: user._id, decidedAt: Date.now() });
-  await notifyWithdrawalDecision(ctx, { requestId: request._id, approved: true });
+  // A Coach's removal with Edit students was not asked for by the student, so it says so instead of "Withdrawal approved".
+  if (isEditStudentsRemoval(request)) await notifyRemovedFromEvent(ctx, { requestId: request._id });
+  else await notifyWithdrawalDecision(ctx, { requestId: request._id, approved: true });
   // M5 to the Mentor who created the meeting; a Whole Team leave (already withdrawn) was not a drop-out here.
   if (leftSignedUp) await queueMentorMeetingActivityDigest(ctx, { eventId: job.eventId, activity: "studentLeft" });
   await audit(ctx, user, "withdrawalRequests", request._id, "approve", { status: "processing", participation: participant.status }, { status: "approved", participation: "withdrawn", returnedCents: job.committedCents, retainedCents: request.retainedCents }, job.reason);

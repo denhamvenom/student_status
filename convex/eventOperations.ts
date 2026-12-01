@@ -45,10 +45,13 @@ export const workspace = query({
     // Withdrawn students for "Put back on event": whether a reviewed withdrawal moved money, and whether one is still in review.
     // Display hints only, from each student's newest rows (putBackOnEvent re-checks the full history).
     const withdrawn = [];
+    // On a "Specific students" event, a student taken off the list stays shown here but can be put back only after Edit
+    // students adds them again (putBackOnEvent refuses it too).
+    const listed = event.audienceKind === "students" ? new Set((await ctx.db.query("eventAudienceStudents").withIndex("by_eventId", q => q.eq("eventId", event._id)).take(501)).map(row => row.studentId)) : null;
     for (const row of students.filter(p => p.status === "withdrawn" && p.active)) {
       const requests = await recentWithdrawals(ctx, event._id, row.studentId);
       const approved = activeApprovedWithdrawal(requests);
-      withdrawn.push({ ...row, moneyDecision: !!approved?.jobId, inReview: requests.some(r => r.status === "pending" || r.status === "processing") });
+      withdrawn.push({ ...row, moneyDecision: !!approved?.jobId, inReview: requests.some(r => r.status === "pending" || r.status === "processing"), offList: !!listed && !listed.has(row.studentId) });
     }
     withdrawn.sort((a, b) => a.name.localeCompare(b.name));
     const shiftSettings = { shiftsEnabled: event.shiftsEnabled ?? false, maxShiftsPerStudent: event.maxShiftsPerStudent ?? null, minShiftsPerStudent: event.minShiftsPerStudent ?? 1, shiftCount: (await activeShifts(ctx, event._id)).length };
