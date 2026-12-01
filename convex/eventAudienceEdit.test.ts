@@ -170,7 +170,7 @@ describe("removing students", () => {
     const audits = await f.t.run(async ctx => (await ctx.db.query("audit").take(200)).filter(row => row.action === "removeFromEventList").length);
     expect(audits).toBe(1);
     await expect(f.ann.mutation(api.participation.signUp, { eventId })).rejects.toThrow("isn't open to your group");
-    expect((await f.coach.query(api.eventOperations.workspace, { eventId })).withdrawn).toEqual([expect.objectContaining({ studentId: f.ids.ann.studentId, offList: true })]);
+    expect((await f.coach.query(api.eventOperations.workspace, { eventId })).withdrawn).toEqual([expect.objectContaining({ studentId: f.ids.ann.studentId, offList: true, removedByCoach: null })]);
     await expect(f.coach.mutation(api.withdrawals.putBackOnEvent, { eventId, studentId: f.ids.ann.studentId })).rejects.toThrow("Edit students");
   });
 
@@ -288,6 +288,8 @@ describe("a Coach removing a student with a fee from a required event (owner dec
     expect((await f.t.run(ctx => ctx.db.get(f.other)))?.appliedCents).toBe(otherApplied);
     expect(account.personalAvailableCents + account.fundraisingAvailableCents).toBe(available);
     expect(await f.participant(f.eventId, f.ids.ann.studentId)).toMatchObject({ status: "withdrawn" });
+    // Under Withdrawn this reads as a Coach removal with the fee canceled, not a family withdrawal.
+    expect((await f.coach.query(api.eventOperations.workspace, { eventId: f.eventId })).withdrawn).toEqual([expect.objectContaining({ studentId: f.ids.ann.studentId, removedByCoach: { feeCancel: "canceled" } })]);
     const requests = await f.t.run(ctx => ctx.db.query("withdrawalRequests").take(5));
     expect(requests).toEqual([expect.objectContaining({ status: "approved", decision: "full", cancelUnpaidMain: true, requestedBy: f.ids.coach.id, returnCents: paid })]);
     for (const userId of [f.ids.ann.id, f.ids.parent.id]) {
@@ -456,6 +458,7 @@ describe("repeating meetings", () => {
     const fee = await f.t.run(ctx => ctx.db.insert("charges", { studentId: f.ids.ann.studentId, eventId: later, label: "Weekly visit", category: "main", amountCents: 1000, appliedCents: 0, priority: 1, createdBy: f.ids.coach.id, createdAt: 1 }));
     await rebuild(f, f.ids.ann.studentId);
     const laterDay = (await f.t.run(ctx => ctx.db.get(later)))!.startsAt;
+    expect(await f.coach.query(api.eventAudienceEdit.details, { eventId: chosen })).toMatchObject({ repeating: true, futureMeetings: 2 });
     // "This meeting only" has nothing to warn about; "This and all future meetings" names the later meeting's date.
     expect(await f.coach.query(api.eventAudienceEdit.removalPreview, { eventId: chosen, remove: [f.ids.ann.studentId], scope: "this" })).toEqual({ notes: [], refusal: null, meetings: 1 });
     const preview = await f.coach.query(api.eventAudienceEdit.removalPreview, { eventId: chosen, remove: [f.ids.ann.studentId], scope: "thisAndFuture" });
@@ -473,7 +476,7 @@ describe("repeating meetings", () => {
     const { seriesId, meetings: [, chosen] } = await series(f, { mandatory: true });
     // The meetings themselves are optional, so only the series' required template stops the Travel Lead.
     for (const eventId of (await f.t.run(ctx => ctx.db.query("events").take(10))).map(row => row._id)) await f.t.run(ctx => ctx.db.patch(eventId, { signupMode: "open", mandatory: false }));
-    await expect(f.lead.mutation(api.eventAudienceEdit.change, { eventId: chosen, add: [f.ids.ben.studentId], remove: [], scope: "thisAndFuture" })).rejects.toThrow("required series");
+    await expect(f.lead.mutation(api.eventAudienceEdit.change, { eventId: chosen, add: [f.ids.ben.studentId], remove: [], scope: "thisAndFuture" })).rejects.toThrow("required event");
     await f.t.run(ctx => ctx.db.patch(seriesId, { status: "ended" }));
     await expect(f.coach.mutation(api.eventAudienceEdit.change, { eventId: chosen, add: [f.ids.ben.studentId], remove: [], scope: "thisAndFuture" })).rejects.toThrow("Choose This meeting only");
     expect(await f.listed(chosen)).toEqual([f.ids.ann.studentId]);

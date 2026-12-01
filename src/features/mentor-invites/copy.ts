@@ -30,6 +30,10 @@ export const eventMentorsCopy = {
   title: 'Who it’s for',
   audience: 'Who it’s for',
   required: 'Required',
+  /** The Who it’s for row that says how students join (replaces a row that repeated the section name). */
+  signup: 'Signup',
+  signupRequired: 'Required — signed up automatically',
+  signupOptional: 'Optional — students choose',
   where: 'Where',
   invite: 'Invite more Mentors',
   inviteButton: 'Send invitations',
@@ -91,6 +95,12 @@ export const eventStudentsCopy = {
   reviewDescription: 'Nothing changes until you press Save changes.',
   adding: (count: number) => `Adding ${students(count)}`,
   removing: (count: number) => `Removing ${students(count)}`,
+  /** Review step when a check refuses the change: nothing is saved, so these students stay as they are. */
+  staying: (count: number) => `Staying on the list: ${students(count)}`,
+  notAdded: (count: number) => `Not added: ${students(count)}`,
+  blockedNote: 'Nothing is saved yet. Fix the problem above, or go back and change who is checked.',
+  /** The repeating-meeting choice, with how many meetings change. */
+  futureWithCount: (label: string, count: number | null) => count === null ? label : `${label} (${count} ${count === 1 ? 'meeting' : 'meetings'})`,
   addedRequired: 'This is a required event, so students you add are signed up automatically and get a notice. If the event has a fee, it is added to each student’s account.',
   addedOptional: 'This is an optional event, so students you add get a notice and can sign up for it. They are not signed up yet.',
   removedNote: 'Students you remove come off this event’s list. Their signup, room and shifts for this event end too.',

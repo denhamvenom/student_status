@@ -196,6 +196,11 @@ export const operationsCopy = {
     "withdrawalInReview": "Withdrawal still in review",
     "notOnList": "Not on this event's list. Add them with Edit students under Who it's for, then put them back.",
     "moneyNotReversed": "Money moved by the withdrawal decision is not reversed.",
+    // A Coach removed the student with Edit students (not a family withdrawal).
+    "removedByCoach": "Removed by a Coach",
+    "removedFeeCanceled": "Fee canceled. Any money paid went back to their account.",
+    "removedFeeCanceling": "Fee being canceled. Any money paid goes back to their account shortly.",
+    "removedAddAgain": "To bring them back, add them with Edit students under Who it's for, then put them back.",
     // Owner decision 2026-11-07: Put back never changes charges; the fee rule is deferred.
     "putBackNoCharges": "Putting a student back doesn't add fees. Check their fees for this event and add the fee if they should pay.",
     "eventSettings": "Event settings",

@@ -15,7 +15,7 @@ import { RadioChoice } from '../event-setup/audience/RadioChoice'
 import { audienceCopy } from '../event-setup/audience/audience-copy'
 import audienceStyles from '../event-setup/audience/Audience.module.css'
 import type { SeriesScope } from '../event-setup/audience/types'
-import { eventAudienceLabel, eventLocationTypeLabel, eventRequiredLabel } from '../event-setup/event-audience-wiring'
+import { eventAudienceLabel, eventLocationTypeLabel, eventRequiredLabel, whoCopy } from '../event-setup/event-audience-wiring'
 import styles from './Operations.module.css'
 import { audienceDisplayLabel } from './event-page'
 import { eventMentorsCopy, eventStudentsCopy } from '../mentor-invites/copy'
@@ -28,11 +28,13 @@ const copy = eventMentorsCopy
  * Coach / Travel Lead event page: audience, required, in person or virtual. A "Specific students" event also lists its
  * students, with Edit students for people allowed to change them. The event's Mentors have their own section (EventMentorsSection).
  */
-export function EventAudienceOperations({ event }: { event: AudienceEvent }) {
+export function EventAudienceOperations({ event, editable = false }: { event: AudienceEvent; editable?: boolean }) {
   const audience = audienceDisplayLabel(event, eventAudienceLabel(event))
-  return <details className={styles.disclosure}><summary><strong>{copy.title}</strong><span>{audience} · {eventLocationTypeLabel(event)}</span></summary><div className={styles.disclosureBody}><Card><CardContent className="space-y-4">
-    <div className="detail"><span>{copy.audience}</span><strong>{audience}</strong></div>
-    <div className="detail"><span>{copy.required}</span><strong>{eventRequiredLabel(event)}</strong></div>
+  const required = eventRequiredLabel(event)
+  const signup = required === whoCopy.required ? copy.signupRequired : required === whoCopy.optional ? copy.signupOptional : required
+  // Open from the start for people who can use Edit students, so the button needs no extra click.
+  return <details className={styles.disclosure} open={editable && event.audienceKind === 'students' ? true : undefined}><summary><strong>{copy.title}</strong><span>{audience} · {eventLocationTypeLabel(event)}</span></summary><div className={styles.disclosureBody}><Card><CardContent className="space-y-4">
+    <div className="detail"><span>{copy.signup}</span><strong>{signup}</strong></div>
     <div className="detail"><span>{copy.where}</span><strong>{eventLocationTypeLabel(event)}</strong></div>
     {event.audienceKind === 'students' && <EventStudents eventId={event._id as Id<'events'>} />}
   </CardContent></Card></div></details>
@@ -132,7 +134,7 @@ function EditStudents({ eventId, details, onClose, onSaved }: { eventId: Id<'eve
   const list = (ids: string[]) => <ul className={audienceStyles.preview}>{ids.map(studentId => <li key={studentId}>{names.get(studentId) ?? 'Student'}</li>)}</ul>
 
   return <Dialog open disablePointerDismissal onOpenChange={open => { if (!open && !busy) onClose() }}>
-    <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain sm:max-w-lg">
+    <DialogContent showCloseButton={false} className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain sm:max-w-lg">
       {step === 'choose' ? <div className={audienceStyles.stack}>
         <DialogTitle>{text.editTitle}</DialogTitle>
         <DialogDescription>{details.required ? text.editRequired : text.editOptional}</DialogDescription>
@@ -149,22 +151,22 @@ function EditStudents({ eventId, details, onClose, onSaved }: { eventId: Id<'eve
           <legend>{text.seriesDescription}</legend>
           <div className={audienceStyles.choices}>
             <RadioChoice name={`${id}-scope`} value="this" checked={scope === 'this'} label={seriesText.thisOnly.label} helper={seriesText.thisOnly.helper} onSelect={() => setScope('this')} />
-            <RadioChoice name={`${id}-scope`} value="thisAndFuture" checked={scope === 'thisAndFuture'} label={seriesText.future.label} helper={seriesText.future.helper} onSelect={() => setScope('thisAndFuture')} />
+            <RadioChoice name={`${id}-scope`} value="thisAndFuture" checked={scope === 'thisAndFuture'} label={text.futureWithCount(seriesText.future.label, details.futureMeetings)} helper={seriesText.future.helper} onSelect={() => setScope('thisAndFuture')} />
           </div>
         </fieldset>}
         {needsPreview && !preview && !previewFailed && <p className={audienceStyles.hint} role="status">{text.checking}</p>}
         {previewFailed && <p role="alert" className={audienceStyles.error}>{text.checkFailed}</p>}
         {refusal && <p role="alert" className={audienceStyles.note}>{refusal}</p>}
-        {preview?.notes.map(note => <p key={`${note.studentId}-${note.date ?? ''}`} className={audienceStyles.note}>{note.removal === 'money' ? text.removeFee(note.name, note.fee === 'payment', note.form, note.date) : text.removeForm(note.name, note.date)}</p>)}
-        {add.length > 0 && <section aria-label={text.adding(add.length)}>
-          <h3 className="m-0 font-semibold">{text.adding(add.length)}</h3>
+        {!refusal && preview?.notes.map(note => <p key={`${note.studentId}-${note.date ?? ''}`} className={audienceStyles.note}>{note.removal === 'money' ? text.removeFee(note.name, note.fee === 'payment', note.form, note.date) : text.removeForm(note.name, note.date)}</p>)}
+        {add.length > 0 && <section aria-label={refusal ? text.notAdded(add.length) : text.adding(add.length)}>
+          <h3 className="m-0 font-semibold">{refusal ? text.notAdded(add.length) : text.adding(add.length)}</h3>
           {list(add)}
-          <p className={audienceStyles.hint}>{details.required ? text.addedRequired : text.addedOptional}</p>
+          {!refusal && <p className={audienceStyles.hint}>{details.required ? text.addedRequired : text.addedOptional}</p>}
         </section>}
-        {remove.length > 0 && <section aria-label={text.removing(remove.length)}>
-          <h3 className="m-0 font-semibold">{text.removing(remove.length)}</h3>
+        {remove.length > 0 && <section aria-label={refusal ? text.staying(remove.length) : text.removing(remove.length)}>
+          <h3 className="m-0 font-semibold">{refusal ? text.staying(remove.length) : text.removing(remove.length)}</h3>
           {list(remove)}
-          <p className={audienceStyles.hint}>{text.removedNote}</p>
+          <p className={audienceStyles.hint}>{refusal ? text.blockedNote : text.removedNote}</p>
         </section>}
         {error && <p role="alert" className={audienceStyles.error}>{error}</p>}
         <div className={audienceStyles.actions}>

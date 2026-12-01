@@ -43,6 +43,7 @@ const MAX_FEE_SIGNUPS = 100;
 const NOT_AVAILABLE = "This event is no longer available. Reload to see current events.";
 const STAFF_ONLY = "Only a Coach or Travel Lead can change who an event is for.";
 const NOT_STUDENTS = "You can only change students on an event set to Specific students.";
+const REQUIRED_EVENT_COACH_ONLY = "Only a Coach can change the students on a required event. Ask a Coach to make this change.";
 const FEE_CAP_MESSAGE = "You can change up to 100 students at a time on an event with a fee. Choose fewer students, then change the rest after.";
 const TOO_MANY_FOR_SERIES = "That's too many students to change across this series at once. Choose fewer students, or choose This meeting only.";
 
@@ -62,7 +63,7 @@ function changeBlocker(user: AppUser, event: Event): string | null {
   if (event.archived || event.cancelled) return "This event is canceled or over, so its students can't be changed.";
   if (event.audienceKind === "mentorsOnly") return "This event is for Mentors only, so students can't be added to it.";
   if (event.audienceKind !== "students") return NOT_STUDENTS;
-  if (event.signupMode === "assigned" && user.role !== "coach") return "Only a Coach can change the students on a required event. Ask a Coach to make this change.";
+  if (event.signupMode === "assigned" && user.role !== "coach") return REQUIRED_EVENT_COACH_ONLY;
   if (enrollmentPending(event)) return "Signups for this event are still updating. Wait a minute, then try again.";
   return null;
 }
@@ -217,6 +218,8 @@ export const details = query({
   args: { eventId: v.id("events") },
   returns: v.object({
     blocker: v.union(v.string(), v.null()), required: v.boolean(), repeating: v.boolean(),
+    /** Repeating meeting: how many meetings "This and all future meetings" changes (this one and later current ones), or null. */
+    futureMeetings: v.union(v.number(), v.null()),
     listed: v.array(v.object({
       studentId: v.id("students"), name: v.string(), subteam: v.string(), signup: signupStatus,
       /** Why this student can't be removed here (the server's text), or null. */
@@ -265,7 +268,12 @@ export const details = query({
     listed.sort((a, b) => a.name.localeCompare(b.name));
     const roster = blocker ? [] : await ctx.db.query("students").withIndex("by_seasonId_and_active", q => q.eq("seasonId", season._id).eq("active", true)).take(501);
     const students = roster.slice(0, 500).map(student => ({ studentId: student._id, name: studentName(student), subteam: student.subteam })).sort((a, b) => a.name.localeCompare(b.name));
-    return { blocker, required: event.signupMode === "assigned", repeating: !!event.seriesId && !!event.seriesOccurrenceKey, listed, students };
+    let futureMeetings: number | null = null;
+    if (event.seriesId && event.seriesOccurrenceKey) {
+      try { futureMeetings = (await rowsFrom(ctx, event.seriesId, event.seriesOccurrenceKey)).filter(row => row._id === event._id || (!row.archived && !row.cancelled && row.seasonId === event.seasonId && row.audienceKind === "students")).length; }
+      catch { futureMeetings = null; }
+    }
+    return { blocker, required: event.signupMode === "assigned", futureMeetings, repeating: !!event.seriesId && !!event.seriesOccurrenceKey, listed, students };
   },
 });
 
@@ -276,7 +284,7 @@ async function targetMeetings(ctx: Ctx, user: AppUser, event: Event, scope: "thi
   const series = await ctx.db.get(event.seriesId);
   if (!series || series.seasonId !== event.seasonId) throw new ConvexError("This series is no longer available. Reload to see the latest.");
   if (series.template.audienceKind !== "students") throw new ConvexError(NOT_STUDENTS);
-  if (series.template.mandatory && user.role !== "coach") throw new ConvexError("Only a Coach can change the students on a required series. Ask a Coach to make this change.");
+  if (series.template.mandatory && user.role !== "coach") throw new ConvexError(REQUIRED_EVENT_COACH_ONLY);
   if (series.status !== "active") throw new ConvexError("This series has ended or needs review, so later meetings can't be changed. Choose This meeting only instead.");
   let rows: Event[];
   try { rows = await rowsFrom(ctx, series._id, event.seriesOccurrenceKey); }

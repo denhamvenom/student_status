@@ -51,7 +51,10 @@ export const workspace = query({
     for (const row of students.filter(p => p.status === "withdrawn" && p.active)) {
       const requests = await recentWithdrawals(ctx, event._id, row.studentId);
       const approved = activeApprovedWithdrawal(requests);
-      withdrawn.push({ ...row, moneyDecision: !!approved?.jobId, inReview: requests.some(r => r.status === "pending" || r.status === "processing"), offList: !!listed && !listed.has(row.studentId) });
+      // A Coach's removal with Edit students is not a family withdrawal: say so, and whether its fee is canceled yet.
+      const removal = requests.find(r => r.source === "editStudents" && r.reinstatedAt === undefined && (r.status === "approved" || r.status === "pending" || r.status === "processing"));
+      const removedByCoach = removal ? { feeCancel: removal.jobId ? (removal.status === "approved" ? "canceled" as const : "canceling" as const) : null } : null;
+      withdrawn.push({ ...row, moneyDecision: !!approved?.jobId, inReview: !removal && requests.some(r => r.status === "pending" || r.status === "processing"), offList: !!listed && !listed.has(row.studentId), removedByCoach });
     }
     withdrawn.sort((a, b) => a.name.localeCompare(b.name));
     const shiftSettings = { shiftsEnabled: event.shiftsEnabled ?? false, maxShiftsPerStudent: event.maxShiftsPerStudent ?? null, minShiftsPerStudent: event.minShiftsPerStudent ?? 1, shiftCount: (await activeShifts(ctx, event._id)).length };
