@@ -11,6 +11,7 @@
 import type * as accounts from "../accounts.js";
 import type * as admin from "../admin.js";
 import type * as adminContact from "../adminContact.js";
+import type * as adultBulkInvites from "../adultBulkInvites.js";
 import type * as adultInviteEmail from "../adultInviteEmail.js";
 import type * as adultProfile from "../adultProfile.js";
 import type * as announcements from "../announcements.js";
@@ -71,6 +72,7 @@ import type * as historicalRoster from "../historicalRoster.js";
 import type * as http from "../http.js";
 import type * as lib_access from "../lib/access.js";
 import type * as lib_adminContact from "../lib/adminContact.js";
+import type * as lib_adultInvitations from "../lib/adultInvitations.js";
 import type * as lib_archivedEventAccess from "../lib/archivedEventAccess.js";
 import type * as lib_attendanceReportView from "../lib/attendanceReportView.js";
 import type * as lib_attendanceReports from "../lib/attendanceReports.js";
@@ -240,6 +242,7 @@ declare const fullApi: ApiFromModules<{
   accounts: typeof accounts;
   admin: typeof admin;
   adminContact: typeof adminContact;
+  adultBulkInvites: typeof adultBulkInvites;
   adultInviteEmail: typeof adultInviteEmail;
   adultProfile: typeof adultProfile;
   announcements: typeof announcements;
@@ -300,6 +303,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   "lib/access": typeof lib_access;
   "lib/adminContact": typeof lib_adminContact;
+  "lib/adultInvitations": typeof lib_adultInvitations;
   "lib/archivedEventAccess": typeof lib_archivedEventAccess;
   "lib/attendanceReportView": typeof lib_attendanceReportView;
   "lib/attendanceReports": typeof lib_attendanceReports;
