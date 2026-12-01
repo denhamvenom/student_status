@@ -5,11 +5,12 @@ import rateLimiter from "@convex-dev/rate-limiter/test";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { tokenHash } from "./lib/invitationIdentity";
-vi.mock("./lib/parentInviteEmail", () => ({ parentInviteEmailConfiguration: () => ({ apiKey: "synthetic", from: "Synthetic <test@example.invalid>", replyTo: "test@example.invalid", origin: "https://example.invalid" }) }));
+const emailSetUp = vi.hoisted(() => ({ on: true }));
+vi.mock("./lib/parentInviteEmail", () => ({ parentInviteEmailConfiguration: () => !emailSetUp.on ? null : ({ apiKey: "synthetic", from: "Synthetic <test@example.invalid>", replyTo: "test@example.invalid", origin: "https://example.invalid" }) }));
 const modules = import.meta.glob("./**/*.ts");
 // Fake timers keep the queued invitation emails from running on their own, so each test decides when (and whether) they are sent.
 const fetched = vi.fn(async (_url: string, _init: { body: string }) => new Response(JSON.stringify({ id: "synthetic" }), { status: 200 }));
-beforeEach(() => { vi.useFakeTimers(); fetched.mockClear(); vi.stubGlobal("fetch", fetched); });
+beforeEach(() => { emailSetUp.on = true; vi.useFakeTimers(); fetched.mockClear(); vi.stubGlobal("fetch", fetched); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 type Role = "coach" | "otherCoach" | "inactiveCoach" | "mentor" | "travelLead" | "parent" | "student";
@@ -171,7 +172,7 @@ describe("bulk adult invitations", () => {
     }));
     const emails = ["mentor@example.org", "open@example.org", "expired@example.org", "fresh@example.org"];
     const review = await f.coach.query(api.adultBulkInvites.preview, { emails, asOf: now });
-    expect(review.map(row => [row.skip, row.reason])).toEqual([["account", "Already has an account"], ["pending", "Already has an open invitation"], [null, null], [null, null]]);
+    expect(review.rows.map(row => [row.skip, row.reason])).toEqual([["account", "Already has an account"], ["pending", "Already has an open invitation"], [null, null], [null, null]]);
     const outcome = await f.coach.mutation(api.adultBulkInvites.create, { idempotencyKey: key(), rows: emails.map(email => person(email)) });
     expect(outcome).toMatchObject({ created: 2, skipped: 2 });
     expect((await f.coach.query(api.adultBulkInvites.result, { batchId: outcome.batchId }))?.rows.map(row => [row.email, row.outcome, row.reason, row.emailStatus])).toEqual([
@@ -180,6 +181,14 @@ describe("bulk adult invitations", () => {
     expect((await f.t.run(ctx => ctx.db.get(open)))?.status).toBe("pending");
     expect((await f.t.run(ctx => ctx.db.get(expired)))?.status).toBe("replaced");
     expect((await invitations(f)).filter(row => row.email === "open@example.org")).toHaveLength(1);
+  });
+
+  it("tells the review step only whether invitation email is set up", async () => {
+    const f = await fixture();
+    const ask = () => f.coach.query(api.adultBulkInvites.preview, { emails: [], asOf: Date.now() });
+    expect(await ask()).toEqual({ emailReady: true, rows: [] });
+    emailSetUp.on = false;
+    expect(await ask()).toEqual({ emailReady: false, rows: [] });
   });
 
   describe("the one-hour wait", () => {

@@ -36,6 +36,7 @@ export function BulkAdultInvite() {
   const shownStep = useRef(step)
   const refocusSummary = useRef(false)
   const reasonId = useId()
+  const leadOnlyId = useId()
   // Moving to another step puts the screen reader on the new step's heading. Comparing with the step already shown (rather than
   // skipping the first run) keeps the page from jumping on load, even when React runs effects twice in development.
   useEffect(() => { if (shownStep.current === step) return; shownStep.current = step; heading.current?.focus() }, [step])
@@ -44,16 +45,17 @@ export function BulkAdultInvite() {
 
   const reviews = useMemo(() => reviewAdultInviteDrafts(drafts), [drafts])
   const emails = useMemo(() => [...new Set(reviews.filter(review => review.problem === null).map(review => review.email))], [reviews])
-  const skips = useQuery(api.adultBulkInvites.preview, step === 'review' && emails.length ? { emails, asOf } : 'skip')
-  const skipReason = useMemo(() => new Map((skips ?? []).filter(row => row.skip).map(row => [row.email.trim().toLowerCase(), row.reason ?? ''])), [skips])
+  const skips = useQuery(api.adultBulkInvites.preview, step === 'review' ? { emails, asOf } : 'skip')
+  const skipReason = useMemo(() => new Map((skips?.rows ?? []).filter(row => row.skip).map(row => [row.email.trim().toLowerCase(), row.reason ?? ''])), [skips])
+  const emailOff = skips?.emailReady === false
   const states: RowState[] = reviews.map(review => review.problem !== null ? 'fix' : skips === undefined ? 'checking' : skipReason.has(review.email) ? 'skipped' : 'ready')
   const count = (state: RowState) => states.filter(item => item === state).length
   const ready = count('ready'), needFix = count('fix'), skipped = count('skipped'), checking = count('checking')
-  const whyDisabled = needFix > 0 ? text.whyFix(needFix) : checking > 0 ? text.checking : ready === 0 ? text.whyNobody : null
+  const whyDisabled = emailOff ? text.emailOff : needFix > 0 ? text.whyFix(needFix) : checking > 0 ? text.checking : ready === 0 ? text.whyNobody : null
   // Nothing to fix and nothing still checking, but nobody is ready: every row is skipped, so the only way forward is another file.
   const nobodyToSend = needFix === 0 && checking === 0 && ready === 0
   const grants = drafts.flatMap((row, index) => states[index] === 'ready' && row.role === 'travelLead'
-    ? [text.grantLine(row.name ? `${row.name} (${reviews[index].email})` : reviews[index].email, [...(row.financialEdit ? [copy.finance] : []), ...(row.healthExport ? [copy.health] : [])])]
+    ? [text.grantLine(row.name ? `${row.name} (${reviews[index].email})` : reviews[index].email, [text.travelLeadAccess, ...(row.financialEdit ? [copy.finance] : []), ...(row.healthExport ? [copy.health] : [])])]
     : [])
 
   const change = (id: number, patch: Partial<AdultInviteDraft>) => { setError(null); setDrafts(rows => rows.map(row => row.id === id ? { ...row, ...patch } : row)) }
@@ -94,19 +96,19 @@ export function BulkAdultInvite() {
         <p className="muted">{text.reviewHelp}</p>
         <p role="status" ref={summary} tabIndex={-1} className={styles.summaryLine}><strong>{text.summary(ready, needFix, skipped)}</strong>{checking > 0 && <span className="muted"> · {text.checking}</span>}</p>
         {needFix > 0 && <div className={styles.bulkActions}><Button variant="outline" onClick={() => { refocusSummary.current = true; setDrafts(rows => rows.filter((_, index) => states[index] !== 'fix')) }}>{text.removeFix(needFix)}</Button></div>}
+        {drafts.some(row => row.role !== 'travelLead') && <p id={leadOnlyId} className="muted tiny">{text.leadOnly}</p>}
         <div className={styles.reviewTable} role="region" tabIndex={0} aria-label={text.reviewTable}><table><caption className="sr-only">{text.reviewTable}</caption><thead><tr><th>{text.colRow}</th><th>{text.colName}</th><th>{text.colEmail}</th><th>{text.colRole}</th><th>{text.colAccess}</th><th>{text.colStatus}</th><th><span className="sr-only">{text.remove}</span></th></tr></thead><tbody>{drafts.map((row, index) => {
           const state = states[index]
           const lead = row.role === 'travelLead'
           return <tr key={row.id} className={lead ? styles.grantRow : undefined}>
             <td data-label={text.colRow} className={styles.cellRow}>{row.line}</td>
             <td data-label={text.colName} className={styles.cellName}><Input aria-label={text.nameFor(row.line)} value={row.name} maxLength={200} onChange={event => change(row.id, { name: event.target.value })}/></td>
-            <td data-label={text.colEmail} className={styles.cellMore}><Input type="email" autoComplete="off" aria-label={text.emailFor(row.line)} value={row.email} maxLength={254} onChange={event => change(row.id, { email: event.target.value })}/></td>
-            <td data-label={text.colRole} className={styles.cellMore}><NativeSelect aria-label={text.roleFor(row.line)} value={row.role === 'coach' ? '' : row.role} onChange={event => change(row.id, { role: event.target.value as AdultInviteDraft['role'] })}><NativeSelectOption value="">{text.chooseRoleOption}</NativeSelectOption><NativeSelectOption value="mentor">{copy.mentor}</NativeSelectOption><NativeSelectOption value="travelLead">{copy.mentorLead}</NativeSelectOption></NativeSelect>{lead && <span className={styles.grantMark}>{text.extraAccess}</span>}</td>
+            <td data-label={text.colEmail} className={`${styles.cellMore} ${styles.cellEmail}`}><Input type="email" autoComplete="off" aria-label={text.emailFor(row.line)} title={row.email} value={row.email} maxLength={254} onChange={event => change(row.id, { email: event.target.value })}/></td>
+            <td data-label={text.colRole} className={`${styles.cellMore} ${styles.cellRole}`}><NativeSelect aria-label={text.roleFor(row.line)} value={row.role === 'coach' ? '' : row.role} onChange={event => change(row.id, { role: event.target.value as AdultInviteDraft['role'] })}><NativeSelectOption value="">{text.chooseRoleOption}</NativeSelectOption><NativeSelectOption value="mentor">{copy.mentor}</NativeSelectOption><NativeSelectOption value="travelLead">{copy.mentorLead}</NativeSelectOption></NativeSelect>{lead && <span className={styles.grantMark}>{text.extraAccess}</span>}</td>
             <td data-label={text.colAccess} className={`${styles.cellMore} ${styles.cellAccess}`}>
               {/* A ticked box stays tickable so it can be turned off; an unticked one opens only for a Travel Lead. */}
-              <label className={styles.check}><Checkbox aria-label={text.moneyFor(row.line)} checked={row.financialEdit} disabled={!lead && !row.financialEdit} onCheckedChange={value => change(row.id, { financialEdit: value, unclearYesNo: { ...row.unclearYesNo, financialEdit: false } })}/><span>{copy.finance}</span></label>
-              <label className={styles.check}><Checkbox aria-label={text.healthFor(row.line)} checked={row.healthExport} disabled={!lead && !row.healthExport} onCheckedChange={value => change(row.id, { healthExport: value, unclearYesNo: { ...row.unclearYesNo, healthExport: false } })}/><span>{copy.health}</span></label>
-              {!lead && <span className="muted tiny">{text.leadOnly}</span>}
+              <label className={styles.check}><Checkbox aria-label={text.moneyFor(row.line)} checked={row.financialEdit} disabled={!lead && !row.financialEdit} aria-describedby={lead ? undefined : leadOnlyId} onCheckedChange={value => change(row.id, { financialEdit: value, unclearYesNo: { ...row.unclearYesNo, financialEdit: false } })}/><span>{copy.finance}</span></label>
+              <label className={styles.check}><Checkbox aria-label={text.healthFor(row.line)} checked={row.healthExport} disabled={!lead && !row.healthExport} aria-describedby={lead ? undefined : leadOnlyId} onCheckedChange={value => change(row.id, { healthExport: value, unclearYesNo: { ...row.unclearYesNo, healthExport: false } })}/><span>{copy.health}</span></label>
             </td>
             <td data-label={text.colStatus} className={styles.cellStatus}>{state === 'fix' ? <span className="open-text">{reviews[index].problem}</span> : state === 'skipped' ? <span className="muted">{skipReason.get(reviews[index].email)}</span> : state === 'ready' ? <span className="ready-text">{text.ready}</span> : <span className="muted">{text.checking}</span>}</td>
             <td className={styles.cellRemove}><Button variant="outline" aria-label={text.removeFor(row.line)} onClick={() => setDrafts(rows => rows.filter(item => item.id !== row.id))}>{text.remove}</Button></td>

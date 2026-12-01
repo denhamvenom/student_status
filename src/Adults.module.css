@@ -44,11 +44,14 @@
 .fileChoice { display: grid; gap: 6px; font-weight: 600; }
 .bulkActions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .reviewTable { width: 100%; overflow-x: auto; }
-.reviewTable table { min-width: 900px; }
+.reviewTable table { min-width: 1060px; table-layout: fixed; }
+.reviewTable th:nth-child(1) { width: 44px; } .reviewTable th:nth-child(2) { width: 150px; } .reviewTable th:nth-child(3) { width: 260px; }
+.reviewTable th:nth-child(4) { width: 150px; } .reviewTable th:nth-child(5) { width: 190px; } .reviewTable th:nth-child(6) { width: 180px; } .reviewTable th:nth-child(7) { width: 86px; }
 .reviewTable td { vertical-align: top; }
 .reviewTable td:first-child { width: 48px; }
-.reviewTable input:not([type=checkbox]), .reviewTable select { width: 100%; min-width: 140px; }
+.reviewTable input:not([type=checkbox]), .reviewTable select { width: 100%; min-width: 0; }
 .reviewTable .check { min-height: 32px; }
+.cellMore { min-width: 0; }
 .cellStatus { max-width: 280px; overflow-wrap: anywhere; }
 .grantRow { background: var(--purple-100); }
 .grantMark { display: block; margin-top: 4px; font-size: 12px; font-weight: 700; color: var(--accent-text); }
@@ -61,14 +64,16 @@
   .reviewTable { overflow: visible; }
   .reviewTable table, .reviewTable tbody { display: block; width: 100%; min-width: 0; }
   .reviewTable thead { display: none; }
-  .reviewTable tr { display: flex; flex-direction: column; padding: 8px 4px; border-bottom: 1px solid var(--border-default); }
-  .reviewTable td { display: block; width: 100%; border: 0; padding: 3px 0; }
-  .reviewTable .cellAccess { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
-  .reviewTable .cellAccess::before { flex-basis: 100%; }
-  .reviewTable .cellAccess > span:not(.check) { flex-basis: 100%; }
-  .reviewTable td:first-child { width: 100%; }
-  .reviewTable td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 700; color: var(--text-muted); }
-  .cellRow { order: 0; } .cellName { order: 1; } .cellStatus { order: 2; max-width: none; } .cellMore { order: 3; } .cellRemove { order: 4; }
+  .reviewTable tr { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2px 12px; padding: 8px 4px; border-bottom: 1px solid var(--border-default); }
+  .reviewTable td { display: block; width: 100%; border: 0; padding: 2px 0; min-width: 0; }
+  .reviewTable td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 1px; font-size: 12px; line-height: 1.2; font-weight: 700; color: var(--text-muted); }
+  /* Row number and status share the first line; Role and Access sit side by side when they fit. */
+  .reviewTable td.cellRow { width: auto; flex: 0 0 auto; order: 0; }
+  .reviewTable td.cellStatus { width: auto; flex: 1 1 0; max-width: none; order: 1; }
+  .reviewTable td.cellName { order: 2; } .reviewTable td.cellEmail { order: 3; }
+  .reviewTable td.cellRole { width: auto; flex: 1 1 150px; order: 4; }
+  .reviewTable td.cellAccess { width: auto; flex: 1 1 190px; order: 5; display: block; }
+  .reviewTable td.cellRemove { order: 6; }
   .reviewTable .check { min-height: 44px; }
   .bulk { gap: 10px; }
   .cellRemove button { width: 100%; min-height: 44px; }

@@ -27,16 +27,18 @@ const emailStatus = v.union(v.literal("queued"), v.literal("sent"), v.literal("f
 /** What the review step shows for emails the upload would skip. The upload itself decides again when it runs. */
 export const preview = query({
   args: { emails: v.array(v.string()), asOf: v.number() },
-  returns: v.array(v.object({ email: v.string(), skip: v.union(skipKind, v.null()), reason: v.union(v.string(), v.null()) })),
+  returns: v.object({ emailReady: v.boolean(), rows: v.array(v.object({ email: v.string(), skip: v.union(skipKind, v.null()), reason: v.union(v.string(), v.null()) })) }),
   handler: async (ctx, args) => {
     const actor = await viewer(ctx); requireRole(actor, "coach");
     if (args.emails.length > MAX_ADULT_INVITE_ROWS) throw new ConvexError(`Upload at most ${MAX_ADULT_INVITE_ROWS} people at a time. Split the file, then try again.`);
     // A query can't read the clock, and `adultInviteBlock` is only a read; the page passes the time it reviewed the file.
-    return await Promise.all(args.emails.map(async raw => {
+    const rows = await Promise.all(args.emails.map(async raw => {
       const email = raw.trim().toLowerCase();
       const { block } = await adultInviteBlock(ctx, email, args.asOf, true);
       return { email: raw, skip: block?.kind ?? null, reason: block ? inviteSkipReasons[block.kind] : null };
     }));
+    // Only whether invitation email is set up, never its settings, so the review step can say so before Send. `create` checks again.
+    return { emailReady: parentInviteEmailConfiguration() !== null, rows };
   },
 });
 
