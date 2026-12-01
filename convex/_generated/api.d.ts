@@ -37,6 +37,7 @@ import type * as developerScenarios from "../developerScenarios.js";
 import type * as developerSignIn from "../developerSignIn.js";
 import type * as developmentRehearsal from "../developmentRehearsal.js";
 import type * as eventArchive from "../eventArchive.js";
+import type * as eventAudienceEdit from "../eventAudienceEdit.js";
 import type * as eventCalendar from "../eventCalendar.js";
 import type * as eventEnrollment from "../eventEnrollment.js";
 import type * as eventOperations from "../eventOperations.js";
@@ -268,6 +269,7 @@ declare const fullApi: ApiFromModules<{
   developerSignIn: typeof developerSignIn;
   developmentRehearsal: typeof developmentRehearsal;
   eventArchive: typeof eventArchive;
+  eventAudienceEdit: typeof eventAudienceEdit;
   eventCalendar: typeof eventCalendar;
   eventEnrollment: typeof eventEnrollment;
   eventOperations: typeof eventOperations;

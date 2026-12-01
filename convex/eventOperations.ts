@@ -45,10 +45,16 @@ export const workspace = query({
     // Withdrawn students for "Put back on event": whether a reviewed withdrawal moved money, and whether one is still in review.
     // Display hints only, from each student's newest rows (putBackOnEvent re-checks the full history).
     const withdrawn = [];
+    // On a "Specific students" event, a student taken off the list stays shown here but can be put back only after Edit
+    // students adds them again (putBackOnEvent refuses it too).
+    const listed = event.audienceKind === "students" ? new Set((await ctx.db.query("eventAudienceStudents").withIndex("by_eventId", q => q.eq("eventId", event._id)).take(501)).map(row => row.studentId)) : null;
     for (const row of students.filter(p => p.status === "withdrawn" && p.active)) {
       const requests = await recentWithdrawals(ctx, event._id, row.studentId);
       const approved = activeApprovedWithdrawal(requests);
-      withdrawn.push({ ...row, moneyDecision: !!approved?.jobId, inReview: requests.some(r => r.status === "pending" || r.status === "processing") });
+      // A Coach's removal with Edit students is not a family withdrawal: say so, and whether its fee is canceled yet.
+      const removal = requests.find(r => r.source === "editStudents" && r.reinstatedAt === undefined && (r.status === "approved" || r.status === "pending" || r.status === "processing"));
+      const removedByCoach = removal ? { feeCancel: removal.jobId ? (removal.status === "approved" ? "canceled" as const : "canceling" as const) : null } : null;
+      withdrawn.push({ ...row, moneyDecision: !!approved?.jobId, inReview: !removal && requests.some(r => r.status === "pending" || r.status === "processing"), offList: !!listed && !listed.has(row.studentId), removedByCoach });
     }
     withdrawn.sort((a, b) => a.name.localeCompare(b.name));
     const shiftSettings = { shiftsEnabled: event.shiftsEnabled ?? false, maxShiftsPerStudent: event.maxShiftsPerStudent ?? null, minShiftsPerStudent: event.minShiftsPerStudent ?? 1, shiftCount: (await activeShifts(ctx, event._id)).length };
