@@ -95,9 +95,9 @@ export function BulkAdultInvite() {
       {drafts.length === 0 ? <><p className="muted">{text.noRows}</p><div className={styles.bulkActions}><Button onClick={startOver}>{text.chooseAnother}</Button></div></> : <>
         <p className="muted">{text.reviewHelp}</p>
         <p role="status" ref={summary} tabIndex={-1} className={styles.summaryLine}><strong>{text.summary(ready, needFix, skipped)}</strong>{checking > 0 && <span className="muted"> · {text.checking}</span>}</p>
+        {emailOff && <p className="open-text">{text.emailOff}</p>}
         {needFix > 0 && <div className={styles.bulkActions}><Button variant="outline" onClick={() => { refocusSummary.current = true; setDrafts(rows => rows.filter((_, index) => states[index] !== 'fix')) }}>{text.removeFix(needFix)}</Button></div>}
-        {drafts.some(row => row.role !== 'travelLead') && <p id={leadOnlyId} className="muted tiny">{text.leadOnly}</p>}
-        <div className={styles.reviewTable} role="region" tabIndex={0} aria-label={text.reviewTable}><table><caption className="sr-only">{text.reviewTable}</caption><thead><tr><th>{text.colRow}</th><th>{text.colName}</th><th>{text.colEmail}</th><th>{text.colRole}</th><th>{text.colAccess}</th><th>{text.colStatus}</th><th><span className="sr-only">{text.remove}</span></th></tr></thead><tbody>{drafts.map((row, index) => {
+        <div className={styles.reviewTable} role="region" tabIndex={0} aria-label={text.reviewTable}><table><caption className="sr-only">{text.reviewTable}</caption><thead><tr><th>{text.colRow}</th><th>{text.colName}</th><th>{text.colEmail}</th><th>{text.colRole}</th><th>{text.colAccess}{drafts.some(row => row.role !== 'travelLead') && <span id={leadOnlyId} className={styles.accessHint}>{text.leadOnly}</span>}</th><th>{text.colStatus}</th><th><span className="sr-only">{text.remove}</span></th></tr></thead><tbody>{drafts.map((row, index) => {
           const state = states[index]
           const lead = row.role === 'travelLead'
           return <tr key={row.id} className={lead ? styles.grantRow : undefined}>
@@ -107,6 +107,7 @@ export function BulkAdultInvite() {
             <td data-label={text.colRole} className={`${styles.cellMore} ${styles.cellRole}`}><NativeSelect aria-label={text.roleFor(row.line)} value={row.role === 'coach' ? '' : row.role} onChange={event => change(row.id, { role: event.target.value as AdultInviteDraft['role'] })}><NativeSelectOption value="">{text.chooseRoleOption}</NativeSelectOption><NativeSelectOption value="mentor">{copy.mentor}</NativeSelectOption><NativeSelectOption value="travelLead">{copy.mentorLead}</NativeSelectOption></NativeSelect>{lead && <span className={styles.grantMark}>{text.extraAccess}</span>}</td>
             <td data-label={text.colAccess} className={`${styles.cellMore} ${styles.cellAccess}`}>
               {/* A ticked box stays tickable so it can be turned off; an unticked one opens only for a Travel Lead. */}
+              {!lead && <span aria-hidden="true" className={styles.accessHintCard}>{text.leadOnly}</span>}
               <label className={styles.check}><Checkbox aria-label={text.moneyFor(row.line)} checked={row.financialEdit} disabled={!lead && !row.financialEdit} aria-describedby={lead ? undefined : leadOnlyId} onCheckedChange={value => change(row.id, { financialEdit: value, unclearYesNo: { ...row.unclearYesNo, financialEdit: false } })}/><span>{copy.finance}</span></label>
               <label className={styles.check}><Checkbox aria-label={text.healthFor(row.line)} checked={row.healthExport} disabled={!lead && !row.healthExport} aria-describedby={lead ? undefined : leadOnlyId} onCheckedChange={value => change(row.id, { healthExport: value, unclearYesNo: { ...row.unclearYesNo, healthExport: false } })}/><span>{copy.health}</span></label>
             </td>
@@ -115,11 +116,10 @@ export function BulkAdultInvite() {
           </tr>
         })}</tbody></table></div>
         {grants.length > 0 && <section aria-labelledby={`${reasonId}-grants`} className={styles.grants}><h4 id={`${reasonId}-grants`}>{text.grantTitle}</h4><p className="muted">{text.grantHelp}</p><ul>{grants.map(line => <li key={line}>{line}</li>)}</ul></section>}
-        {ready > 0 && <p>{text.confirm(ready)}</p>}
+        {ready > 0 && !emailOff && <p>{text.confirm(ready)}</p>}
         {skipped > 0 && <p className="muted">{text.skippedNote(skipped)}</p>}
         {error !== null && <><p role="alert" className="open-text">{userFacingError(error, text.failed)}</p><ContactAdminFor error={error}/></>}
-        {whyDisabled && <p id={reasonId} className="muted">{whyDisabled}</p>}
-        <div className={`${styles.bulkActions} ${styles.bar}`}><Button variant={nobodyToSend ? 'default' : 'outline'} disabled={busy} onClick={startOver}>{text.chooseAnother}</Button><Button disabled={busy || whyDisabled !== null} aria-describedby={whyDisabled ? reasonId : undefined} onClick={() => void send()}>{busy ? text.sending : text.send(ready)}</Button></div>
+        <div className={`${styles.bulkActions} ${styles.bar}`}>{whyDisabled && <p id={reasonId} role="status" className={`muted ${styles.barReason}`}>{emailOff ? text.emailOffShort : whyDisabled}</p>}<Button variant={nobodyToSend ? 'default' : 'outline'} disabled={busy} onClick={startOver}>{text.chooseAnother}</Button><Button disabled={busy || whyDisabled !== null} aria-describedby={whyDisabled ? reasonId : undefined} onClick={() => void send()}>{busy ? text.sending : text.send(ready)}</Button></div>
       </>}
     </>}
     {step === 'done' && batchId && <BulkResult batchId={batchId} reviewSkipped={reviewSkipped} onAnother={startOver}/>}

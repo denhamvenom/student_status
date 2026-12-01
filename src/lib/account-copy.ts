@@ -55,6 +55,7 @@ export const accountCopy = {
       travelLeadAccess: 'Travel Lead',
       grantLine: (who: string, parts: string[]) => [who, ...parts].join(' · '),
       emailOff: 'Invitation email isn’t set up yet, so nothing can be sent. Ask the person who set up Venom Status for your team to turn it on.',
+      emailOffShort: 'Invitation email isn’t set up yet, so Send is off.',
       chooseAnother: 'Choose a different file',
       whyFix: (count: number) => `Fix or remove the ${count === 1 ? 'row that needs a fix' : `${count} rows that need a fix`} to send.`,
       whyNobody: 'Everyone in this file already has an account or an open invitation, so there’s nobody to send to.',

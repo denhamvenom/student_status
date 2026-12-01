@@ -34,19 +34,23 @@
   .rolePicker { max-width: none; }
   .dialog { padding: 20px; }
 }
-.wizardRow { min-width: 0; scroll-margin-top: 72px; }
+.wizardRow { min-width: 0; max-width: 100%; scroll-margin-top: 72px; }
 .wizard { overflow: visible; }
 .summaryLine:focus-visible { outline: 2px solid var(--venom-purple); outline-offset: 2px; }
-.bulk { display: grid; gap: 14px; }
+.bulk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .bulk > p { margin: 0; }
 .stepHeading { margin: 0; font-size: 18px; }
 .stepHeading:focus-visible { outline: 2px solid var(--venom-purple); outline-offset: 2px; }
 .fileChoice { display: grid; gap: 6px; font-weight: 600; }
 .bulkActions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .reviewTable { width: 100%; overflow-x: auto; }
-.reviewTable table { min-width: 1060px; table-layout: fixed; }
-.reviewTable th:nth-child(1) { width: 44px; } .reviewTable th:nth-child(2) { width: 150px; } .reviewTable th:nth-child(3) { width: 260px; }
-.reviewTable th:nth-child(4) { width: 150px; } .reviewTable th:nth-child(5) { width: 190px; } .reviewTable th:nth-child(6) { width: 180px; } .reviewTable th:nth-child(7) { width: 86px; }
+.reviewTable table { min-width: 1024px; table-layout: fixed; }
+.reviewTable th:nth-child(1) { width: 44px; } .reviewTable th:nth-child(2) { width: 140px; } .reviewTable th:nth-child(3) { width: 300px; }
+.reviewTable th:nth-child(4) { width: 140px; } .reviewTable th:nth-child(5) { width: 170px; } .reviewTable th:nth-child(6) { width: 150px; } .reviewTable th:nth-child(7) { width: 80px; }
+.reviewTable th { vertical-align: top; }
+.accessHint { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--text-muted); }
+.accessHintCard { display: none; font-size: 12px; color: var(--text-muted); }
+.barReason { flex: 1 1 100%; margin: 0; text-align: right; }
 .reviewTable td { vertical-align: top; }
 .reviewTable td:first-child { width: 48px; }
 .reviewTable input:not([type=checkbox]), .reviewTable select { width: 100%; min-width: 0; }
@@ -75,6 +79,8 @@
   .reviewTable td.cellAccess { width: auto; flex: 1 1 190px; order: 5; display: block; }
   .reviewTable td.cellRemove { order: 6; }
   .reviewTable .check { min-height: 44px; }
+  .accessHintCard { display: block; }
+  .barReason { text-align: left; }
   .bulk { gap: 10px; }
   .cellRemove button { width: 100%; min-height: 44px; }
   .bulkActions { flex-direction: column; align-items: stretch; }
