@@ -6,7 +6,7 @@ import { internalMutation, internalQuery, mutation, query, type MutationCtx, typ
 import {
   ASSISTANT_CATEGORIES, ASSISTANT_EXPIRY_DAYS, ASSISTANT_EXPIRY_REMINDER_DAYS, ASSISTANT_KEY_NAME_MAX, ASSISTANT_KEYS_PATH, ASSISTANT_KEYS_PER_COACH,
   ASSISTANT_MAX_LEVEL, ASSISTANT_OPERATIONS, ASSISTANT_PREVIEW_MAX_LINES, ASSISTANT_REQUEST_TTL_MS, ASSISTANT_TOKEN_PREFIX, ASSISTANT_TOKEN_VISIBLE_LENGTH, ASSISTANT_CATEGORY_INFO, DAY_MS,
-  isAssistantOperationName, isSensitiveCategory, levelAllows, levelWithinMax, writeNeedsApproval,
+  isAssistantOperationName, isSensitiveOperation, levelAllows, levelWithinMax, operationNeedsApproval,
   type AssistantOperationName, type AssistantPreview, type AssistantScopes,
 } from "../shared/assistant-keys";
 import { audit, requireRole, viewer, type AppUser } from "./lib/access";
@@ -141,7 +141,9 @@ export const runWrite = internalMutation({
     const op = writeOperation(operation);
     const parsed = parseAssistantArgs(ctx, ASSISTANT_OPERATIONS[operation].args, args.args);
     const { summary: preview, lines: previewLines } = await buildPreview(ctx, op, coach, parsed);
-    const needsApproval = writeNeedsApproval(key.confirmationMode, ASSISTANT_OPERATIONS[operation].category);
+    const needsApproval = operationNeedsApproval(key.confirmationMode, operation);
+    // A change the app would refuse is refused now, with the app's own message, instead of reaching the Coach.
+    if (args.dryRun || needsApproval) await checkWithApp(ctx, key._id, operation, parsed);
     if (args.dryRun) return { status: "preview" as const, operation, preview, previewLines, needsApproval };
     const limit = await limiter.limit(ctx, "assistantWrite", { key: key._id });
     if (!limit.ok) throw assistantError("rate_limited", "This assistant key made too many changes in the last hour.", "Wait, then try again.", limit.retryAfter);
@@ -162,6 +164,44 @@ export const runWrite = internalMutation({
     return { status: "done" as const, operation, result: result ?? null };
   },
 });
+
+/** What trialWrite throws when the app accepted the change, so the trial's writes roll back. */
+const TRIAL_PASSED = "assistantTrialPassed";
+
+/**
+ * Check-on-request: runs the operation exactly as approval would (same helper, same Coach, same checks), then throws so
+ * every write it made rolls back, including scheduled work. Called only as a nested mutation from runWrite.
+ */
+export const trialWrite = internalMutation({
+  args: { keyId: v.id("assistantKeys"), operation: v.string(), args: v.any() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { key, coach } = await liveKey(ctx, await ctx.db.get(args.keyId), Date.now());
+    const operation = operationOrThrow(args.operation);
+    if (isReadOperation(operation)) throw assistantError("bad_request", `"${operation}" only reads data.`, "Send it without dryRun to POST /assistant/v1/run.");
+    requireScope(key, operation, "write");
+    await writeOperation(operation).run(ctx, coach, parseAssistantArgs(ctx, ASSISTANT_OPERATIONS[operation].args, args.args));
+    throw new ConvexError({ [TRIAL_PASSED]: true });
+  },
+});
+
+function trialPassed(error: unknown) {
+  return error instanceof ConvexError && !!error.data && typeof error.data === "object" && (error.data as Record<string, unknown>)[TRIAL_PASSED] === true;
+}
+
+/** Tries the change and rolls it back; a refusal becomes a 409 or 422 carrying the app's own message. */
+async function checkWithApp(ctx: MutationCtx, keyId: Id<"assistantKeys">, operation: AssistantOperationName, args: Record<string, unknown>) {
+  try {
+    await ctx.runMutation(assistantRefs.trialWrite, { keyId, operation, args });
+  } catch (error) {
+    if (trialPassed(error)) return;
+    if (error instanceof ConvexError && error.data && typeof error.data === "object" && "code" in error.data) throw error;
+    const message = errorMessage(error);
+    if (/changed since|changed after|changed or is still/i.test(message)) throw assistantError("conflict", message, "Read the records again to get their latest state, then send a new request. Nothing was changed.");
+    throw assistantError("rejected", message, "Nothing was changed and nothing was sent to the Coach. Fix what the message describes, or ask the Coach to do it in Venom Status.");
+  }
+  throw assistantError("server_error", "Venom Status couldn't check this change.", "Try again in a minute. If it keeps happening, tell the Coach.");
+}
 
 const requestStatusResult = v.object({
   requestId: v.id("assistantRequests"), operation: v.string(), status: assistantRequestStatusValidator, preview: v.string(), previewLines: v.array(v.string()), createdAt: v.number(), expiresAt: v.number(),
@@ -315,7 +355,7 @@ export const listPendingRequests = query({
       if (row.expiresAt <= args.now || !isAssistantOperationName(row.operation)) continue;
       const key = await ctx.db.get(row.keyId);
       const info = ASSISTANT_OPERATIONS[row.operation];
-      out.push({ requestId: row._id, keyId: row.keyId, keyName: key?.name ?? "Deleted key", operation: row.operation, operationLabel: info.label, category: info.category, sensitive: isSensitiveCategory(info.category), preview: row.preview, previewLines: row.previewLines ?? [], createdAt: row.createdAt, expiresAt: row.expiresAt });
+      out.push({ requestId: row._id, keyId: row.keyId, keyName: key?.name ?? "Deleted key", operation: row.operation, operationLabel: info.label, category: info.category, sensitive: isSensitiveOperation(row.operation), preview: row.preview, previewLines: row.previewLines ?? [], createdAt: row.createdAt, expiresAt: row.expiresAt });
     }
     return out;
   },

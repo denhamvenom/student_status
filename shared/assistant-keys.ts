@@ -29,12 +29,18 @@
  *   (unknown operation or request), 409 conflict (the record changed; reload and try again), 422 rejected (the app
  *   refused the change, with the app's own message), 429 rate_limited (with `retryAfterMs`), 500 server_error.
  *
+ * Check on request: before a write is previewed or sent for approval, the server tries it as the key's Coach and rolls
+ * it back, so a change the app would refuse comes back at once as 422 (or 409) with the app's message.
+ *
  * List operations take `{ cursor?: string | null, limit?: number }` and return `{ items, nextCursor }`
  * (`nextCursor` is null on the last page). Ids are Convex document ids as strings. Money is integer cents.
- * Times are Unix milliseconds.
+ * Times are Unix milliseconds. List arguments (kind "list") have `maxItems`; a longer list is a 400 that says to split it.
+ * Money writes take a `requestKey`: the same change sent again with the same key is not made twice.
  *
- * Never possible with any key: creating, changing or revoking keys; changing roles or accounts; season transitions;
- * permanent deletions or record purges; signing as a parent; approving pending requests. Health is read-only at most.
+ * Never possible with any key: creating, changing or revoking keys; changing roles, accounts or sign-in emails; linking
+ * parents; season transitions; permanent deletions or record purges; signing as a parent or recording a signed form;
+ * approving pending requests; Zeffy, Team Calendar or other connection settings; payouts and transfers out of a
+ * student's account; editing recorded payments. Health is read-only at most.
  */
 
 export const ASSISTANT_API_PREFIX = "/assistant/v1";
@@ -96,13 +102,22 @@ export const ASSISTANT_REQUEST_STATUSES = ["pending", "approved", "denied", "exp
 export type AssistantRequestStatusName = (typeof ASSISTANT_REQUEST_STATUSES)[number];
 
 /** Arguments are described with this small schema so an MCP server can build tool input schemas from it. */
-export type AssistantArgSpec =
+export type AssistantScalarArgSpec =
   | { kind: "id"; table: string; description: string; optional?: boolean }
-  | { kind: "string"; maxLength: number; description: string; optional?: boolean; nullable?: boolean }
+  | { kind: "string"; maxLength: number; minLength?: number; description: string; optional?: boolean; nullable?: boolean }
   | { kind: "number"; description: string; integer?: boolean; min?: number; max?: number; optional?: boolean; nullable?: boolean }
   | { kind: "boolean"; description: string; optional?: boolean }
   | { kind: "enum"; values: readonly string[]; description: string; optional?: boolean }
   | { kind: "literalTrue"; description: string };
+/**
+ * A list of ids or of small objects (one per student, for example). `uniqueBy` names the field (or "self" for an id list)
+ * that may not repeat. Lists longer than `maxItems` are refused with a plain message to split the request.
+ */
+export type AssistantListArgSpec = {
+  kind: "list"; description: string; minItems: number; maxItems: number; optional?: boolean; uniqueBy?: string;
+  item: AssistantScalarArgSpec | { kind: "object"; fields: Record<string, AssistantScalarArgSpec> };
+};
+export type AssistantArgSpec = AssistantScalarArgSpec | AssistantListArgSpec;
 export type AssistantArgsSpec = Record<string, AssistantArgSpec>;
 
 const PAGE_ARGS = {
@@ -111,8 +126,27 @@ const PAGE_ARGS = {
 } as const satisfies AssistantArgsSpec;
 const STUDENT = { studentId: { kind: "id", table: "students", description: "The student's id (from roster.list)." } } as const satisfies AssistantArgsSpec;
 const EVENT = { eventId: { kind: "id", table: "events", description: "The event's id (from events.list)." } } as const satisfies AssistantArgsSpec;
+const STUDENT_ID = { kind: "id", table: "students", description: "A student's id (from roster.list)." } as const satisfies AssistantScalarArgSpec;
+/** The app's own retry key: the same key with the same details returns the first result instead of changing anything twice. */
+const REQUEST_KEY = { requestKey: { kind: "string", minLength: 8, maxLength: 100, description: "A unique text you make up for this change (8 to 100 characters). If you send the same change again with the same key, it is not made twice. Use a new key for each new change." } } as const satisfies AssistantArgsSpec;
+const MONEY_REASON = { reason: { kind: "string", minLength: 8, maxLength: 1000, description: "Why, in plain words (at least 8 characters). The Coach and Recent changes show it." } } as const satisfies AssistantArgsSpec;
 
-type OperationDefinition = { category: AssistantCategory; access: "read" | "write"; label: string; description: string; args: AssistantArgsSpec };
+/** Most items one assistant request may carry. Bigger lists are refused with a message to split them. */
+export const ASSISTANT_LIMITS = {
+  /** Students per fundraiser posting request (the app posts up to 500 per posting; this keeps one request easy to review). */
+  fundraiserRows: 100,
+  /** Students one Add a fee request charges. */
+  feeStudents: 50,
+  /** Students one FIRST verification request covers. */
+  firstStudents: 50,
+  /** Students one requirement check-off covers. */
+  requirementStudents: 100,
+  /** Students added plus removed in one Edit students request (the app's own limit). */
+  audienceStudents: 200,
+} as const;
+
+/** `sensitive`: a write outside a sensitive area that still waits for approval under "sensitive" (it can add or cancel fees). */
+type OperationDefinition = { category: AssistantCategory; access: "read" | "write"; label: string; description: string; args: AssistantArgsSpec; sensitive?: true };
 
 export const ASSISTANT_OPERATIONS = {
   "roster.list": { category: "roster", access: "read", label: "List students", description: "Active students this season: name, subteam, grade, Travel Team, groups and whether they have an account.", args: { ...PAGE_ARGS } },
@@ -133,6 +167,54 @@ export const ASSISTANT_OPERATIONS = {
   "health.status": { category: "health", access: "read", label: "Health information status", description: "Whether a student's health information is confirmed, entered or missing. Never the details.", args: { ...STUDENT } },
   "announcements.list": { category: "announcements", access: "read", label: "List announcements", description: "Pinned announcements and the newest unpinned ones.", args: {} },
   "announcements.create": { category: "announcements", access: "write", label: "Post an announcement", description: "Post an announcement and notify its audience.", args: { title: { kind: "string", maxLength: 80, optional: true, description: "Optional title." }, body: { kind: "string", maxLength: 500, description: "Message." }, audience: { kind: "enum", values: ["students", "parents", "both", "staff", "everyone"], optional: true, description: "Who sees it (default students)." }, pin: { kind: "boolean", description: "Pin it to Home." }, showUntil: { kind: "number", optional: true, description: "Optional time it stops showing." }, urgent: { kind: "boolean", optional: true, description: "Send as urgent (delivered right away)." } } },
+
+  // Fundraisers (Money → Fundraisers).
+  "fundraisers.list": { category: "funds", access: "read", label: "List fundraisers", description: "This season's fundraisers, newest change first: name, state, split and revision.", args: { ...PAGE_ARGS, limit: { ...PAGE_ARGS.limit, max: 30, description: "Items per page, 1 to 30 (default 25)." } } },
+  "fundraisers.get": { category: "funds", access: "read", label: "Fundraiser totals", description: "One fundraiser's split, state and totals, and a page of active students with the gross amount posted for each, their Fundraising credit and the team share.", args: { fundraiserId: { kind: "id", table: "fundraisers", description: "The fundraiser's id (from fundraisers.list)." }, ...PAGE_ARGS, limit: { ...PAGE_ARGS.limit, max: 30, description: "Students per page, 1 to 30 (default 25)." } } },
+  "fundraisers.create": { category: "funds", access: "write", label: "Create a fundraiser", description: "Create a fundraiser for this season with its split. studentBps + teamBps must be 10000 (basis points: 6000 = 60%). Only a Coach can do this.", args: { name: { kind: "string", minLength: 1, maxLength: 150, description: "Fundraiser name, unique this season." }, studentBps: { kind: "number", integer: true, min: 0, max: 10000, description: "Share of each gross amount that becomes the student's Fundraising credit, in basis points (6000 = 60%)." }, teamBps: { kind: "number", integer: true, min: 0, max: 10000, description: "Share the team keeps, in basis points. studentBps + teamBps = 10000." }, ...REQUEST_KEY } },
+  "fundraisers.postTotals": { category: "funds", access: "write", label: "Post fundraiser totals", description: `Set each student's total gross amount raised for one fundraiser (the running total, not an increase). The fundraiser's split turns it into Fundraising credit and team share. Up to ${ASSISTANT_LIMITS.fundraiserRows} students per request; send the rest in another request after this one finishes posting.`, args: { fundraiserId: { kind: "id", table: "fundraisers", description: "The fundraiser's id (from fundraisers.list)." }, rows: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.fundraiserRows, uniqueBy: "studentId", description: "One row per student: { studentId, grossCents }.", item: { kind: "object", fields: { studentId: STUDENT_ID, grossCents: { kind: "number", integer: true, min: 0, description: "The student's total gross amount raised, in cents." } } } }, ...MONEY_REASON, ...REQUEST_KEY } },
+
+  // Fees and payments (Money).
+  "fees.addCharge": { category: "fees", access: "write", label: "Add a fee", description: `Add the same fee to up to ${ASSISTANT_LIMITS.feeStudents} students. With eventId, every student must be signed up (confirmed) for that event. Available funds pay it at once in fee order.`, args: { studentIds: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.feeStudents, uniqueBy: "self", description: "The students to charge.", item: STUDENT_ID }, label: { kind: "string", minLength: 1, maxLength: 150, description: "Fee name the family sees." }, amountCents: { kind: "number", integer: true, min: 1, max: 10_000_000, description: "Amount in cents." }, eventId: { kind: "id", table: "events", optional: true, description: "Optional event the fee is for." }, category: { kind: "enum", values: ["main", "extra"], optional: true, description: "For an event fee: main or extra (extras are canceled when a student withdraws)." }, dueAt: { kind: "number", optional: true, description: "Optional due date (Unix milliseconds)." }, ...REQUEST_KEY } },
+  "fees.recordPayment": { category: "fees", access: "write", label: "Record a payment", description: "Record a cash, check or other payment for one student, the same as Record payment. It pays the student's fees in fee order. A payment that would leave the student $1,000 or more over Balance due needs confirmLargeOverpayment: true.", args: { ...STUDENT, amountCents: { kind: "number", integer: true, min: 1, max: 10_000_000, description: "Amount in cents." }, method: { kind: "enum", values: ["cash", "check", "other"], description: "How it was paid." }, reference: { kind: "string", maxLength: 150, description: "Check number, or receipt number or note for other. May be empty for cash." }, receivedAt: { kind: "number", integer: true, min: 0, description: "When it was received (Unix milliseconds)." }, note: { kind: "string", maxLength: 1000, optional: true, description: "Optional note." }, confirmLargeOverpayment: { kind: "boolean", optional: true, description: "true to record a payment that leaves the student $1,000 or more over Balance due." }, ...REQUEST_KEY } },
+  "fees.correctCharge": { category: "fees", access: "write", label: "Correct a fee", description: "Change one fee's amount (adjustment) or lower it (cancellation), the same as Correct fee. Money already paid above the new amount goes back to the student's account and pays their other fees. Only a Coach can do this.", args: { chargeId: { kind: "id", table: "charges", description: "The fee's id (from fees.charges)." }, kind: { kind: "enum", values: ["adjustment", "cancellation"], description: "adjustment sets a new amount; cancellation can only lower it." }, newAmountCents: { kind: "number", integer: true, min: 0, max: 10_000_000, description: "The fee's new amount in cents." }, ...MONEY_REASON, ...REQUEST_KEY } },
+  "fees.setDueDate": { category: "fees", access: "write", label: "Change a fee's due date", description: "Set or clear one fee's own due date. null clears it, so the fee uses its fee type's due date.", args: { chargeId: { kind: "id", table: "charges", description: "The fee's id (from fees.charges)." }, dueAt: { kind: "number", nullable: true, description: "New due date (Unix milliseconds), or null to clear it." } } },
+
+  // Roster (Team → student record).
+  "roster.update": { category: "roster", access: "write", label: "Edit a student's roster details", description: "Change a student's legal or preferred name, subteam, Travel Team, Room type or active status. Omit a field to keep it. A name, Room type or active change needs a reason.", args: { ...STUDENT, legalName: { kind: "string", minLength: 1, maxLength: 160, optional: true, description: "Legal name." }, preferredName: { kind: "string", minLength: 1, maxLength: 80, optional: true, description: "Preferred name." }, subteam: { kind: "enum", values: ["Build", "Electrical", "Machining", "Programming", "Business/Media"], optional: true, description: "Main subteam." }, travelTeam: { kind: "boolean", optional: true, description: "On the Travel Team." }, roomCategory: { kind: "enum", values: ["Boys", "Girls"], optional: true, description: "Room type." }, active: { kind: "boolean", optional: true, description: "false moves the student off the active roster; true brings them back." }, reason: { kind: "string", maxLength: 1000, optional: true, description: "Why (needed for a name, Room type or active change)." } } },
+  "roster.setGroups": { category: "roster", access: "write", label: "Change a student's CAD or Leadership", description: "Set whether a student is in the CAD secondary subteam and in Leadership. Omit a field to keep it.", args: { ...STUDENT, cad: { kind: "boolean", optional: true, description: "In the CAD secondary subteam." }, leadership: { kind: "boolean", optional: true, description: "In Leadership." } } },
+
+  // FIRST registration and event requirements.
+  "first.verifyMany": { category: "first", access: "write", label: "Verify FIRST registration for several students", description: `Mark FIRST registration verified (team invitation accepted and Consent & Release complete) for up to ${ASSISTANT_LIMITS.firstStudents} students. Each student's revision comes from first.list.`, args: { students: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.firstStudents, uniqueBy: "studentId", description: "One row per student: { studentId, expectedRevision }.", item: { kind: "object", fields: { studentId: STUDENT_ID, expectedRevision: { kind: "number", integer: true, min: 0, description: "revision from first.list." } } } }, teamAccepted: { kind: "literalTrue", description: "Must be true: each team invitation was accepted in FIRST." }, consentRelease: { kind: "literalTrue", description: "Must be true: each Consent & Release is complete in FIRST." } } },
+  "events.checkOffRequirement": { category: "events", access: "write", label: "Check off an event requirement", description: `Mark a "Checked off by a Coach or Travel Lead" requirement done (or not done) for up to ${ASSISTANT_LIMITS.requirementStudents} students, for example a form handed in. Use the requirement key from events.get. Fees, permission forms, rooms and FIRST for competitions have their own operations or pages.`, args: { ...EVENT, key: { kind: "string", minLength: 1, maxLength: 100, description: "Requirement key from events.get." }, studentIds: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.requirementStudents, uniqueBy: "self", description: "The students.", item: STUDENT_ID }, complete: { kind: "boolean", description: "true: done; false: not done." } } },
+
+  // Events.
+  "events.create": { category: "events", access: "write", sensitive: true, label: "Create an event", description: "Create a one-time event, the same as New event. Choose who it is for with audience (everyone, subteams, specific students or mentorsOnly) and required. It is not added to Team Calendar; a Coach can connect it later. Requirements, shifts and questions are added on the event page afterwards.", args: {
+    name: { kind: "string", minLength: 1, maxLength: 250, description: "Event name." },
+    type: { kind: "enum", values: ["Competition", "Outreach", "Team", "Fundraiser"], description: "Event type." },
+    startsAt: { kind: "number", integer: true, min: 0, description: "Start (Unix milliseconds)." }, endsAt: { kind: "number", integer: true, min: 0, description: "End (Unix milliseconds)." },
+    location: { kind: "enum", values: ["onsite", "elsewhere", "virtual"], description: "onsite: DSHS STEM Center; elsewhere: the destination below; virtual: Discord." },
+    destination: { kind: "string", maxLength: 500, optional: true, description: "Where it is, when location is elsewhere." },
+    travel: { kind: "string", maxLength: 200, optional: true, description: "Transportation, for example None, Parents drive or Team bus (default None)." },
+    overnight: { kind: "boolean", optional: true, description: "Overnight stay." }, rooming: { kind: "boolean", optional: true, description: "Students choose rooms." },
+    roomDeadline: { kind: "number", optional: true, description: "Room choice deadline (Unix milliseconds)." },
+    feeCents: { kind: "number", integer: true, min: 0, max: 10_000_000, description: "Event fee in cents (0 for none). Students signed up are charged it." },
+    audience: { kind: "enum", values: ["everyone", "subteams", "students", "mentorsOnly"], description: "Who the event is for." },
+    subteams: { kind: "list", minItems: 1, maxItems: 7, uniqueBy: "self", optional: true, description: "Subteams, when audience is subteams.", item: { kind: "enum", values: ["Build", "Electrical", "Machining", "Programming", "Business/Media", "CAD", "Leadership"], description: "A subteam." } },
+    studentIds: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.audienceStudents, uniqueBy: "self", optional: true, description: "Students, when audience is students.", item: STUDENT_ID },
+    required: { kind: "boolean", description: "Required: students in the audience are signed up automatically. Optional: they can sign up." },
+    needsApproval: { kind: "boolean", optional: true, description: "For an optional event: a Coach or Travel Lead approves each signup." },
+    capacity: { kind: "number", integer: true, min: 1, max: 500, optional: true, description: "Most students, if limited." },
+    signupClosesAt: { kind: "number", optional: true, description: "Signup deadline (Unix milliseconds)." },
+    allowWithdrawal: { kind: "boolean", description: "Students may ask to withdraw." },
+    permissionRequired: { kind: "boolean", description: "A permission form is required." },
+    firstRequired: { kind: "boolean", description: "FIRST registration is required." },
+    isOutreach: { kind: "boolean", optional: true, description: "For a Fundraiser: counts as Outreach." },
+  } },
+  "events.updateDetails": { category: "events", access: "write", label: "Edit event details", description: "Change an event's name, place, start or end. Omit a field to keep it. Families are told about a schedule change, and permission forms for it need a new signature when the name, place or time changes. A repeating meeting changes for this meeting only.", args: { ...EVENT, name: { kind: "string", minLength: 1, maxLength: 250, optional: true, description: "New name." }, destination: { kind: "string", maxLength: 500, optional: true, description: "New place." }, startsAt: { kind: "number", optional: true, description: "New start (Unix milliseconds)." }, endsAt: { kind: "number", optional: true, description: "New end (Unix milliseconds)." } } },
+  "events.cancel": { category: "events", access: "write", label: "Cancel an event", description: "Cancel one event (one meeting of a repeating series). Families are told, and its permission forms need a new signature. Fees are not changed.", args: { ...EVENT } },
+  "events.editStudents": { category: "events", access: "write", sensitive: true, label: "Edit an event's students", description: `Add or remove students on a "Specific students" event, the same as Edit students (up to ${ASSISTANT_LIMITS.audienceStudents} changes). On a required event added students are signed up and charged its fee; a Coach's removal of a student with a fee cancels that fee in the background. scope thisAndFuture also changes later meetings of a repeating series.`, args: { ...EVENT, add: { kind: "list", minItems: 0, maxItems: ASSISTANT_LIMITS.audienceStudents, uniqueBy: "self", optional: true, description: "Students to add.", item: STUDENT_ID }, remove: { kind: "list", minItems: 0, maxItems: ASSISTANT_LIMITS.audienceStudents, uniqueBy: "self", optional: true, description: "Students to remove.", item: STUDENT_ID }, scope: { kind: "enum", values: ["this", "thisAndFuture"], optional: true, description: "For a repeating meeting: this meeting only (default) or this and all future meetings." } } },
+  "events.updateShiftSettings": { category: "events", access: "write", label: "Change shift settings", description: "Turn shifts on or off and set the most and fewest shifts each student picks. Omit a limit to keep it; null clears it.", args: { ...EVENT, shiftsEnabled: { kind: "boolean", description: "Students pick shifts." }, maxShiftsPerStudent: { kind: "number", integer: true, min: 1, max: 100, optional: true, nullable: true, description: "Most shifts per student, or null for no limit." }, minShiftsPerStudent: { kind: "number", integer: true, min: 1, max: 100, optional: true, nullable: true, description: "Fewest shifts per student, or null for 1." } } },
 } as const satisfies Record<string, OperationDefinition>;
 
 export type AssistantOperationName = keyof typeof ASSISTANT_OPERATIONS;
@@ -162,6 +244,20 @@ export function isSensitiveCategory(category: AssistantCategory) {
 /** Whether a write in this category waits for the Coach's approval under this confirmation mode. */
 export function writeNeedsApproval(mode: AssistantConfirmationMode, category: AssistantCategory) {
   return mode === "all" || (mode === "sensitive" && isSensitiveCategory(category));
+}
+
+/** Shown with the sensitive areas: Events changes that can add or cancel fees also wait under "sensitive". */
+export const ASSISTANT_SENSITIVE_EVENT_CHANGES = "New events and Edit students (they can add or cancel fees)";
+
+/** Sensitive area, or an operation marked sensitive because it can add or cancel fees. */
+export function isSensitiveOperation(name: AssistantOperationName) {
+  const op: OperationDefinition = ASSISTANT_OPERATIONS[name];
+  return isSensitiveCategory(op.category) || op.sensitive === true;
+}
+
+/** Whether this operation waits for the Coach's approval under this confirmation mode. */
+export function operationNeedsApproval(mode: AssistantConfirmationMode, name: AssistantOperationName) {
+  return mode === "all" || (mode === "sensitive" && isSensitiveOperation(name));
 }
 
 // HTTP response shapes.

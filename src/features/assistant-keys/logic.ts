@@ -1,5 +1,5 @@
 import {
-  ASSISTANT_CATEGORIES, ASSISTANT_CATEGORY_INFO, ASSISTANT_KEY_NAME_MAX, ASSISTANT_LEVELS, ASSISTANT_PREVIEW_VISIBLE_LINES, ASSISTANT_SENSITIVE_CATEGORIES, emptyAssistantScopes,
+  ASSISTANT_CATEGORIES, ASSISTANT_CATEGORY_INFO, ASSISTANT_KEY_NAME_MAX, ASSISTANT_LEVELS, ASSISTANT_PREVIEW_VISIBLE_LINES, ASSISTANT_SENSITIVE_CATEGORIES, ASSISTANT_SENSITIVE_EVENT_CHANGES, emptyAssistantScopes,
   levelWithinMax, writeNeedsApproval,
   type AssistantCategory, type AssistantConfirmationMode, type AssistantLevel, type AssistantScopes,
 } from '../../../shared/assistant-keys'
@@ -44,7 +44,7 @@ export function categoriesNeedingApproval(mode: AssistantConfirmationMode, scope
   return ASSISTANT_CATEGORIES.filter(category => scopes[category] === 'write' && writeNeedsApproval(mode, category))
 }
 
-export const sensitiveAreaLabels = (): string[] => ASSISTANT_SENSITIVE_CATEGORIES.map(label)
+export const sensitiveAreaLabels = (): string[] => [...ASSISTANT_SENSITIVE_CATEGORIES.map(label), ASSISTANT_SENSITIVE_EVENT_CHANGES]
 export const categoryLabels = (categories: readonly AssistantCategory[]) => list(categories.map(label))
 
 export function nameIssue(name: string): string {

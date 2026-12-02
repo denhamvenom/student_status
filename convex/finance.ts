@@ -4,7 +4,7 @@ import { ConvexError, v } from "convex/values";
 import { mutation, query, type MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { queueMoneyDigest } from "./lib/digest";
-import { activeSeason, audit, viewer } from "./lib/access";
+import { activeSeason, audit, viewer, type AppUser } from "./lib/access";
 import { addCharge, allocateUnapplied } from "./lib/money";
 import { validDueAt } from "./lib/feeDefinitions";
 
@@ -26,11 +26,21 @@ async function nextFeePriority(ctx: MutationCtx, seasonId: Id<"seasons">, studen
   return next;
 }
 
+export type NewCharge = { studentId: Id<"students">; eventId?: Id<"events">; category?: "main" | "extra"; label: string; amountCents: number; priority?: number; idempotencyKey: string; dueAt?: number };
+
 export const createCharge = mutation({
   args: { studentId: v.id("students"), eventId: v.optional(v.id("events")), category: v.optional(v.union(v.literal("main"), v.literal("extra"))), label: v.string(), amountCents: v.number(), priority: v.optional(v.number()), idempotencyKey: v.string(), dueAt: v.optional(v.number()) }, returns: v.union(v.id("charges"), v.null()),
   handler: async (ctx, args) => {
     await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
-    const user = await viewer(ctx); financeEditor(user);
+    return await createChargeFor(ctx, await viewer(ctx), args);
+  },
+});
+
+/** Add a fee as this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function createChargeFor(ctx: MutationCtx, user: AppUser, args: NewCharge): Promise<Id<"charges"> | null> {
+  {
+    await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
+    financeEditor(user);
     const student = await ctx.db.get(args.studentId); const season = await activeSeason(ctx);
     if (!student || student.seasonId !== season._id) throw new ConvexError("This student no longer exists. Reload to see the latest.");
     if (!args.label.trim() || args.label.length > 150 || args.priority !== undefined && !Number.isSafeInteger(args.priority) || args.idempotencyKey.length < 8 || args.idempotencyKey.length > 150 || args.category && !args.eventId) throw new ConvexError("Enter a fee name of up to 150 characters, then try again.");
@@ -50,8 +60,8 @@ export const createCharge = mutation({
       if (args.amountCents > 0) await queueMoneyDigest(ctx, student._id, "charge");
     }
     return chargeId;
-  },
-});
+  }
+}
 
 /** The events a student is signed up for, so Add a fee only offers events the server will accept. */
 export const signedUpEventIds = query({
@@ -107,8 +117,13 @@ export const recordFunds = mutation({
 /** Sets or clears a charge's own due date (R6). Without one, the charge uses its fee definition's due date. */
 export const setChargeDueAt = mutation({
   args: { chargeId: v.id("charges"), dueAt: v.union(v.number(), v.null()) }, returns: v.null(),
-  handler: async (ctx, args) => {
-    const user = await viewer(ctx); financeEditor(user);
+  handler: async (ctx, args) => await setChargeDueAtFor(ctx, await viewer(ctx), args),
+});
+
+/** Sets or clears a charge's own due date as this actor. */
+export async function setChargeDueAtFor(ctx: MutationCtx, user: AppUser, args: { chargeId: Id<"charges">; dueAt: number | null }): Promise<null> {
+  {
+    financeEditor(user);
     validDueAt(args.dueAt);
     const season = await activeSeason(ctx);
     const charge = await ctx.db.get(args.chargeId);
@@ -119,5 +134,5 @@ export const setChargeDueAt = mutation({
     await ctx.db.patch(charge._id, { dueAt });
     await audit(ctx, user, "charges", charge._id, "setDueAt", { dueAt: charge.dueAt ?? null }, { dueAt: dueAt ?? null });
     return null;
-  },
-});
+  }
+}

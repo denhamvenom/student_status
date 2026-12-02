@@ -69,7 +69,7 @@ tool("whoami", {
 tool<{ category?: string }>("list_operations", {
   title: "List operations",
   description: "Lists what this key may do in Venom Status: each operation's name, what it does, the arguments it takes, and whether changes need the Coach's approval. Only operations the key is allowed to use are listed. Call this before run_operation.",
-  inputSchema: { category: z.string().optional().describe("Only show this area, for example roster, events or fees.") },
+  inputSchema: { category: z.string().optional().describe("Only show this area: roster, first, events, attendance, permissions, rooms, fees, funds, health or announcements.") },
 }, ({ category }) => guarded(config => callApi(config, "GET", "/operations"), value => {
   if (!category || !value || typeof value !== "object") return value;
   const operations = (value as { operations?: { category?: string }[] }).operations ?? [];
@@ -78,7 +78,7 @@ tool<{ category?: string }>("list_operations", {
 
 tool<{ operation: string; args?: Record<string, unknown>; dry_run?: boolean }>("run_operation", {
   title: "Run an operation",
-  description: "Runs one Venom Status operation from list_operations. Reading returns the data. For a change, use dry_run: true first to preview it; nothing is changed by a preview. Depending on the key, a real change either happens right away or waits for the Coach to approve it (you get a requestId; use check_request). Ids come from earlier results. Money is in cents and times are Unix milliseconds.",
+  description: "Runs one Venom Status operation from list_operations. Reading returns the data. For a change, use dry_run: true first to preview it; nothing is changed by a preview, and a change Venom Status would refuse is refused right away with its reason. Depending on the key, a real change either happens right away or waits for the Coach to approve it (you get a requestId; use check_request). Ids come from earlier results. Money is in cents and times are Unix milliseconds. Some arguments are lists (for example one row per student); each list has a most-items limit, so split bigger lists into several requests. Changes that move money take a requestKey you make up: sending the same change again with the same requestKey never makes it twice.",
   inputSchema: {
     operation: z.string().describe("The operation name, for example roster.list."),
     args: z.record(z.unknown()).optional().describe("The operation's arguments, as listed by list_operations."),

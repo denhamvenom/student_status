@@ -24,6 +24,7 @@ export const assistantRefs = {
   runRead: makeFunctionReference<"query", { keyId: Id<"assistantKeys">; operation: string; args: unknown; now: number }, unknown>("assistantKeys:runRead"),
   runWrite: makeFunctionReference<"mutation", { keyId: Id<"assistantKeys">; operation: string; args: unknown; dryRun: boolean }, RunWriteResult>("assistantKeys:runWrite"),
   requestStatus: makeFunctionReference<"query", { keyId: Id<"assistantKeys">; requestId: string; now: number }, RequestStatusResult>("assistantKeys:requestStatus"),
+  trialWrite: makeFunctionReference<"mutation", { keyId: Id<"assistantKeys">; operation: string; args: unknown }, null>("assistantKeys:trialWrite"),
   executeApproved: makeFunctionReference<"mutation", { requestId: Id<"assistantRequests">; approverId: Id<"appUsers"> }, null>("assistantKeys:executeApproved"),
   sendExpiryReminders: makeFunctionReference<"mutation", Record<string, never>, null>("assistantKeys:sendExpiryReminders"),
   expirePendingRequests: makeFunctionReference<"mutation", Record<string, never>, null>("assistantKeys:expirePendingRequests"),

@@ -2,7 +2,7 @@ import { ConvexError } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { env, httpAction, type ActionCtx } from "./_generated/server";
 import {
-  ASSISTANT_API_PREFIX, ASSISTANT_OPERATION_NAMES, ASSISTANT_OPERATIONS, ASSISTANT_TOKEN_PREFIX, isSensitiveCategory, levelAllows, writeNeedsApproval,
+  ASSISTANT_API_PREFIX, ASSISTANT_OPERATION_NAMES, ASSISTANT_OPERATIONS, ASSISTANT_TOKEN_PREFIX, isSensitiveOperation, levelAllows, operationNeedsApproval,
   type AssistantErrorBody, type AssistantErrorCode, type AssistantOperationInfo, type AssistantWhoami,
 } from "../shared/assistant-keys";
 import { tokenHash } from "./lib/invitationIdentity";
@@ -64,7 +64,7 @@ export const operations = httpAction(async (ctx, request) => {
     const list: AssistantOperationInfo[] = ASSISTANT_OPERATION_NAMES.flatMap(name => {
       const op = ASSISTANT_OPERATIONS[name];
       if (!levelAllows(key.scopes[op.category], op.access)) return [];
-      return [{ name, category: op.category, access: op.access, label: op.label, description: op.description, args: op.args, sensitive: isSensitiveCategory(op.category), approval: op.access === "write" ? (writeNeedsApproval(key.confirmationMode, op.category) ? "required" as const : "notRequired" as const) : null }];
+      return [{ name, category: op.category, access: op.access, label: op.label, description: op.description, args: op.args, sensitive: isSensitiveOperation(name), approval: op.access === "write" ? (operationNeedsApproval(key.confirmationMode, name) ? "required" as const : "notRequired" as const) : null }];
     });
     return json(200, { operations: list });
   } catch (error) { return fromError(error); }

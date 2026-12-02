@@ -53,7 +53,9 @@ type Student = Doc<"students">;
 type AppUser = Doc<"appUsers">;
 
 async function requireStaff(ctx: Ctx): Promise<AppUser> {
-  const user = await viewer(ctx);
+  return requireStaffActor(await viewer(ctx));
+}
+function requireStaffActor(user: AppUser): AppUser {
   if (!isCoachOrTravelLead(user)) throw new ConvexError(STAFF_ONLY);
   return user;
 }
@@ -311,21 +313,24 @@ export const removalPreview = query({
     notes: v.array(v.object({ studentId: v.id("students"), name: v.string(), date: v.union(v.string(), v.null()), removal: v.union(v.literal("money"), v.literal("form")), fee: v.union(v.literal("fee"), v.literal("payment"), v.null()), form: v.boolean() })),
     refusal: v.union(v.string(), v.null()), meetings: v.number(),
   }),
-  handler: async (ctx, args) => {
-    const user = await requireStaff(ctx);
-    const sink = { notes: [] as RemovalNote[], meetings: 0 };
-    try {
-      const checked = await checkChange(ctx, user, { eventId: args.eventId, add: args.add ?? [], remove: args.remove, scope: args.scope }, sink);
-      return { notes: sink.notes, refusal: null, meetings: checked.meetings.length };
-    } catch (error) {
-      const text = errorText(error);
-      if (text === null) throw error;
-      return { notes: sink.notes, refusal: text, meetings: sink.meetings };
-    }
-  },
+  handler: async (ctx, args) => await audienceRemovalPreviewFor(ctx, await requireStaff(ctx), { eventId: args.eventId, add: args.add ?? [], remove: args.remove, scope: args.scope }),
 });
 
-type ChangeArgs = { eventId: Id<"events">; add: Id<"students">[]; remove: Id<"students">[]; scope?: "this" | "thisAndFuture" };
+/** Edit students' review step as this actor: removal notes, the refusal (or null) and how many meetings change. Writes nothing. */
+export async function audienceRemovalPreviewFor(ctx: Ctx, actor: AppUser, args: ChangeArgs) {
+  const user = requireStaffActor(actor);
+  const sink = { notes: [] as RemovalNote[], meetings: 0 };
+  try {
+    const checked = await checkChange(ctx, user, args, sink);
+    return { notes: sink.notes, refusal: null, meetings: checked.meetings.length };
+  } catch (error) {
+    const text = errorText(error);
+    if (text === null) throw error;
+    return { notes: sink.notes, refusal: text, meetings: sink.meetings };
+  }
+}
+
+export type ChangeArgs = { eventId: Id<"events">; add: Id<"students">[]; remove: Id<"students">[]; scope?: "this" | "thisAndFuture" };
 
 /**
  * Every check change makes, in order, without writing: throws the first refusal (a ConvexError with the message people
@@ -462,8 +467,13 @@ type MeetingChange = { event: Event; add: Student[]; remove: Id<"students">[]; m
 export const change = mutation({
   args: { eventId: v.id("events"), add: v.array(v.id("students")), remove: v.array(v.id("students")), scope: scopeArg },
   returns: changeResult,
-  handler: async (ctx, args) => {
-    const user = await requireStaff(ctx);
+  handler: async (ctx, args) => await changeAudienceStudentsFor(ctx, await requireStaff(ctx), args),
+});
+
+/** Edit students as this actor (the signed-in viewer, or an assistant key's Coach). All checks run before anything is written. */
+export async function changeAudienceStudentsFor(ctx: MutationCtx, actor: AppUser, args: ChangeArgs) {
+  {
+    const user = requireStaffActor(actor);
     const { event, series, seriesList, plan, names } = await checkChange(ctx, user, args);
 
     const result = { meetings: plan.length, added: 0, signedUp: 0, removed: 0, signupsRemoved: 0, feesCanceling: 0, needPutBack: [] as string[] };
@@ -527,5 +537,5 @@ export const change = mutation({
     if (joined) await queueMentorMeetingActivityDigest(ctx, { eventId: event._id, activity: "studentJoined" });
     if (left) await queueMentorMeetingActivityDigest(ctx, { eventId: event._id, activity: "studentLeft" });
     return result;
-  },
-});
+  }
+}

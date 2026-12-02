@@ -1,11 +1,9 @@
-import { ConvexError } from "convex/values";
-import type { PaginationOptions, PaginationResult } from "convex/server";
 import type { Doc, Id, TableNames } from "../_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "../_generated/server";
+import type { QueryCtx } from "../_generated/server";
 import {
-  ASSISTANT_OPERATIONS, levelAllows, type AssistantArgsSpec, type AssistantErrorCode, type AssistantOperationName, type AssistantPreview, type AssistantScopes,
+  ASSISTANT_OPERATIONS, levelAllows, type AssistantArgsSpec, type AssistantOperationName, type AssistantScalarArgSpec,
 } from "../../shared/assistant-keys";
-import { activeSeason, requireRole, type AppUser } from "./access";
+import { activeSeason, requireRole } from "./access";
 import { financeRow } from "./financeRow";
 import { rosterDetailFor, rosterDirectoryFor } from "../coachRoster";
 import { firstState, verifyFirstForActor } from "../firstRegistration";
@@ -17,94 +15,90 @@ import { roomWorkspaceFor } from "../rooms";
 import { authorizeActor, chargesFor, owedSummaryFor } from "../financeDetails";
 import { healthStatusFor } from "../workflowSummaries";
 import { createAnnouncementFor, staffAnnouncementsFor, type NewAnnouncement } from "../announcements";
+import { assistantError, page, pageOptions, plural, studentName, when, type Args, type ReadOperation, type WriteOperation } from "./assistantOpKit";
+import { FUNDS_OPERATIONS } from "./assistantFundsOps";
+import { FEES_OPERATIONS } from "./assistantFeesOps";
+import { ROSTER_OPERATIONS } from "./assistantRosterOps";
+import { EVENT_OPERATIONS } from "./assistantEventOps";
 
-/** An error the HTTP layer turns into `{ error: { code, message, nextStep } }`. */
-export function assistantError(code: AssistantErrorCode, message: string, nextStep: string, retryAfterMs?: number): ConvexError<{ code: AssistantErrorCode; message: string; nextStep: string; retryAfterMs?: number }> {
-  return new ConvexError({ code, message, nextStep, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) });
-}
-
-type Args = Record<string, unknown>;
+export { assistantError, type WriteOperation } from "./assistantOpKit";
 
 /** Checks a request's args against the operation's spec. Unknown fields are refused; ids must belong to the named table. */
 export function parseAssistantArgs(ctx: QueryCtx, spec: AssistantArgsSpec, raw: unknown): Args {
-  const bad = (message: string) => assistantError("bad_request", message, "Fix the args and send the request again. GET /assistant/v1/operations lists what each operation takes.");
   if (raw === undefined || raw === null) raw = {};
-  if (typeof raw !== "object" || Array.isArray(raw)) throw bad("args must be a JSON object.");
-  const input = raw as Record<string, unknown>;
-  for (const key of Object.keys(input)) if (!Object.prototype.hasOwnProperty.call(spec, key)) throw bad(`args has an unknown field "${key}".`);
+  if (typeof raw !== "object" || Array.isArray(raw)) throw badArgs("args must be a JSON object.");
+  return parseFields(ctx, spec, raw as Record<string, unknown>, "args");
+}
+
+function badArgs(message: string) {
+  return assistantError("bad_request", message, "Fix the args and send the request again. GET /assistant/v1/operations lists what each operation takes.");
+}
+
+function parseFields(ctx: QueryCtx, spec: AssistantArgsSpec, input: Record<string, unknown>, path: string): Args {
+  for (const key of Object.keys(input)) if (!Object.prototype.hasOwnProperty.call(spec, key)) throw badArgs(`${path} has an unknown field "${key}".`);
   const out: Args = {};
   for (const [key, field] of Object.entries(spec)) {
     const value = input[key];
+    const name = `${path}.${key}`;
     if (value === undefined) {
-      if (field.kind === "literalTrue" || !field.optional) throw bad(`args.${key} is required.`);
+      if (field.kind === "literalTrue" || !field.optional) throw badArgs(`${name} is required.`);
       continue;
     }
     if (value === null) {
       if ((field.kind === "string" || field.kind === "number") && field.nullable) { out[key] = null; continue; }
-      throw bad(`args.${key} can't be null.`);
+      throw badArgs(`${name} can't be null.`);
     }
-    switch (field.kind) {
-      case "id": {
-        const id = typeof value === "string" ? ctx.db.normalizeId(field.table as TableNames, value) : null;
-        if (!id) throw bad(`args.${key} isn't a valid ${field.table} id.`);
-        out[key] = id;
-        break;
-      }
-      case "string":
-        if (typeof value !== "string" || value.length > field.maxLength) throw bad(`args.${key} must be text of at most ${field.maxLength} characters.`);
-        out[key] = value;
-        break;
-      case "number":
-        if (typeof value !== "number" || !Number.isFinite(value) || (field.integer && !Number.isSafeInteger(value)) || (field.min !== undefined && value < field.min) || (field.max !== undefined && value > field.max)) {
-          throw bad(`args.${key} must be a${field.integer ? " whole" : ""} number${field.min !== undefined ? ` from ${field.min}` : ""}${field.max !== undefined ? ` to ${field.max}` : ""}.`);
-        }
-        out[key] = value;
-        break;
-      case "boolean":
-        if (typeof value !== "boolean") throw bad(`args.${key} must be true or false.`);
-        out[key] = value;
-        break;
-      case "enum":
-        if (typeof value !== "string" || !field.values.includes(value)) throw bad(`args.${key} must be one of: ${field.values.join(", ")}.`);
-        out[key] = value;
-        break;
-      case "literalTrue":
-        if (value !== true) throw bad(`args.${key} must be true.`);
-        out[key] = true;
-        break;
+    if (field.kind !== "list") { out[key] = parseScalar(ctx, field, value, name); continue; }
+    if (!Array.isArray(value)) throw badArgs(`${name} must be a list.`);
+    if (value.length > field.maxItems) throw badArgs(`${name} has ${value.length} items; one request takes at most ${field.maxItems}. Split it into smaller requests, and send the next one after this one is done.`);
+    if (value.length < field.minItems) throw badArgs(`${name} needs at least ${plural(field.minItems, "item")}.`);
+    const items = value.map((item, index) => {
+      const itemName = `${name}[${index}]`;
+      if (field.item.kind !== "object") return parseScalar(ctx, field.item, item, itemName);
+      if (!item || typeof item !== "object" || Array.isArray(item)) throw badArgs(`${itemName} must be an object.`);
+      return parseFields(ctx, field.item.fields, item as Record<string, unknown>, itemName);
+    });
+    if (field.uniqueBy) {
+      const keys = items.map(item => String(field.uniqueBy === "self" ? item : (item as Args)[field.uniqueBy!]));
+      if (new Set(keys).size !== keys.length) throw badArgs(`${name} lists the same ${field.uniqueBy === "self" ? "item" : field.uniqueBy} twice. Send each one once.`);
     }
+    out[key] = items;
   }
   return out;
 }
 
-type ReadContext = { ctx: QueryCtx; actor: AppUser; args: Args; scopes: AssistantScopes; now: number };
-type ReadOperation = { run: (input: ReadContext) => Promise<unknown> };
+function parseScalar(ctx: QueryCtx, field: AssistantScalarArgSpec, value: unknown, name: string): unknown {
+  switch (field.kind) {
+    case "id": {
+      const id = typeof value === "string" ? ctx.db.normalizeId(field.table as TableNames, value) : null;
+      if (!id) throw badArgs(`${name} isn't a valid ${field.table} id.`);
+      return id;
+    }
+    case "string":
+      if (typeof value !== "string" || value.length > field.maxLength || value.trim().length < (field.minLength ?? 0)) {
+        throw badArgs(`${name} must be text of ${field.minLength ? `${field.minLength} to ` : "at most "}${field.maxLength} characters.`);
+      }
+      return value;
+    case "number":
+      if (typeof value !== "number" || !Number.isFinite(value) || (field.integer && !Number.isSafeInteger(value)) || (field.min !== undefined && value < field.min) || (field.max !== undefined && value > field.max)) {
+        throw badArgs(`${name} must be a${field.integer ? " whole" : ""} number${field.min !== undefined ? ` from ${field.min}` : ""}${field.max !== undefined ? ` to ${field.max}` : ""}.`);
+      }
+      return value;
+    case "boolean":
+      if (typeof value !== "boolean") throw badArgs(`${name} must be true or false.`);
+      return value;
+    case "enum":
+      if (typeof value !== "string" || !field.values.includes(value)) throw badArgs(`${name} must be one of: ${field.values.join(", ")}.`);
+      return value;
+    case "literalTrue":
+      if (value !== true) throw badArgs(`${name} must be true.`);
+      return true;
+  }
+}
 
-/**
- * A change an assistant key may ask for. To add one (fees, fundraiser totals, FIRST or permission form marks...):
- *   1. Describe it in ASSISTANT_OPERATIONS (shared/assistant-keys.ts): category, "write", label, args.
- *   2. Give it a registry entry here. `run` calls the same exported helper the app's own mutation calls, with the key's
- *      Coach as the actor (export a `somethingFor(ctx, actor, args)` from the module, as eventOperations.ts does), so the
- *      app's permission checks and business rules apply unchanged. Never re-implement them here.
- *   3. `preview` builds, from the current records, the one sentence the Coach approves and one line per affected item.
- *      Read names, amounts and current values from the database; quote assistant-sent text only as content (a message).
- *   4. `fingerprint` captures every record the change depends on that the preview doesn't show (revisions, statuses).
- * At approval both are rebuilt; if either differs from what the Coach saw, nothing runs and the Coach is told why.
- */
-export type WriteOperation = {
-  preview: (ctx: QueryCtx, actor: AppUser, args: Args) => Promise<AssistantPreview>;
-  fingerprint: (ctx: QueryCtx, args: Args) => Promise<string>;
-  run: (ctx: MutationCtx, actor: AppUser, args: Args) => Promise<unknown>;
-};
 type Registry = { [K in AssistantOperationName]: (typeof ASSISTANT_OPERATIONS)[K]["access"] extends "read" ? ReadOperation : WriteOperation };
-
-function pageOptions(args: Args, max = 50): PaginationOptions {
-  const limit = typeof args.limit === "number" ? Math.min(args.limit, max) : 25;
-  return { numItems: limit, cursor: typeof args.cursor === "string" ? args.cursor : null };
-}
-function page<T, U>(result: Pick<PaginationResult<T>, "page" | "isDone" | "continueCursor">, map: (item: T) => U) {
-  return { items: result.page.map(map), nextCursor: result.isDone ? null : result.continueCursor };
-}
+/** The operations each group module provides, checked against their read/write kind. */
+export type RegistryPart<K extends AssistantOperationName> = Pick<Registry, K>;
 
 /** The event fields an assistant sees: what the Coach's event list shows, without calendar or job bookkeeping. */
 function eventSummary(event: Doc<"events">) {
@@ -117,14 +111,6 @@ function eventSummary(event: Doc<"events">) {
   };
 }
 
-/** The name the app shows a Coach for a student (the roster's own rule). */
-async function studentName(ctx: QueryCtx, studentId: Id<"students">) {
-  const student = await ctx.db.get(studentId);
-  return student ? student.legalName || student.preferredName : "A student who is no longer on the roster";
-}
-
-const when = (time: number) => new Date(time).toLocaleString("en-US", { timeZone: "America/Chicago", dateStyle: "medium", timeStyle: "short" });
-const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const SETTING_FIELDS = ["capacity", "signupClosesAt", "roomDeadline", "allowWithdrawal", "isOutreach"] as const;
 type SettingField = (typeof SETTING_FIELDS)[number];
 const SETTING_LABELS: Record<SettingField, string> = { capacity: "Capacity", signupClosesAt: "Signup deadline", roomDeadline: "Room deadline", allowWithdrawal: "Students may withdraw", isOutreach: "Counts as Outreach" };
@@ -137,6 +123,7 @@ function settingText(field: SettingField, value: unknown) {
 const AUDIENCE_LABELS: Record<string, string> = { students: "Students", parents: "Parents", both: "Students and Parents", staff: "Mentors and Travel Leads", everyone: "Everyone" };
 
 export const ASSISTANT_REGISTRY: Registry = {
+  ...FUNDS_OPERATIONS, ...FEES_OPERATIONS, ...ROSTER_OPERATIONS, ...EVENT_OPERATIONS,
   "roster.list": { run: async ({ ctx, actor, args }) => page(await rosterDirectoryFor(ctx, actor, { paginationOpts: pageOptions(args) }), row => row) },
   "roster.get": {
     run: async ({ ctx, actor, args, now }) => {
