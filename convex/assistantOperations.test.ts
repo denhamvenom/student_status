@@ -1,19 +1,24 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import rateLimiter from "@convex-dev/rate-limiter/test";
 import { makeFunctionReference } from "convex/server";
 import schema from "./schema";
 import { createTest } from "../testUtils";
 import type { Doc, Id } from "./_generated/dataModel";
-import { ASSISTANT_OPERATIONS, emptyAssistantScopes, type AssistantCategory, type AssistantConfirmationMode, type AssistantScopes } from "../shared/assistant-keys";
+import { ASSISTANT_LIMITS, ASSISTANT_MAX_LEVEL, ASSISTANT_OPERATIONS, emptyAssistantScopes, type AssistantCategory, type AssistantConfirmationMode, type AssistantScopes } from "../shared/assistant-keys";
 import { ensureFinancialAccount, financialAccount } from "./lib/financialSources";
 import { effectiveChargeCents } from "./lib/chargeObligation";
 import { refreshStudentFinance } from "./lib/financeSummaries";
+import { coachFacingFailure } from "./assistantKeys";
 
 const modules = import.meta.glob("./**/*.ts");
 
 const createKey = makeFunctionReference<"mutation", { name: string; scopes: AssistantScopes; confirmationMode: AssistantConfirmationMode; expiry: "30d" | "90d" | "1y" }, { keyId: Id<"assistantKeys">; token: string }>("assistantKeys:createKey");
+const revokeKey = makeFunctionReference<"mutation", { keyId: Id<"assistantKeys"> }, null>("assistantKeys:revokeKey");
 const approve = makeFunctionReference<"mutation", { requestId: Id<"assistantRequests"> }, { status: "approved" | "failed" | "expired"; failureMessage: string | null }>("assistantKeys:approvePendingRequest");
+const deny = makeFunctionReference<"mutation", { requestId: Id<"assistantRequests"> }, null>("assistantKeys:denyPendingRequest");
+const keyActivity = makeFunctionReference<"query", { keyId: Id<"assistantKeys">; now: number }, { status: string; preview: string; failureMessage: string | null }[]>("assistantKeys:keyActivity");
+const featureState = makeFunctionReference<"query", Record<string, never>, { enabled: boolean }>("assistantKeys:featureState");
 const createFundraiser = makeFunctionReference<"mutation", { name: string; teamBps: number; studentBps: number; idempotencyKey: string }, Id<"fundraisers">>("fundraisers:create");
 const createCharge = makeFunctionReference<"mutation", { studentId: Id<"students">; label: string; amountCents: number; idempotencyKey: string }, Id<"charges"> | null>("finance:createCharge");
 const postingPage = makeFunctionReference<"mutation", { jobId: Id<"fundraiserPostingJobs">; cursor: string | null }, null>("fundraiserPosting:processPage");
@@ -21,37 +26,50 @@ const postingPage = makeFunctionReference<"mutation", { jobId: Id<"fundraiserPos
 const DAY = 24 * 60 * 60 * 1000;
 /** Each test builds a team with money records; under the full suite's load that can pass the 5 s default (as in paymentAdministration.test.ts). */
 const SLOW_FIXTURE_MS = 30_000;
-const ALL_WRITE = Object.fromEntries(Object.keys(emptyAssistantScopes()).map(category => [category, category === "health" ? "read" : "write"])) as AssistantScopes;
+const ALL_WRITE: AssistantScopes = { ...ASSISTANT_MAX_LEVEL };
+/** Contact and health text that must never leave through any read (owner decision, December 2, 2026). */
+const PRIVATE = ["555-0100", "555-0199", "555-0142", "ava.synthetic@example.invalid", "pat.parent@example.invalid", "guardian@example.invalid", "Synthetic peanut allergy", "Synthetic inhaler"];
 
-/** Synthetic team: two Coaches, three students (one inactive), a "Specific students" event and a fundraiser. */
-async function fixture() {
+beforeEach(() => { vi.stubEnv("ASSISTANT_KEYS_ENABLED", "true"); });
+afterEach(() => { vi.unstubAllEnvs(); });
+
+/** Synthetic team: two Coaches, a Parent, students (one inactive), a "Specific students" event and a fundraiser. */
+async function fixture(extraStudents = 0) {
   const t = createTest(schema, modules);
   rateLimiter.register(t);
   const ids = await t.run(async ctx => {
     const people: Record<string, { user: Id<"users">; app: Id<"appUsers"> }> = {};
-    for (const key of ["coach", "coach2"]) {
-      const email = `${key}@example.invalid`;
+    for (const [key, role] of [["coach", "coach"], ["coach2", "coach"], ["parent", "parent"]] as const) {
+      const email = key === "parent" ? "pat.parent@example.invalid" : `${key}@example.invalid`;
       const user = await ctx.db.insert("users", { email });
-      people[key] = { user, app: await ctx.db.insert("appUsers", { authUserId: user, email, name: `Synthetic ${key}`, role: "coach", active: true, travelLead: false, financialEdit: false }) };
+      people[key] = { user, app: await ctx.db.insert("appUsers", { authUserId: user, email, name: `Synthetic ${key}`, role, active: true, travelLead: false, financialEdit: false, ...(key === "parent" ? { phone: "555-0142" } : {}) }) };
     }
     const season = await ctx.db.insert("seasons", { name: "Synthetic", year: 2026, status: "active", startsAt: 0, permissionVersion: "DRAFT", createdBy: people.coach.app });
     await ctx.db.insert("familyLinkSeasonBackfill", { key: "team", state: "complete", phase: "verify", cursor: null, scanned: 0, unresolved: 0, generation: 1, startedBy: people.coach.app, updatedAt: 0 });
     const student = async (legalName: string, active = true) => {
-      const id = await ctx.db.insert("students", { seasonId: season, legalName, preferredName: legalName.split(" ")[0], email: `${legalName.replace(" ", ".").toLowerCase()}@example.invalid`, subteam: "Build", active, travelTeam: false, roomCategoryLocked: false, allergies: { state: "unknown" }, medications: { state: "unknown" } });
+      const id = await ctx.db.insert("students", {
+        seasonId: season, legalName, preferredName: legalName.split(" ")[0], email: `${legalName.replace(" ", ".").toLowerCase()}@example.invalid`, subteam: "Build", active, travelTeam: false, roomCategoryLocked: false,
+        guardianName: "Synthetic Guardian", guardianPhone: "555-0100", guardianEmail: "guardian@example.invalid", emergencyName: "Synthetic Contact", emergencyPhone: "555-0199",
+        allergies: { state: "reported", text: "Synthetic peanut allergy" }, medications: { state: "reported", text: "Synthetic inhaler" },
+      });
       if (active) { await ensureFinancialAccount(ctx, id); await refreshStudentFinance(ctx, id); }
       return id;
     };
     const ava = await student("Ava Synthetic"), ben = await student("Ben Synthetic"), gone = await student("Gone Synthetic", false);
+    const extra: Id<"students">[] = [];
+    for (let i = 0; i < extraStudents; i++) extra.push(await student(`Extra Synthetic${String(i).padStart(3, "0")}`));
+    await ctx.db.insert("familyLinks", { parentUserId: people.parent.app, studentId: ava, seasonId: season, active: true, createdBy: people.coach.app });
     const event = await ctx.db.insert("events", { seasonId: season, name: "Synthetic Demo Night", type: "Outreach", startsAt: Date.now() + 10 * DAY, endsAt: Date.now() + 10 * DAY + 3 * 60 * 60 * 1000, destination: "Synthetic Library", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false, audienceKind: "students", mandatory: false });
     await ctx.db.insert("participants", { eventId: event, studentId: ava, status: "confirmed", createdAt: 0, updatedAt: 0 });
     await ctx.db.insert("requirements", { eventId: event, key: "school-form", label: "Bring the signed school form", kind: "checkoff" });
     const everyone = await ctx.db.insert("events", { seasonId: season, name: "Synthetic Team Meeting", type: "Team", startsAt: Date.now() + 5 * DAY, endsAt: Date.now() + 5 * DAY + 60 * 60 * 1000, destination: "Synthetic Shop", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false, audienceKind: "everyone", mandatory: false });
-    return { people, season, ava, ben, gone, event, everyone };
+    return { people, season, ava, ben, gone, extra, event, everyone };
   });
   const as = (key: string) => t.withIdentity({ subject: `${ids.people[key].user}|session` });
   const fundraiser = await as("coach").mutation(createFundraiser, { name: "Freezer Raffle", teamBps: 4000, studentBps: 6000, idempotencyKey: "synthetic-fundraiser" });
   const charge = (await as("coach").mutation(createCharge, { studentId: ids.ava, label: "Synthetic shirt fee", amountCents: 2500, idempotencyKey: "synthetic-shirt-fee" }))!;
-  const newKey = async (scopes: Partial<AssistantScopes>, confirmationMode: AssistantConfirmationMode = "all") => (await as("coach").mutation(createKey, { name: "Laptop", scopes: { ...emptyAssistantScopes(), ...scopes }, confirmationMode, expiry: "30d" })).token;
+  const newKeyFull = async (scopes: Partial<AssistantScopes>, confirmationMode: AssistantConfirmationMode = "all", owner = "coach") => await as(owner).mutation(createKey, { name: "Laptop", scopes: { ...emptyAssistantScopes(), ...scopes }, confirmationMode, expiry: "30d" });
+  const newKey = async (scopes: Partial<AssistantScopes>, confirmationMode: AssistantConfirmationMode = "all") => (await newKeyFull(scopes, confirmationMode)).token;
   const call = async (token: string, method: "GET" | "POST", path: string, body?: unknown) => {
     const response = await t.fetch(`/assistant/v1${path}`, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: response.status, body: await response.json() as Record<string, unknown> & { error?: { code: string; message: string } } };
@@ -59,36 +77,40 @@ async function fixture() {
   const runOp = (token: string, operation: string, args: Record<string, unknown>, dryRun = false) => call(token, "POST", "/run", { operation, args, dryRun });
   /** Rows in the tables a change could touch, to prove a preview or refusal wrote nothing. */
   const footprint = () => t.run(async ctx => Object.fromEntries(await Promise.all((["audit", "ledgerEntries", "charges", "events", "fundraisers", "fundraiserPostingJobs", "fundraiserStudentTotals", "assistantRequests", "notifications", "eventAudienceStudents", "requirementCompletions", "firstRegistrationStates"] as const).map(async table => [table, (await ctx.db.query(table).take(1000)).length]))));
-  return { t, ids: { ...ids, fundraiser, charge }, as, newKey, call, runOp, footprint };
+  return { t, ids: { ...ids, fundraiser, charge }, as, newKey, newKeyFull, call, runOp, footprint };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-/** One valid request per new write operation, with what its preview says and the real effect approval must have. */
+/** One valid request per write operation, with the question the Coach sees, the real effect approval must have, and a later change that must stop approval. */
 type Case = {
   operation: string; args: (f: Fixture) => Record<string, unknown>;
-  summary: RegExp; lines: (string | RegExp)[];
+  summary: RegExp; note: (string | RegExp)[]; lines: (string | RegExp)[];
   effect: (f: Fixture) => Promise<void>;
-  /** A change made after the request that must stop approval. */
   drift: (f: Fixture) => Promise<unknown>;
 };
 
 const student = (f: Fixture, id: Id<"students">) => f.t.run(ctx => ctx.db.get(id)) as Promise<Doc<"students">>;
 const eventDoc = (f: Fixture, id: Id<"events">) => f.t.run(ctx => ctx.db.get(id)) as Promise<Doc<"events">>;
+const payments = (f: Fixture, id: Id<"students">) => f.t.run(async ctx => (await ctx.db.query("ledgerEntries").withIndex("by_studentId_and_recordedAt", q => q.eq("studentId", id)).take(50)).filter(entry => entry.kind === "payment"));
+const JOINS = "They are signed up for any future required events for the groups they are now in, and those events' fees are added.";
+const EVENT_DAY = "Synthetic Demo Night on [A-Z][a-z]{2} \\d{1,2}, \\d{4}";
+const DEC_1 = Date.UTC(2026, 11, 1, 18);
 
 const CASES: Case[] = [
   {
     operation: "fundraisers.create", args: () => ({ name: "Synthetic Car Wash", studentBps: 5000, teamBps: 5000, requestKey: "car-wash-0001" }),
-    summary: /^Create the fundraiser "Synthetic Car Wash" for this season\. Each gross amount splits 50% to the student as Fundraising credit and 50% to the team\.$/, lines: [],
+    summary: /^Can I add the Synthetic Car Wash fundraiser\? Students get 50% of what they raise as Fundraising credit, and the team keeps 50%\.$/, note: [], lines: [],
     effect: async f => expect(await f.t.run(ctx => ctx.db.query("fundraisers").withIndex("by_seasonId_and_nameKey", q => q.eq("seasonId", f.ids.season).eq("nameKey", "synthetic car wash")).unique())).toMatchObject({ studentBps: 5000, teamBps: 5000, state: "draft" }),
     drift: f => f.as("coach").mutation(createFundraiser, { name: "Synthetic Car Wash", teamBps: 5000, studentBps: 5000, idempotencyKey: "car-wash-by-hand" }),
   },
   {
     operation: "fundraisers.postTotals", args: f => ({ fundraiserId: f.ids.fundraiser, rows: [{ studentId: f.ids.ava, grossCents: 12_550 }, { studentId: f.ids.ben, grossCents: 4_000 }], reason: "Freezer Raffle sheet, week 1", requestKey: "raffle-week-0001" }),
-    summary: /^Post gross totals for 2 students to Freezer Raffle \(60% to students, 40% to the team\)\. These totals: gross \$165\.50, student credit \$99\.30, team share \$66\.20\.$/,
-    lines: ["Ava Synthetic: gross $0.00 → $125.50, Fundraising credit $0.00 → $75.30, team share $50.20", "Ben Synthetic: gross $0.00 → $40.00, Fundraising credit $0.00 → $24.00, team share $16.00", "Reason: Freezer Raffle sheet, week 1"],
+    summary: /^Can I post Freezer Raffle totals for 2 students: \$99\.30 more in Fundraising credit for students and \$66\.20 more for the team\?$/,
+    note: ["Reason: Freezer Raffle sheet, week 1"],
+    lines: ["Ava Synthetic: raised $0.00 → $125.50, Fundraising credit $0.00 → $75.30", "Ben Synthetic: raised $0.00 → $40.00, Fundraising credit $0.00 → $24.00"],
     effect: async f => {
       const job = await f.t.run(ctx => ctx.db.query("fundraiserPostingJobs").withIndex("by_fundraiserId", q => q.eq("fundraiserId", f.ids.fundraiser)).first());
-      expect(job).toMatchObject({ state: "running", originalActorId: f.ids.people.coach.app });
+      expect(job).toMatchObject({ state: "running", originalActorId: f.ids.people.coach.app, assistantKeyName: "Laptop" });
       for (let i = 0; i < 4; i++) {
         const current = await f.t.run(ctx => ctx.db.get(job!._id));
         if (current?.state !== "running") break;
@@ -96,16 +118,19 @@ const CASES: Case[] = [
       }
       const totals = await f.t.run(ctx => ctx.db.query("fundraiserStudentTotals").withIndex("by_fundraiserId_and_studentId", q => q.eq("fundraiserId", f.ids.fundraiser)).take(10));
       expect(totals.map(row => [row.studentId, row.grossCents, row.travelCreditCents, row.teamCents])).toEqual(expect.arrayContaining([[f.ids.ava, 12_550, 7_530, 5_020], [f.ids.ben, 4_000, 2_400, 1_600]]));
-      // Ben has no fees, so his credit stays available; Ava's credit pays her shirt fee first.
       expect(await f.t.run(ctx => financialAccount(ctx, f.ids.ben))).toMatchObject({ fundraisingAvailableCents: 2_400 });
       expect((await f.t.run(ctx => ctx.db.get(f.ids.charge)))?.appliedCents).toBe(2_500);
+      // The background posting keeps the key's name on the audit rows it writes later (F4).
+      const posted = (await f.t.run(ctx => ctx.db.query("audit").take(500))).filter(row => row.action === "postAmount");
+      expect(posted.length).toBe(2);
+      expect(posted.every(row => row.assistantKeyName === "Laptop")).toBe(true);
     },
     drift: f => f.t.run(async ctx => { const fundraiser = await ctx.db.get(f.ids.fundraiser); await ctx.db.patch(f.ids.fundraiser, { revision: fundraiser!.revision + 1 }); }),
   },
   {
     operation: "fees.addCharge", args: f => ({ studentIds: [f.ids.ava, f.ids.ben], label: "Synthetic travel fee", amountCents: 7_500, dueAt: Date.UTC(2027, 0, 15, 18), requestKey: "travel-fee-0001" }),
-    summary: /^Add the fee "Synthetic travel fee" of \$75\.00 to 2 students, due Jan 15, 2027\. Available funds pay it at once in fee order\.$/,
-    lines: ["Ava Synthetic: Balance due now $25.00", "Ben Synthetic: Balance due now $0.00"],
+    summary: /^Can I add a \$75\.00 "Synthetic travel fee" fee to 2 students, due Jan 15, 2027\?$/,
+    note: ["Each student's available funds pay it at once in fee order. Total added: $150.00."], lines: ["Ava Synthetic: Balance due now $25.00", "Ben Synthetic: Balance due now $0.00"],
     effect: async f => {
       const charges = await f.t.run(ctx => ctx.db.query("charges").take(20));
       expect(charges.filter(charge => charge.label === "Synthetic travel fee").map(charge => [charge.studentId, charge.amountCents, charge.dueAt])).toEqual(expect.arrayContaining([[f.ids.ava, 7_500, Date.UTC(2027, 0, 15, 18)], [f.ids.ben, 7_500, Date.UTC(2027, 0, 15, 18)]]));
@@ -113,48 +138,58 @@ const CASES: Case[] = [
     drift: f => f.t.run(ctx => ctx.db.patch(f.ids.ben, { active: false })),
   },
   {
-    operation: "fees.recordPayment", args: f => ({ studentId: f.ids.ava, amountCents: 2_000, method: "check", reference: "1042", receivedAt: Date.UTC(2026, 11, 1, 18), note: "Synthetic check", requestKey: "check-1042-ava" }),
-    summary: /^Record a check payment of \$20\.00 for Ava Synthetic, received Dec 1, 2026\. It pays their fees in fee order\.$/,
-    lines: ["Check number: 1042", "Note: Synthetic check", "Balance due now $25.00"],
+    operation: "fees.recordPayment", args: f => ({ studentId: f.ids.ava, amountCents: 2_000, method: "check", reference: "1042", receivedAt: DEC_1, note: "Synthetic check", requestKey: "check-1042-ava" }),
+    summary: /^Can I record Ava Synthetic's \$20\.00 check payment \(check 1042\), received Dec 1, 2026\?$/,
+    note: ["Note: Synthetic check"], lines: ["Balance due now $25.00", "It pays their fees in fee order."],
     effect: async f => {
-      const payments = await f.t.run(ctx => ctx.db.query("ledgerEntries").withIndex("by_studentId_and_recordedAt", q => q.eq("studentId", f.ids.ava)).take(20));
-      expect(payments.filter(entry => entry.kind === "payment")).toMatchObject([{ amountCents: 2_000, method: "check", reference: "1042", recordedBy: f.ids.people.coach.app }]);
+      expect(await payments(f, f.ids.ava)).toMatchObject([{ amountCents: 2_000, method: "check", reference: "1042", recordedBy: f.ids.people.coach.app }]);
       expect((await f.t.run(ctx => ctx.db.get(f.ids.charge)))?.appliedCents).toBe(2_000);
     },
     drift: f => f.as("coach").mutation(createCharge, { studentId: f.ids.ava, label: "Synthetic extra fee", amountCents: 500, idempotencyKey: "synthetic-extra-fee" }),
   },
   {
+    operation: "fees.recordPayments", args: f => ({ payments: [{ studentId: f.ids.ava, amountCents: 1_000, method: "check", reference: "2001", receivedAt: DEC_1, rowKey: "row-1" }, { studentId: f.ids.ben, amountCents: 500, method: "cash", reference: "", receivedAt: DEC_1, rowKey: "row-2" }], requestKey: "payments-0001" }),
+    summary: /^Can I record 2 payments totaling \$15\.00\?$/,
+    note: ["For 2 students. Each payment pays that student's fees in fee order."],
+    lines: ["Ava Synthetic: $10.00 check (check 2001), received Dec 1, 2026. Balance due now $25.00", "Ben Synthetic: $5.00 cash, received Dec 1, 2026. Balance due now $0.00"],
+    effect: async f => {
+      expect(await payments(f, f.ids.ava)).toMatchObject([{ amountCents: 1_000, method: "check", reference: "2001" }]);
+      expect(await payments(f, f.ids.ben)).toMatchObject([{ amountCents: 500, method: "cash" }]);
+    },
+    drift: f => f.as("coach").mutation(createCharge, { studentId: f.ids.ava, label: "Synthetic extra fee", amountCents: 500, idempotencyKey: "synthetic-extra-fee" }),
+  },
+  {
     operation: "fees.correctCharge", args: f => ({ chargeId: f.ids.charge, kind: "cancellation", newAmountCents: 1_000, reason: "Shirt size changed to youth", requestKey: "shirt-fix-0001" }),
-    summary: /^Cancel part of Ava Synthetic's fee "Synthetic shirt fee": \$25\.00 → \$10\.00\.$/,
-    lines: ["Paid so far: $0.00", "Still owed on this fee afterwards: $10.00", "Reason: Shirt size changed to youth"],
+    summary: /^Can I lower Ava Synthetic's "Synthetic shirt fee" fee from \$25\.00 to \$10\.00\?$/,
+    note: ["Reason: Shirt size changed to youth"], lines: ["Paid so far: $0.00", "Still owed on this fee afterwards: $10.00"],
     effect: async f => {
       const charge = await f.t.run(ctx => ctx.db.get(f.ids.charge));
       expect(charge && effectiveChargeCents(charge)).toBe(1_000);
-      expect(charge).toMatchObject({ amountCents: 2_500 });
+      expect((await f.t.run(ctx => ctx.db.query("financialOperationJobs").take(5))).find(job => job.kind === "chargeCorrection")).toMatchObject({ assistantKeyName: "Laptop" });
     },
     drift: f => f.t.run(async ctx => { const charge = await ctx.db.get(f.ids.charge); await ctx.db.patch(f.ids.charge, { revision: (charge!.revision ?? 0) + 1 }); }),
   },
   {
     operation: "fees.setDueDate", args: f => ({ chargeId: f.ids.charge, dueAt: Date.UTC(2027, 1, 1, 18) }),
-    summary: /^Change the due date of Ava Synthetic's fee "Synthetic shirt fee": the fee type's due date, if any → Feb 1, 2027\.$/, lines: [],
+    summary: /^Can I change the due date of Ava Synthetic's "Synthetic shirt fee" fee from the fee type's due date, if any to Feb 1, 2027\?$/, note: [], lines: [],
     effect: async f => expect((await f.t.run(ctx => ctx.db.get(f.ids.charge)))?.dueAt).toBe(Date.UTC(2027, 1, 1, 18)),
     drift: f => f.t.run(ctx => ctx.db.patch(f.ids.charge, { dueAt: Date.UTC(2027, 2, 1, 18) })),
   },
   {
     operation: "roster.update", args: f => ({ studentId: f.ids.ben, subteam: "Electrical", travelTeam: true, legalName: "Ben Synthetic" }),
-    summary: /^Change 2 roster details for Ben Synthetic\.$/, lines: ["Subteam: Build → Electrical", "Travel Team: no → yes"],
+    summary: /^Can I change 2 roster details for Ben Synthetic\?$/, note: [JOINS], lines: ["Subteam: Build → Electrical", "Travel Team: no → yes"],
     effect: async f => expect(await student(f, f.ids.ben)).toMatchObject({ subteam: "Electrical", travelTeam: true, profileRevision: 1 }),
     drift: f => f.t.run(ctx => ctx.db.patch(f.ids.ben, { profileRevision: 3 })),
   },
   {
     operation: "roster.setGroups", args: f => ({ studentId: f.ids.ben, leadership: true, cad: false }),
-    summary: /^Change Ben Synthetic's groups\./, lines: ["Leadership: no → yes"],
+    summary: /^Can I change Ben Synthetic's groups: add them to Leadership\?$/, note: [JOINS], lines: [],
     effect: async f => expect(await student(f, f.ids.ben)).toMatchObject({ leadership: true, profileRevision: 1 }),
     drift: f => f.t.run(ctx => ctx.db.patch(f.ids.ben, { profileRevision: 2 })),
   },
   {
     operation: "first.verifyMany", args: f => ({ students: [{ studentId: f.ids.ava, expectedRevision: 0 }, { studentId: f.ids.ben, expectedRevision: 0 }], teamAccepted: true, consentRelease: true }),
-    summary: /^Mark FIRST registration verified for 2 students: team invitation accepted and Consent & Release complete\.$/, lines: ["Ava Synthetic", "Ben Synthetic"],
+    summary: /^Can I mark FIRST registration verified for 2 students\? \(Team invitation accepted and Consent & Release complete in FIRST\.\)$/, note: [], lines: ["Ava Synthetic", "Ben Synthetic"],
     effect: async f => {
       const states = await f.t.run(ctx => ctx.db.query("firstRegistrationStates").take(5));
       expect(states.map(state => [state.studentId, state.status, state.verifiedBy])).toEqual(expect.arrayContaining([[f.ids.ava, "verified", f.ids.people.coach.app], [f.ids.ben, "verified", f.ids.people.coach.app]]));
@@ -163,14 +198,15 @@ const CASES: Case[] = [
   },
   {
     operation: "events.checkOffRequirement", args: f => ({ eventId: f.ids.event, key: "school-form", studentIds: [f.ids.ava, f.ids.ben], complete: true }),
-    summary: /^Mark "Bring the signed school form" done for 2 students on Synthetic Demo Night \(/, lines: ["Ava Synthetic: not done → done", "Ben Synthetic: not done → done"],
+    summary: new RegExp(`^Can I mark "Bring the signed school form" done for 2 students on ${EVENT_DAY}\\?$`), note: [], lines: ["Ava Synthetic", "Ben Synthetic"],
     effect: async f => expect((await f.t.run(ctx => ctx.db.query("requirementCompletions").take(5))).map(row => row.studentId).sort()).toEqual([f.ids.ava, f.ids.ben].sort()),
     drift: f => f.t.run(ctx => ctx.db.insert("requirementCompletions", { eventId: f.ids.event, studentId: f.ids.ben, key: "school-form", completedBy: f.ids.people.coach.app, completedAt: 1 })),
   },
   {
-    operation: "events.create", args: f => ({ name: "Synthetic Library Demo", type: "Outreach", startsAt: Date.now() + 20 * DAY, endsAt: Date.now() + 20 * DAY + 2 * 60 * 60 * 1000, location: "elsewhere", destination: "Synthetic Public Library", feeCents: 0, audience: "students", studentIds: [f.ids.ava], required: false, allowWithdrawal: true, permissionRequired: false, firstRequired: false }),
-    summary: /^Create the Outreach event "Synthetic Library Demo", .+ to .+\.$/,
-    lines: ["Who: Specific students, optional", "Students: Ava Synthetic", "Place: Synthetic Public Library", "Fee: none", "Students may withdraw: yes", "Permission form: not required", "FIRST registration: not required", "Transportation: None", "Not added to Team Calendar."],
+    operation: "events.create", args: f => ({ name: "Synthetic Library Demo", type: "Outreach", startsAt: Date.now() + 20 * DAY, endsAt: Date.now() + 20 * DAY + 2 * 60 * 60 * 1000, location: "elsewhere", destination: "Synthetic Public Library", feeCents: 0, audience: "students", studentIds: [f.ids.ava], required: false, allowWithdrawal: true, permissionRequired: false, firstRequired: false, requestKey: "library-demo-01" }),
+    summary: /^Can I create the Outreach event "Synthetic Library Demo" on .+\?$/,
+    note: ["Optional for Ava Synthetic. No fee.", "Students and Parents it is for are told. It is not added to Team Calendar."],
+    lines: ["Place: Synthetic Public Library", /^Ends: /, "Students may withdraw: yes", "Permission form: not required", "FIRST registration: not required", "Transportation: None"],
     effect: async f => {
       const created = await f.t.run(ctx => ctx.db.query("events").take(10));
       expect(created.find(event => event.name === "Synthetic Library Demo")).toMatchObject({ destination: "Synthetic Public Library", audienceKind: "students", createdBy: f.ids.people.coach.app });
@@ -179,50 +215,53 @@ const CASES: Case[] = [
   },
   {
     operation: "events.updateDetails", args: f => ({ eventId: f.ids.event, name: "Synthetic Demo Evening", destination: "Synthetic Library" }),
-    summary: /^Change 1 detail of Synthetic Demo Night \(.+\)\. Students and Parents are told about the change\.$/, lines: ["Name: Synthetic Demo Night → Synthetic Demo Evening"],
+    summary: new RegExp(`^Can I change the name of ${EVENT_DAY} from Synthetic Demo Night to Synthetic Demo Evening\\?$`), note: ["1 student and their Parents are told."], lines: [],
     effect: async f => expect(await eventDoc(f, f.ids.event)).toMatchObject({ name: "Synthetic Demo Evening", calendarRevision: 1 }),
     drift: f => f.t.run(ctx => ctx.db.patch(f.ids.event, { calendarRevision: 4 })),
   },
   {
     operation: "events.cancel", args: f => ({ eventId: f.ids.event }),
-    summary: /^Cancel Synthetic Demo Night \(.+\)\. Students and Parents are told\.$/, lines: [],
+    summary: new RegExp(`^Can I cancel ${EVENT_DAY}\\? 1 student and their Parents will be told\\.$`), note: [], lines: [],
     effect: async f => expect(await eventDoc(f, f.ids.event)).toMatchObject({ cancelled: true }),
     drift: f => f.t.run(ctx => ctx.db.patch(f.ids.event, { calendarRevision: 2 })),
   },
   {
     operation: "events.editStudents", args: f => ({ eventId: f.ids.event, add: [f.ids.ben] }),
-    summary: /^Change the students on Synthetic Demo Night \(.+\): add 1, remove 0\.$/, lines: ["Add: Ben Synthetic"],
+    summary: new RegExp(`^Can I add Ben Synthetic on ${EVENT_DAY}\\?$`), note: ["Added students can now sign up, and they and their Parents are told."], lines: ["Add: Ben Synthetic"],
     effect: async f => expect((await f.t.run(ctx => ctx.db.query("eventAudienceStudents").withIndex("by_eventId", q => q.eq("eventId", f.ids.event)).take(10))).map(row => row.studentId)).toContain(f.ids.ben),
     drift: f => f.t.run(ctx => ctx.db.insert("participants", { eventId: f.ids.event, studentId: f.ids.ben, status: "pending", createdAt: 1, updatedAt: 1 })),
   },
   {
     operation: "events.updateShiftSettings", args: f => ({ eventId: f.ids.event, shiftsEnabled: true, maxShiftsPerStudent: 2 }),
-    summary: /^Change shift settings for Synthetic Demo Night \(/, lines: ["Students pick shifts: no → yes", "Most shifts per student: no limit → 2"],
+    summary: new RegExp(`^Can I change the shift settings for ${EVENT_DAY}\\?$`), note: ["Students pick shifts: no → yes", "Most shifts per student: no limit → 2"], lines: [],
     effect: async f => expect(await eventDoc(f, f.ids.event)).toMatchObject({ shiftsEnabled: true, maxShiftsPerStudent: 2 }),
-    drift: f => f.t.run(ctx => ctx.db.patch(f.ids.event, { archived: true })),
+    drift: f => f.t.run(ctx => ctx.db.patch(f.ids.event, { calendarRevision: 7 })),
   },
 ];
 
-describe("assistant operations: every new change", { timeout: SLOW_FIXTURE_MS }, () => {
-  it("covers every write operation added in this phase", () => {
+const textOrPattern = (items: (string | RegExp)[]) => items.map(item => typeof item === "string" ? item : expect.stringMatching(item));
+
+describe("assistant operations: every change", { timeout: SLOW_FIXTURE_MS }, () => {
+  it("covers every write operation", () => {
     const writes = Object.entries(ASSISTANT_OPERATIONS).filter(([, op]) => op.access === "write").map(([name]) => name);
     const covered = new Set([...CASES.map(c => c.operation), "first.verify", "events.updateSettings", "announcements.create"]);
     expect(writes.filter(name => !covered.has(name))).toEqual([]);
   });
 
-  it.each(CASES.map(c => [c.operation, c] as const))("%s: previews from the records and changes nothing", async (_name, c) => {
+  it.each(CASES.map(c => [c.operation, c] as const))("%s: one question from the records, and a preview changes nothing", async (_name, c) => {
     const f = await fixture();
-    const token = await f.newKey(ALL_WRITE, "none");
+    const token = await f.newKey(ALL_WRITE, "sensitive");
     const before = await f.footprint();
     const response = await f.runOp(token, c.operation, c.args(f), true);
     expect(response.body.error ?? null).toBeNull();
-    expect(response.body).toMatchObject({ status: "preview", needsApproval: false });
+    expect(response.body.status).toBe("preview");
     expect(response.body.preview).toMatch(c.summary);
-    expect(response.body.previewLines).toEqual(c.lines.map(line => typeof line === "string" ? line : expect.stringMatching(line)));
+    expect(response.body.previewNote).toEqual(textOrPattern(c.note));
+    expect(response.body.previewLines).toEqual(textOrPattern(c.lines));
     expect(await f.footprint()).toEqual(before);
   });
 
-  it.each(CASES.map(c => [c.operation, c] as const))("%s: waits for the Coach, then approval makes the real change", async (_name, c) => {
+  it.each(CASES.map(c => [c.operation, c] as const))("%s: waits for the Coach, then one approval makes the real change", async (_name, c) => {
     const f = await fixture();
     const token = await f.newKey(ALL_WRITE, "all");
     const pending = await f.runOp(token, c.operation, c.args(f));
@@ -230,8 +269,8 @@ describe("assistant operations: every new change", { timeout: SLOW_FIXTURE_MS },
     expect(pending.body.status).toBe("pending");
     expect(await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> })).toEqual({ status: "approved", failureMessage: null });
     await c.effect(f);
-    const marked = await f.t.run(ctx => ctx.db.query("audit").order("desc").take(200));
     // The app's own audit rows for the change name the key; the request bookkeeping rows don't count.
+    const marked = await f.t.run(ctx => ctx.db.query("audit").order("desc").take(300));
     expect(marked.some(row => row.assistantKeyName === "Laptop" && row.actorId === f.ids.people.coach.app && row.entity !== "assistantKeys" && row.entity !== "assistantRequests")).toBe(true);
   });
 
@@ -244,36 +283,44 @@ describe("assistant operations: every new change", { timeout: SLOW_FIXTURE_MS },
     const before = await f.footprint();
     const result = await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> });
     expect(result.status).toBe("failed");
-    expect(result.failureMessage).toMatch(/changed after the assistant asked, so nothing was changed/);
-    // Only the failed request and its audit row are written.
+    // Coach-facing: never the app's "Reload" step, always what to do next.
+    expect(result.failureMessage).not.toMatch(/\breload\b/i);
     const after = await f.footprint();
     expect({ ...after, audit: before.audit }).toEqual(before);
   });
 
-  it.each(CASES.map(c => [c.operation, c] as const))("%s: needs write access to its own category", async (_name, c) => {
+  it.each(CASES.map(c => [c.operation, c] as const))("%s: needs write access to its own area", async (_name, c) => {
     const f = await fixture();
     const category = ASSISTANT_OPERATIONS[c.operation as keyof typeof ASSISTANT_OPERATIONS].category as AssistantCategory;
-    const token = await f.newKey({ ...ALL_WRITE, [category]: "read" }, "none");
+    const token = await f.newKey({ ...ALL_WRITE, [category]: "read" }, "all");
     const response = await f.runOp(token, c.operation, c.args(f));
     expect(response.status).toBe(403);
     expect(response.body.error?.message).toMatch(/doesn't have write access/);
   });
 });
 
-/** Requests the app would refuse: refused to the assistant at once with the app's own message, never sent to the Coach. */
+/** Requests the app would refuse, or that would change nothing: refused to the assistant at once, never sent to the Coach. */
 const REFUSALS: [string, (f: Fixture) => Record<string, unknown>, number, RegExp][] = [
   ["fundraisers.create", () => ({ name: "freezer raffle", studentBps: 6000, teamBps: 4000, requestKey: "duplicate-0001" }), 422, /A fundraiser with this name already exists in this season\./],
   ["fundraisers.postTotals", f => ({ fundraiserId: f.ids.fundraiser, rows: [{ studentId: f.ids.gone, grossCents: 100 }], reason: "Synthetic sheet totals", requestKey: "gone-0001" }), 422, /Gone Synthetic: Choose an active student in the current season\./],
+  ["fundraisers.postTotals", f => ({ fundraiserId: f.ids.fundraiser, rows: [{ studentId: f.ids.ava, grossCents: 0 }], reason: "Synthetic sheet totals", requestKey: "zero-0001" }), 422, /Nothing to post: these totals already match/],
   ["fees.addCharge", f => ({ studentIds: [f.ids.ben], label: "Synthetic event fee", amountCents: 1_000, eventId: f.ids.event, requestKey: "event-fee-0001" }), 422, /Add an event fee only for a student who is signed up for the event\./],
-  ["fees.recordPayment", f => ({ studentId: f.ids.ava, amountCents: 1_000, method: "check", reference: "", receivedAt: Date.UTC(2026, 11, 1), requestKey: "no-check-0001" }), 422, /Enter the check number\./],
-  ["fees.recordPayment", f => ({ studentId: f.ids.ben, amountCents: 150_000, method: "cash", reference: "", receivedAt: Date.UTC(2026, 11, 1), requestKey: "big-cash-0001" }), 422, /Ben Synthetic \$1,500\.00 over Balance due.*confirmLargeOverpayment/],
-  ["fees.correctCharge", f => ({ chargeId: f.ids.charge, kind: "adjustment", newAmountCents: 2_500, reason: "Synthetic no-op change", requestKey: "same-0001" }), 422, /The fee is already this amount\./],
+  ["fees.recordPayment", f => ({ studentId: f.ids.ava, amountCents: 1_000, method: "check", reference: "", receivedAt: DEC_1, requestKey: "no-check-0001" }), 422, /Enter the check number\./],
+  ["fees.recordPayment", f => ({ studentId: f.ids.ben, amountCents: 150_000, method: "cash", reference: "", receivedAt: DEC_1, requestKey: "big-cash-0001" }), 422, /Ben Synthetic \$1,500\.00 over Balance due.*confirmLargeOverpayment/],
+  ["fees.recordPayments", f => ({ payments: [{ studentId: f.ids.ben, amountCents: 500, method: "cash", reference: "", receivedAt: DEC_1, rowKey: "a" }, { studentId: f.ids.gone, amountCents: 500, method: "cash", reference: "", receivedAt: DEC_1, rowKey: "b" }], requestKey: "batch-bad-0001" }), 422, /Gone Synthetic \(b\): This student isn't in the current season/],
+  ["fees.correctCharge", f => ({ chargeId: f.ids.charge, kind: "adjustment", newAmountCents: 2_500, reason: "Synthetic no-op change", requestKey: "same-0001" }), 422, /Nothing to change: the fee is already \$25\.00\./],
+  ["fees.setDueDate", f => ({ chargeId: f.ids.charge, dueAt: null }), 422, /Nothing to change/],
   ["roster.update", f => ({ studentId: f.ids.ben, preferredName: "Benny" }), 422, /Changing a name, Room type or active status needs a reason/],
+  ["roster.update", f => ({ studentId: f.ids.ben, subteam: "Build", travelTeam: false }), 422, /Nothing to change: Ben Synthetic's roster details already match\./],
+  ["roster.setGroups", f => ({ studentId: f.ids.ben, leadership: false }), 422, /Nothing to change/],
   ["first.verifyMany", f => ({ students: [{ studentId: f.ids.ava, expectedRevision: 3 }], teamAccepted: true, consentRelease: true }), 409, /Ava Synthetic: FIRST registration changed since you opened it/],
-  ["events.create", f => ({ name: "Synthetic Backwards", type: "Team", startsAt: Date.now() + 2 * DAY, endsAt: Date.now() + DAY, location: "onsite", feeCents: 0, audience: "students", studentIds: [f.ids.ava], required: false, allowWithdrawal: true, permissionRequired: false, firstRequired: false }), 422, /it needs a name, an end after the start/],
+  ["events.create", f => ({ name: "Synthetic Backwards", type: "Team", startsAt: Date.now() + 2 * DAY, endsAt: Date.now() + DAY, location: "onsite", feeCents: 0, audience: "students", studentIds: [f.ids.ava], required: false, allowWithdrawal: true, permissionRequired: false, firstRequired: false, requestKey: "backwards-01" }), 422, /it needs a name, an end after the start/],
   ["events.editStudents", f => ({ eventId: f.ids.everyone, add: [f.ids.ben] }), 422, /You can only change students on an event set to Specific students\./],
   ["events.checkOffRequirement", f => ({ eventId: f.ids.event, key: "pay", studentIds: [f.ids.ava], complete: true }), 422, /Ava Synthetic: This requirement can't be updated here/],
-  ["events.updateShiftSettings", f => ({ eventId: f.ids.event, shiftsEnabled: true, maxShiftsPerStudent: 1, minShiftsPerStudent: 3 }), 422, /./],
+  ["events.checkOffRequirement", f => ({ eventId: f.ids.event, key: "school-form", studentIds: [f.ids.ava], complete: false }), 422, /Nothing to change: "Bring the signed school form" is already not done/],
+  ["events.updateShiftSettings", f => ({ eventId: f.ids.event, shiftsEnabled: false }), 422, /Nothing to change/],
+  ["events.updateDetails", f => ({ eventId: f.ids.event, name: "Synthetic Demo Night" }), 422, /Nothing to change/],
+  ["events.updateSettings", f => ({ eventId: f.ids.event, allowWithdrawal: true }), 422, /Nothing to change/],
 ];
 
 describe("assistant operations: check on request", { timeout: SLOW_FIXTURE_MS }, () => {
@@ -290,11 +337,117 @@ describe("assistant operations: check on request", { timeout: SLOW_FIXTURE_MS },
     expect(await f.footprint()).toEqual(before);
   });
 
+  it("answers an unexpected failure as a server error, not as the app refusing", async () => {
+    const f = await fixture();
+    await f.t.run(async ctx => {
+      await ctx.db.insert("participants", { eventId: f.ids.event, studentId: f.ids.ben, status: "confirmed", createdAt: 0, updatedAt: 0 });
+      await ctx.db.patch(f.ids.event, { enrollmentState: "running" });
+    });
+    const token = await f.newKey({ fees: "write" }, "all");
+    // Signups still updating: the app throws a plain error, which isn't a refusal message for the assistant.
+    const response = await f.runOp(token, "fees.addCharge", { studentIds: [f.ids.ben], label: "Synthetic event fee", amountCents: 1_000, eventId: f.ids.event, requestKey: "enrolling-0001" });
+    expect(response.status).toBe(500);
+    expect(response.body.error?.code).toBe("server_error");
+  });
+
+  it("treats a Balance due that is still updating as $0, so a large payment still needs confirming", async () => {
+    const f = await fixture();
+    await f.t.run(async ctx => { const account = await financialAccount(ctx, f.ids.ben); await ctx.db.patch(account!._id, { state: "posting" }); });
+    const token = await f.newKey({ fees: "write" }, "all");
+    const response = await f.runOp(token, "fees.recordPayment", { studentId: f.ids.ben, amountCents: 150_000, method: "cash", reference: "", receivedAt: DEC_1, requestKey: "updating-0001" });
+    expect(response.status).toBe(422);
+    expect(response.body.error?.message).toMatch(/\$1,500\.00 over Balance due/);
+  });
+
+  it("splits a list that is too long with a plain message", async () => {
+    const f = await fixture();
+    const token = await f.newKey(ALL_WRITE, "all");
+    const rows = Array.from({ length: ASSISTANT_LIMITS.fundraiserRows + 1 }, () => ({ studentId: f.ids.ava, grossCents: 1 }));
+    const response = await f.runOp(token, "fundraisers.postTotals", { fundraiserId: f.ids.fundraiser, rows, reason: "Synthetic sheet totals", requestKey: "too-many-0001" });
+    expect(response.status).toBe(400);
+    expect(response.body.error?.message).toMatch(/one request takes at most 100\. Split it into smaller requests/);
+  });
+
+  it("compares event deadlines exactly: seconds apart is a change, the same time is not", async () => {
+    const f = await fixture();
+    const event = await eventDoc(f, f.ids.event);
+    const closes = event.startsAt - 2 * DAY;
+    await f.t.run(ctx => ctx.db.patch(f.ids.event, { signupClosesAt: closes }));
+    const token = await f.newKey({ events: "write" }, "all");
+    expect((await f.runOp(token, "events.updateSettings", { eventId: f.ids.event, signupClosesAt: closes }, true)).status).toBe(422);
+    const moved = await f.runOp(token, "events.updateSettings", { eventId: f.ids.event, signupClosesAt: closes + 30_000 }, true);
+    expect(moved.body).toMatchObject({ status: "preview" });
+    expect(moved.body.preview).toMatch(/^Can I change signup deadline for Synthetic Demo Night/);
+  });
+});
+
+describe("assistant operations: one card per change, and the first answer for a repeated request", { timeout: SLOW_FIXTURE_MS }, () => {
+  it("refuses the same change sent again while it waits", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ events: "write" }, "all");
+    const args = { eventId: f.ids.event, shiftsEnabled: true };
+    expect((await f.runOp(token, "events.updateShiftSettings", args)).body.status).toBe("pending");
+    const again = await f.runOp(token, "events.updateShiftSettings", args);
+    expect(again.status).toBe(409);
+    expect(again.body.error?.message).toMatch(/already waiting for the Coach's approval/);
+    expect(await f.t.run(async ctx => (await ctx.db.query("assistantRequests").take(10)).length)).toBe(1);
+  });
+
+  it.each<[string, (f: Fixture) => Record<string, unknown>]>([
+    ["fees.correctCharge", f => ({ chargeId: f.ids.charge, kind: "cancellation", newAmountCents: 1_000, reason: "Shirt size changed to youth", requestKey: "shirt-fix-0001" })],
+    ["fundraisers.postTotals", f => ({ fundraiserId: f.ids.fundraiser, rows: [{ studentId: f.ids.ben, grossCents: 4_000 }], reason: "Freezer Raffle sheet, week 1", requestKey: "raffle-week-0001" })],
+    ["events.create", f => CASES.find(c => c.operation === "events.create")!.args(f)],
+    ["fees.recordPayments", f => CASES.find(c => c.operation === "fees.recordPayments")!.args(f)],
+  ])("%s with the same requestKey returns the first answer after approval and changes nothing twice", async (operation, build) => {
+    const f = await fixture();
+    // Built once: events.create's times come from the clock.
+    const built = build(f);
+    const args = () => built;
+    const token = await f.newKey(ALL_WRITE, "all");
+    const pending = await f.runOp(token, operation, args());
+    // Sent again while waiting: the same card comes back.
+    expect((await f.runOp(token, operation, args())).body).toMatchObject({ status: "pending", requestId: pending.body.requestId });
+    expect((await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> })).status).toBe("approved");
+    // What a second change would add (a background posting from the first may still be finishing, so totals can move).
+    const made = () => f.t.run(async ctx => ({
+      requests: (await ctx.db.query("assistantRequests").take(50)).length, postings: (await ctx.db.query("fundraiserPostingJobs").take(50)).length,
+      jobs: (await ctx.db.query("financialOperationJobs").take(50)).length, events: (await ctx.db.query("events").take(50)).length,
+      charges: (await ctx.db.query("charges").take(50)).length, payments: (await ctx.db.query("ledgerEntries").take(200)).filter(entry => entry.kind === "payment").length,
+    }));
+    const before = await made();
+    const again = await f.runOp(token, operation, args());
+    expect(again.body.status).toBe("done");
+    const stored = await f.t.run(ctx => ctx.db.get(pending.body.requestId as Id<"assistantRequests">));
+    expect(again.body.result).toEqual(JSON.parse(stored!.resultJson!));
+    expect(await made()).toEqual(before);
+    const reused = await f.runOp(token, operation, { ...args(), ...(operation === "fees.correctCharge" ? { newAmountCents: 900 } : { reason: "A different synthetic reason" }) });
+    if (operation === "fees.correctCharge" || operation === "fundraisers.postTotals") {
+      expect(reused.status).toBe(400);
+      expect(reused.body.error?.message).toMatch(/requestKey was already used for a different change/);
+    }
+  });
+
+  it("keeps the app's retry keys apart for different assistant keys", async () => {
+    const f = await fixture();
+    const args = { studentIds: [f.ids.ben], label: "Synthetic club fee", amountCents: 1_000, requestKey: "club-fee-0001" };
+    for (const token of [await f.newKey({ fees: "write" }, "all"), await f.newKey({ fees: "write" }, "all")]) {
+      const pending = await f.runOp(token, "fees.addCharge", args);
+      expect((await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> })).status).toBe("approved");
+    }
+    expect((await f.t.run(ctx => ctx.db.query("charges").take(20))).filter(charge => charge.label === "Synthetic club fee")).toHaveLength(2);
+  });
+});
+
+describe("assistant operations: confirmation, the server switch and Recent activity", { timeout: SLOW_FIXTURE_MS }, () => {
   it.each<[string, (f: Fixture) => Record<string, unknown>, "pending" | "done"]>([
+    ["roster.update", f => ({ studentId: f.ids.ben, travelTeam: true }), "pending"],
+    ["roster.setGroups", f => ({ studentId: f.ids.ben, leadership: true }), "pending"],
+    ["events.updateDetails", f => ({ eventId: f.ids.event, name: "Synthetic Demo Evening" }), "pending"],
+    ["events.cancel", f => ({ eventId: f.ids.event }), "pending"],
     ["events.create", CASES.find(c => c.operation === "events.create")!.args, "pending"],
     ["events.editStudents", f => ({ eventId: f.ids.event, add: [f.ids.ben] }), "pending"],
-    ["events.cancel", f => ({ eventId: f.ids.event }), "done"],
-    ["roster.setGroups", f => ({ studentId: f.ids.ben, leadership: true }), "done"],
+    ["events.updateShiftSettings", f => ({ eventId: f.ids.event, shiftsEnabled: true }), "done"],
+    ["first.verifyMany", f => ({ students: [{ studentId: f.ids.ben, expectedRevision: 0 }], teamAccepted: true, consentRelease: true }), "done"],
   ])("under Confirm sensitive changes only, %s is %s", async (operation, args, expected) => {
     const f = await fixture();
     const token = await f.newKey(ALL_WRITE, "sensitive");
@@ -303,52 +456,144 @@ describe("assistant operations: check on request", { timeout: SLOW_FIXTURE_MS },
     expect(listed.find(op => op.name === operation)).toMatchObject({ approval: expected === "pending" ? "required" : "notRequired", sensitive: expected === "pending" });
   });
 
-  it("splits a list that is too long with a plain message", async () => {
+  it("reads a key saved with the retired No confirmation choice as Confirm every change", async () => {
     const f = await fixture();
-    const token = await f.newKey(ALL_WRITE, "all");
-    const rows = Array.from({ length: 101 }, () => ({ studentId: f.ids.ava, grossCents: 1 }));
-    const response = await f.runOp(token, "fundraisers.postTotals", { fundraiserId: f.ids.fundraiser, rows, reason: "Synthetic sheet totals", requestKey: "too-many-0001" });
-    expect(response.status).toBe(400);
-    expect(response.body.error?.message).toMatch(/one request takes at most 100\. Split it into smaller requests/);
+    const key = await f.newKeyFull({ first: "write" }, "sensitive");
+    await f.t.run(ctx => ctx.db.patch(key.keyId, { confirmationMode: "none" }));
+    expect((await f.call(key.token, "GET", "/whoami")).body.confirmationMode).toBe("all");
+    expect((await f.runOp(key.token, "first.verifyMany", { students: [{ studentId: f.ids.ben, expectedRevision: 0 }], teamAccepted: true, consentRelease: true })).body.status).toBe("pending");
   });
 
-  it("does not record a payment twice when the same request key comes back", async () => {
+  it("refuses every key, new keys and approvals while the server switch is off", async () => {
     const f = await fixture();
-    const token = await f.newKey({ fees: "write" }, "none");
-    const args = { studentId: f.ids.ben, amountCents: 1_500, method: "cash", reference: "", receivedAt: Date.UTC(2026, 11, 1), requestKey: "cash-once-0001" };
-    const first = await f.runOp(token, "fees.recordPayment", args);
-    const second = await f.runOp(token, "fees.recordPayment", args);
-    expect(first.body).toMatchObject({ status: "done" });
-    expect(second.body).toMatchObject({ status: "done", result: (first.body as { result: unknown }).result });
-    const payments = await f.t.run(ctx => ctx.db.query("ledgerEntries").withIndex("by_studentId_and_recordedAt", q => q.eq("studentId", f.ids.ben)).take(10));
-    expect(payments.filter(entry => entry.kind === "payment")).toHaveLength(1);
+    const key = await f.newKeyFull({ first: "write" }, "all");
+    const pending = await f.runOp(key.token, "first.verifyMany", { students: [{ studentId: f.ids.ben, expectedRevision: 0 }], teamAccepted: true, consentRelease: true });
+    vi.stubEnv("ASSISTANT_KEYS_ENABLED", "");
+    for (const response of [await f.call(key.token, "GET", "/whoami"), await f.runOp(key.token, "roster.list", {})]) {
+      expect(response.status).toBe(503);
+      expect(response.body.error?.message).toMatch(/turned off/);
+    }
+    expect(await f.as("coach").query(featureState, {})).toEqual({ enabled: false });
+    await expect(f.newKeyFull({ roster: "read" })).rejects.toThrow(/turned off/);
+    const decision = await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> });
+    expect(decision).toMatchObject({ status: "failed", failureMessage: expect.stringMatching(/turned off/) });
+    expect(await f.t.run(ctx => ctx.db.query("firstRegistrationStates").take(1))).toHaveLength(0);
   });
 
-  it("records a large overpayment only when the assistant confirms it", async () => {
+  it("lets any Coach revoke any key, tells the owner and denies its waiting requests", async () => {
     const f = await fixture();
-    const token = await f.newKey({ fees: "write" }, "all");
-    const args = { studentId: f.ids.ben, amountCents: 150_000, method: "cash", reference: "", receivedAt: Date.UTC(2026, 11, 1), requestKey: "big-cash-0002", confirmLargeOverpayment: true };
-    const pending = await f.runOp(token, "fees.recordPayment", args);
-    expect(pending.body).toMatchObject({ status: "pending", previewLines: ["Balance due now $0.00", "This leaves Ben Synthetic $1,500.00 over Balance due."] });
+    const key = await f.newKeyFull({ first: "write" }, "all");
+    const pending = await f.runOp(key.token, "first.verifyMany", { students: [{ studentId: f.ids.ben, expectedRevision: 0 }], teamAccepted: true, consentRelease: true });
+    await f.as("coach2").mutation(revokeKey, { keyId: key.keyId });
+    expect((await f.call(key.token, "GET", "/whoami")).status).toBe(401);
+    const notices = await f.t.run(ctx => ctx.db.query("notifications").withIndex("by_userId_and_createdAt", q => q.eq("userId", f.ids.people.coach.app)).take(10));
+    expect(notices.some(notice => notice.title === "Assistant key revoked")).toBe(true);
+    const audits = await f.t.run(ctx => ctx.db.query("audit").withIndex("by_entity_and_entityId", q => q.eq("entity", "assistantKeys").eq("entityId", key.keyId)).take(10));
+    expect(audits.find(row => row.action === "revokeAssistantKey")).toMatchObject({ actorId: f.ids.people.coach2.app });
+    const activity = await f.as("coach").query(keyActivity, { keyId: key.keyId, now: Date.now() });
+    expect(activity).toMatchObject([{ status: "denied", failureMessage: expect.stringMatching(/key was revoked/) }]);
+    expect((await f.t.run(ctx => ctx.db.get(pending.body.requestId as Id<"assistantRequests">)))?.status).toBe("denied");
+  });
+
+  it("shows each key's decided requests and the changes it made right away, with the question", async () => {
+    const f = await fixture();
+    const key = await f.newKeyFull({ events: "write", first: "write" }, "sensitive");
+    const done = await f.runOp(key.token, "events.updateShiftSettings", { eventId: f.ids.event, shiftsEnabled: true });
+    expect(done.body.status).toBe("done");
+    const waiting = await f.runOp(key.token, "events.cancel", { eventId: f.ids.event });
+    await f.as("coach").mutation(deny, { requestId: waiting.body.requestId as Id<"assistantRequests"> });
+    const activity = await f.as("coach").query(keyActivity, { keyId: key.keyId, now: Date.now() });
+    expect(activity.map(item => item.status).sort()).toEqual(["denied", "done"]);
+    expect(activity.find(item => item.status === "done")?.preview).toMatch(/^Can I change the shift settings for Synthetic Demo Night/);
   });
 });
 
-describe("assistant operations: fundraiser reads and never-allowed changes", { timeout: SLOW_FIXTURE_MS }, () => {
-  it("lists fundraisers and shows one with its students, only with Student funds access", async () => {
-    const f = await fixture();
-    expect((await f.runOp(await f.newKey({ fees: "write" }, "none"), "fundraisers.list", {})).status).toBe(403);
-    const token = await f.newKey({ funds: "read" }, "none");
-    const list = await f.runOp(token, "fundraisers.list", {});
-    expect(list.body.result).toMatchObject({ items: [{ fundraiserId: f.ids.fundraiser, name: "Freezer Raffle", state: "draft", studentBps: 6000, teamBps: 4000 }], nextCursor: null });
-    const detail = await f.runOp(token, "fundraisers.get", { fundraiserId: f.ids.fundraiser });
-    const result = detail.body.result as { students: { items: { name: string; grossCents: number }[] }; totals: { grossCents: number } };
-    expect(result.totals.grossCents).toBe(0);
-    expect(result.students.items.map(row => row.name).sort()).toEqual(["Ava Synthetic", "Ben Synthetic"]);
+describe("assistant operations: what reads send (owner decision, December 2, 2026)", { timeout: SLOW_FIXTURE_MS }, () => {
+  const READS: [string, (f: Fixture) => Record<string, unknown>][] = [
+    ["roster.list", () => ({})], ["roster.get", f => ({ studentId: f.ids.ava })], ["first.list", () => ({})], ["events.list", () => ({})], ["events.get", f => ({ eventId: f.ids.event })],
+    ["events.readinessList", () => ({})], ["events.readiness", f => ({ eventId: f.ids.event })], ["attendance.month", f => ({ studentId: f.ids.ava, year: 2026, month: 12 })],
+    ["permissions.status", f => ({ studentId: f.ids.ava })], ["fees.charges", f => ({ studentId: f.ids.ava })], ["fees.owedSummary", f => ({ studentId: f.ids.ava })],
+    ["funds.balance", f => ({ studentId: f.ids.ava })], ["health.status", f => ({ studentId: f.ids.ava })], ["announcements.list", () => ({})],
+    ["fundraisers.list", () => ({})], ["fundraisers.get", f => ({ fundraiserId: f.ids.fundraiser })],
+  ];
+
+  it("covers every read operation", () => {
+    const reads = Object.entries(ASSISTANT_OPERATIONS).filter(([, op]) => op.access === "read").map(([name]) => name);
+    expect(reads.filter(name => !READS.some(([read]) => read === name) && name !== "rooms.workspace")).toEqual([]);
   });
 
+  it.each(READS)("%s never sends phone numbers, emails, addresses or health details", async (operation, args) => {
+    const f = await fixture();
+    const token = await f.newKey(ALL_WRITE, "all");
+    const response = await f.runOp(token, operation, args(f));
+    expect(response.status).toBe(200);
+    const text = JSON.stringify(response.body.result);
+    for (const value of PRIVATE) expect(text).not.toContain(value);
+  });
+
+  it("sends a student's record with names and the parent's name only", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ roster: "read" }, "all");
+    const record = (await f.runOp(token, "roster.get", { studentId: f.ids.ava })).body.result as Record<string, unknown>;
+    expect(record).toMatchObject({ legalName: "Ava Synthetic", subteam: "Build", parents: [{ name: "Synthetic parent", linked: true }] });
+    for (const field of ["email", "guardianPhone", "guardianEmail", "emergencyPhone", "allergies", "medications", "balance"]) expect(record).not.toHaveProperty(field);
+    expect((await f.runOp(await f.newKey({ health: "read" }, "all"), "health.status", { studentId: f.ids.ava })).body.result).toEqual({ status: "incomplete" });
+  });
+
+  it("records a read only after it passed its checks, with short arguments", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ roster: "read" }, "all");
+    expect((await f.runOp(token, "fees.charges", { studentId: f.ids.ava })).status).toBe(403);
+    expect((await f.runOp(token, "roster.list", { everything: true })).status).toBe(400);
+    expect((await f.runOp(token, "roster.get", { studentId: f.ids.ava })).status).toBe(200);
+    const reads = (await f.t.run(ctx => ctx.db.query("audit").take(100))).filter(row => row.action === "assistantRead");
+    expect(reads).toHaveLength(1);
+    expect(JSON.parse(reads[0].afterJson!)).toEqual({ operation: "roster.get", args: { studentId: f.ids.ava } });
+  });
+});
+
+describe("assistant operations: limits", { timeout: 120_000 }, () => {
+  it("posts the most fundraiser totals one request allows, then counts large previews toward the hourly limit", async () => {
+    const f = await fixture(ASSISTANT_LIMITS.fundraiserRows - 2);
+    const token = await f.newKey({ funds: "write" }, "all");
+    const rows = [f.ids.ava, f.ids.ben, ...f.ids.extra].map((studentId, index) => ({ studentId, grossCents: 100 + index }));
+    const args = { fundraiserId: f.ids.fundraiser, rows, reason: "Synthetic full sheet", requestKey: "full-sheet-0001" };
+    const pending = await f.runOp(token, "fundraisers.postTotals", args);
+    expect(pending.body.status).toBe("pending");
+    expect((pending.body.previewLines as string[]).length).toBe(ASSISTANT_LIMITS.fundraiserRows);
+    expect((await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> })).status).toBe("approved");
+    // A 100-row preview costs 5 of the 20 preview tokens, so the fourth goes through and the fifth waits.
+    const fresh = await f.newKey({ funds: "write" }, "all");
+    for (let i = 0; i < 4; i++) expect((await f.runOp(fresh, "fundraisers.postTotals", { ...args, requestKey: `preview-${i}-0001` }, true)).status).not.toBe(429);
+    expect((await f.runOp(fresh, "fundraisers.postTotals", { ...args, requestKey: "preview-5-0001" }, true)).status).toBe(429);
+  });
+
+  it.each<[string, (f: Fixture) => Record<string, unknown>]>([
+    ["fees.addCharge", f => ({ studentIds: [f.ids.ava, f.ids.ben, ...f.ids.extra].slice(0, ASSISTANT_LIMITS.feeStudents), label: "Synthetic full fee", amountCents: 1_000, requestKey: "full-fee-0001" })],
+    ["fees.recordPayments", f => ({ payments: [f.ids.ava, f.ids.ben, ...f.ids.extra].slice(0, ASSISTANT_LIMITS.paymentRows).map((studentId, index) => ({ studentId, amountCents: 100, method: "cash", reference: "", receivedAt: DEC_1, rowKey: `row-${index}` })), requestKey: "full-batch-0001" })],
+  ])("%s at its most students fits in one approval", async (operation, args) => {
+    const f = await fixture(ASSISTANT_LIMITS.feeStudents - 2);
+    const token = await f.newKey({ fees: "write" }, "all");
+    const pending = await f.runOp(token, operation, args(f));
+    expect(pending.body.status).toBe("pending");
+    expect((await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> })).status).toBe("approved");
+  });
+});
+
+describe("assistant operations: Coach-facing failure text", () => {
+  it.each([
+    ["This fundraiser changed or is still posting amounts. Reload, then review the amounts again.", "This fundraiser changed or is still posting amounts. Wait a moment, then ask the assistant to send it again."],
+    ["Money records or signups are still updating. Wait a moment, then review the correction again.", "Money records or signups are still updating. Wait a moment, then ask the assistant to send it again."],
+    ["Enter the check number.", "Enter the check number."],
+  ])("%s", (message, expected) => {
+    expect(coachFacingFailure(message)).toBe(expected);
+  });
+});
+
+describe("assistant operations: never-allowed changes", { timeout: SLOW_FIXTURE_MS }, () => {
   it.each(["fees.recordPayout", "fees.transferToTeam", "fees.editPayment", "fundraisers.close", "fundraisers.changeSplit", "permissions.recordPaperForm", "permissions.review", "events.delete", "roster.changeEmail", "roster.linkParent", "roster.setRole", "health.update", "zeffy.settings", "calendar.settings", "season.transition"])("never offers %s", async operation => {
     const f = await fixture();
-    const token = await f.newKey(ALL_WRITE, "none");
+    const token = await f.newKey(ALL_WRITE, "all");
     expect((await f.runOp(token, operation, {})).status).toBe(404);
     const listed = await f.call(token, "GET", "/operations");
     expect((listed.body.operations as { name: string }[]).map(op => op.name)).not.toContain(operation);

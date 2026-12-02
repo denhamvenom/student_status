@@ -6,11 +6,12 @@ import {
   type AssistantErrorBody, type AssistantErrorCode, type AssistantOperationInfo, type AssistantWhoami,
 } from "../shared/assistant-keys";
 import { tokenHash } from "./lib/invitationIdentity";
+import { ASSISTANT_KEYS_OFF, assistantKeysEnabled } from "./lib/assistantOpKit";
 import { assistantRefs } from "./lib/assistantRefs";
 
 /** The HTTP contract is documented at the top of shared/assistant-keys.ts. */
 
-const STATUS: Record<AssistantErrorCode, number> = { bad_request: 400, unauthorized: 401, forbidden: 403, not_found: 404, conflict: 409, rejected: 422, rate_limited: 429, server_error: 500 };
+const STATUS: Record<AssistantErrorCode, number> = { bad_request: 400, unauthorized: 401, forbidden: 403, not_found: 404, conflict: 409, rejected: 422, rate_limited: 429, server_error: 500, disabled: 503 };
 const MAX_BODY_CHARS = 20_000;
 const TOKEN_PATTERN = new RegExp(`^${ASSISTANT_TOKEN_PREFIX}[0-9a-f]{64}$`);
 
@@ -41,13 +42,15 @@ function fromError(error: unknown) {
 }
 
 /** Finds the key for a request: the Authorization header must be `Bearer vsk_<64 hex>`. Only the token's SHA-256 is looked up. */
-async function authorize(ctx: ActionCtx, request: Request, operation?: string, args?: unknown) {
+async function authorize(ctx: ActionCtx, request: Request) {
+  // The server switch is checked first, before the key is even read.
+  if (!assistantKeysEnabled()) throw new ConvexError({ code: "disabled", message: ASSISTANT_KEYS_OFF, nextStep: "Ask the person who set up Venom Status to turn assistant keys on. Nothing was changed." });
   const header = request.headers.get("Authorization") ?? "";
   const token = header.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : "";
   if (!TOKEN_PATTERN.test(token)) {
     throw new ConvexError({ code: "unauthorized", message: "This request has no valid assistant key.", nextStep: "Send the header Authorization: Bearer <your assistant key>. A Coach can create a key in Venom Status." });
   }
-  return await ctx.runMutation(assistantRefs.authorizeRequest, { tokenHash: await tokenHash(token), operation, argsJson: args === undefined ? undefined : JSON.stringify(args) });
+  return await ctx.runMutation(assistantRefs.authorizeRequest, { tokenHash: await tokenHash(token) });
 }
 
 export const whoami = httpAction(async (ctx, request) => {
@@ -84,14 +87,18 @@ export const run = httpAction(async (ctx, request) => {
   if (typeof operation !== "string") return errorResponse("bad_request", "The request has no operation.", "Set \"operation\" to a name from GET /assistant/v1/operations.");
   if (dryRun !== undefined && typeof dryRun !== "boolean") return errorResponse("bad_request", "dryRun must be true or false.", "Send dryRun: true to preview a change without making it.");
   try {
-    const key = await authorize(ctx, request, operation, args ?? {});
+    const key = await authorize(ctx, request);
     const op = Object.prototype.hasOwnProperty.call(ASSISTANT_OPERATIONS, operation) ? ASSISTANT_OPERATIONS[operation as keyof typeof ASSISTANT_OPERATIONS] : null;
     if (op?.access === "read") {
       if (dryRun) return errorResponse("bad_request", `"${operation}" only reads data, so it has no preview.`, "Send it without dryRun.");
-      const result: unknown = await ctx.runQuery(assistantRefs.runRead, { keyId: key.keyId, operation, args: args ?? {}, now: Date.now() });
-      return json(200, { status: "done", operation, result });
+      const read = await ctx.runQuery(assistantRefs.runRead, { keyId: key.keyId, operation, args: args ?? {}, now: Date.now() });
+      // Recorded only after the scope and argument checks passed and data came back.
+      await ctx.runMutation(assistantRefs.recordRead, { keyId: key.keyId, operation, auditArgs: read.auditArgs });
+      return json(200, { status: "done", operation, result: read.result });
     }
-    // Unknown names go here too, and are refused there with a plain-language 404.
+    // Unknown names go here too, and are refused there with a plain-language 404. Known changes are counted first, in their
+    // own step, so a request that is then refused still counts toward the key's hourly limit.
+    if (op) await ctx.runMutation(assistantRefs.chargeWrite, { keyId: key.keyId, args: args ?? {}, dryRun: dryRun ?? false });
     return json(200, await ctx.runMutation(assistantRefs.runWrite, { keyId: key.keyId, operation, args: args ?? {}, dryRun: dryRun ?? false }));
   } catch (error) { return fromError(error); }
 });

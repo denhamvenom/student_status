@@ -13,6 +13,7 @@ import { fundraisingCapabilities, fundraisingSplit } from "./lib/fundraisingMath
 import { tokenHash } from "./lib/invitationIdentity";
 import { financialAccount } from "./lib/financialSources";
 import { availableOriginalFundraiserCredit, readFundraiserAggregates } from "./lib/reportAggregates";
+import { assistantJobFields } from "./lib/assistantAudit";
 
 const capabilities = v.object({ canCreate: v.boolean(), canChangePolicy: v.boolean(), canPost: v.boolean() });
 const totals = v.object({ grossCents: v.number(), teamCents: v.number(), travelCreditCents: v.number(), memberCount: v.number() });
@@ -179,7 +180,7 @@ export async function postFundraiserTotalsFor(ctx: MutationCtx, actor: AppUser, 
       if (!student?.active || student.seasonId !== fundraiser.seasonId) throw new ConvexError("Choose only active students in the current season, then post again.");
     }
     const now = Date.now();
-    const jobId = await ctx.db.insert("fundraiserPostingJobs", { requiredFinancialProjectionVersion: 4, fundraiserId: fundraiser._id, actorId: actor._id, originalActorId: actor._id, state: "running", cursor: null, processed: 0, committed: 0, held: 0, idempotencyKey: args.idempotencyKey, operationHash: hash, reason: args.reason.trim(), createdAt: now, updatedAt: now });
+    const jobId = await ctx.db.insert("fundraiserPostingJobs", { requiredFinancialProjectionVersion: 4, ...assistantJobFields(ctx), fundraiserId: fundraiser._id, actorId: actor._id, originalActorId: actor._id, state: "running", cursor: null, processed: 0, committed: 0, held: 0, idempotencyKey: args.idempotencyKey, operationHash: hash, reason: args.reason.trim(), createdAt: now, updatedAt: now });
     for (const row of args.rows) await ctx.db.insert("fundraiserPostingRows", { jobId, ...row, state: "pending" });
     await ctx.db.patch(fundraiser._id, { state: "posting", revision: fundraiser.revision + 1, postingJobId: jobId, updatedAt: now });
     await audit(ctx, actor, "fundraisers", fundraiser._id, "startPosting", { revision: fundraiser.revision }, { jobId, rows: args.rows.length }, args.reason.trim());

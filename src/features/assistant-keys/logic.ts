@@ -1,6 +1,6 @@
 import {
-  ASSISTANT_CATEGORIES, ASSISTANT_CATEGORY_INFO, ASSISTANT_KEY_NAME_MAX, ASSISTANT_LEVELS, ASSISTANT_PREVIEW_VISIBLE_LINES, ASSISTANT_SENSITIVE_CATEGORIES, ASSISTANT_SENSITIVE_EVENT_CHANGES, emptyAssistantScopes,
-  levelWithinMax, writeNeedsApproval,
+  ASSISTANT_CATEGORIES, ASSISTANT_CATEGORY_INFO, ASSISTANT_KEY_NAME_MAX, ASSISTANT_LEVELS, ASSISTANT_OPERATION_NAMES, ASSISTANT_OPERATIONS, ASSISTANT_PREVIEW_VISIBLE_LINES, ASSISTANT_SENSITIVE_CATEGORIES, ASSISTANT_SENSITIVE_EXTRAS, emptyAssistantScopes,
+  levelWithinMax, operationNeedsApproval,
   type AssistantCategory, type AssistantConfirmationMode, type AssistantLevel, type AssistantScopes,
 } from '../../../shared/assistant-keys'
 import { assistantKeysCopy as copy } from './copy'
@@ -39,12 +39,15 @@ export function scopeSummaryLines(scopes: AssistantScopes): string[] {
   return lines.length ? lines : [copy.keys.canNothing]
 }
 
-/** The areas whose changes would wait for approval under a confirmation setting. */
+/** The areas with at least one change that would wait for approval under a confirmation setting. */
 export function categoriesNeedingApproval(mode: AssistantConfirmationMode, scopes: AssistantScopes): AssistantCategory[] {
-  return ASSISTANT_CATEGORIES.filter(category => scopes[category] === 'write' && writeNeedsApproval(mode, category))
+  return ASSISTANT_CATEGORIES.filter(category => scopes[category] === 'write' && ASSISTANT_OPERATION_NAMES.some(name => {
+    const op = ASSISTANT_OPERATIONS[name]
+    return op.category === category && op.access === 'write' && operationNeedsApproval(mode, name)
+  }))
 }
 
-export const sensitiveAreaLabels = (): string[] => [...ASSISTANT_SENSITIVE_CATEGORIES.map(label), ASSISTANT_SENSITIVE_EVENT_CHANGES]
+export const sensitiveAreaLabels = (): string[] => [...ASSISTANT_SENSITIVE_CATEGORIES.map(label), ...ASSISTANT_SENSITIVE_EXTRAS]
 export const categoryLabels = (categories: readonly AssistantCategory[]) => list(categories.map(label))
 
 export function nameIssue(name: string): string {

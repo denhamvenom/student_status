@@ -7,7 +7,7 @@ import { consentProfileV2Validator } from "./consentProfileV2Schema";
 import { adminContactTopicValidator } from "./lib/adminContact";
 import { answerValue, questionKind } from "./lib/eventSignupExtras";
 import { sheetFileKind, sheetFolder } from "./lib/sheetKinds";
-import { assistantModeValidator, assistantRequestStatusValidator, assistantScopesValidator } from "./lib/assistantKeyValidators";
+import { assistantJobFields, assistantRequestStatusValidator, assistantScopesValidator, assistantStoredModeValidator } from "./lib/assistantKeyValidators";
 
 const role = v.union(v.literal("coach"), v.literal("mentor"), v.literal("parent"), v.literal("student"));
 const category = v.union(v.literal("Boys"), v.literal("Girls"));
@@ -47,7 +47,7 @@ export default defineSchema({
   ...authTables,
   ...retentionTables,
   historicalCorrectionSessions: defineTable({ seasonId: v.id("seasons"), actorId: v.id("appUsers"), reason: v.string(), openedAt: v.number(), expiresAt: v.number(), closedAt: v.optional(v.number()) }).index("by_actorId_and_seasonId", ["actorId", "seasonId"]),
-  financialOperationJobs: defineTable({ requiredFinancialProjectionVersion: v.optional(v.literal(4)),
+  financialOperationJobs: defineTable({ requiredFinancialProjectionVersion: v.optional(v.literal(4)), ...assistantJobFields,
     historicalCorrectionSessionId: v.optional(v.id("historicalCorrectionSessions")), sourceEntryId: v.optional(v.id("ledgerEntries")), targetReceivedCents: v.optional(v.number()), originalReceivedCents: v.optional(v.number()),
     kind: v.union(v.literal("payout"), v.literal("transfer"), v.literal("withdrawal"), v.literal("chargeCorrection"), v.literal("paymentCorrection"), v.literal("teamTransfer")), studentId: v.id("students"),
     recipientStudentId: v.optional(v.id("students")), actorId: v.id("appUsers"), generation: v.number(), recipientGeneration: v.optional(v.number()),
@@ -87,7 +87,7 @@ export default defineSchema({
     jobId: v.id("fundraiserPostingJobs"), rowId: v.id("fundraiserPostingRows"), awardSourceEntryId: v.optional(v.id("ledgerEntries")),
   }).index("by_fundraiserId_and_studentId", ["fundraiserId", "studentId"])
     .index("by_studentId_and_recordedAt", ["studentId", "recordedAt"]).index("by_jobId", ["jobId"]),
-  fundraiserPostingJobs: defineTable({ requiredFinancialProjectionVersion: v.optional(v.literal(4)),
+  fundraiserPostingJobs: defineTable({ requiredFinancialProjectionVersion: v.optional(v.literal(4)), ...assistantJobFields,
     fundraiserId: v.id("fundraisers"), actorId: v.id("appUsers"), originalActorId: v.id("appUsers"),
     state: v.union(v.literal("running"), v.literal("held"), v.literal("failed"), v.literal("complete")),
     cursor: v.union(v.string(), v.null()), processed: v.number(), committed: v.number(), held: v.number(),
@@ -274,7 +274,7 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     .index("by_shiftId", ["shiftId"]).index("by_eventId_and_studentId", ["eventId", "studentId"]).index("by_shiftId_and_studentId", ["shiftId", "studentId"]),
   eventEnrollmentMembers: defineTable({ jobId: v.id("eventEnrollmentJobs"), studentId: v.id("students") }).index("by_jobId", ["jobId"]),
   eventCalendarClaims: defineTable({ calendarEventId: v.string(), eventId: v.id("events") }).index("by_calendarEventId", ["calendarEventId"]).index("by_eventId", ["eventId"]),
-  eventEnrollmentJobs: defineTable({ requiredFinancialProjectionVersion: v.optional(v.literal(4)), eventId: v.id("events"), actorId: v.id("appUsers"), state: v.union(v.literal("running"), v.literal("failed"), v.literal("complete"), v.literal("cancelled")), cursor: v.union(v.string(), v.null()), processed: v.number(), lastError: v.optional(v.string()), startedAt: v.number(), updatedAt: v.number() }).index("by_eventId", ["eventId"]),
+  eventEnrollmentJobs: defineTable({ requiredFinancialProjectionVersion: v.optional(v.literal(4)), ...assistantJobFields, eventId: v.id("events"), actorId: v.id("appUsers"), state: v.union(v.literal("running"), v.literal("failed"), v.literal("complete"), v.literal("cancelled")), cursor: v.union(v.string(), v.null()), processed: v.number(), lastError: v.optional(v.string()), startedAt: v.number(), updatedAt: v.number() }).index("by_eventId", ["eventId"]),
   studentFinanceSummaries: defineTable({ personalAppliedCents: v.optional(v.number()), fundraisingAppliedCents: v.optional(v.number()), financialGeneration: v.optional(v.number()), financialRevision: v.optional(v.number()), studentId: v.id("students"), seasonId: v.id("seasons"), chargedCents: v.number(), paidCents: v.number(), dueCents: v.number(), personalAvailableCents: v.number(), fundraisingAvailableCents: v.number(), travelBalanceCents: v.number(), travelShareCents: v.number(), transferredInCents: v.number(), updatedAt: v.union(v.number(), v.null()), knownRaisedCents: v.optional(v.number()), raisedComplete: v.optional(v.boolean()), version: v.union(v.literal(1), v.literal(2), v.literal(3), v.literal(4)) }).index("by_studentId", ["studentId"]).index("by_seasonId", ["seasonId"]),
   financeChangeEvents: defineTable({ feeDefinitionId: v.optional(v.id("feeDefinitions")), seasonId: v.id("seasons"), studentId: v.optional(v.id("students")), chargeId: v.optional(v.id("charges")), actorId: v.id("appUsers"), sourceKind: v.optional(v.union(v.literal("payment"), v.literal("fundraiser"))), occurredAt: v.number(), kind: v.string(), state: v.union(v.literal("committed"), v.literal("progress")), meaning: v.union(v.literal("receipt"), v.literal("obligation"), v.literal("applied"), v.literal("personalAvailable"), v.literal("fundraisingAvailable"), v.literal("grossRaised"), v.literal("priority")), beforeCents: v.union(v.number(), v.null()), afterCents: v.union(v.number(), v.null()), deltaCents: v.union(v.number(), v.null()), reason: v.string(), sourceType: v.union(v.literal("ledger"), v.literal("chargeRevision"), v.literal("fundraiserRevision"), v.literal("financeOperation"), v.literal("feePriorityJob")), sourceId: v.string(), sourceKey: v.string(), historical: v.boolean() }).index("by_seasonId_and_occurredAt", ["seasonId", "occurredAt"]).index("by_sourceKey", ["sourceKey"]),
   // Edit payment (owner decision November 9, 2026): one row per edit, with who, when, why and the before/after details.
@@ -388,7 +388,8 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   /** Assistant keys: a bot acts as the owning Coach within these scopes. Only the token's SHA-256 is stored. */
   assistantKeys: defineTable({
     coachId: v.id("appUsers"), name: v.string(), tokenHash: v.string(), prefix: v.string(),
-    scopes: assistantScopesValidator, confirmationMode: assistantModeValidator,
+    /** Stored values may include the retired "none"; it is read as "all" (effectiveConfirmationMode in shared/assistant-keys.ts). */
+    scopes: assistantScopesValidator, confirmationMode: assistantStoredModeValidator,
     createdAt: v.number(), lastUsedAt: v.optional(v.number()), expiresAt: v.number(), revokedAt: v.optional(v.number()),
   }).index("by_tokenHash", ["tokenHash"]).index("by_coachId_and_createdAt", ["coachId", "createdAt"]).index("by_expiresAt", ["expiresAt"]),
   /** Writes from an assistant key that wait for the owning Coach's approval in the app. */
@@ -396,11 +397,16 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     keyId: v.id("assistantKeys"), coachId: v.id("appUsers"), operation: v.string(), argsJson: v.string(),
     /** The server-built summary the Coach approves, and one line per affected item (optional only for rows made before lines existed). */
     preview: v.string(), previewLines: v.optional(v.array(v.string())),
+    /** At most two lines the Coach sees under the question without opening details. */
+    previewNote: v.optional(v.array(v.string())),
+    /** The assistant's requestKey, so a repeated request returns the first answer instead of a second card or change. */
+    requestKey: v.optional(v.string()),
     /** The records' state when the request was made; approval refuses the change if it moved since. */
     revision: v.optional(v.string()),
     status: assistantRequestStatusValidator, createdAt: v.number(), expiresAt: v.number(),
     decidedAt: v.optional(v.number()), decidedBy: v.optional(v.id("appUsers")), resultJson: v.optional(v.string()), failureMessage: v.optional(v.string()),
-  }).index("by_coachId_and_status_and_createdAt", ["coachId", "status", "createdAt"]).index("by_keyId_and_status", ["keyId", "status"]).index("by_status_and_expiresAt", ["status", "expiresAt"]),
+  }).index("by_coachId_and_status_and_createdAt", ["coachId", "status", "createdAt"]).index("by_keyId_and_status", ["keyId", "status"]).index("by_status_and_expiresAt", ["status", "expiresAt"])
+    .index("by_keyId_and_requestKey", ["keyId", "requestKey"]).index("by_keyId_and_createdAt", ["keyId", "createdAt"]),
   /** assistantKeyId/assistantKeyName: set when the Coach acted through an assistant key. */
   audit: defineTable({ actorId: v.id("appUsers"), entity: v.string(), entityId: v.string(), action: v.string(), beforeJson: v.optional(v.string()), afterJson: v.optional(v.string()), reason: v.optional(v.string()), at: v.number(), assistantKeyId: v.optional(v.id("assistantKeys")), assistantKeyName: v.optional(v.string()) })
     .index("by_entity_and_entityId", ["entity", "entityId"]).index("by_actorId_and_at", ["actorId", "at"]),

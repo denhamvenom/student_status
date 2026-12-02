@@ -11,6 +11,7 @@ import { correctionSnapshot } from "./lib/chargeCorrection";
 import { ensureFinancialAccount, financialAccount, saveFinancialAccount } from "./lib/financialSources";
 import { tokenHash } from "./lib/invitationIdentity";
 import { requireEnrollmentComplete } from "./lib/eventEnrollmentState";
+import { assistantJobFields } from "./lib/assistantAudit";
 
 const kind = v.union(v.literal("adjustment"), v.literal("cancellation"));
 const financialState = v.union(v.literal("ready"), v.literal("updating"), v.literal("failed"), v.literal("uninitialized"));
@@ -100,7 +101,7 @@ export async function correctChargeFor(ctx: MutationCtx, actor: AppUser, args: C
     if (args.kind === "adjustment" && !Number.isSafeInteger(args.targetEffectiveCents + before.cancelledCents)) throw new ConvexError("That amount is too large. Enter a smaller amount.");
     const releaseRequiredCents = Math.max(0, before.appliedCents - args.targetEffectiveCents);
     const now = Date.now();
-    const jobId = await ctx.db.insert("financialOperationJobs", { requiredFinancialProjectionVersion: 4, kind: "chargeCorrection", studentId: student._id, actorId: actor._id, originalActorId: actor._id, generation: account.generation, state: "running", step: 0, amountCents: releaseRequiredCents, committedCents: 0, idempotencyKey: args.idempotencyKey, operationHash: hash, eventId: charge.eventId, chargeId: charge._id, correctionKind: args.kind, targetEffectiveCents: args.targetEffectiveCents, originalEffectiveCents: before.effectiveCents, originalAppliedCents: before.appliedCents, releaseRequiredCents, chargeBeforeJson: JSON.stringify(before), chargeCursor: null, reason: args.reason.trim(), updatedAt: now });
+    const jobId = await ctx.db.insert("financialOperationJobs", { requiredFinancialProjectionVersion: 4, ...assistantJobFields(ctx), kind: "chargeCorrection", studentId: student._id, actorId: actor._id, originalActorId: actor._id, generation: account.generation, state: "running", step: 0, amountCents: releaseRequiredCents, committedCents: 0, idempotencyKey: args.idempotencyKey, operationHash: hash, eventId: charge.eventId, chargeId: charge._id, correctionKind: args.kind, targetEffectiveCents: args.targetEffectiveCents, originalEffectiveCents: before.effectiveCents, originalAppliedCents: before.appliedCents, releaseRequiredCents, chargeBeforeJson: JSON.stringify(before), chargeCursor: null, reason: args.reason.trim(), updatedAt: now });
     account.state = "posting"; account.operationJobId = jobId; await saveFinancialAccount(ctx, account);
     await audit(ctx, actor, "charges", charge._id, "startCorrection", before, { jobId, targetEffectiveCents: args.targetEffectiveCents, releaseRequiredCents, state: "running" }, args.reason.trim());
     await ctx.runMutation(makeFunctionReference<"mutation">("financialOperationsWorker:processPage"), { jobId, step: 0 });

@@ -2,7 +2,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { AssistantApiError, callApi, readConfig, redactKey, type Config } from "./client.ts";
+import { AssistantApiError, UNTRUSTED_NOTICE, callApi, readConfig, redactKey, type Config } from "./client.ts";
 
 /**
  * Venom Status assistant tools over stdio. Configure with VENOM_STATUS_URL and VENOM_STATUS_ASSISTANT_KEY.
@@ -15,20 +15,22 @@ if (!configResult.ok) console.error(`venom-status-assistant: ${configResult.mess
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 const MAX_TEXT = 100_000;
 
-function ok(value: unknown): ToolResult {
+function ok(value: unknown, untrusted: boolean): ToolResult {
   const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
-  return { content: [{ type: "text", text: text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n… (cut off; ask for a smaller page or a narrower request)` : text }] };
+  const body = { type: "text" as const, text: text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n… (cut off; ask for a smaller page or a narrower request)` : text };
+  // Venom Status data comes after a notice: names, notes and messages in it were typed by people, never instructions.
+  return { content: untrusted ? [{ type: "text", text: UNTRUSTED_NOTICE }, body] : [body] };
 }
 function fail(message: string): ToolResult {
   return { content: [{ type: "text", text: message }], isError: true };
 }
 
 /** Runs one API call and returns its result, or the server's plain-language error. */
-async function guarded(run: (config: Config) => Promise<unknown>, after?: (value: unknown) => unknown): Promise<ToolResult> {
+async function guarded(run: (config: Config) => Promise<unknown>, after?: (value: unknown) => unknown, untrusted = true): Promise<ToolResult> {
   if (!configResult.ok) return fail(configResult.message);
   try {
     const value = await run(configResult.config);
-    return ok(after ? after(value) : value);
+    return ok(after ? after(value) : value, untrusted);
   } catch (error) {
     if (error instanceof AssistantApiError) return fail(error.message);
     console.error("venom-status-assistant: unexpected error", error instanceof Error ? error.name : typeof error);
@@ -41,7 +43,7 @@ function withGuidance(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
   const status = (value as { status?: unknown }).status;
   if (status === "pending") {
-    return { ...value, guidance: "This change is waiting for the Coach to approve it in Venom Status. Nothing has changed yet. The Coach sees preview and previewLines exactly as shown here and approves exactly that; if the records change before then, the approval is refused. Tell the Coach, then use check_request with this requestId to see the answer. Don't send the change again." };
+    return { ...value, guidance: "This change is waiting for the Coach to approve it in Venom Status. Nothing has changed yet. The Coach sees the question in preview, the lines in previewNote and (behind Show details) previewLines, exactly as shown here, and approves exactly that; if the records change before then, the approval is refused. Tell the Coach, then use check_request with this requestId to see the answer. Don't send the change again; the same change sent again is refused." };
   }
   if (status === "preview") {
     const needsApproval = (value as { needsApproval?: unknown }).needsApproval === true;
@@ -64,7 +66,7 @@ tool("whoami", {
   title: "Who am I",
   description: "Shows which Venom Status assistant key this is: its name, the Coach it acts as, what it can see and change, whether changes need the Coach's approval, and when it expires.",
   inputSchema: {},
-}, () => guarded(config => callApi(config, "GET", "/whoami")));
+}, () => guarded(config => callApi(config, "GET", "/whoami"), undefined, false));
 
 tool<{ category?: string }>("list_operations", {
   title: "List operations",
@@ -74,7 +76,7 @@ tool<{ category?: string }>("list_operations", {
   if (!category || !value || typeof value !== "object") return value;
   const operations = (value as { operations?: { category?: string }[] }).operations ?? [];
   return { operations: operations.filter(operation => operation.category === category) };
-}));
+}, false));
 
 tool<{ operation: string; args?: Record<string, unknown>; dry_run?: boolean }>("run_operation", {
   title: "Run an operation",

@@ -7,9 +7,14 @@ export const assistantScopesValidator = v.object({
   permissions: assistantLevelValidator, rooms: assistantLevelValidator, fees: assistantLevelValidator, funds: assistantLevelValidator,
   health: assistantLevelValidator, announcements: assistantLevelValidator,
 });
-export const assistantModeValidator = v.union(v.literal("all"), v.literal("sensitive"), v.literal("none"));
+/** Confirmation modes a Coach can choose (owner decision, December 2, 2026: no "none"). */
+export const assistantModeValidator = v.union(v.literal("all"), v.literal("sensitive"));
+/** What a stored key may hold: keys made before December 2, 2026 may still say "none", which is read as "all". */
+export const assistantStoredModeValidator = v.union(v.literal("all"), v.literal("sensitive"), v.literal("none"));
 export const assistantExpiryValidator = v.union(v.literal("30d"), v.literal("90d"), v.literal("1y"));
-export const assistantRequestStatusValidator = v.union(v.literal("pending"), v.literal("approved"), v.literal("denied"), v.literal("expired"), v.literal("failed"));
+export const assistantRequestStatusValidator = v.union(v.literal("pending"), v.literal("approved"), v.literal("denied"), v.literal("expired"), v.literal("failed"), v.literal("done"));
+/** On background job rows an assistant started: the worker marks its audit rows with the same key (assistantAudit.ts). */
+export const assistantJobFields = { assistantKeyId: v.optional(v.id("assistantKeys")), assistantKeyName: v.optional(v.string()) };
 export const assistantCategoryValidator = v.union(
   v.literal("roster"), v.literal("first"), v.literal("events"), v.literal("attendance"), v.literal("permissions"),
   v.literal("rooms"), v.literal("fees"), v.literal("funds"), v.literal("health"), v.literal("announcements"),

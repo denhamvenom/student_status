@@ -15,11 +15,13 @@
  *   POST /assistant/v1/run        body AssistantRunRequest  { operation, args?, dryRun? }
  *        200 AssistantRunResponse:
  *          { status: "done", operation, result }                       read, or a write that needed no approval
- *          { status: "preview", operation, preview, previewLines, needsApproval }    dryRun: nothing was changed
- *          { status: "pending", operation, requestId, preview, previewLines, expiresAt }  write waiting for the Coach in the app
- *        `preview` is one plain-language sentence the server builds from the operation and the current records (never from
- *        text the assistant sends); `previewLines` lists each affected item (one line per student, for example). The Coach
- *        approves exactly this; if the records change before approval, approval is refused and nothing changes.
+ *          { status: "preview", operation, preview, previewNote, previewLines, needsApproval }    dryRun: nothing was changed
+ *          { status: "pending", operation, requestId, preview, previewNote, previewLines, expiresAt }  write waiting for the Coach
+ *        `preview` is the one plain-language question the Coach answers ("Can I record 12 check payments totaling $1,450.00?"),
+ *        built by the server from the operation and the current records (never from text the assistant sends). `previewNote`
+ *        holds at most two lines the Coach must know (families told, fees created, items not added, the reason).
+ *        `previewLines` are the details (one line per student, for example), shown behind "Show details". The Coach approves
+ *        exactly this; if the records change before approval, approval is refused and nothing changes.
  *   GET  /assistant/v1/requests/<requestId>
  *        200 AssistantRequestStatus   poll this after "pending"; only requests made with the same key are visible
  *
@@ -27,7 +29,8 @@
  *   400 bad_request (body or args invalid), 401 unauthorized (missing, unknown, revoked or expired key, or the Coach
  *   lost the Coach role), 403 forbidden (scope does not allow the operation, or it is never allowed), 404 not_found
  *   (unknown operation or request), 409 conflict (the record changed; reload and try again), 422 rejected (the app
- *   refused the change, with the app's own message), 429 rate_limited (with `retryAfterMs`), 500 server_error.
+ *   refused the change, with the app's own message), 429 rate_limited (with `retryAfterMs`), 500 server_error,
+ *   503 disabled (assistant keys are turned off on this deployment: the server switch ASSISTANT_KEYS_ENABLED is not "true").
  *
  * Check on request: before a write is previewed or sent for approval, the server tries it as the key's Coach and rolls
  * it back, so a change the app would refuse comes back at once as 422 (or 409) with the app's message.
@@ -42,6 +45,10 @@
  * approving pending requests; Zeffy, Team Calendar or other connection settings; payouts and transfers out of a
  * student's account; editing recorded payments. Health is read-only at most.
  */
+
+import { subteamOptions } from "../src/lib/subteams";
+import { chargeCurrency, overpaymentConfirmCents } from "../src/lib/charge-money";
+import { AUDIENCE_GROUPS } from "../convex/lib/eventAudienceRules";
 
 export const ASSISTANT_API_PREFIX = "/assistant/v1";
 /** Tokens look like `vsk_<64 hex characters>`; the first ASSISTANT_TOKEN_VISIBLE_LENGTH characters are shown in the app. */
@@ -59,8 +66,13 @@ export const ASSISTANT_PREVIEW_VISIBLE_LINES = 10;
 /** Most preview lines one request may carry; an operation touching more must be split. */
 export const ASSISTANT_PREVIEW_MAX_LINES = 500;
 
-/** What a write will do, built on the server: one sentence, then one line per affected item (may be empty). */
-export type AssistantPreview = { summary: string; lines: string[] };
+/**
+ * What a write will do, built on the server from records: `summary` is the one question the Coach answers, `note` at most
+ * two lines the Coach must see without opening details, `lines` the details (one per affected item; may be empty).
+ */
+export type AssistantPreview = { summary: string; note: string[]; lines: string[] };
+/** Most lines in a preview's note. */
+export const ASSISTANT_PREVIEW_NOTE_MAX = 2;
 
 export const ASSISTANT_CATEGORIES = ["roster", "first", "events", "attendance", "permissions", "rooms", "fees", "funds", "health", "announcements"] as const;
 export type AssistantCategory = (typeof ASSISTANT_CATEGORIES)[number];
@@ -71,34 +83,42 @@ export type AssistantScopes = Record<AssistantCategory, AssistantLevel>;
 
 export const ASSISTANT_SENSITIVE_CATEGORIES: readonly AssistantCategory[] = ["permissions", "fees", "funds", "health", "announcements"];
 
-/** The highest level a key may hold per category. Health is never writable. */
+/** The highest level a key may hold per category. Health is never writable; areas with no changes yet are read only. */
 export const ASSISTANT_MAX_LEVEL: Record<AssistantCategory, AssistantLevel> = {
-  roster: "write", first: "write", events: "write", attendance: "write", permissions: "write", rooms: "write", fees: "write", funds: "write", health: "read", announcements: "write",
+  roster: "write", first: "write", events: "write", attendance: "read", permissions: "read", rooms: "read", fees: "write", funds: "write", health: "read", announcements: "write",
 };
 
 export const ASSISTANT_CATEGORY_INFO: Record<AssistantCategory, { label: string; description: string }> = {
-  roster: { label: "Roster", description: "Student records and contact details." },
+  roster: { label: "Roster", description: "Student names, subteams, groups and signups. Never phone numbers, emails or addresses." },
   first: { label: "FIRST registration", description: "FIRST registration status and verification." },
   events: { label: "Events", description: "Events, event settings and event readiness." },
-  attendance: { label: "Attendance", description: "Attendance and Timeclock records." },
-  permissions: { label: "Permission forms", description: "Coach-side permission form status. A key can never sign as a parent." },
-  rooms: { label: "Rooms and travel", description: "Rooming and transport." },
+  attendance: { label: "Attendance", description: "Attendance and Timeclock records. See only." },
+  permissions: { label: "Permission forms", description: "Whether each permission form is in or not. See only; it can never sign as a parent." },
+  rooms: { label: "Rooms and travel", description: "Room groups and room choices. See only." },
   fees: { label: "Fees and payments", description: "Fees, payments and Balance due." },
   funds: { label: "Student funds", description: "Available funds and fundraising credit." },
-  health: { label: "Health information", description: "Whether health information is complete. Read only." },
+  health: { label: "Health information", description: "Only whether health information is complete. Never the details. See only." },
   announcements: { label: "Announcements", description: "Announcements and messages to families." },
 };
 
-export const ASSISTANT_CONFIRMATION_MODES = ["all", "sensitive", "none"] as const;
-/** all: every write waits for approval; sensitive: writes in sensitive categories wait; none: writes run right away. */
+export const ASSISTANT_CONFIRMATION_MODES = ["all", "sensitive"] as const;
+/** all: every write waits for approval; sensitive: sensitive writes wait, the rest run right away (and show in Recent activity). */
 export type AssistantConfirmationMode = (typeof ASSISTANT_CONFIRMATION_MODES)[number];
+/**
+ * Owner decision (December 2, 2026): there is no "no confirmation" choice any more. Keys saved with the old "none" value
+ * are read as "all", so every change they ask for waits for approval. No data migration is needed.
+ */
+export function effectiveConfirmationMode(stored: string): AssistantConfirmationMode {
+  return stored === "sensitive" ? "sensitive" : "all";
+}
 
 export const ASSISTANT_EXPIRY_CHOICES = ["30d", "90d", "1y"] as const;
 export type AssistantExpiryChoice = (typeof ASSISTANT_EXPIRY_CHOICES)[number];
 export const ASSISTANT_EXPIRY_DAYS: Record<AssistantExpiryChoice, number> = { "30d": 30, "90d": 90, "1y": 365 };
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
-export const ASSISTANT_REQUEST_STATUSES = ["pending", "approved", "denied", "expired", "failed"] as const;
+/** "done": a change made right away (not sensitive, under "Confirm sensitive changes only"), kept for Recent activity. */
+export const ASSISTANT_REQUEST_STATUSES = ["pending", "approved", "denied", "expired", "failed", "done"] as const;
 export type AssistantRequestStatusName = (typeof ASSISTANT_REQUEST_STATUSES)[number];
 
 /** Arguments are described with this small schema so an MCP server can build tool input schemas from it. */
@@ -120,6 +140,8 @@ export type AssistantListArgSpec = {
 export type AssistantArgSpec = AssistantScalarArgSpec | AssistantListArgSpec;
 export type AssistantArgsSpec = Record<string, AssistantArgSpec>;
 
+export const ASSISTANT_REQUEST_KEY_MAX = 60;
+
 const PAGE_ARGS = {
   cursor: { kind: "string", maxLength: 4000, optional: true, nullable: true, description: "nextCursor from the previous page; omit for the first page." },
   limit: { kind: "number", integer: true, min: 1, max: 50, optional: true, description: "Items per page, 1 to 50 (default 25)." },
@@ -128,7 +150,7 @@ const STUDENT = { studentId: { kind: "id", table: "students", description: "The 
 const EVENT = { eventId: { kind: "id", table: "events", description: "The event's id (from events.list)." } } as const satisfies AssistantArgsSpec;
 const STUDENT_ID = { kind: "id", table: "students", description: "A student's id (from roster.list)." } as const satisfies AssistantScalarArgSpec;
 /** The app's own retry key: the same key with the same details returns the first result instead of changing anything twice. */
-const REQUEST_KEY = { requestKey: { kind: "string", minLength: 8, maxLength: 100, description: "A unique text you make up for this change (8 to 100 characters). If you send the same change again with the same key, it is not made twice. Use a new key for each new change." } } as const satisfies AssistantArgsSpec;
+const REQUEST_KEY = { requestKey: { kind: "string", minLength: 8, maxLength: ASSISTANT_REQUEST_KEY_MAX, description: `A unique text you make up for this change (8 to ${ASSISTANT_REQUEST_KEY_MAX} characters). If you send it again with the same key, you get the first answer back and nothing is made twice. Use a new key for each new change.` } } as const satisfies AssistantArgsSpec;
 const MONEY_REASON = { reason: { kind: "string", minLength: 8, maxLength: 1000, description: "Why, in plain words (at least 8 characters). The Coach and Recent changes show it." } } as const satisfies AssistantArgsSpec;
 
 /** Most items one assistant request may carry. Bigger lists are refused with a message to split them. */
@@ -143,14 +165,19 @@ export const ASSISTANT_LIMITS = {
   requirementStudents: 100,
   /** Students added plus removed in one Edit students request (the app's own limit). */
   audienceStudents: 200,
+  /** Payments one Record payments request carries. */
+  paymentRows: 50,
 } as const;
 
-/** `sensitive`: a write outside a sensitive area that still waits for approval under "sensitive" (it can add or cancel fees). */
+/**
+ * `sensitive`: a write outside a sensitive area that still always waits for approval, because it can add or cancel fees,
+ * tell families, void signed forms or update Team Calendar.
+ */
 type OperationDefinition = { category: AssistantCategory; access: "read" | "write"; label: string; description: string; args: AssistantArgsSpec; sensitive?: true };
 
 export const ASSISTANT_OPERATIONS = {
   "roster.list": { category: "roster", access: "read", label: "List students", description: "Active students this season: name, subteam, grade, Travel Team, groups and whether they have an account.", args: { ...PAGE_ARGS } },
-  "roster.get": { category: "roster", access: "read", label: "Student record", description: "One student's record, contacts, parents and next event. No health or money details.", args: { ...STUDENT } },
+  "roster.get": { category: "roster", access: "read", label: "Student record", description: "One student's record: names, subteam, groups, Travel Team, Room type, account, parents' names, next event and readiness. Never phone numbers, emails, addresses, health or money details.", args: { ...STUDENT } },
   "first.list": { category: "first", access: "read", label: "FIRST registration status", description: "FIRST registration status for active students, with the revision needed to verify.", args: { ...PAGE_ARGS } },
   "first.verify": { category: "first", access: "write", label: "Verify FIRST registration", description: "Mark a student's FIRST team invitation and Consent & Release as verified.", args: { ...STUDENT, expectedRevision: { kind: "number", integer: true, min: 0, description: "revision from first.list." }, teamAccepted: { kind: "literalTrue", description: "Must be true: the team invitation was accepted in FIRST." }, consentRelease: { kind: "literalTrue", description: "Must be true: Consent & Release is complete in FIRST." } } },
   "events.list": { category: "events", access: "read", label: "List events", description: "Current events this season (not Past events).", args: {} },
@@ -176,13 +203,14 @@ export const ASSISTANT_OPERATIONS = {
 
   // Fees and payments (Money).
   "fees.addCharge": { category: "fees", access: "write", label: "Add a fee", description: `Add the same fee to up to ${ASSISTANT_LIMITS.feeStudents} students. With eventId, every student must be signed up (confirmed) for that event. Available funds pay it at once in fee order.`, args: { studentIds: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.feeStudents, uniqueBy: "self", description: "The students to charge.", item: STUDENT_ID }, label: { kind: "string", minLength: 1, maxLength: 150, description: "Fee name the family sees." }, amountCents: { kind: "number", integer: true, min: 1, max: 10_000_000, description: "Amount in cents." }, eventId: { kind: "id", table: "events", optional: true, description: "Optional event the fee is for." }, category: { kind: "enum", values: ["main", "extra"], optional: true, description: "For an event fee: main or extra (extras are canceled when a student withdraws)." }, dueAt: { kind: "number", optional: true, description: "Optional due date (Unix milliseconds)." }, ...REQUEST_KEY } },
-  "fees.recordPayment": { category: "fees", access: "write", label: "Record a payment", description: "Record a cash, check or other payment for one student, the same as Record payment. It pays the student's fees in fee order. A payment that would leave the student $1,000 or more over Balance due needs confirmLargeOverpayment: true.", args: { ...STUDENT, amountCents: { kind: "number", integer: true, min: 1, max: 10_000_000, description: "Amount in cents." }, method: { kind: "enum", values: ["cash", "check", "other"], description: "How it was paid." }, reference: { kind: "string", maxLength: 150, description: "Check number, or receipt number or note for other. May be empty for cash." }, receivedAt: { kind: "number", integer: true, min: 0, description: "When it was received (Unix milliseconds)." }, note: { kind: "string", maxLength: 1000, optional: true, description: "Optional note." }, confirmLargeOverpayment: { kind: "boolean", optional: true, description: "true to record a payment that leaves the student $1,000 or more over Balance due." }, ...REQUEST_KEY } },
+  "fees.recordPayment": { category: "fees", access: "write", label: "Record a payment", description: `Record a cash, check or other payment for one student, the same as Record payment. It pays the student's fees in fee order. A payment that would leave the student ${chargeCurrency(overpaymentConfirmCents)} or more over Balance due needs confirmLargeOverpayment: true.`, args: { ...STUDENT, amountCents: { kind: "number", integer: true, min: 1, max: 10_000_000, description: "Amount in cents." }, method: { kind: "enum", values: ["cash", "check", "other"], description: "How it was paid." }, reference: { kind: "string", maxLength: 150, description: "Check number, or receipt number or note for other. May be empty for cash." }, receivedAt: { kind: "number", integer: true, min: 0, description: "When it was received (Unix milliseconds)." }, note: { kind: "string", maxLength: 1000, optional: true, description: "Optional note." }, confirmLargeOverpayment: { kind: "boolean", optional: true, description: `true to record a payment that leaves the student ${chargeCurrency(overpaymentConfirmCents)} or more over Balance due.` }, ...REQUEST_KEY } },
+  "fees.recordPayments": { category: "fees", access: "write", label: "Record payments", description: `Record cash, check or other payments for several students in one request (up to ${ASSISTANT_LIMITS.paymentRows}), the same as Record payment for each. The Coach approves them together. A row that leaves its student ${chargeCurrency(overpaymentConfirmCents)} or more over Balance due needs confirmLargeOverpayment: true on that row. Each row's rowKey keeps it from being recorded twice.`, args: { payments: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.paymentRows, uniqueBy: "rowKey", description: "One row per payment: { studentId, amountCents, method, reference, receivedAt, rowKey, note?, confirmLargeOverpayment? }.", item: { kind: "object", fields: { studentId: STUDENT_ID, amountCents: { kind: "number", integer: true, min: 1, max: 10_000_000, description: "Amount in cents." }, method: { kind: "enum", values: ["cash", "check", "other"], description: "How it was paid." }, reference: { kind: "string", maxLength: 150, description: "Check number, or receipt number or note for other. May be empty for cash." }, receivedAt: { kind: "number", integer: true, min: 0, description: "When it was received (Unix milliseconds)." }, rowKey: { kind: "string", minLength: 1, maxLength: 40, description: "A short label for this row, unique in the request, such as the check number or spreadsheet row." }, note: { kind: "string", maxLength: 1000, optional: true, description: "Optional note." }, confirmLargeOverpayment: { kind: "boolean", optional: true, description: "true when this payment is meant to leave the student well over Balance due." } } } }, ...REQUEST_KEY } },
   "fees.correctCharge": { category: "fees", access: "write", label: "Correct a fee", description: "Change one fee's amount (adjustment) or lower it (cancellation), the same as Correct fee. Money already paid above the new amount goes back to the student's account and pays their other fees. Only a Coach can do this.", args: { chargeId: { kind: "id", table: "charges", description: "The fee's id (from fees.charges)." }, kind: { kind: "enum", values: ["adjustment", "cancellation"], description: "adjustment sets a new amount; cancellation can only lower it." }, newAmountCents: { kind: "number", integer: true, min: 0, max: 10_000_000, description: "The fee's new amount in cents." }, ...MONEY_REASON, ...REQUEST_KEY } },
   "fees.setDueDate": { category: "fees", access: "write", label: "Change a fee's due date", description: "Set or clear one fee's own due date. null clears it, so the fee uses its fee type's due date.", args: { chargeId: { kind: "id", table: "charges", description: "The fee's id (from fees.charges)." }, dueAt: { kind: "number", nullable: true, description: "New due date (Unix milliseconds), or null to clear it." } } },
 
   // Roster (Team → student record).
-  "roster.update": { category: "roster", access: "write", label: "Edit a student's roster details", description: "Change a student's legal or preferred name, subteam, Travel Team, Room type or active status. Omit a field to keep it. A name, Room type or active change needs a reason.", args: { ...STUDENT, legalName: { kind: "string", minLength: 1, maxLength: 160, optional: true, description: "Legal name." }, preferredName: { kind: "string", minLength: 1, maxLength: 80, optional: true, description: "Preferred name." }, subteam: { kind: "enum", values: ["Build", "Electrical", "Machining", "Programming", "Business/Media"], optional: true, description: "Main subteam." }, travelTeam: { kind: "boolean", optional: true, description: "On the Travel Team." }, roomCategory: { kind: "enum", values: ["Boys", "Girls"], optional: true, description: "Room type." }, active: { kind: "boolean", optional: true, description: "false moves the student off the active roster; true brings them back." }, reason: { kind: "string", maxLength: 1000, optional: true, description: "Why (needed for a name, Room type or active change)." } } },
-  "roster.setGroups": { category: "roster", access: "write", label: "Change a student's CAD or Leadership", description: "Set whether a student is in the CAD secondary subteam and in Leadership. Omit a field to keep it.", args: { ...STUDENT, cad: { kind: "boolean", optional: true, description: "In the CAD secondary subteam." }, leadership: { kind: "boolean", optional: true, description: "In Leadership." } } },
+  "roster.update": { category: "roster", access: "write", sensitive: true, label: "Edit a student's roster details", description: "Change a student's legal or preferred name, subteam, Travel Team, Room type or active status. Omit a field to keep it. A name, Room type or active change needs a reason.", args: { ...STUDENT, legalName: { kind: "string", minLength: 1, maxLength: 160, optional: true, description: "Legal name." }, preferredName: { kind: "string", minLength: 1, maxLength: 80, optional: true, description: "Preferred name." }, subteam: { kind: "enum", values: subteamOptions, optional: true, description: "Main subteam." }, travelTeam: { kind: "boolean", optional: true, description: "On the Travel Team." }, roomCategory: { kind: "enum", values: ["Boys", "Girls"], optional: true, description: "Room type." }, active: { kind: "boolean", optional: true, description: "false moves the student off the active roster; true brings them back." }, reason: { kind: "string", maxLength: 1000, optional: true, description: "Why (needed for a name, Room type or active change)." } } },
+  "roster.setGroups": { category: "roster", access: "write", sensitive: true, label: "Change a student's CAD or Leadership", description: "Set whether a student is in the CAD secondary subteam and in Leadership. Omit a field to keep it.", args: { ...STUDENT, cad: { kind: "boolean", optional: true, description: "In the CAD secondary subteam." }, leadership: { kind: "boolean", optional: true, description: "In Leadership." } } },
 
   // FIRST registration and event requirements.
   "first.verifyMany": { category: "first", access: "write", label: "Verify FIRST registration for several students", description: `Mark FIRST registration verified (team invitation accepted and Consent & Release complete) for up to ${ASSISTANT_LIMITS.firstStudents} students. Each student's revision comes from first.list.`, args: { students: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.firstStudents, uniqueBy: "studentId", description: "One row per student: { studentId, expectedRevision }.", item: { kind: "object", fields: { studentId: STUDENT_ID, expectedRevision: { kind: "number", integer: true, min: 0, description: "revision from first.list." } } } }, teamAccepted: { kind: "literalTrue", description: "Must be true: each team invitation was accepted in FIRST." }, consentRelease: { kind: "literalTrue", description: "Must be true: each Consent & Release is complete in FIRST." } } },
@@ -200,7 +228,7 @@ export const ASSISTANT_OPERATIONS = {
     roomDeadline: { kind: "number", optional: true, description: "Room choice deadline (Unix milliseconds)." },
     feeCents: { kind: "number", integer: true, min: 0, max: 10_000_000, description: "Event fee in cents (0 for none). Students signed up are charged it." },
     audience: { kind: "enum", values: ["everyone", "subteams", "students", "mentorsOnly"], description: "Who the event is for." },
-    subteams: { kind: "list", minItems: 1, maxItems: 7, uniqueBy: "self", optional: true, description: "Subteams, when audience is subteams.", item: { kind: "enum", values: ["Build", "Electrical", "Machining", "Programming", "Business/Media", "CAD", "Leadership"], description: "A subteam." } },
+    subteams: { kind: "list", minItems: 1, maxItems: 7, uniqueBy: "self", optional: true, description: "Subteams, when audience is subteams.", item: { kind: "enum", values: AUDIENCE_GROUPS, description: "A subteam." } },
     studentIds: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.audienceStudents, uniqueBy: "self", optional: true, description: "Students, when audience is students.", item: STUDENT_ID },
     required: { kind: "boolean", description: "Required: students in the audience are signed up automatically. Optional: they can sign up." },
     needsApproval: { kind: "boolean", optional: true, description: "For an optional event: a Coach or Travel Lead approves each signup." },
@@ -210,9 +238,10 @@ export const ASSISTANT_OPERATIONS = {
     permissionRequired: { kind: "boolean", description: "A permission form is required." },
     firstRequired: { kind: "boolean", description: "FIRST registration is required." },
     isOutreach: { kind: "boolean", optional: true, description: "For a Fundraiser: counts as Outreach." },
+    ...REQUEST_KEY,
   } },
-  "events.updateDetails": { category: "events", access: "write", label: "Edit event details", description: "Change an event's name, place, start or end. Omit a field to keep it. Families are told about a schedule change, and permission forms for it need a new signature when the name, place or time changes. A repeating meeting changes for this meeting only.", args: { ...EVENT, name: { kind: "string", minLength: 1, maxLength: 250, optional: true, description: "New name." }, destination: { kind: "string", maxLength: 500, optional: true, description: "New place." }, startsAt: { kind: "number", optional: true, description: "New start (Unix milliseconds)." }, endsAt: { kind: "number", optional: true, description: "New end (Unix milliseconds)." } } },
-  "events.cancel": { category: "events", access: "write", label: "Cancel an event", description: "Cancel one event (one meeting of a repeating series). Families are told, and its permission forms need a new signature. Fees are not changed.", args: { ...EVENT } },
+  "events.updateDetails": { category: "events", access: "write", sensitive: true, label: "Edit event details", description: "Change an event's name, place, start or end. Omit a field to keep it. Families are told about a schedule change, and permission forms for it need a new signature when the name, place or time changes. A repeating meeting changes for this meeting only.", args: { ...EVENT, name: { kind: "string", minLength: 1, maxLength: 250, optional: true, description: "New name." }, destination: { kind: "string", maxLength: 500, optional: true, description: "New place." }, startsAt: { kind: "number", optional: true, description: "New start (Unix milliseconds)." }, endsAt: { kind: "number", optional: true, description: "New end (Unix milliseconds)." } } },
+  "events.cancel": { category: "events", access: "write", sensitive: true, label: "Cancel an event", description: "Cancel one event (one meeting of a repeating series). Families are told, and its permission forms need a new signature. Fees are not changed.", args: { ...EVENT } },
   "events.editStudents": { category: "events", access: "write", sensitive: true, label: "Edit an event's students", description: `Add or remove students on a "Specific students" event, the same as Edit students (up to ${ASSISTANT_LIMITS.audienceStudents} changes). On a required event added students are signed up and charged its fee; a Coach's removal of a student with a fee cancels that fee in the background. scope thisAndFuture also changes later meetings of a repeating series.`, args: { ...EVENT, add: { kind: "list", minItems: 0, maxItems: ASSISTANT_LIMITS.audienceStudents, uniqueBy: "self", optional: true, description: "Students to add.", item: STUDENT_ID }, remove: { kind: "list", minItems: 0, maxItems: ASSISTANT_LIMITS.audienceStudents, uniqueBy: "self", optional: true, description: "Students to remove.", item: STUDENT_ID }, scope: { kind: "enum", values: ["this", "thisAndFuture"], optional: true, description: "For a repeating meeting: this meeting only (default) or this and all future meetings." } } },
   "events.updateShiftSettings": { category: "events", access: "write", label: "Change shift settings", description: "Turn shifts on or off and set the most and fewest shifts each student picks. Omit a limit to keep it; null clears it.", args: { ...EVENT, shiftsEnabled: { kind: "boolean", description: "Students pick shifts." }, maxShiftsPerStudent: { kind: "number", integer: true, min: 1, max: 100, optional: true, nullable: true, description: "Most shifts per student, or null for no limit." }, minShiftsPerStudent: { kind: "number", integer: true, min: 1, max: 100, optional: true, nullable: true, description: "Fewest shifts per student, or null for 1." } } },
 } as const satisfies Record<string, OperationDefinition>;
@@ -246,8 +275,11 @@ export function writeNeedsApproval(mode: AssistantConfirmationMode, category: As
   return mode === "all" || (mode === "sensitive" && isSensitiveCategory(category));
 }
 
-/** Shown with the sensitive areas: Events changes that can add or cancel fees also wait under "sensitive". */
-export const ASSISTANT_SENSITIVE_EVENT_CHANGES = "New events and Edit students (they can add or cancel fees)";
+/** Shown with the sensitive areas: changes elsewhere that always ask first, and why. */
+export const ASSISTANT_SENSITIVE_EXTRAS = [
+  "Roster changes (they can add a student to required events with fees)",
+  "New events, event details, canceling an event and Edit students (they can add or cancel fees, tell families, void signed forms or update Team Calendar)",
+] as const;
 
 /** Sensitive area, or an operation marked sensitive because it can add or cancel fees. */
 export function isSensitiveOperation(name: AssistantOperationName) {
@@ -275,15 +307,15 @@ export type AssistantOperationInfo = {
 export type AssistantRunRequest = { operation: AssistantOperationName; args?: Record<string, unknown>; dryRun?: boolean };
 export type AssistantRunResponse =
   | { status: "done"; operation: AssistantOperationName; result: unknown }
-  | { status: "preview"; operation: AssistantOperationName; preview: string; previewLines: string[]; needsApproval: boolean }
-  | { status: "pending"; operation: AssistantOperationName; requestId: string; preview: string; previewLines: string[]; expiresAt: number };
+  | { status: "preview"; operation: AssistantOperationName; preview: string; previewNote: string[]; previewLines: string[]; needsApproval: boolean }
+  | { status: "pending"; operation: AssistantOperationName; requestId: string; preview: string; previewNote: string[]; previewLines: string[]; expiresAt: number };
 export type AssistantRequestStatus = {
-  requestId: string; operation: AssistantOperationName; status: AssistantRequestStatusName; preview: string; previewLines: string[];
+  requestId: string; operation: AssistantOperationName; status: AssistantRequestStatusName; preview: string; previewNote: string[]; previewLines: string[];
   createdAt: number; expiresAt: number; decidedAt: number | null;
   /** The operation's result after approval, or the app's message when it was refused at approval time. */
   result: unknown; failureMessage: string | null;
 };
-export type AssistantErrorCode = "bad_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "rejected" | "rate_limited" | "server_error";
+export type AssistantErrorCode = "bad_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "rejected" | "rate_limited" | "server_error" | "disabled";
 export type AssistantErrorBody = { error: { code: AssistantErrorCode; message: string; nextStep: string; retryAfterMs?: number } };
 
 // Coach app (Convex public functions in convex/assistantKeys.ts):
@@ -291,7 +323,10 @@ export type AssistantErrorBody = { error: { code: AssistantErrorCode; message: s
 //   mutation createKey({ name, scopes, confirmationMode, expiry })  -> { keyId, token, prefix, expiresAt }  (token shown once)
 //   mutation updateKey({ keyId, name?, scopes?, confirmationMode? }) -> null
 //   mutation renewKey({ keyId, expiry })                   -> { expiresAt }   extends from the later of now and the current expiry
-//   mutation revokeKey({ keyId })                          -> null
+//   mutation revokeKey({ keyId })                          -> null      any Coach may revoke any key (audited)
+//   query    otherCoachesKeys({ now })                     -> AssistantOtherKeySummary[]  working keys of other Coaches
+//   query    keyActivity({ keyId })                        -> AssistantActivityItem[]     recent decided requests and direct changes
+//   query    featureState({})                              -> { enabled: boolean }        the server switch ASSISTANT_KEYS_ENABLED
 //   query    listPendingRequests({})                       -> AssistantPendingRequestSummary[]  (this Coach's keys only)
 //   mutation approvePendingRequest({ requestId })          -> { status: "approved" | "failed", failureMessage: string | null }
 //   mutation denyPendingRequest({ requestId })             -> null
@@ -304,5 +339,14 @@ export type AssistantKeySummary = {
 };
 export type AssistantPendingRequestSummary = {
   requestId: string; keyId: string; keyName: string; operation: AssistantOperationName; operationLabel: string;
-  category: AssistantCategory; sensitive: boolean; preview: string; previewLines: string[]; createdAt: number; expiresAt: number;
+  category: AssistantCategory; sensitive: boolean; preview: string; previewNote: string[]; previewLines: string[]; createdAt: number; expiresAt: number;
+  /** Runs a background job after approval (fundraiser posting, fee correction or removal). */
+  background: boolean;
 };
+export type AssistantOtherKeySummary = { keyId: string; name: string; prefix: string; coachName: string; expiresAt: number; lastUsedAt: number | null };
+export type AssistantActivityItem = {
+  requestId: string; operation: AssistantOperationName; operationLabel: string; status: Exclude<AssistantRequestStatusName, "pending">;
+  preview: string; previewNote: string[]; at: number; failureMessage: string | null;
+};
+/** Operations whose approval starts work that finishes in the background. */
+export const ASSISTANT_BACKGROUND_OPERATIONS: readonly AssistantOperationName[] = ["fundraisers.postTotals", "fees.correctCharge", "events.editStudents"];

@@ -86,19 +86,23 @@ Write every new or changed user-facing string to this page. Rewrite screen by sc
 
 ## Assistant keys (November 13)
 
-Coach only. Strings live in `src/features/assistant-keys/copy.ts`. An assistant key lets an assistant app help as the Coach, within limits the Coach chooses.
+Coach only. Strings live in `src/features/assistant-keys/copy.ts`; approval questions are built on the server (`convex/lib/assistant*Ops.ts`). An assistant key lets an assistant app help as the Coach, within limits the Coach chooses. December 2 owner decisions: approvals are one narrative question per request, and there is no "No confirmation" choice.
 
 | Place | Words | Avoid |
 |---|---|---|
 | Page (Admin menu) | Assistant keys; Your assistant keys; Create an assistant key; Waiting for your approval; Nothing is waiting for you. | API key, token, bot, scope |
-| Create wizard (6 steps) | What is this key for?; What can it see and change?; When should it ask you first?; How long should it work?; Review the key; Your new key | permissions grid, TTL |
-| Access levels | None; See; See and change; See only (Health information, which can never be changed) | read, write, read-only |
-| Confirmation | Confirm every change; Confirm sensitive changes only (Permission forms, Fees and payments, Student funds, Health information, Announcements); No confirmation | approval mode |
-| Length | 30 days; 90 days; 1 year; Renew; Revoke key | rotate, TTL |
+| Create wizard (6 steps) | What is this key for? (with one sentence: An assistant key lets one assistant app, such as Claude on your laptop, help in Venom Status as you…); What can it see and change?; When should it ask you first?; How long should it work?; Review the key; Your new key | permissions grid, TTL |
+| Access levels | None; See; See and change; See only (Health information, Attendance, Permission forms, Rooms and travel) | read, write, read-only |
+| Confirmation | Confirm every change; Confirm sensitive changes only (Permission forms, Fees and payments, Student funds, Health information, Announcements, roster changes, new events, event details, canceling an event, Edit students); Sensitive changes always ask first. | approval mode, No confirmation |
+| Turned off | Assistant keys are turned off for this Venom Status site. Keys don’t work and new keys can’t be made. | feature flag, disabled |
+| Recent activity (per key) | Show recent activity; Approved; Denied; Expired; Not made; Made right away; Nothing yet. | log, audit |
+| Other Coaches’ keys | Other Coaches’ keys; Belongs to {name}; Any Coach can revoke a key that should stop working. Its owner is told. | |
+| Length | 30 days; 90 days; 1 year; Renew (Adds time to the expiry date. An expired key starts again from today.); Revoke key | rotate, TTL |
 | Key shown once | You won’t see this again.; Copy key; Copied; I’ve saved this key somewhere safe; Done | secret, token |
-| Requests | Approve; Deny; Asked by {key name}; Sensitive; Approved. The change was made.; Denied. Nothing was changed. | pending operation, run |
-| Request card (Home and Assistant keys, December 2) | One sentence of exactly what will happen, built by Venom Status (e.g. "Mark FIRST registration verified for 1 student: team invitation accepted and Consent & Release complete."), then one line per student or setting ("Capacity: no limit → 40"); after 10 lines: and {n} more; Show all {n}; Show fewer. Approve is the large button, Deny the small one. Decide by {date and time}, or it expires and nothing changes.; Open Assistant keys (Home link) | |
-| Request refused at approval | This changed after the assistant asked, so nothing was changed. Ask the assistant to check again and send a new request. | changed since, revision, conflict |
+| Requests | Approve; Deny; Asked by {key name}; Sensitive; Approved: {question}; Approved. Venom Status is making the change now. (fundraiser posting, fee corrections, Edit students); Denied. Nothing was changed. | pending operation, run |
+| Request card (Home and Assistant keys, December 2) | One question built by Venom Status from its records, naming the student when there is one: "Can I record 12 check payments totaling $1,450.00?", "Can I cancel Robotics Night on Dec 5, 2026? 14 students and their Parents will be told.", "Can I post Freezer Raffle totals for 23 students: $1,840.00 more in Fundraising credit for students and $1,226.67 more for the team?". Under it at most two lines the Coach must know (families told, fees added, forms needing a new signature, Team Calendar updated, students not added yet, Reason: …). Details behind Show details ({n}) / Hide details. Approve is the large button, Deny an outline button. Decide by {date and time}, or it expires and nothing changes. | gross (say raised), held (say not added yet) |
+| Request refused at approval | The change was not made. Something changed after the assistant asked (for example a payment or a student record). Ask the assistant to look again and send a new request. App messages that end in "Reload…" end instead with: Wait a moment, then ask the assistant to send it again. Key problems: This assistant key has expired, so nothing was changed. Renew it on Admin → Assistant keys, then ask the assistant to send the request again. | changed since, revision, conflict |
+| Request link no longer waiting | That request expired or was already answered. Nothing was changed. If it’s still needed, ask the assistant to send it again.; Denied because the assistant key was revoked. Nothing was changed. | |
 
 ## Student Home (October 27)
 

@@ -83,6 +83,7 @@ export function KeyWizard({ editing, onClose, onSaved }: { editing?: AssistantKe
     onBack={stepIndex > 0 ? goBack : undefined} onCancel={onClose} busy={busy} error={problem}
   >
     {step === 'name' && <>
+      <p className="m-0">{copy.wizard.name.what}</p>
       <label className="grid gap-2 font-semibold">{copy.wizard.name.label}
         <Input value={name} maxLength={ASSISTANT_KEY_NAME_MAX} autoComplete="off" aria-describedby={`${id}-name`} aria-invalid={problem === copy.wizard.name.required || undefined} onChange={event => { setName(event.target.value); setProblem('') }} />
       </label>

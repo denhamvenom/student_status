@@ -5,10 +5,14 @@ import { accessIssue, canLeaveReveal, categoriesNeedingApproval, levelChoices, l
 const scopes = (changes: Partial<AssistantScopes>): AssistantScopes => ({ ...emptyAssistantScopes(), ...changes })
 
 describe('assistant key access choices', () => {
-  it('offers no "See and change" choice for health information, and every area can be None', () => {
-    expect(levelChoices('health')).toEqual(['none', 'read'])
-    expect(levelLabel('health', 'read')).toBe('See only')
-    for (const category of ASSISTANT_CATEGORIES.filter(category => category !== 'health')) {
+  it('offers no "See and change" choice where nothing can be changed, and every area can be None', () => {
+    // Health is never writable; Attendance, Permission forms and Rooms have no changes yet (owner decision, December 2, 2026).
+    const seeOnly = ['health', 'attendance', 'permissions', 'rooms']
+    for (const category of seeOnly) {
+      expect(levelChoices(category as (typeof ASSISTANT_CATEGORIES)[number])).toEqual(['none', 'read'])
+      expect(levelLabel(category as (typeof ASSISTANT_CATEGORIES)[number], 'read')).toBe('See only')
+    }
+    for (const category of ASSISTANT_CATEGORIES.filter(category => !seeOnly.includes(category))) {
       expect(levelChoices(category)).toEqual(['none', 'read', 'write'])
     }
     expect(levelLabel('roster', 'read')).toBe('See')
@@ -30,12 +34,12 @@ describe('assistant key access choices', () => {
 
 describe('assistant key confirmation', () => {
   it.each([
-    ['all', ['roster', 'fees']],
-    ['sensitive', ['fees']],
-    ['none', []],
+    ['all', ['roster', 'first', 'fees']],
+    // Roster changes can add a student to required events with fees, so they always ask first; FIRST verification doesn't.
+    ['sensitive', ['roster', 'fees']],
   ] as const)('%s: changes that wait for approval', (mode, expected) => {
     // Reading never waits for approval, even in a sensitive area.
-    expect(categoriesNeedingApproval(mode, scopes({ roster: 'write', fees: 'write', funds: 'read' }))).toEqual(expected)
+    expect(categoriesNeedingApproval(mode, scopes({ roster: 'write', first: 'write', fees: 'write', funds: 'read' }))).toEqual(expected)
   })
 })
 

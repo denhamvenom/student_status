@@ -3,7 +3,8 @@ import { ASSISTANT_KEY_NAME_MAX, type AssistantConfirmationMode, type AssistantE
 /** Wording for the Coach's Assistant keys page. Written to docs/LANGUAGE.md ("Assistant keys"). */
 export const assistantKeysCopy = {
   title: 'Assistant keys',
-  description: 'An assistant key lets an assistant app help in Venom Status as you, limited to what you choose. Everything it does is recorded under your name.',
+  description: 'An assistant key is like a password you give an assistant app on your computer, so it can help in Venom Status as you. Only you choose what each key can see and change, sensitive changes always wait for your approval, and everything it does is recorded under your name.',
+  off: 'Assistant keys are turned off for this Venom Status site. Keys don’t work and new keys can’t be made. The person who set up Venom Status for your team can turn them on.',
   loading: 'Loading…',
   loadFailed: 'Assistant keys could not load. Reload the page, then try again. If it keeps happening, contact the person who set up Venom Status for your team.',
 
@@ -13,11 +14,15 @@ export const assistantKeysCopy = {
     count: (n: number) => (n === 1 ? '1 request waiting for your approval' : `${n} requests waiting for your approval`),
     askedBy: (keyName: string) => `Asked by ${keyName}`,
     sensitive: 'Sensitive',
+    sensitiveHint: 'Sensitive changes always ask first.',
+    showDetails: (n: number) => `Show details (${n})`,
+    hideDetails: 'Hide details',
     expires: (when: string) => `Decide by ${when}, or it expires and nothing changes.`,
     approve: 'Approve',
     deny: 'Deny',
     working: 'Saving…',
-    approved: 'Approved. The change was made.',
+    approved: (question: string) => `Approved: ${question}`,
+    approvedBackground: 'Approved. Venom Status is making the change now.',
     denied: 'Denied. Nothing was changed.',
     expired: 'This request expired before it was approved. Nothing was changed.',
     failed: (reason: string) => `The change was not made. ${reason}`,
@@ -26,7 +31,7 @@ export const assistantKeysCopy = {
     showFewer: 'Show fewer',
     failedNoReason: 'The change was not made. Nothing was changed. Ask the assistant to try again, or make the change yourself.',
     decideFailed: 'That answer was not saved. Reload the page to see what is still waiting, then try again.',
-    notFound: 'That request was already answered or has expired. Nothing more to do.',
+    notFound: 'That request expired or was already answered. Nothing was changed. If it’s still needed, ask the assistant to send it again.',
     homeLink: 'Open Assistant keys',
     context: (operation: string) => `: ${operation}`,
     dismiss: 'Dismiss',
@@ -41,7 +46,7 @@ export const assistantKeysCopy = {
     canNothing: 'Can’t see or change anything yet.',
     canChange: (labels: string) => `Can see and change: ${labels}`,
     canSee: (labels: string) => `Can see: ${labels}`,
-    confirmation: { all: 'Every change waits for your approval.', sensitive: 'Sensitive changes wait for your approval.', none: 'Changes happen right away, without asking you.' } satisfies Record<AssistantConfirmationMode, string>,
+    confirmation: { all: 'Every change waits for your approval.', sensitive: 'Sensitive changes wait for your approval. Other changes happen right away and show under Recent activity.' } satisfies Record<AssistantConfirmationMode, string>,
     expires: (date: string) => `Expires ${date}`,
     expiredOn: (date: string) => `Expired ${date}`,
     revokedOn: (date: string) => `Revoked ${date}`,
@@ -49,7 +54,7 @@ export const assistantKeysCopy = {
     neverUsed: 'Never used',
     renew: 'Renew',
     renewFor: 'Renew for',
-    renewNote: 'Adds time to the current expiry date.',
+    renewNote: 'Adds time to the expiry date. An expired key starts again from today.',
     renewed: (date: string) => `Renewed. It now expires ${date}.`,
     renewFailed: 'The key was not renewed. Reload the page, then try again.',
     edit: 'Edit',
@@ -61,6 +66,20 @@ export const assistantKeysCopy = {
     saved: 'Changes saved.',
     created: (name: string) => `“${name}” was created. It is ready to use.`,
     cancel: 'Cancel',
+  },
+
+  activity: {
+    show: 'Show recent activity',
+    hide: 'Hide recent activity',
+    none: 'Nothing yet.',
+    status: { approved: 'Approved', denied: 'Denied', expired: 'Expired', failed: 'Not made', done: 'Made right away' },
+  },
+
+  others: {
+    heading: 'Other Coaches’ keys',
+    hint: 'Any Coach can revoke a key that should stop working. Its owner is told.',
+    owner: (name: string) => `Belongs to ${name}`,
+    revokeBody: 'It stops working right away, and anything it was waiting to do is denied. The Coach who owns it is told. You can’t undo this.',
   },
 
   wizard: {
@@ -75,6 +94,7 @@ export const assistantKeysCopy = {
     saveFailed: 'Your changes were not saved. Try again.',
     name: {
       heading: 'What is this key for?',
+      what: 'An assistant key lets one assistant app, such as Claude on your laptop, help in Venom Status as you. Anyone who has the key can use it within the limits you choose, so keep it private.',
       label: 'Key name',
       hint: `Use the device or assistant it is for, like “Laptop assistant”. Up to ${ASSISTANT_KEY_NAME_MAX} characters.`,
       required: 'Enter a name for the key.',
@@ -95,8 +115,7 @@ export const assistantKeysCopy = {
       hint: 'Asking first means a change waits for you to approve it in Venom Status.',
       options: {
         all: { label: 'Confirm every change', help: 'Every change waits for your approval.' },
-        sensitive: { label: 'Confirm sensitive changes only', help: 'Changes in these areas wait for your approval, and other changes happen right away:' },
-        none: { label: 'No confirmation', help: 'Every change happens right away, without asking you.' },
+        sensitive: { label: 'Confirm sensitive changes only', help: 'These changes wait for your approval. Other changes happen right away and show under Recent activity:' },
       } satisfies Record<AssistantConfirmationMode, { label: string; help: string }>,
       affects: (labels: string) => `With your choices, these changes would wait for you: ${labels}.`,
       affectsNone: 'With your choices, no changes would wait for you.',

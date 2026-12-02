@@ -1,16 +1,17 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
+import type { QueryCtx } from "../_generated/server";
 import { updateRosterFor, type RosterChange } from "../admin";
 import { setSecondaryAndLeadershipFor } from "../studentSubteams";
 import { firstState, verifyFirstForActor } from "../firstRegistration";
-import { nameOf, plural, studentName, type Args } from "./assistantOpKit";
+import { nameOf, nothingToChange, plural, studentName, studentsOrName, type Args } from "./assistantOpKit";
 import type { RegistryPart } from "./assistantOperations";
 
 /** Roster corrections (Team → student record) and FIRST verification, through the app's own helpers. */
 
 const ROSTER_FIELDS = ["legalName", "preferredName", "subteam", "travelTeam", "roomCategory", "active"] as const;
 type RosterField = (typeof ROSTER_FIELDS)[number];
-const ROSTER_LABELS: Record<RosterField, string> = { legalName: "Legal name", preferredName: "Preferred name", subteam: "Subteam", travelTeam: "Travel Team", roomCategory: "Room type", active: "Active on the roster" };
+const ROSTER_LABELS: Record<RosterField, string> = { legalName: "legal name", preferredName: "preferred name", subteam: "subteam", travelTeam: "Travel Team", roomCategory: "Room type", active: "active on the roster" };
 
 function rosterText(field: RosterField, value: unknown) {
   if (field === "travelTeam" || field === "active") return value ? "yes" : "no";
@@ -21,23 +22,39 @@ function rosterText(field: RosterField, value: unknown) {
 function rosterChanges(student: Doc<"students">, args: Args) {
   return ROSTER_FIELDS.filter(field => args[field] !== undefined && rosterText(field, args[field]) !== rosterText(field, student[field]));
 }
-async function rosterStudent(ctx: { db: { get: (id: Id<"students">) => Promise<Doc<"students"> | null> } }, args: Args) {
+async function rosterStudent(ctx: QueryCtx, args: Args) {
   const student = await ctx.db.get(args.studentId as Id<"students">);
   if (!student) throw new ConvexError("This student is not on the current season's roster. Reload to see the current roster.");
   return student;
 }
+/** What a subteam or group change can set off: the membership sync signs the student up for matching required events. */
+const JOINS_EVENTS = "They are signed up for any future required events for the groups they are now in, and those events' fees are added.";
 
 type FirstRow = { studentId: Id<"students">; expectedRevision: number };
+const FIRST_DETAIL = "(Team invitation accepted and Consent & Release complete in FIRST.)";
 
 export const ROSTER_OPERATIONS: RegistryPart<"roster.update" | "roster.setGroups" | "first.verifyMany"> = {
   "roster.update": {
     preview: async (ctx, _actor, args) => {
       const student = await rosterStudent(ctx, args);
+      const name = nameOf(student);
       const changed = rosterChanges(student, args);
-      const lines = changed.map(field => `${ROSTER_LABELS[field]}: ${rosterText(field, student[field])} → ${rosterText(field, args[field])}${field === "active" && args.active === false ? " (moves them off the active roster)" : ""}`);
+      if (!changed.length) throw nothingToChange(`Nothing to change: ${name}'s roster details already match.`);
       const reason = typeof args.reason === "string" ? args.reason.trim() : "";
-      if (!changed.length) return { summary: `No roster change for ${nameOf(student)}: the details already match.`, lines: [] };
-      return { summary: `Change ${plural(changed.length, "roster detail")} for ${nameOf(student)}.`, lines: [...lines, ...(reason ? [`Reason: ${reason}`] : [])] };
+      const joins = changed.includes("subteam") || (changed.includes("active") && args.active === true);
+      const one = changed.length === 1 ? changed[0] : null;
+      const summary = one === "travelTeam" ? `Can I ${args.travelTeam ? `put ${name} on` : `take ${name} off`} the Travel Team?`
+        : one === "active" ? `Can I ${args.active ? `bring ${name} back onto` : `move ${name} off`} the active roster?`
+        : one ? `Can I change ${name}'s ${ROSTER_LABELS[one]} from ${rosterText(one, student[one])} to ${rosterText(one, args[one])}?`
+        : `Can I change ${plural(changed.length, "roster detail")} for ${name}?`;
+      return {
+        summary,
+        note: [
+          ...(joins ? [JOINS_EVENTS] : changed.includes("active") ? [`${name} moves off the active roster.`] : []),
+          ...(reason ? [`Reason: ${reason}`] : []),
+        ],
+        lines: changed.length === 1 ? [] : changed.map(field => `${ROSTER_LABELS[field][0].toUpperCase()}${ROSTER_LABELS[field].slice(1)}: ${rosterText(field, student[field])} → ${rosterText(field, args[field])}`),
+      };
     },
     // Every change is shown before and after; the profile revision catches anything else saved meanwhile.
     fingerprint: async (ctx, args) => {
@@ -47,7 +64,7 @@ export const ROSTER_OPERATIONS: RegistryPart<"roster.update" | "roster.setGroups
     run: async (ctx, actor, args) => {
       const student = await rosterStudent(ctx, args);
       const changed = rosterChanges(student, args);
-      if (!changed.length) return { changed: false };
+      if (!changed.length) throw nothingToChange(`Nothing to change: ${nameOf(student)}'s roster details already match.`);
       const change: RosterChange = { studentId: student._id, expectedRevision: student.profileRevision ?? 0, ...(typeof args.reason === "string" ? { reason: args.reason } : {}) };
       for (const field of changed) Object.assign(change, { [field]: args[field] });
       await updateRosterFor(ctx, actor, change);
@@ -57,12 +74,12 @@ export const ROSTER_OPERATIONS: RegistryPart<"roster.update" | "roster.setGroups
   "roster.setGroups": {
     preview: async (ctx, _actor, args) => {
       const student = await rosterStudent(ctx, args);
-      const lines = [];
-      if (args.cad !== undefined && args.cad !== (student.secondarySubteam === "CAD")) lines.push(`CAD: ${student.secondarySubteam === "CAD" ? "yes" : "no"} → ${args.cad ? "yes" : "no"}`);
-      if (args.leadership !== undefined && args.leadership !== (student.leadership ?? false)) lines.push(`Leadership: ${student.leadership ? "yes" : "no"} → ${args.leadership ? "yes" : "no"}`);
-      return lines.length
-        ? { summary: `Change ${nameOf(student)}'s groups. They join any future required events for the groups they are now in.`, lines }
-        : { summary: `No group change for ${nameOf(student)}: they already match.`, lines: [] };
+      const name = nameOf(student);
+      const moves: string[] = [];
+      if (args.cad !== undefined && args.cad !== (student.secondarySubteam === "CAD")) moves.push(args.cad ? "add them to CAD" : "take them out of CAD");
+      if (args.leadership !== undefined && args.leadership !== (student.leadership ?? false)) moves.push(args.leadership ? "add them to Leadership" : "take them out of Leadership");
+      if (!moves.length) throw nothingToChange(`Nothing to change: ${name}'s groups already match.`);
+      return { summary: `Can I change ${name}'s groups: ${moves.join(" and ")}?`, note: [JOINS_EVENTS], lines: [] };
     },
     fingerprint: async (ctx, args) => {
       const student = await ctx.db.get(args.studentId as Id<"students">);
@@ -72,7 +89,7 @@ export const ROSTER_OPERATIONS: RegistryPart<"roster.update" | "roster.setGroups
       const student = await rosterStudent(ctx, args);
       const cad = args.cad === undefined ? student.secondarySubteam === "CAD" : args.cad === true;
       const leadership = args.leadership === undefined ? student.leadership ?? false : args.leadership === true;
-      if (cad === (student.secondarySubteam === "CAD") && leadership === (student.leadership ?? false)) return { changed: false };
+      if (cad === (student.secondarySubteam === "CAD") && leadership === (student.leadership ?? false)) throw nothingToChange(`Nothing to change: ${nameOf(student)}'s groups already match.`);
       await setSecondaryAndLeadershipFor(ctx, actor, { studentId: student._id, secondarySubteam: cad ? "CAD" : null, leadership, expectedRevision: student.profileRevision ?? 0 });
       return { changed: true };
     },
@@ -80,9 +97,14 @@ export const ROSTER_OPERATIONS: RegistryPart<"roster.update" | "roster.setGroups
   "first.verifyMany": {
     preview: async (ctx, _actor, args) => {
       const rows = args.students as FirstRow[];
-      const lines = [];
-      for (const row of rows) lines.push(await studentName(ctx, row.studentId));
-      return { summary: `Mark FIRST registration verified for ${plural(rows.length, "student")}: team invitation accepted and Consent & Release complete.`, lines };
+      const names = [];
+      let verified = 0;
+      for (const row of rows) {
+        names.push(await studentName(ctx, row.studentId));
+        if ((await firstState(ctx, row.studentId))?.status === "verified") verified++;
+      }
+      if (verified === rows.length) throw nothingToChange(`Nothing to change: FIRST registration is already verified for ${studentsOrName(names)}.`);
+      return { summary: `Can I mark FIRST registration verified for ${studentsOrName(names)}? ${FIRST_DETAIL}`, note: [], lines: rows.length === 1 ? [] : names };
     },
     fingerprint: async (ctx, args) => {
       const states = [];

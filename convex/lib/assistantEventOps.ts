@@ -6,26 +6,31 @@ import { updateEventDetailsFor } from "../eventCalendar";
 import { audienceRemovalPreviewFor, changeAudienceStudentsFor } from "../eventAudienceEdit";
 import { updateShiftSettingsFor } from "../eventShifts";
 import { recordRequirementFor } from "../participation";
-import { dollars, plural, studentName, when, type Args } from "./assistantOpKit";
+import { day, dollars, nothingToChange, plural, studentName, studentsOrName, when, type Args } from "./assistantOpKit";
 import type { RegistryPart } from "./assistantOperations";
 
 /** Events: New event, event details and cancel, Edit students, shift settings and requirement check-offs. */
 
 const VIRTUAL_PLACE = "Virtual (Discord)";
-const AUDIENCE_TEXT: Record<string, string> = { everyone: "Everyone", subteams: "Subteams", students: "Specific students", mentorsOnly: "Mentors only" };
+const AUDIENCE_TEXT: Record<string, string> = { everyone: "everyone", subteams: "subteams", students: "specific students", mentorsOnly: "Mentors only" };
 
 async function eventOrThrow(ctx: QueryCtx, eventId: Id<"events">) {
   const event = await ctx.db.get(eventId);
-  if (!event) throw new ConvexError("This event is no longer active. It may have moved to Past events. Reload to see current events.");
+  if (!event || event.archived) throw new ConvexError("This event is no longer active. It may have moved to Past events. Reload to see current events.");
   return event;
 }
-const eventTitle = (event: Doc<"events">) => `${event.name} (${when(event.startsAt)})`;
+const eventTitle = (event: Doc<"events">) => `${event.name} on ${day(event.startsAt)}`;
 /** The event's own state that every edit depends on: its edit revision and whether it is still current. */
 const eventState = (event: Doc<"events"> | null) => event ? [event.calendarRevision ?? 0, event.cancelled ?? false, event.archived, event.seasonId, event.enrollmentState ?? null] : null;
 async function names(ctx: QueryCtx, ids: Id<"students">[]) {
   const out = [];
   for (const id of ids) out.push(await studentName(ctx, id));
   return out;
+}
+/** Students signed up, waiting or on the waitlist: they (and their Parents) hear about a change to the event. */
+async function studentsTold(ctx: QueryCtx, eventId: Id<"events">) {
+  const rows = await ctx.db.query("participants").withIndex("by_eventId", q => q.eq("eventId", eventId)).take(501);
+  return rows.filter(row => row.status === "confirmed" || row.status === "pending" || row.status === "waitlist").length;
 }
 
 /** New event's fields for the assistant's choices: never on Team Calendar, with no requirements, shifts or questions yet. */
@@ -50,9 +55,18 @@ function newEvent(args: Args): NewEvent {
 
 const DETAIL_FIELDS = ["name", "destination", "startsAt", "endsAt"] as const;
 type DetailField = (typeof DETAIL_FIELDS)[number];
-const DETAIL_LABELS: Record<DetailField, string> = { name: "Name", destination: "Place", startsAt: "Starts", endsAt: "Ends" };
+const DETAIL_LABELS: Record<DetailField, string> = { name: "name", destination: "place", startsAt: "start", endsAt: "end" };
 const detailText = (field: DetailField, value: unknown) => field === "startsAt" || field === "endsAt" ? when(value as number) : String(value ?? "").trim() || "none";
-const changedDetails = (event: Doc<"events">, args: Args) => DETAIL_FIELDS.filter(field => args[field] !== undefined && detailText(field, args[field]) !== detailText(field, event[field]));
+/** Exact comparison: a time that differs by seconds is still a change, and a match never writes. */
+const changedDetails = (event: Doc<"events">, args: Args) => DETAIL_FIELDS.filter(field => args[field] !== undefined && (field === "startsAt" || field === "endsAt" ? args[field] !== event[field] : String(args[field]).trim() !== event[field].trim()));
+/** What families and connected systems see from a change to an event's name, place, time or cancellation. */
+function changeNotes(event: Doc<"events">, told: number) {
+  const consequences = [
+    `${told ? `${plural(told, "student")} and their Parents are told` : "Students and Parents who can see it are told"}${event.permissionRequired ? ", and permission forms already signed for it need a new signature" : ""}.`,
+    [event.calendarChoice ? "Team Calendar is updated." : "", event.seriesId ? "Only this meeting of the repeating series changes." : ""].filter(Boolean).join(" "),
+  ];
+  return consequences.filter(Boolean);
+}
 
 type ShiftLimit = "maxShiftsPerStudent" | "minShiftsPerStudent";
 const limitText = (field: ShiftLimit, value: number | null | undefined) => value === null || value === undefined ? field === "maxShiftsPerStudent" ? "no limit" : "1" : String(value);
@@ -61,23 +75,25 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
   "events.create": {
     preview: async (ctx, _actor, args) => {
       const fields = newEvent(args);
-      const audience = [AUDIENCE_TEXT[String(args.audience)], fields.mandatory ? "required" : fields.signupMode === "approval" ? "optional, each signup approved" : "optional"].join(", ");
+      const studentNames = fields.audienceStudentIds?.length ? await names(ctx, fields.audienceStudentIds) : [];
+      const audience = `${fields.mandatory ? "Required" : fields.signupMode === "approval" ? "Optional, each signup approved," : "Optional"} for ${fields.audienceKind === "students" ? studentsOrName(studentNames) : AUDIENCE_TEXT[String(args.audience)]}${fields.audienceSubteams?.length ? ` (${fields.audienceSubteams.join(", ")})` : ""}`;
+      const fee = fields.feeCents ? `${fields.mandatory ? "They are signed up and each charged" : "Each student who signs up is charged"} ${dollars(fields.feeCents)}.` : fields.mandatory ? "They are signed up. No fee." : "No fee.";
       const place = fields.onsite ? "On site (DSHS STEM Center)" : fields.destination || "not set";
-      const lines = [
-        `Who: ${audience}${fields.audienceSubteams?.length ? ` (${fields.audienceSubteams.join(", ")})` : ""}`,
-        ...(fields.audienceStudentIds?.length ? [`Students: ${(await names(ctx, fields.audienceStudentIds)).join(", ")}`] : []),
-        `Place: ${place}`,
-        `Fee: ${fields.feeCents ? dollars(fields.feeCents) : "none"}`,
-        ...(fields.capacity ? [`Capacity: ${fields.capacity}`] : []),
-        ...(fields.signupClosesAt ? [`Signup deadline: ${when(fields.signupClosesAt)}`] : []),
-        `Students may withdraw: ${fields.allowWithdrawal ? "yes" : "no"}`,
-        `Permission form: ${fields.permissionRequired && fields.locationType !== "virtual" ? "required" : "not required"}`,
-        `FIRST registration: ${fields.firstRequired ? "required" : "not required"}`,
-        ...(fields.overnight ? [`Overnight${fields.roomingEnabled ? ", students choose rooms" : ""}${fields.roomDeadline ? ` (room deadline ${when(fields.roomDeadline)})` : ""}`] : []),
-        ...(fields.locationType !== "virtual" && !fields.onsite ? [`Transportation: ${fields.travel}`] : []),
-        "Not added to Team Calendar.",
-      ];
-      return { summary: `Create the ${String(args.type)} event "${fields.name.trim()}", ${when(fields.startsAt)} to ${when(fields.endsAt)}.`, lines };
+      return {
+        summary: `Can I create the ${String(args.type)} event "${fields.name.trim()}" on ${when(fields.startsAt)}?`,
+        note: [`${audience}. ${fee}`, "Students and Parents it is for are told. It is not added to Team Calendar."],
+        lines: [
+          ...(studentNames.length > 1 ? [`Students: ${studentNames.join(", ")}`] : []),
+          `Place: ${place}`, `Ends: ${when(fields.endsAt)}`,
+          ...(fields.capacity ? [`Capacity: ${fields.capacity}`] : []),
+          ...(fields.signupClosesAt ? [`Signup deadline: ${when(fields.signupClosesAt)}`] : []),
+          `Students may withdraw: ${fields.allowWithdrawal ? "yes" : "no"}`,
+          `Permission form: ${fields.permissionRequired && fields.locationType !== "virtual" ? "required" : "not required"}`,
+          `FIRST registration: ${fields.firstRequired ? "required" : "not required"}`,
+          ...(fields.overnight ? [`Overnight${fields.roomingEnabled ? ", students choose rooms" : ""}${fields.roomDeadline ? ` (room deadline ${when(fields.roomDeadline)})` : ""}`] : []),
+          ...(fields.locationType !== "virtual" && !fields.onsite ? [`Transportation: ${fields.travel}`] : []),
+        ],
+      };
     },
     // A new event depends on the chosen students still being on the roster; the app checks everything again when it runs.
     fingerprint: async (ctx, args) => {
@@ -91,21 +107,21 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
     preview: async (ctx, _actor, args) => {
       const event = await eventOrThrow(ctx, args.eventId as Id<"events">);
       const changed = changedDetails(event, args);
-      if (!changed.length) return { summary: `No change to ${eventTitle(event)}: the details already match.`, lines: [] };
+      if (!changed.length) throw nothingToChange(`Nothing to change: ${eventTitle(event)} already has these details.`);
+      const one = changed.length === 1 ? changed[0] : null;
       return {
-        summary: `Change ${plural(changed.length, "detail")} of ${eventTitle(event)}. Students and Parents are told about the change.`,
-        lines: [
-          ...changed.map(field => `${DETAIL_LABELS[field]}: ${detailText(field, event[field])} → ${detailText(field, args[field])}`),
-          ...(event.permissionRequired ? ["Permission forms already signed for this event will need a new signature."] : []),
-          ...(event.seriesId ? ["Only this meeting of the repeating series changes."] : []),
-        ],
+        summary: one
+          ? `Can I change the ${DETAIL_LABELS[one]} of ${eventTitle(event)} from ${detailText(one, event[one])} to ${detailText(one, args[one])}?`
+          : `Can I change ${plural(changed.length, "detail")} of ${eventTitle(event)}?`,
+        note: changeNotes(event, await studentsTold(ctx, event._id)),
+        lines: one ? [] : changed.map(field => `${DETAIL_LABELS[field][0].toUpperCase()}${DETAIL_LABELS[field].slice(1)}: ${detailText(field, event[field])} → ${detailText(field, args[field])}`),
       };
     },
     fingerprint: async (ctx, args) => JSON.stringify(eventState(await ctx.db.get(args.eventId as Id<"events">))),
     run: async (ctx, actor, args) => {
       const event = await eventOrThrow(ctx, args.eventId as Id<"events">);
       const changed = changedDetails(event, args);
-      if (!changed.length) return { changed: false };
+      if (!changed.length) throw nothingToChange(`Nothing to change: ${eventTitle(event)} already has these details.`);
       const update = { eventId: event._id, expectedRevision: event.calendarRevision ?? 0 };
       for (const field of changed) Object.assign(update, { [field]: args[field] });
       await updateEventDetailsFor(ctx, actor, update);
@@ -115,20 +131,21 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
   "events.cancel": {
     preview: async (ctx, _actor, args) => {
       const event = await eventOrThrow(ctx, args.eventId as Id<"events">);
-      if (event.cancelled) throw new ConvexError("This event is already canceled.");
+      if (event.cancelled) throw nothingToChange(`Nothing to change: ${eventTitle(event)} is already canceled.`);
+      const told = await studentsTold(ctx, event._id);
       return {
-        summary: `Cancel ${eventTitle(event)}. Students and Parents are told.`,
-        lines: [
-          ...(event.permissionRequired ? ["Permission forms for this event will need a new signature."] : []),
-          ...(event.feeCents > 0 ? ["Fees for this event are not changed. Correct them on Money if needed."] : []),
-          ...(event.seriesId ? ["Only this meeting of the repeating series is canceled."] : []),
-        ],
+        summary: `Can I cancel ${eventTitle(event)}? ${told ? `${plural(told, "student")} and their Parents will be told.` : "Nobody is signed up yet."}`,
+        note: [
+          [event.permissionRequired ? "Permission forms for it will need a new signature." : "", event.feeCents > 0 ? "Its fees are not changed; correct them on Money if needed." : ""].filter(Boolean).join(" "),
+          [event.calendarChoice ? "Team Calendar is updated." : "", event.seriesId ? "Only this meeting of the repeating series is canceled." : ""].filter(Boolean).join(" "),
+        ].filter(Boolean),
+        lines: [],
       };
     },
     fingerprint: async (ctx, args) => JSON.stringify(eventState(await ctx.db.get(args.eventId as Id<"events">))),
     run: async (ctx, actor, args) => {
       const event = await eventOrThrow(ctx, args.eventId as Id<"events">);
-      if (event.cancelled) throw new ConvexError("This event is already canceled.");
+      if (event.cancelled) throw nothingToChange(`Nothing to change: ${eventTitle(event)} is already canceled.`);
       await updateEventDetailsFor(ctx, actor, { eventId: event._id, expectedRevision: event.calendarRevision ?? 0, cancelled: true });
       return { cancelled: true };
     },
@@ -140,12 +157,20 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
       // Edit students' own review step: its refusal comes back to the assistant now, with the app's message.
       const review = await audienceRemovalPreviewFor(ctx, actor, { eventId: event._id, add, remove, scope: args.scope as "this" | "thisAndFuture" | undefined });
       if (review.refusal) throw new ConvexError(review.refusal);
-      const charged = event.signupMode === "assigned" && event.feeCents > 0 ? `, signed up and charged ${dollars(event.feeCents)}` : event.signupMode === "assigned" ? ", signed up" : "";
-      const notes = review.notes.map(note => `${note.name}${note.date ? ` (${note.date})` : ""}: ${note.removal === "money" ? `their ${note.fee === "payment" ? "fee, with money already paid," : "fee"} is canceled in the background; money paid goes back to their account` : "their permission form stays on record"}`);
-      const meetings = review.meetings > 1 ? ` on ${review.meetings} meetings` : "";
+      const addNames = await names(ctx, add), removeNames = await names(ctx, remove);
+      const parts = [addNames.length ? `add ${studentsOrName(addNames)}` : "", removeNames.length ? `remove ${studentsOrName(removeNames)}` : ""].filter(Boolean);
+      const moneyRemovals = review.notes.filter(note => note.removal === "money");
+      const meetings = review.meetings > 1 ? ` (${review.meetings} meetings)` : "";
       return {
-        summary: `Change the students on ${eventTitle(event)}${meetings}: add ${add.length}, remove ${remove.length}.`,
-        lines: [...(await names(ctx, add)).map(name => `Add: ${name}${charged}`), ...(await names(ctx, remove)).map(name => `Remove: ${name}`), ...notes],
+        summary: `Can I ${parts.join(" and ")} on ${eventTitle(event)}${meetings}?`,
+        note: [
+          ...(addNames.length ? [event.signupMode === "assigned" ? `Added students are signed up${event.feeCents > 0 ? ` and each charged ${dollars(event.feeCents)}` : ""}, and they and their Parents are told.` : "Added students can now sign up, and they and their Parents are told."] : []),
+          ...(moneyRemovals.length ? [`${plural(moneyRemovals.length, "removed student")}'s fees for it are canceled in the background; money already paid goes back to their account.`] : []),
+        ],
+        lines: [
+          ...addNames.map(name => `Add: ${name}`), ...removeNames.map(name => `Remove: ${name}`),
+          ...review.notes.map(note => `${note.name}${note.date ? ` (${note.date})` : ""}: ${note.removal === "money" ? "fee canceled in the background" : "their permission form stays on record"}`),
+        ],
       };
     },
     // The removal notes above show money and forms; this adds the event's state and each student's signup status.
@@ -170,7 +195,8 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
         const before = limitText(field, event[field]), after = limitText(field, args[field] as number | null);
         if (before !== after) lines.push(`${label}: ${before} → ${after}`);
       }
-      return lines.length ? { summary: `Change shift settings for ${eventTitle(event)}.`, lines } : { summary: `No shift settings change for ${eventTitle(event)}: they already match.`, lines: [] };
+      if (!lines.length) throw nothingToChange(`Nothing to change: the shift settings for ${eventTitle(event)} already match.`);
+      return { summary: `Can I change the shift settings for ${eventTitle(event)}?`, note: lines.length <= 2 ? lines : [], lines: lines.length <= 2 ? [] : lines };
     },
     fingerprint: async (ctx, args) => JSON.stringify(eventState(await ctx.db.get(args.eventId as Id<"events">))),
     run: async (ctx, actor, args) => {
@@ -184,14 +210,20 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
       const key = String(args.key);
       const requirement = key === "first" ? null : await ctx.db.query("requirements").withIndex("by_eventId_and_key", q => q.eq("eventId", event._id).eq("key", key)).unique();
       const label = key === "first" ? "FIRST registration" : requirement?.label ?? key;
-      const lines = [];
+      const changing: string[] = [], already: string[] = [];
       for (const studentId of args.studentIds as Id<"students">[]) {
         const done = await ctx.db.query("requirementCompletions").withIndex("by_eventId_and_studentId_and_key", q => q.eq("eventId", event._id).eq("studentId", studentId).eq("key", key)).unique();
-        lines.push(`${await studentName(ctx, studentId)}: ${done ? "done" : "not done"} → ${args.complete ? "done" : "not done"}`);
+        (!!done === (args.complete === true) ? already : changing).push(await studentName(ctx, studentId));
       }
-      return { summary: `Mark "${label}" ${args.complete ? "done" : "not done"} for ${plural(lines.length, "student")} on ${eventTitle(event)}.`, lines };
+      const state = args.complete ? "done" : "not done";
+      if (!changing.length) throw nothingToChange(`Nothing to change: "${label}" is already ${state} for ${studentsOrName(already)}.`);
+      return {
+        summary: `Can I mark "${label}" ${state} for ${studentsOrName(changing)} on ${eventTitle(event)}?`,
+        note: already.length ? [`Already ${state} for ${studentsOrName(already)}, so they don't change.`] : [],
+        lines: changing.length > 1 ? changing : [],
+      };
     },
-    // Each student's current mark is in the lines; this adds the event's state and the requirement's kind.
+    // Each student's current mark decides the question; this adds the event's state and the requirement's kind.
     fingerprint: async (ctx, args) => {
       const eventId = args.eventId as Id<"events">;
       const requirement = await ctx.db.query("requirements").withIndex("by_eventId_and_key", q => q.eq("eventId", eventId).eq("key", String(args.key))).unique();

@@ -1,11 +1,11 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import rateLimiter from "@convex-dev/rate-limiter/test";
 import { makeFunctionReference } from "convex/server";
 import schema from "./schema";
 import { createTest } from "../testUtils";
 import type { Id } from "./_generated/dataModel";
-import { emptyAssistantScopes, type AssistantConfirmationMode, type AssistantScopes } from "../shared/assistant-keys";
+import { ASSISTANT_MAX_LEVEL, emptyAssistantScopes, type AssistantConfirmationMode, type AssistantScopes } from "../shared/assistant-keys";
 import { assistantRefs } from "./lib/assistantRefs";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -20,6 +20,10 @@ const approve = makeFunctionReference<"mutation", { requestId: Id<"assistantRequ
 const deny = makeFunctionReference<"mutation", { requestId: Id<"assistantRequests"> }, null>("assistantKeys:denyPendingRequest");
 
 const DAY = 24 * 60 * 60 * 1000;
+
+// Assistant keys work only where the server switch is on (owner decision, December 2, 2026).
+beforeEach(() => { vi.stubEnv("ASSISTANT_KEYS_ENABLED", "true"); });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 async function fixture() {
   const t = createTest(schema, modules);
@@ -40,7 +44,7 @@ async function fixture() {
   });
   const as = (key: string) => t.withIdentity({ subject: `${ids.people[key].user}|session` });
   const scopes = (overrides: Partial<AssistantScopes>): AssistantScopes => ({ ...emptyAssistantScopes(), ...overrides });
-  const newKey = (overrides: Partial<AssistantScopes>, confirmationMode: AssistantConfirmationMode = "none") => as("coach").mutation(createKey, { name: "Laptop", scopes: scopes(overrides), confirmationMode, expiry: "30d" });
+  const newKey = (overrides: Partial<AssistantScopes>, confirmationMode: AssistantConfirmationMode = "sensitive") => as("coach").mutation(createKey, { name: "Laptop", scopes: scopes(overrides), confirmationMode, expiry: "30d" });
   const call = async (token: string, method: "GET" | "POST", path: string, body?: unknown) => {
     const response = await t.fetch(`/assistant/v1${path}`, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: response.status, body: await response.json() as Record<string, unknown> & { error?: { code: string; message: string; nextStep: string } } };
@@ -67,7 +71,7 @@ describe("assistant keys: creation and authentication", () => {
     expect(JSON.stringify(stored)).not.toContain(key.token.slice(4));
     const who = await f.call(key.token, "GET", "/whoami");
     expect(who.status).toBe(200);
-    expect(who.body).toMatchObject({ keyName: "Laptop", coachName: "Synthetic coach", confirmationMode: "none" });
+    expect(who.body).toMatchObject({ keyName: "Laptop", coachName: "Synthetic coach", confirmationMode: "sensitive" });
     const wrong = await f.call(`vsk_${"0".repeat(64)}`, "GET", "/whoami");
     expect(wrong.status).toBe(401);
     expect((await f.call("not-a-key", "GET", "/whoami")).status).toBe(401);
@@ -91,12 +95,13 @@ describe("assistant keys: creation and authentication", () => {
 
   it("never lets a key hold health write, and renews from the current expiry", async () => {
     const f = await fixture();
-    await expect(f.newKey({ health: "write" })).rejects.toThrow(/Health information can be read at most/);
+    await expect(f.newKey({ health: "write" })).rejects.toThrow(/Health information can be seen at most/);
     const key = await f.newKey({ health: "read" });
-    await expect(f.as("coach").mutation(updateKey, { keyId: key.keyId, scopes: { ...emptyAssistantScopes(), health: "write" } })).rejects.toThrow(/read at most/);
+    await expect(f.as("coach").mutation(updateKey, { keyId: key.keyId, scopes: { ...emptyAssistantScopes(), health: "write" } })).rejects.toThrow(/seen at most/);
     const renewed = await f.as("coach").mutation(renewKey, { keyId: key.keyId, expiry: "90d" });
     expect(renewed.expiresAt).toBe(key.expiresAt + 90 * DAY);
-    await expect(f.as("coach2").mutation(revokeKey, { keyId: key.keyId })).rejects.toThrow(/not found/);
+    // Any Coach may revoke any key (owner decision, December 2, 2026); a Mentor may not.
+    await expect(f.as("mentor").mutation(revokeKey, { keyId: key.keyId })).rejects.toThrow();
   });
 });
 
@@ -119,7 +124,7 @@ describe("assistant keys: scopes and operations", () => {
 
   it.each(["keys.create", "keys.revoke", "accounts.setRole", "season.transition", "records.purge", "requests.approve", "permissions.sign", "health.update"])("never offers %s", async operation => {
     const f = await fixture();
-    const all = Object.fromEntries(Object.keys(emptyAssistantScopes()).map(category => [category, category === "health" ? "read" : "write"])) as AssistantScopes;
+    const all = { ...ASSISTANT_MAX_LEVEL };
     const key = await f.newKey(all);
     const response = await f.runOp(key.token, operation);
     expect(response.status).toBe(404);
@@ -143,7 +148,7 @@ describe("assistant keys: confirmation modes and approval", () => {
     ["all", "first.verify", "pending"],
     ["sensitive", "first.verify", "done"],
     ["sensitive", "announcements.create", "pending"],
-    ["none", "announcements.create", "done"],
+
   ])("mode %s sends %s to %s", async (mode, operation, expected) => {
     const f = await fixture();
     const key = await f.newKey({ first: "write", announcements: "write" }, mode);
@@ -167,23 +172,23 @@ describe("assistant keys: confirmation modes and approval", () => {
     const pending = await f.runOp(key.token, "first.verify", f.verifyArgs);
     const requestId = pending.body.requestId as Id<"assistantRequests">;
     const listed = await f.as("coach").query(listPending, { now: Date.now() });
-    const summary = "Mark FIRST registration verified for 1 student: team invitation accepted and Consent & Release complete.";
-    expect(pending.body).toMatchObject({ status: "pending", preview: summary, previewLines: ["Synthetic Student"] });
-    expect(listed).toMatchObject([{ requestId, preview: summary, previewLines: ["Synthetic Student"], sensitive: false }]);
-    await expect(f.as("coach2").mutation(approve, { requestId })).rejects.toThrow(/not found/);
+    const summary = "Can I mark Synthetic Student's FIRST registration verified? (Team invitation accepted and Consent & Release complete in FIRST.)";
+    expect(pending.body).toMatchObject({ status: "pending", preview: summary, previewNote: [], previewLines: [] });
+    expect(listed).toMatchObject([{ requestId, preview: summary, previewNote: [], previewLines: [], sensitive: false }]);
+    await expect(f.as("coach2").mutation(approve, { requestId })).rejects.toThrow(/expired or was already answered/);
     expect(await f.as("coach").mutation(approve, { requestId })).toEqual({ status: "approved", failureMessage: null });
     expect((await f.firstState())?.status).toBe("verified");
     const polled = await f.call(key.token, "GET", `/requests/${requestId}`);
-    expect(polled.body).toMatchObject({ status: "approved", preview: summary, previewLines: ["Synthetic Student"], result: { revision: 1 } });
+    expect(polled.body).toMatchObject({ status: "approved", preview: summary, previewLines: [], result: { revision: 1 } });
     const audits = await f.t.run(ctx => ctx.db.query("audit").withIndex("by_entity_and_entityId", q => q.eq("entity", "students").eq("entityId", f.ids.student)).take(5));
     expect(audits).toMatchObject([{ action: "verifyFirstRegistration", actorId: f.ids.people.coach.app, assistantKeyId: key.keyId, assistantKeyName: "Laptop" }]);
   });
 
   it.each<[string, (f: Awaited<ReturnType<typeof fixture>>, keyId: Id<"assistantKeys">) => Promise<unknown>, RegExp]>([
     ["the key lost write access", (f, keyId) => f.as("coach").mutation(updateKey, { keyId, scopes: { ...emptyAssistantScopes(), events: "read" } }), /doesn't have write access/],
-    ["the setting it changes moved", (f) => f.t.run(ctx => ctx.db.patch(f.ids.event, { capacity: 30 })), /changed after the assistant asked, so nothing was changed/],
-    ["the event was renamed", (f) => f.t.run(ctx => ctx.db.patch(f.ids.event, { name: "Renamed Outreach" })), /changed after the assistant asked/],
-    ["the event was canceled", (f) => f.t.run(ctx => ctx.db.patch(f.ids.event, { cancelled: true })), /changed after the assistant asked/],
+    ["the setting it changes moved", (f) => f.t.run(ctx => ctx.db.patch(f.ids.event, { capacity: 30 })), /Something changed after the assistant asked/],
+    ["the event was renamed", (f) => f.t.run(ctx => ctx.db.patch(f.ids.event, { name: "Renamed Outreach" })), /Something changed after the assistant asked/],
+    ["the event was canceled", (f) => f.t.run(ctx => ctx.db.patch(f.ids.event, { cancelled: true })), /Something changed after the assistant asked/],
     ["the Coach was demoted", (f) => f.t.run(ctx => ctx.db.patch(f.ids.people.coach.app, { role: "mentor" })), /./],
   ])("re-checks at approval: fails and changes nothing when %s", async (_label, change, message) => {
     const f = await fixture();
@@ -210,7 +215,7 @@ describe("assistant keys: confirmation modes and approval", () => {
     const pending = await f.runOp(key.token, "events.updateSettings", { eventId: f.ids.event, capacity: 40, allowWithdrawal: true, isOutreach: true });
     // allowWithdrawal is already on, so only two settings change.
     expect(pending.body).toMatchObject({ status: "pending", previewLines: ["Capacity: no limit → 40", "Counts as Outreach: no → yes"] });
-    expect(pending.body.preview).toMatch(/^Change 2 settings for Synthetic Outreach \(/);
+    expect(pending.body.preview).toMatch(/^Can I change 2 settings for Synthetic Outreach on /);
     expect(await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> })).toEqual({ status: "approved", failureMessage: null });
     expect(await f.t.run(ctx => ctx.db.get(f.ids.event))).toMatchObject({ capacity: 40, isOutreach: true });
   });
@@ -221,9 +226,9 @@ describe("assistant keys: confirmation modes and approval", () => {
     const requestId = (await f.runOp(key.token, "first.verify", f.verifyArgs)).body.requestId as Id<"assistantRequests">;
     await f.t.run(ctx => ctx.db.insert("firstRegistrationStates", { studentId: f.ids.student, seasonId: f.ids.season, status: "awaitingVerification", revision: 1, teamAccepted: false, consentRelease: false }));
     const result = await f.as("coach").mutation(approve, { requestId });
-    expect(result).toMatchObject({ status: "failed", failureMessage: expect.stringMatching(/changed after the assistant asked/) });
+    expect(result).toMatchObject({ status: "failed", failureMessage: expect.stringMatching(/Something changed after the assistant asked/) });
     expect((await f.firstState())?.status).toBe("awaitingVerification");
-    expect((await f.call(key.token, "GET", `/requests/${requestId}`)).body).toMatchObject({ status: "failed", failureMessage: expect.stringMatching(/check again/) });
+    expect((await f.call(key.token, "GET", `/requests/${requestId}`)).body).toMatchObject({ status: "failed", failureMessage: expect.stringMatching(/look again/) });
   });
 
   it("does nothing on denial, revocation or expiry", async () => {
@@ -243,7 +248,7 @@ describe("assistant keys: confirmation modes and approval", () => {
     await f.as("coach").mutation(revokeKey, { keyId: key.keyId });
     const statuses = await f.t.run(async ctx => Promise.all([denied, expired, swept, revoked].map(async id => (await ctx.db.get(id))?.status)));
     expect(statuses).toEqual(["denied", "expired", "expired", "denied"]);
-    await expect(f.as("coach").mutation(approve, { requestId: denied })).rejects.toThrow(/already decided/);
+    await expect(f.as("coach").mutation(approve, { requestId: denied })).rejects.toThrow(/expired or was already answered/);
     expect(await f.firstState()).toBeNull();
   });
 

@@ -15,7 +15,8 @@ import { roomWorkspaceFor } from "../rooms";
 import { authorizeActor, chargesFor, owedSummaryFor } from "../financeDetails";
 import { healthStatusFor } from "../workflowSummaries";
 import { createAnnouncementFor, staffAnnouncementsFor, type NewAnnouncement } from "../announcements";
-import { assistantError, page, pageOptions, plural, studentName, when, type Args, type ReadOperation, type WriteOperation } from "./assistantOpKit";
+import { ConvexError } from "convex/values";
+import { assistantError, day, nothingToChange, page, pageOptions, plural, studentName, when, type Args, type ReadOperation, type WriteOperation } from "./assistantOpKit";
 import { FUNDS_OPERATIONS } from "./assistantFundsOps";
 import { FEES_OPERATIONS } from "./assistantFeesOps";
 import { ROSTER_OPERATIONS } from "./assistantRosterOps";
@@ -99,6 +100,7 @@ function parseScalar(ctx: QueryCtx, field: AssistantScalarArgSpec, value: unknow
 type Registry = { [K in AssistantOperationName]: (typeof ASSISTANT_OPERATIONS)[K]["access"] extends "read" ? ReadOperation : WriteOperation };
 /** The operations each group module provides, checked against their read/write kind. */
 export type RegistryPart<K extends AssistantOperationName> = Pick<Registry, K>;
+type ReadName = { [K in AssistantOperationName]: (typeof ASSISTANT_OPERATIONS)[K]["access"] extends "read" ? K : never }[AssistantOperationName];
 
 /** The event fields an assistant sees: what the Coach's event list shows, without calendar or job bookkeeping. */
 function eventSummary(event: Doc<"events">) {
@@ -107,7 +109,7 @@ function eventSummary(event: Doc<"events">) {
     locationType: event.locationType ?? "inPerson", cancelled: event.cancelled ?? false, signupMode: event.signupMode, assignmentScope: event.assignmentScope ?? null,
     capacity: event.capacity ?? null, signupClosesAt: event.signupClosesAt ?? null, roomDeadline: event.roomDeadline ?? null, allowWithdrawal: event.allowWithdrawal,
     permissionRequired: event.permissionRequired, overnight: event.overnight, roomingEnabled: event.roomingEnabled, isOutreach: event.isOutreach ?? false,
-    audience: event.audienceKind ?? null, audienceSubteams: event.audienceSubteams ?? [], required: event.mandatory ?? false, repeating: event.seriesId !== undefined,
+    feeCents: event.feeCents, audience: event.audienceKind ?? null, audienceSubteams: event.audienceSubteams ?? [], required: event.mandatory ?? false, repeating: event.seriesId !== undefined,
   };
 }
 
@@ -119,18 +121,39 @@ function settingText(field: SettingField, value: unknown) {
   if (field === "signupClosesAt" || field === "roomDeadline") return value === null || value === undefined ? "none" : when(value as number);
   return value ? "yes" : "no";
 }
+/** Exact comparison of a setting (a deadline a few seconds different is a change; a match never writes). */
+function settingChanges(event: Doc<"events">, args: Args) {
+  const stored = (field: SettingField) => field === "allowWithdrawal" ? event.allowWithdrawal : field === "isOutreach" ? event.isOutreach ?? false : event[field] ?? null;
+  return SETTING_FIELDS.filter(field => args[field] !== undefined && (args[field] ?? null) !== stored(field));
+}
 /** The same audience words the Announcements page uses (src/features/announcements/copy.ts). */
 const AUDIENCE_LABELS: Record<string, string> = { students: "Students", parents: "Parents", both: "Students and Parents", staff: "Mentors and Travel Leads", everyone: "Everyone" };
 
-export const ASSISTANT_REGISTRY: Registry = {
-  ...FUNDS_OPERATIONS, ...FEES_OPERATIONS, ...ROSTER_OPERATIONS, ...EVENT_OPERATIONS,
-  "roster.list": { run: async ({ ctx, actor, args }) => page(await rosterDirectoryFor(ctx, actor, { paginationOpts: pageOptions(args) }), row => row) },
+/**
+ * Owner decision (December 2, 2026): what a key may send about students. Every read below builds its result field by
+ * field from an allow-list: names, subteams and groups, event signups, fees, payments and funds, attendance, FIRST and
+ * form status. Never health details (only complete or not), and never phone numbers, emails or home addresses of
+ * students, parents, guardians or emergency contacts. Nothing from an app query is passed through whole.
+ */
+const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fundraisers.get">> = {
+  "roster.list": {
+    run: async ({ ctx, actor, args }) => page(await rosterDirectoryFor(ctx, actor, { paginationOpts: pageOptions(args) }), row => ({
+      studentId: row.studentId, name: row.name, lastName: row.lastName, subteam: row.subteam, secondarySubteam: row.secondarySubteam, leadership: row.leadership,
+      travelTeam: row.travelTeam, active: row.active, grade: row.grade, hasAccount: row.connected,
+    })),
+  },
   "roster.get": {
     run: async ({ ctx, actor, args, now }) => {
-      // Health details belong to the health scope and money to fees/funds, so neither is returned here.
       const detail = await rosterDetailFor(ctx, actor, { studentId: args.studentId as Id<"students">, asOf: now });
-      const { balance: _balance, allergies: _allergies, medications: _medications, otcAuthorization: _otc, structuredConsentProfileComplete: _profile, ...rest } = detail;
-      return rest;
+      const next = detail.nextEvent;
+      return {
+        studentId: detail.studentId, legalName: detail.legalName, preferredName: detail.preferredName, subteam: detail.subteam, secondarySubteam: detail.secondarySubteam ?? null,
+        leadership: detail.leadership ?? false, travelTeam: detail.travelTeam, active: detail.active, roomCategory: detail.roomCategory, profileRevision: detail.profileRevision,
+        account: { linkage: detail.account.linkage, access: detail.account.access }, firstRegistrationState: detail.firstRegistrationState,
+        permissionForm: { state: detail.permission.state, eventName: detail.permission.eventName },
+        nextEvent: next ? { eventId: next.eventId, name: next.name, startsAt: next.startsAt, participation: next.participation, state: next.state, open: next.open } : null,
+        parents: detail.parents.map(parent => ({ name: parent.name, linked: parent.linked })),
+      };
     },
   },
   "first.list": {
@@ -146,29 +169,23 @@ export const ASSISTANT_REGISTRY: Registry = {
       return { items, nextCursor: result.isDone ? null : result.continueCursor };
     },
   },
-  "first.verify": {
-    preview: async (ctx, _actor, args) => ({
-      summary: "Mark FIRST registration verified for 1 student: team invitation accepted and Consent & Release complete.",
-      lines: [await studentName(ctx, args.studentId as Id<"students">)],
-    }),
-    fingerprint: async (ctx, args) => {
-      const state = await firstState(ctx, args.studentId as Id<"students">);
-      return JSON.stringify([state?.status ?? "needsCompletion", state?.revision ?? 0]);
-    },
-    run: async (ctx, actor, args) => ({ revision: await verifyFirstForActor(ctx, actor, { studentId: args.studentId as Id<"students">, expectedRevision: args.expectedRevision as number, teamAccepted: true, consentRelease: true }) }),
-  },
   "events.list": {
     run: async ({ ctx, actor }) => {
       requireRole(actor, "coach");
       const rows = await listEventsFor(ctx, actor);
-      return { items: rows.map(row => ({ ...eventSummary(row.event as Doc<"events">), createdBy: "createdBy" in row ? row.createdBy : null })) };
+      return { items: rows.map(row => {
+        const creator = "createdBy" in row ? row.createdBy : null;
+        return { ...eventSummary(row.event as Doc<"events">), createdBy: creator ? { name: creator.name, role: creator.roleLabel } : null };
+      }) };
     },
   },
   "events.get": {
     run: async ({ ctx, actor, args }) => {
       const workspace = await eventWorkspaceForActor(ctx, actor, { eventId: args.eventId as Id<"events"> });
+      const shifts = workspace.shiftSettings;
       return {
-        event: eventSummary(workspace.event), shiftSettings: workspace.shiftSettings, questionCount: workspace.questionCount, reserved: workspace.reserved, available: workspace.available,
+        event: eventSummary(workspace.event), shiftSettings: { shiftsEnabled: shifts.shiftsEnabled, maxShiftsPerStudent: shifts.maxShiftsPerStudent, minShiftsPerStudent: shifts.minShiftsPerStudent, shiftCount: shifts.shiftCount },
+        questionCount: workspace.questionCount, reserved: workspace.reserved, available: workspace.available,
         participants: workspace.participants.map(p => ({ studentId: p.studentId, name: p.name, status: p.status, signedUpAt: p.signedUpAt })),
         waitlist: workspace.waitlist.map(p => ({ studentId: p.studentId, name: p.name, signedUpAt: p.signedUpAt })),
         withdrawn: workspace.withdrawn.map(p => ({ studentId: p.studentId, name: p.name, inReview: p.inReview, beingRemoved: p.removedByCoach?.feeCancel === "canceling" })),
@@ -176,44 +193,51 @@ export const ASSISTANT_REGISTRY: Registry = {
       };
     },
   },
-  "events.readinessList": { run: async ({ ctx, actor, args, now }) => ({ items: await readinessEventsFor(ctx, actor, { asOf: typeof args.asOf === "number" ? args.asOf : now }) }) },
+  "events.readinessList": {
+    run: async ({ ctx, actor, args, now }) => ({
+      items: (await readinessEventsFor(ctx, actor, { asOf: typeof args.asOf === "number" ? args.asOf : now })).map(event => ({
+        eventId: event._id, name: event.name, type: event.type, startsAt: event.startsAt, endsAt: event.endsAt, requirements: event.requirements, isPast: event.isPast, hasStudents: event.hasStudents,
+      })),
+    }),
+  },
   "events.readiness": {
     run: async ({ ctx, actor, args, scopes }) => {
       requireRole(actor, "coach");
-      const result = await eventReadinessFor(ctx, actor, { eventId: args.eventId as Id<"events"> }) as { students?: { cells?: { key: string; state: string; text: string }[] }[] };
+      type Cell = { key: string; state: string; text: string };
+      type Row = { student: { _id: Id<"students">; legalName: string; preferredName: string }; state?: string; open?: string[]; cells?: Cell[]; participation?: string; permissionStatus?: string; firstRegistrationState?: string | null };
+      const result = await eventReadinessFor(ctx, actor, { eventId: args.eventId as Id<"events"> }) as { event: { _id: Id<"events">; name: string }; columns?: { key: string; label: string }[]; counts?: unknown; overall?: unknown; students?: Row[] };
       // Amounts owed are fee data: without Fees read access the Payment cell says only whether it is paid.
-      if (levelAllows(scopes.fees, "read") || !result.students) return result;
-      return { ...result, students: result.students.map(row => ({ ...row, cells: row.cells?.map(cell => cell.key === "payment" ? { ...cell, text: cell.state === "done" ? "Paid" : "Payment not complete" } : cell) })) };
+      const fees = levelAllows(scopes.fees, "read");
+      return {
+        event: { eventId: result.event._id, name: result.event.name }, overall: result.overall ?? null, counts: result.counts ?? null,
+        columns: (result.columns ?? []).map(column => ({ key: column.key, label: column.label })),
+        students: (result.students ?? []).map(row => ({
+          studentId: row.student._id, name: row.student.legalName || row.student.preferredName, state: row.state ?? null, open: row.open ?? [], participation: row.participation ?? null,
+          permissionStatus: row.permissionStatus ?? null, firstRegistrationState: row.firstRegistrationState ?? null,
+          cells: (row.cells ?? []).map(cell => ({ key: cell.key, state: cell.state, text: cell.key === "payment" && !fees ? (cell.state === "done" ? "Paid" : "Payment not complete") : cell.text })),
+        })),
+      };
     },
   },
-  "events.updateSettings": {
-    preview: async (ctx, _actor, args) => {
-      const event = await ctx.db.get(args.eventId as Id<"events">);
-      if (!event) return { summary: "Change settings for an event that no longer exists. Nothing will change.", lines: [] };
-      const lines = SETTING_FIELDS.filter(field => args[field] !== undefined && settingText(field, args[field]) !== settingText(field, event[field]))
-        .map(field => `${SETTING_LABELS[field]}: ${settingText(field, event[field])} → ${settingText(field, args[field])}`);
-      return lines.length
-        ? { summary: `Change ${plural(lines.length, "setting")} for ${event.name} (${when(event.startsAt)}).`, lines }
-        : { summary: `No settings change for ${event.name}: they already match.`, lines: [] };
-    },
-    // The preview shows every setting it changes, before and after; this adds whether the event is still current.
-    fingerprint: async (ctx, args) => {
-      const event = await ctx.db.get(args.eventId as Id<"events">);
-      return JSON.stringify(event ? [event.seasonId, event.archived, event.cancelled ?? false] : null);
-    },
-    run: async (ctx, actor, args) => {
-      const change: EventSettingsChange = { eventId: args.eventId as Id<"events"> };
-      for (const field of SETTING_FIELDS) if (args[field] !== undefined) Object.assign(change, { [field]: args[field] });
-      await updateEventSettingsForActor(ctx, actor, change);
-      return { updated: true };
+  "attendance.month": {
+    run: async ({ ctx, actor, args }) => {
+      requireRole(actor, "coach");
+      const month = await attendanceMonthFor(ctx, actor, { studentId: args.studentId as Id<"students">, year: args.year as number, month: args.month as number });
+      return {
+        year: month.year, month: month.month, startsAt: month.startsAt, endsAt: month.endsAt, reportsUpdating: month.reportsUpdating,
+        summary: { requiredAttended: month.summary.requiredAttended, requiredHeld: month.summary.requiredHeld, buildMinutes: month.summary.buildMinutes, late: month.summary.late, early: month.summary.early },
+        events: month.events.map(event => ({
+          title: event.title, scheduledStart: event.scheduledStart, scheduledEnd: event.scheduledEnd, kind: event.kind, required: event.required, status: event.status,
+          late: event.late, early: event.early, minutes: event.minutes, intervals: event.intervals.map(interval => ({ inAt: interval.inAt, outAt: interval.outAt })), adjustedByCoach: event.adjustedByCoach,
+        })),
+      };
     },
   },
-  "attendance.month": { run: async ({ ctx, actor, args }) => { requireRole(actor, "coach"); return await attendanceMonthFor(ctx, actor, { studentId: args.studentId as Id<"students">, year: args.year as number, month: args.month as number }); } },
   "permissions.status": {
     run: async ({ ctx, actor, args }) => {
       requireRole(actor, "coach");
       const workspace = await permissionWorkspaceFor(ctx, actor, { studentId: args.studentId as Id<"students"> });
-      // No health fields and no signing: an assistant key can never sign as a parent.
+      // Whether each form is in, and who signed (a name). No health fields and no signing: a key can never sign as a parent.
       return {
         student: { studentId: workspace.student.studentId, legalName: workspace.student.legalName, preferredName: workspace.student.preferredName },
         signingPaused: workspace.signingPaused, signingMode: workspace.signingMode,
@@ -223,17 +247,32 @@ export const ASSISTANT_REGISTRY: Registry = {
       };
     },
   },
-  "rooms.workspace": { run: async ({ ctx, actor, args }) => roomWorkspaceFor(ctx, actor, { eventId: args.eventId as Id<"events"> }) },
+  "rooms.workspace": {
+    run: async ({ ctx, actor, args }) => {
+      const workspace = await roomWorkspaceFor(ctx, actor, { eventId: args.eventId as Id<"events"> });
+      const student = (row: (typeof workspace.students)[number]) => ({ studentId: row.studentId, name: row.name, category: row.category, groupId: row.groupId, requestedAssignment: row.requestedAssignment });
+      return {
+        event: { eventId: workspace.event._id, name: workspace.event.name, roomDeadline: workspace.event.roomDeadline },
+        groups: workspace.groups.map(group => ({ groupId: group._id, name: group.name, category: group.category, finalized: group.finalized, needsReview: group.needsReview, adultFifthException: group.adultFifthException, members: group.members.map(student) })),
+        students: workspace.students.map(student),
+      };
+    },
+  },
   "fees.charges": {
     run: async ({ ctx, actor, args }) => {
       const result = await chargesFor(ctx, actor, { studentId: args.studentId as Id<"students">, paginationOpts: pageOptions(args, 25) });
       return { items: result.page.map(charge => ({
-      chargeId: charge._id, eventId: charge.eventId ?? null, label: charge.label, category: charge.category ?? null, amountCents: charge.amountCents, adjustedCents: charge.adjustedCents ?? 0,
-      cancelledCents: charge.cancelledCents ?? 0, paidCents: charge.appliedCents, dueAt: charge.dueAt ?? null, createdAt: charge.createdAt,
+        chargeId: charge._id, eventId: charge.eventId ?? null, label: charge.label, category: charge.category ?? null, amountCents: charge.amountCents, adjustedCents: charge.adjustedCents ?? 0,
+        cancelledCents: charge.cancelledCents ?? 0, paidCents: charge.appliedCents, dueAt: charge.dueAt ?? null, createdAt: charge.createdAt,
       })), nextCursor: result.isDone ? null : result.continueCursor };
     },
   },
-  "fees.owedSummary": { run: async ({ ctx, actor, args }) => owedSummaryFor(ctx, actor, { studentId: args.studentId as Id<"students"> }) },
+  "fees.owedSummary": {
+    run: async ({ ctx, actor, args }) => {
+      const owed = await owedSummaryFor(ctx, actor, { studentId: args.studentId as Id<"students"> });
+      return { owedCents: owed.owedCents, soonestDueAt: owed.soonestDueAt, soonestDueCents: owed.soonestDueCents };
+    },
+  },
   "funds.balance": {
     run: async ({ ctx, actor, args }) => {
       await authorizeActor(ctx, actor, args.studentId as Id<"students">, 1);
@@ -241,16 +280,69 @@ export const ASSISTANT_REGISTRY: Registry = {
       return { state: row.state, unusedPaymentsCents: row.personalAvailableCents, fundraisingCreditCents: row.fundraisingAvailableCents, updatedAt: row.updatedAt };
     },
   },
-  "health.status": { run: async ({ ctx, actor, args }) => ({ status: await healthStatusFor(ctx, actor, args.studentId as Id<"students">) }) },
-  "announcements.list": { run: async ({ ctx, actor }) => staffAnnouncementsFor(ctx, actor) },
+  // Only complete or not: "confirmed" means a Parent confirmed the health form; anything else is incomplete.
+  "health.status": { run: async ({ ctx, actor, args }) => ({ status: (await healthStatusFor(ctx, actor, args.studentId as Id<"students">)) === "confirmed" ? "complete" : "incomplete" }) },
+  "announcements.list": {
+    run: async ({ ctx, actor }) => {
+      const list = await staffAnnouncementsFor(ctx, actor);
+      const item = (row: (typeof list.pinned)[number]) => ({ id: row.id, audience: row.audience, title: row.title, body: row.body, authorName: row.authorName, pinned: row.pinned, showUntil: row.showUntil, urgent: row.urgent, createdAt: row.createdAt });
+      return { pinned: list.pinned.map(item), notPinned: list.notPinned.map(item) };
+    },
+  },
+};
+
+const OLDER_WRITES: Pick<Registry, "first.verify" | "events.updateSettings" | "announcements.create"> = {
+  "first.verify": {
+    preview: async (ctx, _actor, args) => {
+      const name = await studentName(ctx, args.studentId as Id<"students">);
+      if ((await firstState(ctx, args.studentId as Id<"students">))?.status === "verified") throw nothingToChange(`Nothing to change: ${name}'s FIRST registration is already verified.`);
+      return { summary: `Can I mark ${name}'s FIRST registration verified? (Team invitation accepted and Consent & Release complete in FIRST.)`, note: [], lines: [] };
+    },
+    fingerprint: async (ctx, args) => {
+      const state = await firstState(ctx, args.studentId as Id<"students">);
+      return JSON.stringify([state?.status ?? "needsCompletion", state?.revision ?? 0]);
+    },
+    run: async (ctx, actor, args) => ({ revision: await verifyFirstForActor(ctx, actor, { studentId: args.studentId as Id<"students">, expectedRevision: args.expectedRevision as number, teamAccepted: true, consentRelease: true }) }),
+  },
+  "events.updateSettings": {
+    preview: async (ctx, _actor, args) => {
+      const event = await ctx.db.get(args.eventId as Id<"events">);
+      if (!event || event.archived) throw new ConvexError("This event is no longer active. It may have moved to Past events. Reload to see current events.");
+      const changed = settingChanges(event, args);
+      const title = `${event.name} on ${day(event.startsAt)}`;
+      if (!changed.length) throw nothingToChange(`Nothing to change: the settings for ${title} already match.`);
+      const lines = changed.map(field => `${SETTING_LABELS[field]}: ${settingText(field, event[field])} → ${settingText(field, args[field])}`);
+      return changed.length === 1
+        ? { summary: `Can I change ${SETTING_LABELS[changed[0]].toLowerCase()} for ${title} from ${settingText(changed[0], event[changed[0]])} to ${settingText(changed[0], args[changed[0]])}?`, note: [], lines: [] }
+        : { summary: `Can I change ${plural(changed.length, "setting")} for ${title}?`, note: [], lines };
+    },
+    // The preview shows every setting it changes, before and after; this adds whether the event is still current.
+    fingerprint: async (ctx, args) => {
+      const event = await ctx.db.get(args.eventId as Id<"events">);
+      return JSON.stringify(event ? [event.seasonId, event.archived, event.cancelled ?? false, ...SETTING_FIELDS.map(field => event[field] ?? null)] : null);
+    },
+    run: async (ctx, actor, args) => {
+      const event = await ctx.db.get(args.eventId as Id<"events">);
+      const changed = event ? settingChanges(event, args) : [];
+      if (event && !changed.length) throw nothingToChange("Nothing to change: the settings already match.");
+      const change: EventSettingsChange = { eventId: args.eventId as Id<"events"> };
+      for (const field of changed) Object.assign(change, { [field]: args[field] });
+      await updateEventSettingsForActor(ctx, actor, change);
+      return { updated: true };
+    },
+  },
   "announcements.create": {
     preview: async (_ctx, _actor, args) => {
       const audience = AUDIENCE_LABELS[(args.audience as string | undefined) ?? "students"];
-      const how = [args.pin ? "pinned to Home" : "not pinned, so nobody sees it until it is pinned", args.urgent ? "sent as urgent, right away" : null].filter(Boolean).join(", ");
       const title = typeof args.title === "string" ? args.title.trim() : "";
+      const where = [
+        args.pin ? `It goes to their Inbox and is pinned to their Home${typeof args.showUntil === "number" ? ` until ${day(args.showUntil)}` : ""}.` : "It goes to their Inbox. It is not pinned to Home.",
+        args.urgent ? "It is sent as urgent, right away." : "",
+      ].filter(Boolean).join(" ");
       return {
-        summary: `Post an announcement to ${audience} (${how}).`,
-        lines: [...(title ? [`Title: ${title}`] : []), `Message: ${String(args.body).trim()}`, ...(typeof args.showUntil === "number" ? [`Shows until ${when(args.showUntil)}`] : [])],
+        summary: `Can I send this announcement to ${audience}?`,
+        note: [where, `${title ? `${title}: ` : ""}${String(args.body).trim()}`],
+        lines: [],
       };
     },
     // A new announcement depends on no existing record; the pin limit and the Coach's role are checked when it runs.
@@ -258,6 +350,8 @@ export const ASSISTANT_REGISTRY: Registry = {
     run: async (ctx, actor, args) => ({ announcementId: await createAnnouncementFor(ctx, actor, args as NewAnnouncement) }),
   },
 };
+
+export const ASSISTANT_REGISTRY: Registry = { ...READ_OPERATIONS, ...OLDER_WRITES, ...FUNDS_OPERATIONS, ...FEES_OPERATIONS, ...ROSTER_OPERATIONS, ...EVENT_OPERATIONS };
 
 export function isReadOperation(name: AssistantOperationName) {
   return ASSISTANT_OPERATIONS[name].access === "read";

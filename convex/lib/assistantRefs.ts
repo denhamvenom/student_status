@@ -12,18 +12,20 @@ export type AuthorizedKey = {
 };
 export type RunWriteResult =
   | { status: "done"; operation: string; result: unknown }
-  | { status: "preview"; operation: string; preview: string; previewLines: string[]; needsApproval: boolean }
-  | { status: "pending"; operation: string; requestId: Id<"assistantRequests">; preview: string; previewLines: string[]; expiresAt: number };
+  | { status: "preview"; operation: string; preview: string; previewNote: string[]; previewLines: string[]; needsApproval: boolean }
+  | { status: "pending"; operation: string; requestId: Id<"assistantRequests">; preview: string; previewNote: string[]; previewLines: string[]; expiresAt: number };
 export type RequestStatusResult = {
-  requestId: Id<"assistantRequests">; operation: string; status: AssistantRequestStatusName; preview: string; previewLines: string[]; createdAt: number; expiresAt: number;
+  requestId: Id<"assistantRequests">; operation: string; status: AssistantRequestStatusName; preview: string; previewNote: string[]; previewLines: string[]; createdAt: number; expiresAt: number;
   decidedAt: number | null; result: unknown; failureMessage: string | null;
 };
 
 export const assistantRefs = {
-  authorizeRequest: makeFunctionReference<"mutation", { tokenHash: string; operation?: string; argsJson?: string }, AuthorizedKey>("assistantKeys:authorizeRequest"),
-  runRead: makeFunctionReference<"query", { keyId: Id<"assistantKeys">; operation: string; args: unknown; now: number }, unknown>("assistantKeys:runRead"),
+  authorizeRequest: makeFunctionReference<"mutation", { tokenHash: string }, AuthorizedKey>("assistantKeys:authorizeRequest"),
+  runRead: makeFunctionReference<"query", { keyId: Id<"assistantKeys">; operation: string; args: unknown; now: number }, { result: unknown; auditArgs: unknown }>("assistantKeys:runRead"),
+  recordRead: makeFunctionReference<"mutation", { keyId: Id<"assistantKeys">; operation: string; auditArgs: unknown }, null>("assistantKeys:recordRead"),
   runWrite: makeFunctionReference<"mutation", { keyId: Id<"assistantKeys">; operation: string; args: unknown; dryRun: boolean }, RunWriteResult>("assistantKeys:runWrite"),
   requestStatus: makeFunctionReference<"query", { keyId: Id<"assistantKeys">; requestId: string; now: number }, RequestStatusResult>("assistantKeys:requestStatus"),
+  chargeWrite: makeFunctionReference<"mutation", { keyId: Id<"assistantKeys">; args: unknown; dryRun: boolean }, null>("assistantKeys:chargeWrite"),
   trialWrite: makeFunctionReference<"mutation", { keyId: Id<"assistantKeys">; operation: string; args: unknown }, null>("assistantKeys:trialWrite"),
   executeApproved: makeFunctionReference<"mutation", { requestId: Id<"assistantRequests">; approverId: Id<"appUsers"> }, null>("assistantKeys:executeApproved"),
   sendExpiryReminders: makeFunctionReference<"mutation", Record<string, never>, null>("assistantKeys:sendExpiryReminders"),

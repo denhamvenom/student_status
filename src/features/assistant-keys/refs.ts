@@ -1,6 +1,6 @@
 import { makeFunctionReference } from 'convex/server'
 import type {
-  AssistantConfirmationMode, AssistantExpiryChoice, AssistantKeySummary, AssistantPendingRequestSummary, AssistantScopes,
+  AssistantActivityItem, AssistantConfirmationMode, AssistantExpiryChoice, AssistantKeySummary, AssistantOtherKeySummary, AssistantPendingRequestSummary, AssistantScopes,
 } from '../../../shared/assistant-keys'
 
 /**
@@ -17,4 +17,7 @@ export const assistantKeyRefs = {
   listPendingRequests: makeFunctionReference<'query', { now: number }, AssistantPendingRequestSummary[]>('assistantKeys:listPendingRequests'),
   approvePendingRequest: makeFunctionReference<'mutation', { requestId: string }, { status: 'approved' | 'failed' | 'expired'; failureMessage: string | null }>('assistantKeys:approvePendingRequest'),
   denyPendingRequest: makeFunctionReference<'mutation', { requestId: string }, null>('assistantKeys:denyPendingRequest'),
+  featureState: makeFunctionReference<'query', Record<string, never>, { enabled: boolean }>('assistantKeys:featureState'),
+  otherCoachesKeys: makeFunctionReference<'query', { now: number }, AssistantOtherKeySummary[]>('assistantKeys:otherCoachesKeys'),
+  keyActivity: makeFunctionReference<'query', { keyId: string; now: number }, AssistantActivityItem[]>('assistantKeys:keyActivity'),
 }

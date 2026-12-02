@@ -5,7 +5,7 @@ import { useMutation, useQuery } from 'convex/react'
 import { ConfirmAction } from '../../ConfirmAction'
 import { Button } from '../../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card'
-import { ASSISTANT_EXPIRY_CHOICES, ASSISTANT_KEYS_PATH, type AssistantKeySummary, type AssistantPendingRequestSummary } from '../../../shared/assistant-keys'
+import { ASSISTANT_EXPIRY_CHOICES, ASSISTANT_KEYS_PATH, type AssistantKeySummary, type AssistantOtherKeySummary, type AssistantPendingRequestSummary } from '../../../shared/assistant-keys'
 import { NotificationsBoundary } from '../../notifications/NotificationsBoundary'
 import { assistantKeysCopy as copy } from './copy'
 import { KeyWizard } from './KeyWizard'
@@ -40,12 +40,15 @@ type Mode = { kind: 'list' } | { kind: 'create' } | { kind: 'edit'; key: Assista
 export function AssistantKeys() {
   const now = useCoarseNow()
   const keys = useQuery(assistantKeyRefs.listKeys, { now })
+  const feature = useQuery(assistantKeyRefs.featureState, {})
+  const off = feature?.enabled === false
   const [mode, setMode] = useState<Mode>({ kind: 'list' })
   const [message, setMessage] = useState('')
   const finish = (text: string) => { setMessage(text); setMode({ kind: 'list' }) }
   const working = keys?.filter(key => key.state !== 'revoked') ?? []
   const revoked = keys?.filter(key => key.state === 'revoked') ?? []
   return <div className="grid gap-5">
+    {off && <p role="status" className="m-0 rounded-md border border-border p-3 font-semibold">{copy.off}</p>}
     <PendingRequests />
     <Card>
       <CardHeader><CardTitle>{copy.keys.heading}</CardTitle></CardHeader>
@@ -54,7 +57,7 @@ export function AssistantKeys() {
         {mode.kind === 'create' && <KeyWizard onClose={() => setMode({ kind: 'list' })} onSaved={finish} />}
         {mode.kind === 'edit' && <KeyWizard key={mode.key.keyId} editing={mode.key} onClose={() => setMode({ kind: 'list' })} onSaved={finish} />}
         {mode.kind === 'list' && <>
-          <div><Button type="button" onClick={() => { setMessage(''); setMode({ kind: 'create' }) }}>{copy.keys.create}</Button></div>
+          <div><Button type="button" disabled={off} onClick={() => { setMessage(''); setMode({ kind: 'create' }) }}>{copy.keys.create}</Button></div>
           {keys === undefined ? <p role="status" className="m-0 text-muted-foreground">{copy.loading}</p>
             : keys.length === 0 ? <p className="m-0 text-muted-foreground">{copy.keys.empty}</p>
             : <ul className="m-0 grid list-none gap-3 p-0">
@@ -64,7 +67,47 @@ export function AssistantKeys() {
         </>}
       </CardContent>
     </Card>
+    <OtherCoachesKeys onMessage={setMessage} />
   </div>
+}
+
+/** Working keys of other Coaches: any Coach can revoke one that should stop working (owner decision, December 2, 2026). */
+function OtherCoachesKeys({ onMessage }: { onMessage: (message: string) => void }) {
+  const now = useCoarseNow()
+  const others = useQuery(assistantKeyRefs.otherCoachesKeys, { now })
+  const revoke = useMutation(assistantKeyRefs.revokeKey)
+  if (!others || others.length === 0) return null
+  return <Card>
+    <CardHeader><CardTitle>{copy.others.heading}</CardTitle></CardHeader>
+    <CardContent className="grid gap-3">
+      <p className="m-0 text-sm text-muted-foreground">{copy.others.hint}</p>
+      <ul className="m-0 grid list-none gap-3 p-0">
+        {others.map((item: AssistantOtherKeySummary) => <li key={item.keyId} className="grid gap-1 rounded-md border border-border p-4">
+          <h3 className="m-0 min-w-0 break-words">{item.name}</h3>
+          <p className="m-0 text-sm text-muted-foreground">{copy.others.owner(item.coachName)} · {copy.keys.startsWith(item.prefix)}</p>
+          <p className="m-0 text-sm text-muted-foreground">{copy.keys.expires(formatDate(item.expiresAt))} · {item.lastUsedAt === null ? copy.keys.neverUsed : copy.keys.lastUsed(formatDateTime(item.lastUsedAt))}</p>
+          <div><ConfirmAction title={copy.keys.revokeTitle(item.name)} description={copy.others.revokeBody} confirmLabel={copy.keys.revokeConfirm} onConfirm={async () => { await revoke({ keyId: item.keyId }); onMessage(copy.keys.revoked(item.name)) }}>
+            <>{copy.keys.revoke}<span className="sr-only"> {item.name}</span></>
+          </ConfirmAction></div>
+        </li>)}
+      </ul>
+    </CardContent>
+  </Card>
+}
+
+/** One key's latest answered and expired requests and the changes it made right away, each with its question and outcome. */
+function KeyActivity({ keyId }: { keyId: string }) {
+  const now = useCoarseNow()
+  const items = useQuery(assistantKeyRefs.keyActivity, { keyId, now })
+  if (items === undefined) return <p role="status" className="m-0 text-sm text-muted-foreground">{copy.loading}</p>
+  if (items.length === 0) return <p className="m-0 text-sm text-muted-foreground">{copy.activity.none}</p>
+  return <ul className="m-0 grid list-none gap-2 p-0">
+    {items.map(item => <li key={item.requestId} className="grid gap-0.5 border-l-2 border-border pl-3">
+      <span className="text-sm text-muted-foreground">{copy.activity.status[item.status]} · {formatDateTime(item.at)}</span>
+      <span className="break-words">{item.preview}</span>
+      {item.failureMessage && <span className="text-sm text-muted-foreground break-words">{item.failureMessage}</span>}
+    </li>)}
+  </ul>
 }
 
 function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit: () => void; onMessage: (message: string) => void }) {
@@ -73,6 +116,7 @@ function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit
   const [renewing, setRenewing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
+  const [showActivity, setShowActivity] = useState(false)
   const context = <span className="sr-only"> {item.name}</span>
   const stateBadge = item.state === 'active' ? 'badge-ready' : item.state === 'expired' ? 'badge-todo' : 'badge-open'
 
@@ -95,6 +139,8 @@ function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit
       {item.state === 'revoked' && item.revokedAt !== null ? copy.keys.revokedOn(formatDate(item.revokedAt)) : item.state === 'expired' ? copy.keys.expiredOn(formatDate(item.expiresAt)) : copy.keys.expires(formatDate(item.expiresAt))}
       {' · '}{item.lastUsedAt === null ? copy.keys.neverUsed : copy.keys.lastUsed(formatDateTime(item.lastUsedAt))}
     </p>
+    <div><Button type="button" variant="link" size="sm" className="px-0" aria-expanded={showActivity} onClick={() => setShowActivity(open => !open)}>{showActivity ? copy.activity.hide : copy.activity.show}{context}</Button></div>
+    {showActivity && <KeyActivity keyId={item.keyId} />}
     {problem && <p role="alert" className="m-0 open-text">{problem}</p>}
     {item.state !== 'revoked' && (renewing
       ? <div className="grid gap-2" role="group" aria-label={`${copy.keys.renewFor}${item.name ? `: ${item.name}` : ''}`}>
@@ -157,6 +203,7 @@ function RequestItem({ item, highlighted, onOutcome }: { item: AssistantPendingR
   const lines = previewLinesToShow(item.previewLines, expanded)
   const linesId = `assistant-request-lines-${item.requestId}`
   const base = { id: item.requestId, keyName: item.keyName, label: item.operationLabel }
+  const [showDetails, setShowDetails] = useState(false)
   const context = <span className="sr-only">{copy.waiting.context(item.operationLabel)}</span>
 
   async function decide(kind: 'approve' | 'deny') {
@@ -164,7 +211,7 @@ function RequestItem({ item, highlighted, onOutcome }: { item: AssistantPendingR
     try {
       if (kind === 'deny') { await deny({ requestId: item.requestId }); onOutcome({ ...base, tone: 'ready', text: copy.waiting.denied }); return }
       const result = await approve({ requestId: item.requestId })
-      if (result.status === 'approved') onOutcome({ ...base, tone: 'ready', text: copy.waiting.approved })
+      if (result.status === 'approved') onOutcome({ ...base, tone: 'ready', text: item.background ? copy.waiting.approvedBackground : copy.waiting.approved(item.preview) })
       else if (result.status === 'expired') onOutcome({ ...base, tone: 'open', text: copy.waiting.expired })
       else onOutcome({ ...base, tone: 'open', text: result.failureMessage ? copy.waiting.failed(result.failureMessage) : copy.waiting.failedNoReason })
     } catch (cause) { setProblem(userFacingError(cause, copy.waiting.decideFailed)) } finally { setBusy(null) }
@@ -173,19 +220,23 @@ function RequestItem({ item, highlighted, onOutcome }: { item: AssistantPendingR
   return <li ref={itemRef} className={`grid gap-2 rounded-md border p-4 ${highlighted ? 'border-primary ring-2 ring-ring' : 'border-border'}`} aria-current={highlighted ? 'true' : undefined}>
     <div className="flex flex-wrap items-center gap-2">
       <h3 className="m-0 text-sm text-muted-foreground">{item.operationLabel}</h3>
-      {item.sensitive && <span className="badge badge-todo">{copy.waiting.sensitive}</span>}
+      {item.sensitive && <><span className="badge badge-todo">{copy.waiting.sensitive}</span><span className="text-sm text-muted-foreground">{copy.waiting.sensitiveHint}</span></>}
     </div>
-    <p className="m-0 break-words text-base font-semibold">{item.preview}</p>
+    <p className="m-0 break-words text-lg font-semibold">{item.preview}</p>
+    {item.previewNote.length > 0 && <div className="grid gap-1">{item.previewNote.map((line, index) => <p key={index} className="m-0 break-words">{line}</p>)}</div>}
     {item.previewLines.length > 0 && <div className="grid gap-1">
-      <ul id={linesId} className="m-0 grid list-disc gap-0.5 pl-5">{lines.shown.map((line, index) => <li key={index} className="break-words">{line}</li>)}</ul>
-      {lines.hiddenCount > 0 && <p className="m-0 text-muted-foreground">{copy.waiting.more(lines.hiddenCount)}</p>}
-      {lines.canToggle && <div><Button type="button" variant="link" size="sm" className="px-0" aria-expanded={expanded} aria-controls={linesId} onClick={() => setExpanded(open => !open)}>{expanded ? copy.waiting.showFewer : copy.waiting.showAll(item.previewLines.length)}</Button></div>}
+      <div><Button type="button" variant="link" size="sm" className="px-0" aria-expanded={showDetails} aria-controls={linesId} onClick={() => setShowDetails(open => !open)}>{showDetails ? copy.waiting.hideDetails : copy.waiting.showDetails(item.previewLines.length)}</Button></div>
+      {showDetails && <>
+        <ul id={linesId} className="m-0 grid list-disc gap-0.5 pl-5">{lines.shown.map((line, index) => <li key={index} className="break-words">{line}</li>)}</ul>
+        {lines.hiddenCount > 0 && <p className="m-0 text-muted-foreground">{copy.waiting.more(lines.hiddenCount)}</p>}
+        {lines.canToggle && <div><Button type="button" variant="link" size="sm" className="px-0" aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>{expanded ? copy.waiting.showFewer : copy.waiting.showAll(item.previewLines.length)}</Button></div>}
+      </>}
     </div>}
     <p className="m-0 text-sm text-muted-foreground">{copy.waiting.askedBy(item.keyName)} · {formatDateTime(item.createdAt)} · {copy.waiting.expires(formatDateTime(item.expiresAt))}</p>
     {problem && <p role="alert" className="m-0 open-text">{problem}</p>}
     <div className="flex flex-wrap items-center gap-3">
       <Button type="button" size="lg" className="min-w-40" disabled={busy !== null} onClick={() => void decide('approve')}>{busy === 'approve' ? copy.waiting.working : copy.waiting.approve}{context}</Button>
-      <Button type="button" variant="ghost" size="sm" disabled={busy !== null} onClick={() => void decide('deny')}>{busy === 'deny' ? copy.waiting.working : copy.waiting.deny}{context}</Button>
+      <Button type="button" variant="outline" disabled={busy !== null} onClick={() => void decide('deny')}>{busy === 'deny' ? copy.waiting.working : copy.waiting.deny}{context}</Button>
     </div>
   </li>
 }
