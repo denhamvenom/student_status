@@ -130,7 +130,7 @@ const CASES: Case[] = [
   {
     operation: "fees.addCharge", args: f => ({ studentIds: [f.ids.ava, f.ids.ben], label: "Synthetic travel fee", amountCents: 7_500, dueAt: Date.UTC(2027, 0, 15, 18), requestKey: "travel-fee-0001" }),
     summary: /^Can I add a \$75\.00 "Synthetic travel fee" fee to 2 students, due Jan 15, 2027\?$/,
-    note: ["Each student's available funds pay it at once in fee order. Total added: $150.00."], lines: ["Ava Synthetic: Balance due now $25.00", "Ben Synthetic: Balance due now $0.00"],
+    note: ["Each student's available funds pay it at once in fee order, and Parents are notified. Total added: $150.00."], lines: ["Ava Synthetic: Balance due now $25.00", "Ben Synthetic: Balance due now $0.00"],
     effect: async f => {
       const charges = await f.t.run(ctx => ctx.db.query("charges").take(20));
       expect(charges.filter(charge => charge.label === "Synthetic travel fee").map(charge => [charge.studentId, charge.amountCents, charge.dueAt])).toEqual(expect.arrayContaining([[f.ids.ava, 7_500, Date.UTC(2027, 0, 15, 18)], [f.ids.ben, 7_500, Date.UTC(2027, 0, 15, 18)]]));
@@ -150,7 +150,7 @@ const CASES: Case[] = [
   {
     operation: "fees.recordPayments", args: f => ({ payments: [{ studentId: f.ids.ava, amountCents: 1_000, method: "check", reference: "2001", receivedAt: DEC_1, rowKey: "row-1" }, { studentId: f.ids.ben, amountCents: 500, method: "cash", reference: "", receivedAt: DEC_1, rowKey: "row-2" }], requestKey: "payments-0001" }),
     summary: /^Can I record 2 payments totaling \$15\.00\?$/,
-    note: ["For 2 students. Each payment pays that student's fees in fee order."],
+    note: ["For 2 students. Each payment pays that student's fees in fee order, and Parents are notified."],
     lines: ["Ava Synthetic: $10.00 check (check 2001), received Dec 1, 2026. Balance due now $25.00", "Ben Synthetic: $5.00 cash, received Dec 1, 2026. Balance due now $0.00"],
     effect: async f => {
       expect(await payments(f, f.ids.ava)).toMatchObject([{ amountCents: 1_000, method: "check", reference: "2001" }]);
@@ -577,6 +577,67 @@ describe("assistant operations: limits", { timeout: 120_000 }, () => {
     const pending = await f.runOp(token, operation, args(f));
     expect(pending.body.status).toBe("pending");
     expect((await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> })).status).toBe("approved");
+  });
+});
+
+describe("assistant operations: round 3 review fixes", { timeout: SLOW_FIXTURE_MS }, () => {
+  it("sends only that a permission form correction was requested, never the Coach's note", async () => {
+    const f = await fixture();
+    await f.t.run(async ctx => {
+      await ctx.db.patch(f.ids.event, { permissionRequired: true });
+      await ctx.db.insert("permissionCoverage", { seasonId: f.ids.season, studentId: f.ids.ava, eventId: f.ids.event, state: "correction", revision: 1, updatedAt: 1, updatedBy: f.ids.people.coach.app, reason: "Synthetic correction: update the allergy and emergency contact" });
+    });
+    const response = await f.runOp(await f.newKey({ permissions: "read" }, "all"), "permissions.status", { studentId: f.ids.ava });
+    expect(response.status).toBe(200);
+    const text = JSON.stringify(response.body.result);
+    expect(text).not.toContain("Synthetic correction");
+    expect(text).not.toContain("\"reason\"");
+    const coverage = (response.body.result as { coverage: { eventId: string; correctionRequested: boolean }[] }).coverage;
+    for (const row of coverage.filter(row => row.eventId === f.ids.event)) expect(row.correctionRequested).toBe(true);
+  });
+
+  it("answers a list longer than the operation allows with the plain split message, before counting it", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ fees: "write" }, "all");
+    const response = await f.runOp(token, "fees.addCharge", { studentIds: Array.from({ length: 250 }, () => f.ids.ben), label: "Synthetic fee", amountCents: 100, requestKey: "too-many-0002" });
+    expect(response.status).toBe(400);
+    expect(response.body.error?.message).toMatch(/250 items; one request takes at most 50\. Split it into smaller requests/);
+    // Not counted: a normal request still goes through.
+    expect((await f.runOp(token, "fees.addCharge", { studentIds: [f.ids.ben], label: "Synthetic fee", amountCents: 100, requestKey: "after-split-01" })).body.status).toBe("pending");
+  });
+
+  it("says when an added student left through a withdrawal and needs Put back, and that families hear about canceled fees", async () => {
+    const f = await fixture();
+    await f.t.run(async ctx => {
+      await ctx.db.patch(f.ids.event, { signupMode: "assigned", mandatory: true });
+      const participantId = await ctx.db.insert("participants", { eventId: f.ids.event, studentId: f.ids.ben, status: "withdrawn", createdAt: 1, updatedAt: 1 });
+      await ctx.db.insert("withdrawalRequests", { eventId: f.ids.event, studentId: f.ids.ben, participantId, status: "approved", requestedBy: f.ids.people.coach.app, requestedAt: 1, decidedBy: f.ids.people.coach.app, decidedAt: 1, decision: "full", returnCents: 0, retainedCents: 0, cancelUnpaidMain: false, idempotencyKey: "synthetic-ben-withdrawal" });
+    });
+    const response = await f.runOp(await f.newKey({ events: "write" }, "all"), "events.editStudents", { eventId: f.ids.event, add: [f.ids.ben] }, true);
+    expect(response.body.error ?? null).toBeNull();
+    expect(response.body.previewNote).toEqual(["Ben Synthetic left this event through a withdrawal, so they are listed again but not signed up; Put back on event signs them up."]);
+    expect(response.body.previewLines).toEqual(["Add: Ben Synthetic (listed only; needs Put back on event)"]);
+  });
+
+  it("doesn't offer a Mentors-only event, which needs Mentor invitations the assistant can't send", async () => {
+    const f = await fixture();
+    const args = { ...CASES.find(c => c.operation === "events.create")!.args(f), audience: "mentorsOnly", studentIds: undefined };
+    delete (args as Record<string, unknown>).studentIds;
+    const response = await f.runOp(await f.newKey({ events: "write" }, "all"), "events.create", args, true);
+    expect(response.status).toBe(400);
+    expect(response.body.error?.message).toMatch(/args\.audience must be one of: everyone, subteams, students/);
+  });
+
+  it("returns the denial when a denied request is sent again with the same requestKey", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ fees: "write" }, "all");
+    const args = { studentIds: [f.ids.ben], label: "Synthetic club fee", amountCents: 1_000, requestKey: "denied-fee-0001" };
+    const pending = await f.runOp(token, "fees.addCharge", args);
+    await f.as("coach").mutation(deny, { requestId: pending.body.requestId as Id<"assistantRequests"> });
+    const again = await f.runOp(token, "fees.addCharge", args);
+    expect(again.status).toBe(422);
+    expect(again.body.error?.message).toMatch(/denied/);
+    expect(await f.t.run(async ctx => (await ctx.db.query("assistantRequests").take(10)).length)).toBe(1);
   });
 });
 

@@ -3,7 +3,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { createEventFor, type NewEvent } from "../admin";
 import { updateEventDetailsFor } from "../eventCalendar";
-import { audienceRemovalPreviewFor, changeAudienceStudentsFor } from "../eventAudienceEdit";
+import { audienceRemovalPreviewFor, changeAudienceStudentsFor, needsPutBack } from "../eventAudienceEdit";
 import { updateShiftSettingsFor } from "../eventShifts";
 import { recordRequirementFor } from "../participation";
 import { day, dollars, nothingToChange, plural, studentName, studentsOrName, when, type Args } from "./assistantOpKit";
@@ -12,7 +12,7 @@ import type { RegistryPart } from "./assistantOperations";
 /** Events: New event, event details and cancel, Edit students, shift settings and requirement check-offs. */
 
 const VIRTUAL_PLACE = "Virtual (Discord)";
-const AUDIENCE_TEXT: Record<string, string> = { everyone: "everyone", subteams: "subteams", students: "specific students", mentorsOnly: "Mentors only" };
+const AUDIENCE_TEXT: Record<string, string> = { everyone: "everyone", subteams: "subteams", students: "specific students" };
 
 async function eventOrThrow(ctx: QueryCtx, eventId: Id<"events">) {
   const event = await ctx.db.get(eventId);
@@ -160,15 +160,24 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
       const addNames = await names(ctx, add), removeNames = await names(ctx, remove);
       const parts = [addNames.length ? `add ${studentsOrName(addNames)}` : "", removeNames.length ? `remove ${studentsOrName(removeNames)}` : ""].filter(Boolean);
       const moneyRemovals = review.notes.filter(note => note.removal === "money");
+      // Students who left this event through a withdrawal are listed again but not signed up (only Put back on event does that).
+      const putBack = new Set<Id<"students">>();
+      for (const studentId of add) if (await needsPutBack(ctx, event, studentId)) putBack.add(studentId);
+      const signedUpNames = addNames.filter((_name, index) => !putBack.has(add[index]));
+      const putBackNames = addNames.filter((_name, index) => putBack.has(add[index]));
+      const addedNote = [
+        signedUpNames.length ? (event.signupMode === "assigned" ? `${signedUpNames.length === addNames.length ? "Added students are" : `${studentsOrName(signedUpNames)} ${signedUpNames.length === 1 ? "is" : "are"}`} signed up${event.feeCents > 0 ? ` and each charged ${dollars(event.feeCents)}` : ""}, and they and their Parents are told.` : "Added students can now sign up, and they and their Parents are told.") : "",
+        putBackNames.length ? `${studentsOrName(putBackNames)} left this event through a withdrawal, so they are listed again but not signed up; Put back on event signs them up.` : "",
+      ].filter(Boolean).join(" ");
       const meetings = review.meetings > 1 ? ` (${review.meetings} meetings)` : "";
       return {
         summary: `Can I ${parts.join(" and ")} on ${eventTitle(event)}${meetings}?`,
         note: [
-          ...(addNames.length ? [event.signupMode === "assigned" ? `Added students are signed up${event.feeCents > 0 ? ` and each charged ${dollars(event.feeCents)}` : ""}, and they and their Parents are told.` : "Added students can now sign up, and they and their Parents are told."] : []),
-          ...(moneyRemovals.length ? [`${plural(moneyRemovals.length, "removed student")}'s fees for it are canceled in the background; money already paid goes back to their account.`] : []),
+          ...(addedNote ? [addedNote] : []),
+          ...(moneyRemovals.length ? [`${plural(moneyRemovals.length, "removed student")}'s fees for it are canceled in the background; money already paid goes back to their account, and they and their Parents are told.`] : []),
         ],
         lines: [
-          ...addNames.map(name => `Add: ${name}`), ...removeNames.map(name => `Remove: ${name}`),
+          ...addNames.map((name, index) => `Add: ${name}${putBack.has(add[index]) ? " (listed only; needs Put back on event)" : ""}`), ...removeNames.map(name => `Remove: ${name}`),
           ...review.notes.map(note => `${note.name}${note.date ? ` (${note.date})` : ""}: ${note.removal === "money" ? "fee canceled in the background" : "their permission form stays on record"}`),
         ],
       };

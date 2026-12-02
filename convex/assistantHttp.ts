@@ -98,7 +98,7 @@ export const run = httpAction(async (ctx, request) => {
     }
     // Unknown names go here too, and are refused there with a plain-language 404. Known changes are counted first, in their
     // own step, so a request that is then refused still counts toward the key's hourly limit.
-    if (op) await ctx.runMutation(assistantRefs.chargeWrite, { keyId: key.keyId, args: args ?? {}, dryRun: dryRun ?? false });
+    if (op) await ctx.runMutation(assistantRefs.chargeWrite, { keyId: key.keyId, operation, args: args ?? {}, dryRun: dryRun ?? false });
     return json(200, await ctx.runMutation(assistantRefs.runWrite, { keyId: key.keyId, operation, args: args ?? {}, dryRun: dryRun ?? false }));
   } catch (error) { return fromError(error); }
 });

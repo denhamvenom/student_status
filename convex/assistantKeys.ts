@@ -7,7 +7,7 @@ import {
   ASSISTANT_BACKGROUND_OPERATIONS, ASSISTANT_CATEGORIES, ASSISTANT_EXPIRY_DAYS, ASSISTANT_EXPIRY_REMINDER_DAYS, ASSISTANT_KEY_NAME_MAX, ASSISTANT_KEYS_PATH, ASSISTANT_KEYS_PER_COACH,
   ASSISTANT_MAX_LEVEL, ASSISTANT_OPERATIONS, ASSISTANT_PREVIEW_MAX_LINES, ASSISTANT_PREVIEW_NOTE_MAX, ASSISTANT_REQUEST_TTL_MS, ASSISTANT_TOKEN_PREFIX, ASSISTANT_TOKEN_VISIBLE_LENGTH, ASSISTANT_CATEGORY_INFO, DAY_MS,
   effectiveConfirmationMode, isAssistantOperationName, isSensitiveOperation, levelAllows, levelWithinMax, operationNeedsApproval,
-  type AssistantOperationName, type AssistantPreview, type AssistantScopes,
+  type AssistantArgsSpec, type AssistantOperationName, type AssistantPreview, type AssistantScopes,
 } from "../shared/assistant-keys";
 import { audit, requireRole, viewer, type AppUser } from "./lib/access";
 import { markAssistantRun } from "./lib/assistantAudit";
@@ -32,6 +32,7 @@ const limiter = new RateLimiter(components.rateLimiter, {
   assistantRequest: { kind: "token bucket", rate: 60, period: MINUTE, capacity: 60 },
   assistantWrite: { kind: "token bucket", rate: 30, period: HOUR, capacity: 10 },
   assistantPreview: { kind: "token bucket", rate: 60, period: HOUR, capacity: 20 },
+  // Keep in step with BUCKET_CAPACITY below: a request never costs more than a full bucket.
 });
 /** Most requests one key may have waiting for approval at once. */
 const PENDING_PER_KEY = 20;
@@ -99,6 +100,19 @@ async function buildPreview(ctx: Ctx, op: WriteOperation, coach: AppUser, args: 
 async function auditKeyAction(ctx: MutationCtx, coach: AppUser, key: Key, action: string, after: unknown) {
   markAssistantRun(ctx, { keyId: key._id, keyName: key.name });
   await audit(ctx, coach, "assistantKeys", key._id, action, null, after);
+}
+
+const BUCKET_CAPACITY = { assistantWrite: 10, assistantPreview: 20 } as const;
+
+/** Refuses a list argument longer than its maxItems (the parser says the same later; this runs before the request is counted). */
+function requireListSizes(spec: AssistantArgsSpec, raw: unknown) {
+  if (!raw || typeof raw !== "object") return;
+  for (const [name, field] of Object.entries(spec)) {
+    const value = (raw as Record<string, unknown>)[name];
+    if (field.kind === "list" && Array.isArray(value) && value.length > field.maxItems) {
+      throw assistantError("bad_request", `args.${name} has ${value.length} items; one request takes at most ${field.maxItems}. Split it into smaller requests, and send the next one after this one is done.`, "Fix the args and send the request again. GET /assistant/v1/operations lists what each operation takes.");
+    }
+  }
 }
 
 /** Rate-limit tokens for a request: one, plus one per ITEMS_PER_TOKEN items in its longest list. */
@@ -178,11 +192,14 @@ const runWriteResult = v.union(
  * mutation, called first by the HTTP action, so the count stays even when the request is then refused.
  */
 export const chargeWrite = internalMutation({
-  args: { keyId: v.id("assistantKeys"), args: v.any(), dryRun: v.boolean() },
+  args: { keyId: v.id("assistantKeys"), operation: v.string(), args: v.any(), dryRun: v.boolean() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const { key } = await liveKey(ctx, await ctx.db.get(args.keyId), Date.now());
-    const limit = await limiter.limit(ctx, args.dryRun ? "assistantPreview" : "assistantWrite", { key: key._id, count: requestCost(args.args) });
+    // A list longer than the operation allows is refused here, before it is counted, with the same "split it" message.
+    if (isAssistantOperationName(args.operation)) requireListSizes(ASSISTANT_OPERATIONS[args.operation].args, args.args);
+    const bucket = args.dryRun ? "assistantPreview" as const : "assistantWrite" as const;
+    const limit = await limiter.limit(ctx, bucket, { key: key._id, count: Math.min(requestCost(args.args), BUCKET_CAPACITY[bucket]) });
     if (!limit.ok) throw assistantError("rate_limited", args.dryRun ? "This assistant key asked for too many previews in the last hour." : "This assistant key asked for too many changes in the last hour.", "Wait, then try again. Large lists count more.", limit.retryAfter);
     return null;
   },
@@ -209,6 +226,8 @@ export const runWrite = internalMutation({
       if (earlier) {
         if (earlier.operation !== operation || earlier.argsJson !== argsJson) throw assistantError("bad_request", "This requestKey was already used for a different change.", "Use a new requestKey for a new change. Nothing was changed.");
         if (earlier.status === "approved" || earlier.status === "done") return { status: "done" as const, operation, result: earlier.resultJson ? JSON.parse(earlier.resultJson) : null };
+        // The first answer was no: say so instead of asking the Coach again.
+        if (earlier.status === "denied") throw assistantError("rejected", earlier.failureMessage ?? "The Coach denied this change. Nothing was changed.", "Don't send it again with this requestKey. If the Coach asks for it later, send it with a new requestKey.");
         if (earlier.status === "pending" && earlier.expiresAt > now) return pendingResponse(earlier);
       }
     }

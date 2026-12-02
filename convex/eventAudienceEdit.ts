@@ -429,6 +429,16 @@ async function removeFromMeeting(ctx: MutationCtx, user: AppUser, event: Event, 
   return { listed: rows.length > 0, signupRemoved: participant.status };
 }
 
+/**
+ * A student who left a required event through a withdrawal: adding them lists them again but doesn't sign them up; only
+ * Put back on event does. Read-only, so Edit students' review (and an assistant's question) can say so first.
+ */
+export async function needsPutBack(ctx: Ctx, event: Event, studentId: Id<"students">, participant?: Doc<"participants"> | null) {
+  if (event.signupMode !== "assigned") return false;
+  const row = participant === undefined ? await participantRow(ctx, event._id, studentId) : participant;
+  return row?.status === "withdrawn" && (await withdrawalHistory(ctx, event._id, studentId)).length > 0;
+}
+
 /** Adds the student to the list and, on a required event, signs them up as creation does. Returns what happened. */
 async function addToMeeting(ctx: MutationCtx, user: AppUser, event: Event, student: Student): Promise<"signedUp" | "listed" | "needsPutBack" | "already"> {
   const listed = await ctx.db.query("eventAudienceStudents").withIndex("by_eventId_and_studentId", q => q.eq("eventId", event._id).eq("studentId", student._id)).first();
@@ -437,7 +447,7 @@ async function addToMeeting(ctx: MutationCtx, user: AppUser, event: Event, stude
   const participant = await participantRow(ctx, event._id, student._id);
   if (participant && participant.status !== "withdrawn") return listed ? "already" : "listed";
   // A withdrawal on record (the student asked to leave, or a Coach decided it) is undone only with Put back on event.
-  if (participant && (await withdrawalHistory(ctx, event._id, student._id)).length > 0) return "needsPutBack";
+  if (participant && await needsPutBack(ctx, event, student._id, participant)) return "needsPutBack";
   const now = Date.now();
   if (participant) {
     await ctx.db.patch(participant._id, { status: "confirmed", createdAt: now, updatedAt: now });

@@ -242,7 +242,8 @@ const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fu
         student: { studentId: workspace.student.studentId, legalName: workspace.student.legalName, preferredName: workspace.student.preferredName },
         signingPaused: workspace.signingPaused, signingMode: workspace.signingMode,
         events: workspace.events.map(event => ({ eventId: event.eventId, name: event.name, startsAt: event.startsAt })),
-        coverage: workspace.coverage.map(row => ({ eventId: row.eventId, state: row.state, reason: row.reason, signatureRequestedAt: row.signatureRequestedAt })),
+        // The Coach's correction note is free text that can mention health or contacts, so only the fact is sent.
+        coverage: workspace.coverage.map(row => ({ eventId: row.eventId, state: row.state, correctionRequested: row.state === "correction", signatureRequestedAt: row.signatureRequestedAt })),
         receipts: workspace.receipts.map(receipt => ({ submissionId: receipt.submissionId, source: receipt.source, signerName: receipt.signerName, signedAt: receipt.signedAt })),
       };
     },

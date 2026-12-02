@@ -72,7 +72,7 @@ export const FEES_OPERATIONS: RegistryPart<"fees.addCharge" | "fees.recordPaymen
       const details = [event ? ` for ${event.name} (${when(event.startsAt)})` : "", args.category === "extra" ? " as an extra" : "", typeof args.dueAt === "number" ? `, due ${day(args.dueAt)}` : ""].join("");
       return {
         summary: `Can I add a ${dollars(args.amountCents as number)} "${String(args.label).trim()}" fee to ${studentsOrName(names)}${details}?`,
-        note: [`Each student's available funds pay it at once in fee order. ${studentIds.length > 1 ? `Total added: ${dollars((args.amountCents as number) * studentIds.length)}.` : ""}`.trim()],
+        note: [`Each student's available funds pay it at once in fee order, and Parents are notified.${studentIds.length > 1 ? ` Total added: ${dollars((args.amountCents as number) * studentIds.length)}.` : ""}`],
         lines,
       };
     },
@@ -139,7 +139,7 @@ export const FEES_OPERATIONS: RegistryPart<"fees.addCharge" | "fees.recordPaymen
       return {
         summary: `Can I record ${plural(rows.length, `${kind}payment`)} totaling ${dollars(total)}?`,
         note: [
-          `For ${plural(new Set(rows.map(row => row.studentId)).size, "student")}. Each payment pays that student's fees in fee order.`,
+          `For ${plural(new Set(rows.map(row => row.studentId)).size, "student")}. Each payment pays that student's fees in fee order, and Parents are notified.`,
           ...(over ? [`${over === 1 ? "1 payment leaves its student" : `${over} payments leave their students`} ${dollars(overpaymentConfirmCents)} or more over Balance due.`] : []),
         ],
         lines,

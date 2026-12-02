@@ -217,7 +217,7 @@ export const ASSISTANT_OPERATIONS = {
   "events.checkOffRequirement": { category: "events", access: "write", label: "Check off an event requirement", description: `Mark a "Checked off by a Coach or Travel Lead" requirement done (or not done) for up to ${ASSISTANT_LIMITS.requirementStudents} students, for example a form handed in. Use the requirement key from events.get. Fees, permission forms, rooms and FIRST for competitions have their own operations or pages.`, args: { ...EVENT, key: { kind: "string", minLength: 1, maxLength: 100, description: "Requirement key from events.get." }, studentIds: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.requirementStudents, uniqueBy: "self", description: "The students.", item: STUDENT_ID }, complete: { kind: "boolean", description: "true: done; false: not done." } } },
 
   // Events.
-  "events.create": { category: "events", access: "write", sensitive: true, label: "Create an event", description: "Create a one-time event, the same as New event. Choose who it is for with audience (everyone, subteams, specific students or mentorsOnly) and required. It is not added to Team Calendar; a Coach can connect it later. Requirements, shifts and questions are added on the event page afterwards.", args: {
+  "events.create": { category: "events", access: "write", sensitive: true, label: "Create an event", description: "Create a one-time event, the same as New event. Choose who it is for with audience (everyone, subteams or specific students) and required. It is not added to Team Calendar; a Coach can connect it later. Requirements, shifts and questions are added on the event page afterwards.", args: {
     name: { kind: "string", minLength: 1, maxLength: 250, description: "Event name." },
     type: { kind: "enum", values: ["Competition", "Outreach", "Team", "Fundraiser"], description: "Event type." },
     startsAt: { kind: "number", integer: true, min: 0, description: "Start (Unix milliseconds)." }, endsAt: { kind: "number", integer: true, min: 0, description: "End (Unix milliseconds)." },
@@ -227,7 +227,7 @@ export const ASSISTANT_OPERATIONS = {
     overnight: { kind: "boolean", optional: true, description: "Overnight stay." }, rooming: { kind: "boolean", optional: true, description: "Students choose rooms." },
     roomDeadline: { kind: "number", optional: true, description: "Room choice deadline (Unix milliseconds)." },
     feeCents: { kind: "number", integer: true, min: 0, max: 10_000_000, description: "Event fee in cents (0 for none). Students signed up are charged it." },
-    audience: { kind: "enum", values: ["everyone", "subteams", "students", "mentorsOnly"], description: "Who the event is for." },
+    audience: { kind: "enum", values: ["everyone", "subteams", "students"], description: "Who the event is for. A Mentors-only event needs Mentor invitations, so create it in Venom Status." },
     subteams: { kind: "list", minItems: 1, maxItems: 7, uniqueBy: "self", optional: true, description: "Subteams, when audience is subteams.", item: { kind: "enum", values: AUDIENCE_GROUPS, description: "A subteam." } },
     studentIds: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.audienceStudents, uniqueBy: "self", optional: true, description: "Students, when audience is students.", item: STUDENT_ID },
     required: { kind: "boolean", description: "Required: students in the audience are signed up automatically. Optional: they can sign up." },
