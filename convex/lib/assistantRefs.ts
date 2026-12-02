@@ -1,0 +1,30 @@
+import { makeFunctionReference } from "convex/server";
+import type { Id } from "../_generated/dataModel";
+import type { AssistantConfirmationMode, AssistantRequestStatusName, AssistantScopes } from "../../shared/assistant-keys";
+
+/**
+ * References to convex/assistantKeys.ts functions, typed by hand so callers work before `convex/_generated/api` is
+ * regenerated to include the module (the same pattern crons.ts uses). Keep in step with the functions' validators.
+ */
+export type AuthorizedKey = {
+  keyId: Id<"assistantKeys">; keyName: string; keyPrefix: string; coachName: string; scopes: AssistantScopes; confirmationMode: AssistantConfirmationMode;
+  createdAt: number; expiresAt: number; lastUsedAt: number | null;
+};
+export type RunWriteResult =
+  | { status: "done"; operation: string; result: unknown }
+  | { status: "preview"; operation: string; preview: string; previewLines: string[]; needsApproval: boolean }
+  | { status: "pending"; operation: string; requestId: Id<"assistantRequests">; preview: string; previewLines: string[]; expiresAt: number };
+export type RequestStatusResult = {
+  requestId: Id<"assistantRequests">; operation: string; status: AssistantRequestStatusName; preview: string; previewLines: string[]; createdAt: number; expiresAt: number;
+  decidedAt: number | null; result: unknown; failureMessage: string | null;
+};
+
+export const assistantRefs = {
+  authorizeRequest: makeFunctionReference<"mutation", { tokenHash: string; operation?: string; argsJson?: string }, AuthorizedKey>("assistantKeys:authorizeRequest"),
+  runRead: makeFunctionReference<"query", { keyId: Id<"assistantKeys">; operation: string; args: unknown; now: number }, unknown>("assistantKeys:runRead"),
+  runWrite: makeFunctionReference<"mutation", { keyId: Id<"assistantKeys">; operation: string; args: unknown; dryRun: boolean }, RunWriteResult>("assistantKeys:runWrite"),
+  requestStatus: makeFunctionReference<"query", { keyId: Id<"assistantKeys">; requestId: string; now: number }, RequestStatusResult>("assistantKeys:requestStatus"),
+  executeApproved: makeFunctionReference<"mutation", { requestId: Id<"assistantRequests">; approverId: Id<"appUsers"> }, null>("assistantKeys:executeApproved"),
+  sendExpiryReminders: makeFunctionReference<"mutation", Record<string, never>, null>("assistantKeys:sendExpiryReminders"),
+  expirePendingRequests: makeFunctionReference<"mutation", Record<string, never>, null>("assistantKeys:expirePendingRequests"),
+};
