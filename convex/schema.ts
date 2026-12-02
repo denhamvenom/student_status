@@ -7,6 +7,7 @@ import { consentProfileV2Validator } from "./consentProfileV2Schema";
 import { adminContactTopicValidator } from "./lib/adminContact";
 import { answerValue, questionKind } from "./lib/eventSignupExtras";
 import { sheetFileKind, sheetFolder } from "./lib/sheetKinds";
+import { assistantModeValidator, assistantRequestStatusValidator, assistantScopesValidator } from "./lib/assistantKeyValidators";
 
 const role = v.union(v.literal("coach"), v.literal("mentor"), v.literal("parent"), v.literal("student"));
 const category = v.union(v.literal("Boys"), v.literal("Girls"));
@@ -382,6 +383,21 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     .index("by_userId_and_flushedAt", ["userId", "flushedAt"]).index("by_flushedAt_and_userId", ["flushedAt", "userId"]).index("by_userId_and_kind_and_url_and_flushedAt", ["userId", "kind", "url", "flushedAt"]),
   notificationPreferences: defineTable({ userId: v.id("appUsers"), disabledCategories: v.array(notificationCategoryValidator), updatedAt: v.number() })
     .index("by_userId", ["userId"]),
-  audit: defineTable({ actorId: v.id("appUsers"), entity: v.string(), entityId: v.string(), action: v.string(), beforeJson: v.optional(v.string()), afterJson: v.optional(v.string()), reason: v.optional(v.string()), at: v.number() })
+  /** Assistant keys: a bot acts as the owning Coach within these scopes. Only the token's SHA-256 is stored. */
+  assistantKeys: defineTable({
+    coachId: v.id("appUsers"), name: v.string(), tokenHash: v.string(), prefix: v.string(),
+    scopes: assistantScopesValidator, confirmationMode: assistantModeValidator,
+    createdAt: v.number(), lastUsedAt: v.optional(v.number()), expiresAt: v.number(), revokedAt: v.optional(v.number()),
+  }).index("by_tokenHash", ["tokenHash"]).index("by_coachId_and_createdAt", ["coachId", "createdAt"]).index("by_expiresAt", ["expiresAt"]),
+  /** Writes from an assistant key that wait for the owning Coach's approval in the app. */
+  assistantRequests: defineTable({
+    keyId: v.id("assistantKeys"), coachId: v.id("appUsers"), operation: v.string(), argsJson: v.string(), preview: v.string(),
+    /** The record's state when the request was made; approval refuses the change if it moved since. */
+    revision: v.optional(v.string()),
+    status: assistantRequestStatusValidator, createdAt: v.number(), expiresAt: v.number(),
+    decidedAt: v.optional(v.number()), decidedBy: v.optional(v.id("appUsers")), resultJson: v.optional(v.string()), failureMessage: v.optional(v.string()),
+  }).index("by_coachId_and_status_and_createdAt", ["coachId", "status", "createdAt"]).index("by_keyId_and_status", ["keyId", "status"]).index("by_status_and_expiresAt", ["status", "expiresAt"]),
+  /** assistantKeyId/assistantKeyName: set when the Coach acted through an assistant key. */
+  audit: defineTable({ actorId: v.id("appUsers"), entity: v.string(), entityId: v.string(), action: v.string(), beforeJson: v.optional(v.string()), afterJson: v.optional(v.string()), reason: v.optional(v.string()), at: v.number(), assistantKeyId: v.optional(v.id("assistantKeys")), assistantKeyName: v.optional(v.string()) })
     .index("by_entity_and_entityId", ["entity", "entityId"]).index("by_actorId_and_at", ["actorId", "at"]),
 });

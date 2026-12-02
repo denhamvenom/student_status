@@ -1,0 +1,102 @@
+#!/usr/bin/env bun
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import { AssistantApiError, callApi, readConfig, redactKey, type Config } from "./client.ts";
+
+/**
+ * Venom Status assistant tools over stdio. Configure with VENOM_STATUS_URL and VENOM_STATUS_ASSISTANT_KEY.
+ * Nothing is written to stdout except MCP messages, and the key is never logged.
+ */
+
+const configResult = readConfig(process.env);
+if (!configResult.ok) console.error(`venom-status-assistant: ${configResult.message}`);
+
+type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
+const MAX_TEXT = 100_000;
+
+function ok(value: unknown): ToolResult {
+  const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  return { content: [{ type: "text", text: text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n… (cut off; ask for a smaller page or a narrower request)` : text }] };
+}
+function fail(message: string): ToolResult {
+  return { content: [{ type: "text", text: message }], isError: true };
+}
+
+/** Runs one API call and returns its result, or the server's plain-language error. */
+async function guarded(run: (config: Config) => Promise<unknown>, after?: (value: unknown) => unknown): Promise<ToolResult> {
+  if (!configResult.ok) return fail(configResult.message);
+  try {
+    const value = await run(configResult.config);
+    return ok(after ? after(value) : value);
+  } catch (error) {
+    if (error instanceof AssistantApiError) return fail(error.message);
+    console.error("venom-status-assistant: unexpected error", error instanceof Error ? error.name : typeof error);
+    return fail(redactKey("Something went wrong inside the assistant tool. Try again. If it keeps happening, tell a Coach.", configResult.config.key));
+  }
+}
+
+/** Adds a plain next step to a run result that is waiting for the Coach, or only previewed. */
+function withGuidance(value: unknown): unknown {
+  if (!value || typeof value !== "object") return value;
+  const status = (value as { status?: unknown }).status;
+  if (status === "pending") {
+    return { ...value, guidance: "This change is waiting for the Coach to approve it in Venom Status. Nothing has changed yet. Tell the Coach, then use check_request with this requestId to see the answer. Don't send the change again." };
+  }
+  if (status === "preview") {
+    const needsApproval = (value as { needsApproval?: unknown }).needsApproval === true;
+    return { ...value, guidance: needsApproval ? "Nothing was changed. If you run this for real, it will wait for the Coach to approve it." : "Nothing was changed. If you run this for real, it will happen right away." };
+  }
+  return value;
+}
+
+const server = new McpServer({ name: "venom-status", version: "0.1.0" });
+
+server.registerTool("whoami", {
+  title: "Who am I",
+  description: "Shows which Venom Status assistant key this is: its name, the Coach it acts as, what it can see and change, whether changes need the Coach's approval, and when it expires.",
+  inputSchema: {},
+}, () => guarded(config => callApi(config, "GET", "/whoami")));
+
+server.registerTool("list_operations", {
+  title: "List operations",
+  description: "Lists what this key may do in Venom Status: each operation's name, what it does, the arguments it takes, and whether changes need the Coach's approval. Only operations the key is allowed to use are listed. Call this before run_operation.",
+  inputSchema: { category: z.string().optional().describe("Only show this area, for example roster, events or fees.") },
+}, ({ category }) => guarded(config => callApi(config, "GET", "/operations"), value => {
+  if (!category || !value || typeof value !== "object") return value;
+  const operations = (value as { operations?: { category?: string }[] }).operations ?? [];
+  return { operations: operations.filter(operation => operation.category === category) };
+}));
+
+server.registerTool("run_operation", {
+  title: "Run an operation",
+  description: "Runs one Venom Status operation from list_operations. Reading returns the data. For a change, use dry_run: true first to preview it; nothing is changed by a preview. Depending on the key, a real change either happens right away or waits for the Coach to approve it (you get a requestId; use check_request). Ids come from earlier results. Money is in cents and times are Unix milliseconds.",
+  inputSchema: {
+    operation: z.string().describe("The operation name, for example roster.list."),
+    args: z.record(z.unknown()).optional().describe("The operation's arguments, as listed by list_operations."),
+    dry_run: z.boolean().optional().describe("true: preview a change without making it."),
+  },
+}, ({ operation, args, dry_run }) => guarded(
+  config => callApi(config, "POST", "/run", { operation, args: args ?? {}, ...(dry_run === undefined ? {} : { dryRun: dry_run }) }),
+  withGuidance,
+));
+
+server.registerTool("check_request", {
+  title: "Check a request",
+  description: "Checks a change that was waiting for the Coach's approval: waiting, approved (with its result), denied, expired or failed (with the reason).",
+  inputSchema: { request_id: z.string().min(1).describe("The requestId returned by run_operation.") },
+}, ({ request_id }) => guarded(
+  config => callApi(config, "GET", `/requests/${encodeURIComponent(request_id)}`),
+  value => {
+    const status = (value as { status?: string } | null)?.status;
+    const note = status === "pending" ? "Still waiting for the Coach to approve it in Venom Status."
+      : status === "approved" ? "The Coach approved it and the change was made."
+      : status === "denied" ? "The Coach denied it. Nothing was changed."
+      : status === "expired" ? "It wasn't approved in time. Nothing was changed. You can ask again."
+      : status === "failed" ? "The Coach approved it, but Venom Status couldn't make the change. See failureMessage. Nothing was changed."
+      : undefined;
+    return note && value && typeof value === "object" ? { ...value, summary: note } : value;
+  },
+));
+
+await server.connect(new StdioServerTransport());

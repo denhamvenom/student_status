@@ -1,5 +1,6 @@
 import { cronJobs, makeFunctionReference } from "convex/server";
 import { internal } from "./_generated/api";
+import { assistantRefs } from "./lib/assistantRefs";
 
 const crons = cronJobs();
 crons.interval("archive past events", { minutes: 1 }, internal.eventArchive.sweep, {});
@@ -12,4 +13,7 @@ crons.cron("notification digest", "0 * * * *", makeFunctionReference<"mutation",
 crons.cron("notification reminders", "0 * * * *", makeFunctionReference<"mutation", Record<string, never>, null>("notificationReminders:hourly"), {});
 // Hourly; acts only at 5:00 AM and 6:00 PM America/Chicago (DST-safe): the full team spreadsheet update.
 crons.cron("update team spreadsheets", "0 * * * *", makeFunctionReference<"mutation", Record<string, never>, null>("sheetExports:hourly"), {});
+// Assistant keys: expiry reminders to the owning Coach (daily, idempotent) and expiring requests left waiting over 24 hours.
+crons.cron("assistant key expiry reminders", "0 15 * * *", assistantRefs.sendExpiryReminders, {});
+crons.cron("expire assistant requests", "20 * * * *", assistantRefs.expirePendingRequests, {});
 export default crons;

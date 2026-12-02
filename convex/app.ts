@@ -49,8 +49,11 @@ export const studentProfile = query({
 
 export const listEvents = query({
   args: {}, returns: listEventsReturns,
-  handler: async ctx => {
-    const user = await requireViewer(ctx);
+  handler: async ctx => listEventsFor(ctx, await requireViewer(ctx)),
+});
+
+/** The current event list for this viewer (the signed-in viewer, or an assistant key's Coach). */
+export async function listEventsFor(ctx: QueryCtx, user: Doc<"appUsers">) {
     const season = await activeSeason(ctx);
     const events = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false)).take(200).then(rows => rows.sort((a, b) => a.startsAt - b.startsAt));
     if (user.role === "mentor" && !user.travelLead) return events.filter(x => !x.archived).map(event => ({ event: mentorEvent(event), participation: null }));
@@ -95,8 +98,7 @@ export const listEvents = query({
       if (participation || await eventVisibleFor(ctx, x, [student], true)) visible.push({ event: familyEvent(x), participation: participation?.status ?? null });
     }
     return visible;
-  },
-});
+}
 
 export const eventDetail = query({
   args: { eventId: v.id("events"), studentId: v.optional(v.id("students")) }, returns: eventDetailReturns,
@@ -279,8 +281,11 @@ async function hasActiveShift(ctx: QueryCtx, eventId: Id<"events">) {
 export const readinessEvents = query({
   args: { asOf: v.number() },
   returns: v.array(v.object({ _id: v.id("events"), name: v.string(), type: v.string(), startsAt: v.number(), endsAt: v.number(), requirements: v.array(v.string()), isPast: v.boolean(), hasStudents: v.boolean() })),
-  handler: async (ctx, args) => {
-    const user = await requireViewer(ctx);
+  handler: async (ctx, args) => readinessEventsFor(ctx, await requireViewer(ctx), args),
+});
+
+/** Events with readiness to complete, for this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function readinessEventsFor(ctx: QueryCtx, user: Doc<"appUsers">, args: { asOf: number }) {
     if (!isCoachOrTravelLead(user)) throw new ConvexError("Only a Coach or Travel Lead can see event readiness.");
     const season = await activeSeason(ctx);
     const signingOpen = !(await permissionSigningPaused(ctx));
@@ -300,15 +305,17 @@ export const readinessEvents = query({
       listed.push({ _id: event._id, name: event.name, type: event.type, startsAt: event.startsAt, endsAt: event.endsAt, requirements: [...columns.map(column => column.label), ...(formsNotOpen ? ["Permission form (not open yet)"] : []), ...(event.transportEnabled ? ["Transport"] : [])], isPast: event.endsAt < args.asOf, hasStudents: (await ctx.db.query("participants").withIndex("by_eventId_and_status", q => q.eq("eventId", event._id).eq("status", "confirmed")).first()) !== null });
     }
     return listed.sort((a, b) => a.startsAt - b.startsAt);
-  },
-});
+}
 
 const leftoverHidden = new Set(["Required payment", READINESS_PERMISSION, READINESS_SHIFTS, "FIRST registration and Consent & Release", "FIRST registration", "Room selection", "This event is canceled."]);
 
 export const eventReadiness = query({
   args: { eventId: v.id("events"), studentId: v.optional(v.id("students")) }, returns: v.any(),
-  handler: async (ctx, args) => {
-    const user = await requireViewer(ctx);
+  handler: async (ctx, args) => eventReadinessFor(ctx, await requireViewer(ctx), args),
+});
+
+/** One event's readiness for this viewer (the signed-in viewer, or an assistant key's Coach). */
+export async function eventReadinessFor(ctx: QueryCtx, user: Doc<"appUsers">, args: { eventId: Id<"events">; studentId?: Id<"students"> }) {
     const event = await ctx.db.get(args.eventId);
     const season = await activeSeason(ctx);
     if (!event || event.seasonId !== season._id || event.archived) throw new ConvexError("This event is no longer available. It may have moved to Past events. Reload to see current events.");
@@ -380,8 +387,7 @@ export const eventReadiness = query({
     const overall = event.cancelled || !participantsComplete || !roomingComplete || counts.open || transportation?.state === "open" || rooming.state === "open" ? "open" : "ready";
     if (user.role === "mentor" && !user.travelLead) return { event: { _id: event._id, name: event.name }, columns: [], counts: null, students: [], transportation: null, rooming: null, overall };
     return { event: { _id: event._id, name: event.name }, columns, counts, students: rows.sort((a, b) => (a.state === "open" ? -1 : 1) - (b.state === "open" ? -1 : 1)), transportation, rooming, overall, permissionFormsClosed, studentsAwaitingForms, shifts: event.shiftsEnabled ? { minimum: minShifts, total: shifts.length } : null, notes: custom.filter(r => r.kind === "info").map(r => ({ key: r.key, label: r.label, instructions: r.instructions ?? null, url: r.url ?? null })), coverage: { participantsComplete, roomingComplete } };
-  },
-});
+}
 
 export const updateStudentProfile = mutation({
   args: { studentId: v.id("students"), expectedRevision: v.number(), preferredName: v.optional(v.string()), shirtSize: v.optional(v.string()), emergencyName: v.optional(v.string()), emergencyRelationship: v.optional(v.string()), emergencyPhone: v.optional(v.string()), allergies: v.optional(v.object({ state: v.union(v.literal("unknown"), v.literal("none"), v.literal("reported")), text: v.optional(v.string()) })), medications: v.optional(v.object({ state: v.union(v.literal("unknown"), v.literal("none"), v.literal("reported")), text: v.optional(v.string()) })), otcAuthorization: v.optional(v.union(v.literal("yes"), v.literal("contact"), v.literal("no"))) }, returns: v.null(),

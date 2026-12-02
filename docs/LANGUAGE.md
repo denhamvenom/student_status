@@ -82,6 +82,20 @@ Write every new or changed user-facing string to this page. Rewrite screen by sc
 | Fees on Money (November 10) | (not shown) | Add a fee (a fee on one student's account; replaces "Add a charge") | Add a charge |
 | Recording payments (November 10) | (not shown) | Record another; Choose how it was paid | |
 
+## Assistant keys (November 13)
+
+Coach only. Strings live in `src/features/assistant-keys/copy.ts`. An assistant key lets an assistant app help as the Coach, within limits the Coach chooses.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Page (Admin menu) | Assistant keys; Your assistant keys; Create an assistant key; Waiting for your approval; Nothing is waiting for you. | API key, token, bot, scope |
+| Create wizard (6 steps) | What is this key for?; What can it see and change?; When should it ask you first?; How long should it work?; Review the key; Your new key | permissions grid, TTL |
+| Access levels | None; See; See and change; See only (Health information, which can never be changed) | read, write, read-only |
+| Confirmation | Confirm every change; Confirm sensitive changes only (Permission forms, Fees and payments, Student funds, Health information, Announcements); No confirmation | approval mode |
+| Length | 30 days; 90 days; 1 year; Renew; Revoke key | rotate, TTL |
+| Key shown once | You won’t see this again.; Copy key; Copied; I’ve saved this key somewhere safe; Done | secret, token |
+| Requests | Approve; Deny; Asked by {key name}; Sensitive; Approved. The change was made.; Denied. Nothing was changed. | pending operation, run |
+
 ## Student Home (October 27)
 
 Owner-approved October 26–27 for the redesigned Student Home. Strings live in `src/features/student-home/copy.ts`; this table records the words, not every sentence.

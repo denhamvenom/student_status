@@ -78,8 +78,11 @@ export function chicagoMonthStart(year: number, month: number) {
 export const month = query({
   args: { studentId: v.optional(v.id("students")), year: v.number(), month: v.number() },
   returns: monthValidator,
-  handler: async (ctx, args): Promise<AttendanceMonth> => {
-    const user = await viewer(ctx);
+  handler: async (ctx, args): Promise<AttendanceMonth> => attendanceMonthFor(ctx, await viewer(ctx), args),
+});
+
+/** One student's attendance month for this viewer (the signed-in viewer, or an assistant key's Coach). */
+export async function attendanceMonthFor(ctx: QueryCtx, user: AppUser, args: { studentId?: Id<"students">; year: number; month: number }): Promise<AttendanceMonth> {
     requireRole(user, "student", "parent", "coach");
     if (!validMonth(args.year, args.month)) throw new ConvexError("That month is not available. Reload the page and try again.");
     const studentId: Id<"students"> | null = args.studentId ?? (user.role === "student" ? (await ownStudent(ctx, user))._id : null);
@@ -137,8 +140,7 @@ export const month = query({
       },
       events,
     };
-  },
-});
+}
 
 /**
  * Whether an unheld calendar occurrence may be listed for this Student. It must be claimed by a team event (events table)
