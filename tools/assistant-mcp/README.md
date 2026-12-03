@@ -140,6 +140,7 @@ If a setting is missing or wrong, the tools say so in plain words and what to do
 
 - **"Assistant keys are turned off"**: the person who set up Venom Status has turned assistant keys off for this site. Nothing works until they are turned on again.
 - **"didn't accept this assistant key"**: it was revoked, has expired or is for a different deployment. A Coach can renew it or create a new one in Venom Status.
+- **"This key is paused"**: a Coach paused the key, or Venom Status paused it after unusual use (the Coach was told why). Nothing is lost. A Coach can resume it on Admin → Assistant keys; requests that were waiting can be approved after that.
 - **"doesn't have … access"**: a Coach can change what the key can see and change (Edit on the Assistant keys page).
 - **A change is "waiting for the Coach"**: the Coach gets a notification that opens the request. It also shows on the Coach's Home and on Assistant keys → Waiting for your approval, as one sentence of what will happen with a line for each student or setting. Approve makes exactly that change; Deny changes nothing. If the records change before the Coach answers, approving is refused and the assistant should check again and ask again. Requests expire after 24 hours.
 - **"Couldn't reach Venom Status"**: check the internet connection and the address.

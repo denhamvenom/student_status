@@ -76,17 +76,27 @@ function OtherCoachesKeys({ onMessage }: { onMessage: (message: string) => void 
   const now = useCoarseNow()
   const others = useQuery(assistantKeyRefs.otherCoachesKeys, { now })
   const revoke = useMutation(assistantKeyRefs.revokeKey)
+  const pause = useMutation(assistantKeyRefs.pauseKey)
+  const resume = useMutation(assistantKeyRefs.resumeKey)
+  const [problem, setProblem] = useState('')
+  const change = async (item: AssistantOtherKeySummary) => {
+    setProblem('')
+    try {
+      if (item.pausedAt === null) { await pause({ keyId: item.keyId }); onMessage(copy.keys.pausedDone(item.name)) } else { await resume({ keyId: item.keyId }); onMessage(copy.keys.resumedDone(item.name)) }
+    } catch (cause) { setProblem(userFacingError(cause, copy.keys.pauseFailed)) }
+  }
   if (!others || others.length === 0) return null
   return <Card>
     <CardHeader><CardTitle>{copy.others.heading}</CardTitle></CardHeader>
     <CardContent className="grid gap-3">
       <p className="m-0 text-sm text-muted-foreground">{copy.others.hint}</p>
+      {problem && <p role="alert" className="m-0 open-text">{problem}</p>}
       <ul className="m-0 grid list-none gap-3 p-0">
         {others.map((item: AssistantOtherKeySummary) => <li key={item.keyId} className="grid gap-1 rounded-md border border-border p-4">
-          <h3 className="m-0 min-w-0 break-words">{item.name}</h3>
+          <div className="flex flex-wrap items-center gap-2"><h3 className="m-0 min-w-0 break-words">{item.name}</h3>{item.pausedAt !== null && <span className="badge badge-todo">{copy.keys.paused}</span>}</div>
           <p className="m-0 text-sm text-muted-foreground">{copy.others.owner(item.coachName)} · {copy.keys.startsWith(item.prefix)}</p>
           <p className="m-0 text-sm text-muted-foreground">{copy.keys.expires(formatDate(item.expiresAt))} · {item.lastUsedAt === null ? copy.keys.neverUsed : copy.keys.lastUsed(formatDateTime(item.lastUsedAt))}</p>
-          <div><ConfirmAction title={copy.keys.revokeTitle(item.name)} description={copy.others.revokeBody} confirmLabel={copy.keys.revokeConfirm} onConfirm={async () => { await revoke({ keyId: item.keyId }); onMessage(copy.keys.revoked(item.name)) }}>
+          <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={() => void change(item)}>{item.pausedAt === null ? copy.keys.pause : copy.keys.resume}<span className="sr-only"> {item.name}</span></Button><ConfirmAction title={copy.keys.revokeTitle(item.name)} description={copy.others.revokeBody} confirmLabel={copy.keys.revokeConfirm} onConfirm={async () => { await revoke({ keyId: item.keyId }); onMessage(copy.keys.revoked(item.name)) }}>
             <>{copy.keys.revoke}<span className="sr-only"> {item.name}</span></>
           </ConfirmAction></div>
         </li>)}
@@ -102,23 +112,39 @@ function KeyActivity({ keyId }: { keyId: string }) {
   if (items === undefined) return <p role="status" className="m-0 text-sm text-muted-foreground">{copy.loading}</p>
   if (items.length === 0) return <p className="m-0 text-sm text-muted-foreground">{copy.activity.none}</p>
   return <ul className="m-0 grid list-none gap-2 p-0">
-    {items.map(item => <li key={item.requestId} className="grid gap-0.5 border-l-2 border-border pl-3">
-      <span className="text-sm text-muted-foreground">{copy.activity.status[item.status]} · {formatDateTime(item.at)}</span>
-      <span className="break-words">{item.preview}</span>
-      {item.failureMessage && <span className="text-sm text-muted-foreground break-words">{item.failureMessage}</span>}
-    </li>)}
+    {items.map(item => item.kind === 'alert'
+      ? <li key={item.alertId} className="grid gap-0.5 border-l-2 border-primary pl-3">
+        <span className="text-sm text-muted-foreground">{copy.activity.alert} · {formatDateTime(item.at)}</span>
+        <span className="break-words">{item.message}</span>
+      </li>
+      : <li key={item.requestId} className="grid gap-0.5 border-l-2 border-border pl-3">
+        <span className="text-sm text-muted-foreground">{copy.activity.status[item.status]} · {formatDateTime(item.at)}</span>
+        <span className="break-words">{item.preview}</span>
+        {item.failureMessage && <span className="text-sm text-muted-foreground break-words">{item.failureMessage}</span>}
+      </li>)}
   </ul>
 }
 
 function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit: () => void; onMessage: (message: string) => void }) {
   const renew = useMutation(assistantKeyRefs.renewKey)
   const revoke = useMutation(assistantKeyRefs.revokeKey)
+  const pause = useMutation(assistantKeyRefs.pauseKey)
+  const resume = useMutation(assistantKeyRefs.resumeKey)
   const [renewing, setRenewing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const [showActivity, setShowActivity] = useState(false)
   const context = <span className="sr-only"> {item.name}</span>
   const stateBadge = item.state === 'active' ? 'badge-ready' : item.state === 'expired' ? 'badge-todo' : 'badge-open'
+
+  const paused = item.state !== 'revoked' && item.pausedAt !== null
+
+  async function togglePause() {
+    setBusy(true); setProblem('')
+    try {
+      if (paused) { await resume({ keyId: item.keyId }); onMessage(copy.keys.resumedDone(item.name)) } else { await pause({ keyId: item.keyId }); onMessage(copy.keys.pausedDone(item.name)) }
+    } catch (cause) { setProblem(userFacingError(cause, copy.keys.pauseFailed)) } finally { setBusy(false) }
+  }
 
   async function renewFor(expiry: (typeof ASSISTANT_EXPIRY_CHOICES)[number]) {
     setBusy(true); setProblem('')
@@ -129,7 +155,9 @@ function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit
     <div className="flex flex-wrap items-center gap-2">
       <h3 className="m-0 min-w-0 break-words">{item.name}</h3>
       <span className={`badge ${stateBadge}`}>{copy.keys.states[item.state]}</span>
+      {paused && <span className="badge badge-todo">{copy.keys.paused}</span>}
     </div>
+    {paused && <p role="status" className="m-0 font-semibold">{item.pausedBy ? copy.keys.pausedBy(item.pausedBy) : copy.keys.pausedAuto(item.pausedReason ?? '')}</p>}
     <p className="m-0 text-sm text-muted-foreground">{copy.keys.startsWith(item.prefix)}</p>
     <div className="grid gap-1">
       {scopeSummaryLines(item.scopes).map(line => <p key={line} className="m-0">{line}</p>)}
@@ -153,6 +181,7 @@ function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit
       : <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" disabled={busy} onClick={() => { setProblem(''); setRenewing(true) }}>{copy.keys.renew}{context}</Button>
         <Button type="button" variant="outline" disabled={busy} onClick={onEdit}>{copy.keys.edit}{context}</Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void togglePause()}>{paused ? copy.keys.resume : copy.keys.pause}{context}</Button>
         <ConfirmAction title={copy.keys.revokeTitle(item.name)} description={copy.keys.revokeBody} confirmLabel={copy.keys.revokeConfirm} onConfirm={async () => { await revoke({ keyId: item.keyId }); onMessage(copy.keys.revoked(item.name)) }}>
           <>{copy.keys.revoke}{context}</>
         </ConfirmAction>
@@ -233,9 +262,10 @@ function RequestItem({ item, highlighted, onOutcome }: { item: AssistantPendingR
       </>}
     </div>}
     <p className="m-0 text-sm text-muted-foreground">{copy.waiting.askedBy(item.keyName)} · {formatDateTime(item.createdAt)} · {copy.waiting.expires(formatDateTime(item.expiresAt))}</p>
+    {item.keyPaused && <p role="status" className="m-0 font-semibold">{copy.waiting.keyPaused}</p>}
     {problem && <p role="alert" className="m-0 open-text">{problem}</p>}
     <div className="flex flex-wrap items-center gap-3">
-      <Button type="button" size="lg" className="min-w-40" disabled={busy !== null} onClick={() => void decide('approve')}>{busy === 'approve' ? copy.waiting.working : copy.waiting.approve}{context}</Button>
+      <Button type="button" size="lg" className="min-w-40" disabled={busy !== null || item.keyPaused} onClick={() => void decide('approve')}>{busy === 'approve' ? copy.waiting.working : copy.waiting.approve}{context}</Button>
       <Button type="button" variant="outline" disabled={busy !== null} onClick={() => void decide('deny')}>{busy === 'deny' ? copy.waiting.working : copy.waiting.deny}{context}</Button>
     </div>
   </li>

@@ -11,7 +11,7 @@ import { assistantRefs } from "./lib/assistantRefs";
 
 /** The HTTP contract is documented at the top of shared/assistant-keys.ts. */
 
-const STATUS: Record<AssistantErrorCode, number> = { bad_request: 400, unauthorized: 401, forbidden: 403, not_found: 404, conflict: 409, rejected: 422, rate_limited: 429, server_error: 500, disabled: 503 };
+const STATUS: Record<AssistantErrorCode, number> = { bad_request: 400, unauthorized: 401, forbidden: 403, not_found: 404, conflict: 409, rejected: 422, rate_limited: 429, server_error: 500, disabled: 503, paused: 403 };
 const MAX_BODY_CHARS = 20_000;
 const TOKEN_PATTERN = new RegExp(`^${ASSISTANT_TOKEN_PREFIX}[0-9a-f]{64}$`);
 
@@ -39,6 +39,18 @@ function fromError(error: unknown) {
   }
   console.error("Assistant API request failed", error instanceof Error ? error.name : typeof error);
   return errorResponse("server_error", "Venom Status couldn't finish this request.", "Try again in a minute. If it keeps happening, tell the Coach.");
+}
+
+/**
+ * The error response for a failed call. A call refused after the key was accepted (401, 403 or 422) is counted on the key
+ * for the repeated-refusals alert; counting never changes the answer the caller gets.
+ */
+async function refused(ctx: ActionCtx, keyId: Id<"assistantKeys"> | null, error: unknown) {
+  const response = fromError(error);
+  if (keyId && (response.status === 401 || response.status === 403 || response.status === 422)) {
+    try { await ctx.runMutation(assistantRefs.recordRefusal, { keyId }); } catch { /* the count is best effort */ }
+  }
+  return response;
 }
 
 /** Finds the key for a request: the Authorization header must be `Bearer vsk_<64 hex>`. Only the token's SHA-256 is looked up. */
@@ -86,8 +98,10 @@ export const run = httpAction(async (ctx, request) => {
   const { operation, args, dryRun } = body as Record<string, unknown>;
   if (typeof operation !== "string") return errorResponse("bad_request", "The request has no operation.", "Set \"operation\" to a name from GET /assistant/v1/operations.");
   if (dryRun !== undefined && typeof dryRun !== "boolean") return errorResponse("bad_request", "dryRun must be true or false.", "Send dryRun: true to preview a change without making it.");
+  let keyId: Id<"assistantKeys"> | null = null;
   try {
     const key = await authorize(ctx, request);
+    keyId = key.keyId;
     const op = Object.prototype.hasOwnProperty.call(ASSISTANT_OPERATIONS, operation) ? ASSISTANT_OPERATIONS[operation as keyof typeof ASSISTANT_OPERATIONS] : null;
     if (op?.access === "read") {
       if (dryRun) return errorResponse("bad_request", `"${operation}" only reads data, so it has no preview.`, "Send it without dryRun.");
@@ -100,14 +114,16 @@ export const run = httpAction(async (ctx, request) => {
     // own step, so a request that is then refused still counts toward the key's hourly limit.
     if (op) await ctx.runMutation(assistantRefs.chargeWrite, { keyId: key.keyId, operation, args: args ?? {}, dryRun: dryRun ?? false });
     return json(200, await ctx.runMutation(assistantRefs.runWrite, { keyId: key.keyId, operation, args: args ?? {}, dryRun: dryRun ?? false }));
-  } catch (error) { return fromError(error); }
+  } catch (error) { return await refused(ctx, keyId, error); }
 });
 
 export const requestStatus = httpAction(async (ctx, request) => {
+  let keyId: Id<"assistantKeys"> | null = null;
   try {
     const key = await authorize(ctx, request);
+    keyId = key.keyId;
     const requestId = new URL(request.url).pathname.slice(`${ASSISTANT_API_PREFIX}/requests/`.length);
     if (!requestId || requestId.includes("/")) return errorResponse("not_found", "That request path isn't valid.", "Use GET /assistant/v1/requests/<requestId>.");
     return json(200, await ctx.runQuery(assistantRefs.requestStatus, { keyId: key.keyId as Id<"assistantKeys">, requestId, now: Date.now() }));
-  } catch (error) { return fromError(error); }
+  } catch (error) { return await refused(ctx, keyId, error); }
 });

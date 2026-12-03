@@ -77,6 +77,7 @@ import type * as lib_access from "../lib/access.js";
 import type * as lib_adminContact from "../lib/adminContact.js";
 import type * as lib_adultInvitations from "../lib/adultInvitations.js";
 import type * as lib_archivedEventAccess from "../lib/archivedEventAccess.js";
+import type * as lib_assistantAlerts from "../lib/assistantAlerts.js";
 import type * as lib_assistantAudit from "../lib/assistantAudit.js";
 import type * as lib_assistantEventOps from "../lib/assistantEventOps.js";
 import type * as lib_assistantFeesOps from "../lib/assistantFeesOps.js";
@@ -320,6 +321,7 @@ declare const fullApi: ApiFromModules<{
   "lib/adminContact": typeof lib_adminContact;
   "lib/adultInvitations": typeof lib_adultInvitations;
   "lib/archivedEventAccess": typeof lib_archivedEventAccess;
+  "lib/assistantAlerts": typeof lib_assistantAlerts;
   "lib/assistantAudit": typeof lib_assistantAudit;
   "lib/assistantEventOps": typeof lib_assistantEventOps;
   "lib/assistantFeesOps": typeof lib_assistantFeesOps;

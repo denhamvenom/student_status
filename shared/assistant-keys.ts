@@ -31,6 +31,8 @@
  *   (unknown operation or request), 409 conflict (the record changed; reload and try again), 422 rejected (the app
  *   refused the change, with the app's own message), 429 rate_limited (with `retryAfterMs`), 500 server_error,
  *   503 disabled (assistant keys are turned off on this deployment: the server switch ASSISTANT_KEYS_ENABLED is not "true").
+ *   Also 403 paused on every call while a Coach has paused the key, or Venom Status paused it after unusual use: "This key is
+ *   paused. A Coach can resume it on Admin → Assistant keys." Requests already waiting stay, but cannot be approved until it is resumed.
  *
  * Check on request: before a write is previewed or sent for approval, the server tries it as the key's Coach and rolls
  * it back, so a change the app would refuse comes back at once as 422 (or 409) with the app's message.
@@ -65,6 +67,20 @@ export const ASSISTANT_EXPIRY_REMINDER_DAYS = [7, 1] as const;
 export const ASSISTANT_PREVIEW_VISIBLE_LINES = 10;
 /** Most preview lines one request may carry; an operation touching more must be split. */
 export const ASSISTANT_PREVIEW_MAX_LINES = 500;
+
+// Unusual-use alerts and pause (owner decision, December 3, 2026). The owning Coach is told, at most once per key per kind per day.
+/** Read calls in the last 24 hours that count as unusually many. */
+export const ASSISTANT_ALERT_READS_PER_DAY = 500;
+/** Refused calls (401, 403 or 422) in one hour that count as repeated refusals. */
+export const ASSISTANT_ALERT_REFUSALS_PER_HOUR = 20;
+/** The first use after this many days without use is flagged. */
+export const ASSISTANT_ALERT_QUIET_DAYS = 14;
+/** Requests sent for approval in the last 24 hours that count as unusually many. */
+export const ASSISTANT_ALERT_REQUESTS_PER_DAY = 15;
+/** Reads or refusals this many times their alert level pause the key automatically. */
+export const ASSISTANT_ALERT_PAUSE_MULTIPLIER = 3;
+export const ASSISTANT_ALERT_KINDS = ["manyReads", "refusals", "afterQuiet", "manyRequests"] as const;
+export type AssistantAlertKind = (typeof ASSISTANT_ALERT_KINDS)[number];
 
 /**
  * What a write will do, built on the server from records: `summary` is the one question the Coach answers, `note` at most
@@ -315,7 +331,7 @@ export type AssistantRequestStatus = {
   /** The operation's result after approval, or the app's message when it was refused at approval time. */
   result: unknown; failureMessage: string | null;
 };
-export type AssistantErrorCode = "bad_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "rejected" | "rate_limited" | "server_error" | "disabled";
+export type AssistantErrorCode = "bad_request" | "unauthorized" | "forbidden" | "paused" | "not_found" | "conflict" | "rejected" | "rate_limited" | "server_error" | "disabled";
 export type AssistantErrorBody = { error: { code: AssistantErrorCode; message: string; nextStep: string; retryAfterMs?: number } };
 
 // Coach app (Convex public functions in convex/assistantKeys.ts):
@@ -324,8 +340,10 @@ export type AssistantErrorBody = { error: { code: AssistantErrorCode; message: s
 //   mutation updateKey({ keyId, name?, scopes?, confirmationMode? }) -> null
 //   mutation renewKey({ keyId, expiry })                   -> { expiresAt }   extends from the later of now and the current expiry
 //   mutation revokeKey({ keyId })                          -> null      any Coach may revoke any key (audited)
+//   mutation pauseKey({ keyId })                           -> null      any Coach may pause any working key (audited; the owner is told)
+//   mutation resumeKey({ keyId })                          -> null      any Coach may resume it (audited)
 //   query    otherCoachesKeys({ now })                     -> AssistantOtherKeySummary[]  working keys of other Coaches
-//   query    keyActivity({ keyId })                        -> AssistantActivityItem[]     recent decided requests and direct changes
+//   query    keyActivity({ keyId })                        -> AssistantActivityItem[]     recent decided requests, direct changes and unusual-use alerts
 //   query    featureState({})                              -> { enabled: boolean }        the server switch ASSISTANT_KEYS_ENABLED
 //   query    listPendingRequests({})                       -> AssistantPendingRequestSummary[]  (this Coach's keys only)
 //   mutation approvePendingRequest({ requestId })          -> { status: "approved" | "failed", failureMessage: string | null }
@@ -336,17 +354,26 @@ export const ASSISTANT_KEYS_PATH = "/assistant-keys";
 export type AssistantKeySummary = {
   keyId: string; name: string; prefix: string; scopes: AssistantScopes; confirmationMode: AssistantConfirmationMode;
   createdAt: number; lastUsedAt: number | null; expiresAt: number; revokedAt: number | null; state: "active" | "expired" | "revoked";
+  /** When the key was paused, or null. A paused key is refused on every call until a Coach resumes it. */
+  pausedAt: number | null;
+  /** Who paused it: a Coach's name, or null when Venom Status paused it after unusual use (then pausedReason says why). */
+  pausedBy: string | null; pausedReason: string | null;
 };
 export type AssistantPendingRequestSummary = {
   requestId: string; keyId: string; keyName: string; operation: AssistantOperationName; operationLabel: string;
   category: AssistantCategory; sensitive: boolean; preview: string; previewNote: string[]; previewLines: string[]; createdAt: number; expiresAt: number;
   /** Runs a background job after approval (fundraiser posting, fee correction or removal). */
   background: boolean;
+  /** The key is paused, so this request cannot be approved until a Coach resumes the key (it can still be denied). */
+  keyPaused: boolean;
 };
-export type AssistantOtherKeySummary = { keyId: string; name: string; prefix: string; coachName: string; expiresAt: number; lastUsedAt: number | null };
+export type AssistantOtherKeySummary = { keyId: string; name: string; prefix: string; coachName: string; expiresAt: number; lastUsedAt: number | null; pausedAt: number | null };
 export type AssistantActivityItem = {
-  requestId: string; operation: AssistantOperationName; operationLabel: string; status: Exclude<AssistantRequestStatusName, "pending">;
+  kind: "request"; requestId: string; operation: AssistantOperationName; operationLabel: string; status: Exclude<AssistantRequestStatusName, "pending">;
   preview: string; previewNote: string[]; at: number; failureMessage: string | null;
+} | {
+  /** An unusual-use alert, in plain words (no student names). autoPaused: Venom Status paused the key because of it. */
+  kind: "alert"; alertId: string; alertKind: AssistantAlertKind; message: string; autoPaused: boolean; at: number;
 };
 /** Operations whose approval starts work that finishes in the background. */
 export const ASSISTANT_BACKGROUND_OPERATIONS: readonly AssistantOperationName[] = ["fundraisers.postTotals", "fees.correctCharge", "events.editStudents"];

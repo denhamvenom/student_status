@@ -391,6 +391,12 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     /** Stored values may include the retired "none"; it is read as "all" (effectiveConfirmationMode in shared/assistant-keys.ts). */
     scopes: assistantScopesValidator, confirmationMode: assistantStoredModeValidator,
     createdAt: v.number(), lastUsedAt: v.optional(v.number()), expiresAt: v.number(), revokedAt: v.optional(v.number()),
+    /** Paused: refused on every call until a Coach resumes it. pausedBy is empty when Venom Status paused it after unusual use (pausedReason says why). */
+    pausedAt: v.optional(v.number()), pausedBy: v.optional(v.id("appUsers")), pausedReason: v.optional(v.string()),
+    /** Refused calls (401, 403, 422) counted in one clock hour, for the repeated-refusals alert. Cheap: one counter, no row per refusal. */
+    refusalHour: v.optional(v.number()), refusalCount: v.optional(v.number()),
+    /** Unusual-use checks count from here (set when a Coach resumes the key, so the same use does not pause it again). */
+    usageCheckedFrom: v.optional(v.number()),
   }).index("by_tokenHash", ["tokenHash"]).index("by_coachId_and_createdAt", ["coachId", "createdAt"]).index("by_expiresAt", ["expiresAt"]),
   /** Writes from an assistant key that wait for the owning Coach's approval in the app. */
   assistantRequests: defineTable({
@@ -407,6 +413,10 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     decidedAt: v.optional(v.number()), decidedBy: v.optional(v.id("appUsers")), resultJson: v.optional(v.string()), failureMessage: v.optional(v.string()),
   }).index("by_coachId_and_status_and_createdAt", ["coachId", "status", "createdAt"]).index("by_keyId_and_status", ["keyId", "status"]).index("by_status_and_expiresAt", ["status", "expiresAt"])
     .index("by_keyId_and_requestKey", ["keyId", "requestKey"]).index("by_keyId_and_createdAt", ["keyId", "createdAt"]),
+  /** Unusual-use alerts for a key, shown in its Recent activity. One per key per kind per day (an automatic pause is always recorded). */
+  assistantAlerts: defineTable({
+    keyId: v.id("assistantKeys"), coachId: v.id("appUsers"), kind: v.union(v.literal("manyReads"), v.literal("refusals"), v.literal("afterQuiet"), v.literal("manyRequests")), message: v.string(), autoPaused: v.boolean(), createdAt: v.number(),
+  }).index("by_keyId_and_createdAt", ["keyId", "createdAt"]).index("by_keyId_and_kind_and_createdAt", ["keyId", "kind", "createdAt"]),
   /** assistantKeyId/assistantKeyName: set when the Coach acted through an assistant key. */
   audit: defineTable({ actorId: v.id("appUsers"), entity: v.string(), entityId: v.string(), action: v.string(), beforeJson: v.optional(v.string()), afterJson: v.optional(v.string()), reason: v.optional(v.string()), at: v.number(), assistantKeyId: v.optional(v.id("assistantKeys")), assistantKeyName: v.optional(v.string()) })
     .index("by_entity_and_entityId", ["entity", "entityId"]).index("by_actorId_and_at", ["actorId", "at"]),

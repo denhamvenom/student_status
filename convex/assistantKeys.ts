@@ -19,6 +19,7 @@ import { requireMaintenanceAccess } from "./lib/maintenanceAccess";
 import { requireDeveloperAccountAllowed } from "./lib/developerSignIn";
 import { notifyUsers } from "./lib/notify";
 import { assistantRefs } from "./lib/assistantRefs";
+import { checkKeyUsage, countRefusal, noteUseAfterQuiet } from "./lib/assistantAlerts";
 
 type Ctx = QueryCtx | MutationCtx;
 type Key = Doc<"assistantKeys">;
@@ -56,6 +57,7 @@ async function liveKey(ctx: Ctx, key: Key | null, now: number): Promise<{ key: K
   if (!key) throw assistantError("unauthorized", "This assistant key isn't recognized on this Venom Status deployment.", "Check that the key was copied in full and belongs to this deployment (a development key works only on development). A Coach can create a new key in Venom Status.");
   if (key.revokedAt !== undefined) throw assistantError("unauthorized", `The assistant key "${key.name}" was revoked.`, "Ask the Coach who owns it for a new key.");
   if (key.expiresAt <= now) throw assistantError("unauthorized", `The assistant key "${key.name}" has expired.`, "The Coach who owns it can renew it in Venom Status.");
+  if (key.pausedAt !== undefined) throw assistantError("paused", "This key is paused.", "A Coach can resume it on Admin → Assistant keys.");
   const coach = await ctx.db.get(key.coachId);
   if (!coach || !coach.active || coach.role !== "coach") throw assistantError("unauthorized", `The account that owns the assistant key "${key.name}" is no longer an active Coach, so the key doesn't work.`, "Ask a current Coach to create a new key.");
   try {
@@ -152,7 +154,11 @@ export const authorizeRequest = internalMutation({
     const { key, coach } = await liveKey(ctx, await keyByHash(ctx, args.tokenHash), now);
     const limit = await limiter.limit(ctx, "assistantRequest", { key: key._id });
     if (!limit.ok) throw assistantError("rate_limited", "This assistant key sent too many requests in the last minute.", "Wait a moment, then try again.", limit.retryAfter);
-    if (key.lastUsedAt === undefined || now - key.lastUsedAt >= LAST_USED_GRANULARITY_MS) await ctx.db.patch(key._id, { lastUsedAt: now });
+    if (key.lastUsedAt === undefined || now - key.lastUsedAt >= LAST_USED_GRANULARITY_MS) {
+      // The first use after a long quiet period tells the owner (once a day). Check before lastUsedAt moves.
+      await noteUseAfterQuiet(ctx, key, coach, now);
+      await ctx.db.patch(key._id, { lastUsedAt: now });
+    }
     return { keyId: key._id, keyName: key.name, keyPrefix: key.prefix, coachName: coach.name, scopes: key.scopes, confirmationMode: effectiveConfirmationMode(key.confirmationMode), createdAt: key.createdAt, expiresAt: key.expiresAt, lastUsedAt: key.lastUsedAt ?? null };
   },
 });
@@ -369,6 +375,7 @@ const keySummary = v.object({
   keyId: v.id("assistantKeys"), name: v.string(), prefix: v.string(), scopes: assistantScopesValidator, confirmationMode: assistantModeValidator,
   createdAt: v.number(), lastUsedAt: v.union(v.number(), v.null()), expiresAt: v.number(), revokedAt: v.union(v.number(), v.null()),
   state: v.union(v.literal("active"), v.literal("expired"), v.literal("revoked")),
+  pausedAt: v.union(v.number(), v.null()), pausedBy: v.union(v.string(), v.null()), pausedReason: v.union(v.string(), v.null()),
 });
 
 /** This Coach's keys, newest first. `now` is the browser's clock and only decides the "expired" label. */
@@ -377,17 +384,23 @@ export const listKeys = query({
   handler: async (ctx, args) => {
     const coach = await requireCoach(ctx);
     const keys = await ctx.db.query("assistantKeys").withIndex("by_coachId_and_createdAt", q => q.eq("coachId", coach._id)).order("desc").take(100);
-    return keys.map(key => ({
-      keyId: key._id, name: key.name, prefix: key.prefix, scopes: key.scopes, confirmationMode: effectiveConfirmationMode(key.confirmationMode), createdAt: key.createdAt, lastUsedAt: key.lastUsedAt ?? null,
-      expiresAt: key.expiresAt, revokedAt: key.revokedAt ?? null, state: key.revokedAt !== undefined ? "revoked" as const : key.expiresAt <= args.now ? "expired" as const : "active" as const,
-    }));
+    const out = [];
+    for (const key of keys) {
+      const pausedBy = key.pausedBy ? (await ctx.db.get(key.pausedBy))?.name ?? "A Coach" : null;
+      out.push({
+        keyId: key._id, name: key.name, prefix: key.prefix, scopes: key.scopes, confirmationMode: effectiveConfirmationMode(key.confirmationMode), createdAt: key.createdAt, lastUsedAt: key.lastUsedAt ?? null,
+        expiresAt: key.expiresAt, revokedAt: key.revokedAt ?? null, state: key.revokedAt !== undefined ? "revoked" as const : key.expiresAt <= args.now ? "expired" as const : "active" as const,
+        pausedAt: key.pausedAt ?? null, pausedBy, pausedReason: key.pausedReason ?? null,
+      });
+    }
+    return out;
   },
 });
 
 /** Working keys that belong to other Coaches, so any Coach can revoke one (owner decision, December 2, 2026). */
 export const otherCoachesKeys = query({
   args: { now: v.number() },
-  returns: v.array(v.object({ keyId: v.id("assistantKeys"), name: v.string(), prefix: v.string(), coachName: v.string(), expiresAt: v.number(), lastUsedAt: v.union(v.number(), v.null()) })),
+  returns: v.array(v.object({ keyId: v.id("assistantKeys"), name: v.string(), prefix: v.string(), coachName: v.string(), expiresAt: v.number(), lastUsedAt: v.union(v.number(), v.null()), pausedAt: v.union(v.number(), v.null()) })),
   handler: async (ctx, args) => {
     const coach = await requireCoach(ctx);
     const keys = await ctx.db.query("assistantKeys").withIndex("by_expiresAt", q => q.gt("expiresAt", args.now)).take(200);
@@ -395,7 +408,7 @@ export const otherCoachesKeys = query({
     for (const key of keys) {
       if (key.coachId === coach._id || key.revokedAt !== undefined) continue;
       const owner = await ctx.db.get(key.coachId);
-      out.push({ keyId: key._id, name: key.name, prefix: key.prefix, coachName: owner?.name ?? "Former Coach", expiresAt: key.expiresAt, lastUsedAt: key.lastUsedAt ?? null });
+      out.push({ keyId: key._id, name: key.name, prefix: key.prefix, coachName: owner?.name ?? "Former Coach", expiresAt: key.expiresAt, lastUsedAt: key.lastUsedAt ?? null, pausedAt: key.pausedAt ?? null });
     }
     return out;
   },
@@ -477,11 +490,52 @@ export const revokeKey = mutation({
   },
 });
 
+/** Shown to the Coach who tries to approve a request while its key is paused. */
+export const ASSISTANT_PAUSED_APPROVAL = "This assistant key is paused, so this request can’t be approved yet. Resume the key on Admin → Assistant keys, then approve it. Nothing was changed.";
+
+/** Pauses a working key at once: every call is refused until a Coach resumes it. Any Coach may pause any key; the owner is told. */
+export const pauseKey = mutation({
+  args: { keyId: v.id("assistantKeys") }, returns: v.null(),
+  handler: async (ctx, args) => {
+    const coach = await requireCoach(ctx);
+    const key = await ctx.db.get(args.keyId);
+    if (!key) throw new ConvexError("This assistant key was not found. Reload to see the keys.");
+    if (key.revokedAt !== undefined) throw new ConvexError("This assistant key was revoked, so it can’t be paused.");
+    if (key.pausedAt !== undefined) return null;
+    const now = Date.now();
+    await ctx.db.patch(key._id, { pausedAt: now, pausedBy: coach._id, pausedReason: undefined });
+    await audit(ctx, coach, "assistantKeys", key._id, "pauseAssistantKey", null, { pausedAt: now, ownerId: key.coachId, pausedByOwner: key.coachId === coach._id });
+    if (key.coachId !== coach._id) {
+      await notifyUsers(ctx, { userIds: [key.coachId], title: "Assistant key paused", body: `${coach.name} paused your assistant key “${key.name}”. It won’t work until a Coach resumes it on Admin → Assistant keys.`, url: ASSISTANT_KEYS_PATH, category: "staff" });
+    }
+    return null;
+  },
+});
+
+/** Resumes a paused key. Unusual-use counting starts again from now, so the use that paused it does not pause it again. */
+export const resumeKey = mutation({
+  args: { keyId: v.id("assistantKeys") }, returns: v.null(),
+  handler: async (ctx, args) => {
+    const coach = await requireCoach(ctx);
+    const key = await ctx.db.get(args.keyId);
+    if (!key) throw new ConvexError("This assistant key was not found. Reload to see the keys.");
+    if (key.revokedAt !== undefined) throw new ConvexError("This assistant key was revoked, so it can’t be resumed. Create a new key instead.");
+    if (key.pausedAt === undefined) return null;
+    const now = Date.now();
+    await ctx.db.patch(key._id, { pausedAt: undefined, pausedBy: undefined, pausedReason: undefined, usageCheckedFrom: now, refusalHour: undefined, refusalCount: undefined });
+    await audit(ctx, coach, "assistantKeys", key._id, "resumeAssistantKey", { pausedAt: key.pausedAt }, { resumedAt: now, ownerId: key.coachId, resumedByOwner: key.coachId === coach._id });
+    if (key.coachId !== coach._id) {
+      await notifyUsers(ctx, { userIds: [key.coachId], title: "Assistant key resumed", body: `${coach.name} resumed your assistant key “${key.name}”. It works again.`, url: ASSISTANT_KEYS_PATH, category: "staff" });
+    }
+    return null;
+  },
+});
+
 // ---------- Coach app: pending requests and activity ----------
 
 const pendingSummary = v.object({
   requestId: v.id("assistantRequests"), keyId: v.id("assistantKeys"), keyName: v.string(), operation: v.string(), operationLabel: v.string(),
-  category: assistantCategoryValidator, sensitive: v.boolean(), ...previewFields, createdAt: v.number(), expiresAt: v.number(), background: v.boolean(),
+  category: assistantCategoryValidator, sensitive: v.boolean(), ...previewFields, createdAt: v.number(), expiresAt: v.number(), background: v.boolean(), keyPaused: v.boolean(),
 });
 
 /** Requests from this Coach's keys waiting for approval, oldest first, each with its server-built question, note and details. `now` (the browser's clock) hides ones that already expired. */
@@ -495,19 +549,25 @@ export const listPendingRequests = query({
       if (row.expiresAt <= args.now || !isAssistantOperationName(row.operation)) continue;
       const key = await ctx.db.get(row.keyId);
       const info = ASSISTANT_OPERATIONS[row.operation];
-      out.push({ requestId: row._id, keyId: row.keyId, keyName: key?.name ?? "Deleted key", operation: row.operation, operationLabel: info.label, category: info.category, sensitive: isSensitiveOperation(row.operation), preview: row.preview, previewNote: row.previewNote ?? [], previewLines: row.previewLines ?? [], createdAt: row.createdAt, expiresAt: row.expiresAt, background: ASSISTANT_BACKGROUND_OPERATIONS.includes(row.operation) });
+      out.push({ requestId: row._id, keyId: row.keyId, keyName: key?.name ?? "Deleted key", operation: row.operation, operationLabel: info.label, category: info.category, sensitive: isSensitiveOperation(row.operation), preview: row.preview, previewNote: row.previewNote ?? [], previewLines: row.previewLines ?? [], createdAt: row.createdAt, expiresAt: row.expiresAt, background: ASSISTANT_BACKGROUND_OPERATIONS.includes(row.operation), keyPaused: key?.pausedAt !== undefined });
     }
     return out;
   },
 });
 
-const activityItem = v.object({
-  requestId: v.id("assistantRequests"), operation: v.string(), operationLabel: v.string(),
-  status: v.union(v.literal("approved"), v.literal("denied"), v.literal("expired"), v.literal("failed"), v.literal("done")),
-  preview: v.string(), previewNote: v.array(v.string()), at: v.number(), failureMessage: v.union(v.string(), v.null()),
-});
+const activityItem = v.union(
+  v.object({
+    kind: v.literal("request"), requestId: v.id("assistantRequests"), operation: v.string(), operationLabel: v.string(),
+    status: v.union(v.literal("approved"), v.literal("denied"), v.literal("expired"), v.literal("failed"), v.literal("done")),
+    preview: v.string(), previewNote: v.array(v.string()), at: v.number(), failureMessage: v.union(v.string(), v.null()),
+  }),
+  v.object({
+    kind: v.literal("alert"), alertId: v.id("assistantAlerts"), alertKind: v.union(v.literal("manyReads"), v.literal("refusals"), v.literal("afterQuiet"), v.literal("manyRequests")),
+    message: v.string(), autoPaused: v.boolean(), at: v.number(),
+  }),
+);
 
-/** One of this Coach's keys: its latest answered, expired and failed requests and the changes it made right away, newest first. */
+/** One of this Coach's keys: its latest answered, expired and failed requests, the changes it made right away and its unusual-use alerts, newest first. */
 export const keyActivity = query({
   args: { keyId: v.id("assistantKeys"), now: v.number() }, returns: v.array(activityItem),
   handler: async (ctx, args) => {
@@ -519,9 +579,11 @@ export const keyActivity = query({
       if (out.length >= ACTIVITY_LIMIT || !isAssistantOperationName(row.operation)) continue;
       const status = row.status === "pending" ? (row.expiresAt <= args.now ? "expired" as const : null) : row.status;
       if (status === null) continue;
-      out.push({ requestId: row._id, operation: row.operation, operationLabel: ASSISTANT_OPERATIONS[row.operation].label, status, preview: row.preview, previewNote: row.previewNote ?? [], at: row.decidedAt ?? row.expiresAt, failureMessage: row.failureMessage ?? null });
+      out.push({ kind: "request" as const, requestId: row._id, operation: row.operation, operationLabel: ASSISTANT_OPERATIONS[row.operation].label, status, preview: row.preview, previewNote: row.previewNote ?? [], at: row.decidedAt ?? row.expiresAt, failureMessage: row.failureMessage ?? null });
     }
-    return out;
+    const alerts = await ctx.db.query("assistantAlerts").withIndex("by_keyId_and_createdAt", q => q.eq("keyId", key._id)).order("desc").take(ACTIVITY_LIMIT);
+    const items = [...out, ...alerts.map(alert => ({ kind: "alert" as const, alertId: alert._id, alertKind: alert.kind, message: alert.message, autoPaused: alert.autoPaused, at: alert.createdAt }))];
+    return items.sort((a, b) => b.at - a.at).slice(0, ACTIVITY_LIMIT);
   },
 });
 
@@ -598,6 +660,9 @@ export const approvePendingRequest = mutation({
       await ctx.db.patch(request._id, { status: "expired", decidedAt: now });
       return { status: "expired" as const, failureMessage: "That request expired before it was approved. Nothing was changed. If it's still needed, ask the assistant to send it again." };
     }
+    // A paused key's requests stay waiting (not failed), so they can be approved after the key is resumed.
+    const owningKey = await ctx.db.get(request.keyId);
+    if (owningKey?.pausedAt !== undefined) throw new ConvexError(ASSISTANT_PAUSED_APPROVAL);
     const fail = async (failureMessage: string) => {
       await ctx.db.patch(request._id, { status: "failed", decidedAt: now, decidedBy: coach._id, failureMessage });
       await audit(ctx, coach, "assistantRequests", request._id, "assistantRequestFailed", null, { operation: request.operation, failureMessage });
@@ -648,6 +713,40 @@ export const sendExpiryReminders = internalMutation({
         });
       }
     }
+    return null;
+  },
+});
+
+/** Counts one refused call (401, 403 or 422) for a key, for the repeated-refusals alert. Called by the HTTP layer; never fails a request. */
+export const recordRefusal = internalMutation({
+  args: { keyId: v.id("assistantKeys") }, returns: v.null(),
+  handler: async (ctx, args) => {
+    await countRefusal(ctx, args.keyId, Date.now());
+    return null;
+  },
+});
+
+/** Hourly: looks at each recently used working key and schedules its own unusual-use check (one small job per key). Does nothing while keys are turned off. */
+export const checkUnusualUse = internalMutation({
+  args: {}, returns: v.null(),
+  handler: async ctx => {
+    if (!assistantKeysEnabled()) return null;
+    const now = Date.now();
+    const keys = await ctx.db.query("assistantKeys").withIndex("by_expiresAt", q => q.gt("expiresAt", now)).take(500);
+    for (const key of keys) {
+      if (key.revokedAt !== undefined || key.pausedAt !== undefined || key.lastUsedAt === undefined || key.lastUsedAt < now - DAY_MS) continue;
+      await ctx.scheduler.runAfter(0, assistantRefs.checkKeyUsage, { keyId: key._id });
+    }
+    return null;
+  },
+});
+
+/** One key's unusual-use check: tells the owner once per kind per day, and pauses the key on a severe trip. */
+export const checkKeyUsageNow = internalMutation({
+  args: { keyId: v.id("assistantKeys") }, returns: v.null(),
+  handler: async (ctx, args) => {
+    if (!assistantKeysEnabled()) return null;
+    await checkKeyUsage(ctx, args.keyId, Date.now());
     return null;
   },
 });

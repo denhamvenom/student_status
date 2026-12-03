@@ -35,6 +35,7 @@ export const assistantKeysCopy = {
     homeLink: 'Open Assistant keys',
     context: (operation: string) => `: ${operation}`,
     dismiss: 'Dismiss',
+    keyPaused: 'This key is paused, so this request can’t be approved yet. Resume the key on this page to approve it. You can still deny it.',
   },
 
   keys: {
@@ -43,6 +44,14 @@ export const assistantKeysCopy = {
     empty: 'You have no assistant keys yet. Create one to let an assistant on your computer help with Venom Status.',
     startsWith: (prefix: string) => `Key starts with ${prefix}`,
     states: { active: 'Active', expired: 'Expired', revoked: 'Revoked' },
+    paused: 'Paused',
+    pausedBy: (name: string) => `Paused by ${name}. The assistant is refused until a Coach resumes this key.`,
+    pausedAuto: (reason: string) => `Venom Status paused this key. ${reason} The assistant is refused until a Coach resumes it.`,
+    pause: 'Pause',
+    resume: 'Resume',
+    pausedDone: (name: string) => `“${name}” is paused. It won’t work until a Coach resumes it.`,
+    resumedDone: (name: string) => `“${name}” was resumed. It works again.`,
+    pauseFailed: 'The key was not changed. Reload the page, then try again.',
     canNothing: 'Can’t see or change anything yet.',
     canChange: (labels: string) => `Can see and change: ${labels}`,
     canSee: (labels: string) => `Can see: ${labels}`,
@@ -73,11 +82,12 @@ export const assistantKeysCopy = {
     hide: 'Hide recent activity',
     none: 'Nothing yet.',
     status: { approved: 'Approved', denied: 'Denied', expired: 'Expired', failed: 'Not made', done: 'Made right away' },
+    alert: 'Unusual use',
   },
 
   others: {
     heading: 'Other Coaches’ keys',
-    hint: 'Any Coach can revoke a key that should stop working. Its owner is told.',
+    hint: 'Any Coach can pause or revoke a key that should stop working. Its owner is told.',
     owner: (name: string) => `Belongs to ${name}`,
     revokeBody: 'It stops working right away, and anything it was waiting to do is denied. The Coach who owns it is told. You can’t undo this.',
   },

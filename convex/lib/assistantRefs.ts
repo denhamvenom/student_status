@@ -30,4 +30,7 @@ export const assistantRefs = {
   executeApproved: makeFunctionReference<"mutation", { requestId: Id<"assistantRequests">; approverId: Id<"appUsers"> }, null>("assistantKeys:executeApproved"),
   sendExpiryReminders: makeFunctionReference<"mutation", Record<string, never>, null>("assistantKeys:sendExpiryReminders"),
   expirePendingRequests: makeFunctionReference<"mutation", Record<string, never>, null>("assistantKeys:expirePendingRequests"),
+  recordRefusal: makeFunctionReference<"mutation", { keyId: Id<"assistantKeys"> }, null>("assistantKeys:recordRefusal"),
+  checkUnusualUse: makeFunctionReference<"mutation", Record<string, never>, null>("assistantKeys:checkUnusualUse"),
+  checkKeyUsage: makeFunctionReference<"mutation", { keyId: Id<"assistantKeys"> }, null>("assistantKeys:checkKeyUsageNow"),
 };

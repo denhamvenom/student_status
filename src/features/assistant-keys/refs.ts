@@ -14,6 +14,8 @@ export const assistantKeyRefs = {
   updateKey: makeFunctionReference<'mutation', { keyId: string; name?: string; scopes?: AssistantScopes; confirmationMode?: AssistantConfirmationMode }, null>('assistantKeys:updateKey'),
   renewKey: makeFunctionReference<'mutation', { keyId: string; expiry: AssistantExpiryChoice }, { expiresAt: number }>('assistantKeys:renewKey'),
   revokeKey: makeFunctionReference<'mutation', { keyId: string }, null>('assistantKeys:revokeKey'),
+  pauseKey: makeFunctionReference<'mutation', { keyId: string }, null>('assistantKeys:pauseKey'),
+  resumeKey: makeFunctionReference<'mutation', { keyId: string }, null>('assistantKeys:resumeKey'),
   listPendingRequests: makeFunctionReference<'query', { now: number }, AssistantPendingRequestSummary[]>('assistantKeys:listPendingRequests'),
   approvePendingRequest: makeFunctionReference<'mutation', { requestId: string }, { status: 'approved' | 'failed' | 'expired'; failureMessage: string | null }>('assistantKeys:approvePendingRequest'),
   denyPendingRequest: makeFunctionReference<'mutation', { requestId: string }, null>('assistantKeys:denyPendingRequest'),

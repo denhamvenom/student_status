@@ -17,4 +17,6 @@ crons.cron("update team spreadsheets", "0 * * * *", makeFunctionReference<"mutat
 // Assistant keys: expiry reminders to the owning Coach (daily, idempotent) and expiring requests left waiting over 24 hours.
 crons.cron("assistant key expiry reminders", "0 15 * * *", assistantRefs.sendExpiryReminders, {});
 crons.cron("expire assistant requests", "20 * * * *", assistantRefs.expirePendingRequests, {});
+// Hourly; looks for unusual use of each recently used assistant key (many reads, repeated refusals, many requests) and tells the owning Coach. Does nothing while assistant keys are turned off.
+crons.cron("check assistant key use", "40 * * * *", assistantRefs.checkUnusualUse, {});
 export default crons;
