@@ -128,6 +128,22 @@ const CASES: Case[] = [
     drift: f => f.t.run(async ctx => { const fundraiser = await ctx.db.get(f.ids.fundraiser); await ctx.db.patch(f.ids.fundraiser, { revision: fundraiser!.revision + 1 }); }),
   },
   {
+    operation: "fundraisers.postTeamAmounts", args: f => ({ fundraiserId: f.ids.fundraiser, lines: [{ label: "Entergy", amountCents: 101_000 }, { label: "Mentor", amountCents: 10_500, note: "Cash at the booth" }], reason: "Sponsor checks, week 1", requestKey: "team-money-0001" }),
+    summary: /^Can I add \$1,115\.00 of team money to the “Freezer Raffle” fundraiser \(“Entergy” \$1,010\.00, “Mentor” \$105\.00\)\?$/,
+    note: ["No student’s money will change.", "Reason: Sponsor checks, week 1"],
+    lines: ["“Entergy”: $1,010.00", "“Mentor”: $105.00 (note: “Cash at the booth”)"],
+    effect: async f => {
+      const lines = await f.t.run(ctx => ctx.db.query("fundraiserTeamLines").withIndex("by_fundraiserId", q => q.eq("fundraiserId", f.ids.fundraiser)).take(10));
+      expect(lines.map(line => [line.label, line.amountCents]).sort()).toEqual([["Entergy", 101_000], ["Mentor", 10_500]]);
+      expect(await f.t.run(ctx => ctx.db.get(f.ids.fundraiser))).toMatchObject({ teamOnlyCents: 111_500, revision: 1 });
+      // No student's money changed.
+      expect(await f.t.run(ctx => ctx.db.query("fundraiserStudentTotals").take(10))).toHaveLength(0);
+      expect(await f.t.run(ctx => financialAccount(ctx, f.ids.ava))).toMatchObject({ knownRaisedCents: 0, fundraisingAvailableCents: 0 });
+      expect((await f.t.run(ctx => ctx.db.get(f.ids.charge)))?.appliedCents).toBe(0);
+    },
+    drift: f => f.t.run(async ctx => { const fundraiser = await ctx.db.get(f.ids.fundraiser); await ctx.db.patch(f.ids.fundraiser, { revision: fundraiser!.revision + 1 }); }),
+  },
+  {
     operation: "fees.addCharge", args: f => ({ studentIds: [f.ids.ava, f.ids.ben], label: "Synthetic travel fee", amountCents: 7_500, dueAt: Date.UTC(2027, 0, 15, 18), requestKey: "travel-fee-0001" }),
     summary: /^Can I add a \$75\.00 “Synthetic travel fee” fee to 2 students, due Jan 15, 2027\?$/,
     note: ["Each student's available funds pay it at once in fee order, and Parents are notified. Total added: $150.00."], lines: ["Ava Synthetic: Balance due now $25.00", "Ben Synthetic: Balance due now $0.00"],
@@ -396,6 +412,7 @@ describe("assistant operations: one card per change, and the first answer for a 
   it.each<[string, (f: Fixture) => Record<string, unknown>]>([
     ["fees.correctCharge", f => ({ chargeId: f.ids.charge, kind: "cancellation", newAmountCents: 1_000, reason: "Shirt size changed to youth", requestKey: "shirt-fix-0001" })],
     ["fundraisers.postTotals", f => ({ fundraiserId: f.ids.fundraiser, rows: [{ studentId: f.ids.ben, grossCents: 4_000 }], reason: "Freezer Raffle sheet, week 1", requestKey: "raffle-week-0001" })],
+    ["fundraisers.postTeamAmounts", f => CASES.find(c => c.operation === "fundraisers.postTeamAmounts")!.args(f)],
     ["events.create", f => CASES.find(c => c.operation === "events.create")!.args(f)],
     ["fees.recordPayments", f => CASES.find(c => c.operation === "fees.recordPayments")!.args(f)],
   ])("%s with the same requestKey returns the first answer after approval and changes nothing twice", async (operation, build) => {
@@ -422,7 +439,7 @@ describe("assistant operations: one card per change, and the first answer for a 
     expect((await f.runOp(token, operation, args())).body.repeat).toBe(true);
     expect(await made()).toEqual(before);
     const reused = await f.runOp(token, operation, { ...args(), ...(operation === "fees.correctCharge" ? { newAmountCents: 900 } : { reason: "A different synthetic reason" }) });
-    if (operation === "fees.correctCharge" || operation === "fundraisers.postTotals") {
+    if (operation === "fees.correctCharge" || operation === "fundraisers.postTotals" || operation === "fundraisers.postTeamAmounts") {
       expect(reused.status).toBe(400);
       expect(reused.body.error?.message).toMatch(/requestKey was already used for a different change/);
     }
@@ -685,5 +702,52 @@ describe("assistant operations: never-allowed changes", { timeout: SLOW_FIXTURE_
     expect((await f.runOp(token, operation, {})).status).toBe(404);
     const listed = await f.call(token, "GET", "/operations");
     expect((listed.body.operations as { name: string }[]).map(op => op.name)).not.toContain(operation);
+  });
+});
+
+describe("fundraisers.postTeamAmounts", () => {
+  const ask = (f: Fixture, token: string, extra: Record<string, unknown> = {}, requestKey = "team-dup-0001") => f.runOp(token, "fundraisers.postTeamAmounts", { fundraiserId: f.ids.fundraiser, lines: [{ label: "Entergy", amountCents: 101_000 }], reason: "Sponsor check, week 1", requestKey, ...extra });
+  const approveFirst = async (f: Fixture, pending: { body: Record<string, unknown> }) => expect((await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> })).status).toBe("approved");
+
+  it("refuses a line already on the fundraiser unless allowDuplicate is true, and never lets the key remove one", async () => {
+    const f = await fixture();
+    const token = await f.newKey(ALL_WRITE, "all");
+    await approveFirst(f, await ask(f, token, {}, "team-first-0001"));
+    const repeat = await ask(f, token, {}, "team-second-0001");
+    expect(repeat.status).toBe(422);
+    expect(repeat.body.error?.message).toMatch(/“Entergy” for \$1,010\.00 is already on “Freezer Raffle”/);
+    expect((await ask(f, token, { lines: [{ label: "A", amountCents: 100 }, { label: "a", amountCents: 100 }] }, "team-twice-0001")).status).toBe(422);
+    const allowed = await ask(f, token, { allowDuplicate: true }, "team-third-0001");
+    expect(allowed.body.status).toBe("pending");
+    // The Coach sees which line repeats one already on the fundraiser.
+    const shown = await f.runOp(token, "fundraisers.postTeamAmounts", { fundraiserId: f.ids.fundraiser, lines: [{ label: "Entergy", amountCents: 101_000 }, { label: "New sponsor", amountCents: 500 }], allowDuplicate: true, reason: "Sponsor check, week 1", requestKey: "team-show-0001" }, true);
+    expect(shown.body.previewLines).toEqual(["“Entergy”: $1,010.00 (the same name and amount is already on this fundraiser)", "“New sponsor”: $5.00"]);
+    await approveFirst(f, allowed);
+    // The line records which assistant key added it.
+    expect((await f.t.run(ctx => ctx.db.query("fundraiserTeamLines").take(10))).every(line => line.viaAssistantKeyName === "Laptop")).toBe(true);
+    expect(await f.t.run(ctx => ctx.db.get(f.ids.fundraiser))).toMatchObject({ teamOnlyCents: 202_000 });
+    expect((await f.runOp(token, "fundraisers.removeTeamAmount", { lineId: "x", reason: "Entered twice by mistake" })).status).toBe(404);
+  });
+
+  it("refuses a fundraiser from another season", async () => {
+    const f = await fixture();
+    const token = await f.newKey(ALL_WRITE, "all");
+    await f.t.run(async ctx => { const old = await ctx.db.insert("seasons", { name: "Old", year: 2025, status: "archived", startsAt: 0, permissionVersion: "DRAFT", createdBy: f.ids.people.coach.app }); await ctx.db.patch(f.ids.fundraiser, { seasonId: old }); });
+    for (const [operation, args] of [["fundraisers.postTeamAmounts", { lines: [{ label: "Entergy", amountCents: 100 }], reason: "Sponsor check, week 1", requestKey: "old-season-0001" }], ["fundraisers.postTotals", { rows: [{ studentId: f.ids.ava, grossCents: 100 }], reason: "Synthetic sheet totals", requestKey: "old-season-0002" }]] as const) {
+      const response = await f.runOp(token, operation, { fundraiserId: f.ids.fundraiser, ...args });
+      expect(response.status).toBe(422);
+      expect(response.body.error?.message).toMatch(/isn't in the current season/);
+    }
+  });
+
+  it("is refused on a closed fundraiser with a plain next step, before anything is stored", async () => {
+    const f = await fixture();
+    const token = await f.newKey(ALL_WRITE, "all");
+    await f.t.run(ctx => ctx.db.patch(f.ids.fundraiser, { state: "closed" }));
+    const before = await f.footprint();
+    const response = await ask(f, token);
+    expect(response.status).toBe(422);
+    expect(response.body.error?.message).toMatch(/This fundraiser is closed, so team money can't change/);
+    expect(await f.footprint()).toEqual(before);
   });
 });

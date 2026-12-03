@@ -70,9 +70,17 @@ export default defineSchema({
     state: v.union(v.literal("draft"), v.literal("posting"), v.literal("posted"), v.literal("held"), v.literal("failed"), v.literal("closed")),
     revision: v.number(), createdBy: v.id("appUsers"), createdAt: v.number(), updatedAt: v.number(),
     postingJobId: v.optional(v.id("fundraiserPostingJobs")), creationIdempotencyKey: v.string(), creationHash: v.string(),
+    // Running total of the fundraiser's active team money lines (cents); written in the same mutation as every line change.
+    teamOnlyCents: v.optional(v.number()),
   }).index("by_seasonId_and_state", ["seasonId", "state"]).index("by_seasonId_and_nameKey", ["seasonId", "nameKey"])
     .index("by_seasonId_and_updatedAt", ["seasonId", "updatedAt"])
     .index("by_createdBy_and_creationIdempotencyKey", ["createdBy", "creationIdempotencyKey"]),
+  // Team money: sponsor, mentor or other money that belongs to the team and never to a student. Removed lines stay as history.
+  fundraiserTeamLines: defineTable({
+    fundraiserId: v.id("fundraisers"), seasonId: v.id("seasons"), label: v.string(), amountCents: v.number(), note: v.optional(v.string()),
+    reason: v.string(), recordedBy: v.id("appUsers"), recordedAt: v.number(), idempotencyKey: v.string(), viaAssistantKeyName: v.optional(v.string()),
+    removedAt: v.optional(v.number()), removedBy: v.optional(v.id("appUsers")), removeReason: v.optional(v.string()),
+  }).index("by_fundraiserId", ["fundraiserId"]).index("by_seasonId", ["seasonId"]),
   fundraiserStudentTotals: defineTable({
     fundraiserId: v.id("fundraisers"), seasonId: v.id("seasons"), studentId: v.id("students"),
     grossCents: v.number(), teamCents: v.number(), travelCreditCents: v.number(), revision: v.number(),

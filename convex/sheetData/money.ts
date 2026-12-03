@@ -7,7 +7,7 @@ import { feeStatus } from "../lib/financeRows";
 import { effectiveChargeCents } from "../lib/chargeObligation";
 import { seasonFinanceControl } from "../lib/seasonFinance";
 import type { SheetLoader } from "../lib/sheetKinds";
-import type { Data, MoneyBalance, MoneyFee, MoneyFundraising } from "../sheetKinds/money";
+import type { Data, MoneyBalance, MoneyFee, MoneyFundraising, MoneyTeamLine } from "../sheetKinds/money";
 
 /** Students per page: each reads an account, a summary and up to MAX_FEES fees, so a page stays far inside the read limits. */
 const STUDENT_PAGE = 10;
@@ -69,6 +69,23 @@ export const fundraisingPage = internalQuery({
   },
 });
 
+/** One page of the season's team money lines (removed lines are left out). */
+export const teamMoneyPage = internalQuery({
+  args: { seasonId: v.id("seasons"), cursor: cursorArg },
+  returns: v.object({ rows: v.array(v.object({ fundraiser: v.string(), label: v.string(), amountCents: v.number(), note: v.string() })), isDone: v.boolean(), cursor: cursorArg }),
+  handler: async (ctx, args) => {
+    const page = await ctx.db.query("fundraiserTeamLines").withIndex("by_seasonId", q => q.eq("seasonId", args.seasonId)).paginate({ numItems: FUNDRAISING_PAGE, cursor: args.cursor, maximumRowsRead: FUNDRAISING_PAGE + 1 });
+    const fundraisers = new Map<Id<"fundraisers">, string>();
+    const rows: MoneyTeamLine[] = [];
+    for (const line of page.page) {
+      if (line.removedAt !== undefined) continue;
+      if (!fundraisers.has(line.fundraiserId)) fundraisers.set(line.fundraiserId, (await ctx.db.get(line.fundraiserId))?.name ?? "");
+      rows.push({ fundraiser: fundraisers.get(line.fundraiserId)!, label: line.label, amountCents: line.amountCents, note: line.note ?? "" });
+    }
+    return { rows, isDone: page.isDone, cursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
 export const load: SheetLoader<Data> = async (ctx, args) => {
   const balances: MoneyBalance[] = [], fees: MoneyFee[] = [], fundraising: MoneyFundraising[] = [];
   let cursor: string | null = null, done = false;
@@ -85,5 +102,13 @@ export const load: SheetLoader<Data> = async (ctx, args) => {
     done = result.isDone; cursor = result.cursor;
   }
   if (!done) throw new Error("Too many fundraiser totals to read");
-  return { balances, fees, fundraising };
+  const teamMoney: MoneyTeamLine[] = [];
+  cursor = null; done = false;
+  for (let page = 0; page < 200 && !done; page++) {
+    const result: { rows: MoneyTeamLine[]; isDone: boolean; cursor: string | null } = await ctx.runQuery(internal.sheetData.money.teamMoneyPage, { seasonId: args.seasonId, cursor });
+    teamMoney.push(...result.rows);
+    done = result.isDone; cursor = result.cursor;
+  }
+  if (!done) throw new Error("Too many team money lines to read");
+  return { balances, fees, fundraising, teamMoney };
 };

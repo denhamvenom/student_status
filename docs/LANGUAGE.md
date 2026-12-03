@@ -48,6 +48,7 @@ Write every new or changed user-facing string to this page. Rewrite screen by sc
 | Total money on a student's account | Available funds | Available funds | Personal available |
 | Payments not yet used for a fee | Unused payments (small breakdown line under Available funds) | Unused payments (always shown under Available funds) | Personal payments, Unused personal payments |
 | Student's share of fundraiser money | Fundraising credit (breakdown line) | Fundraising credit | travel credit, Student travel, travel share, Earned from fundraisers, Fundraising available |
+| Fundraiser money that belongs to the team (December 3) | not shown | Team money (card on a fundraiser); "Add team money"; "Includes $1,115.00 of team money" (directly under Recorded amount raised); each line has a name, an amount and an optional note; Remove asks "Why are you removing it?" (at least 8 characters) and the line stays in the history; the Add team money dialog has two steps, Who and how much, then Check and add, and its reason is optional | sponsor income, donation, other income, general fund, team-only |
 | Adults who run the team | team staff (only when it means all adults); otherwise name the role | Coach, Mentor, Travel Lead | Mentor/Staff, adult accounts |
 | Parent or guardian | parent; parent or guardian (forms and invitations) | parent | Parent / guardian, Legal guardian (except on the signed form) |
 | Putting a student on an event | Sign up (verb), signup (noun); Signed up, Waitlisted, Waiting for approval, Not signed up | Signups | registered (for events), enrollment, Participants |
@@ -189,6 +190,7 @@ Every tab and column heading in the Google spreadsheets Venom Status writes (che
 | Money (Money) | Balances | Student; Total fees; Paid so far; Paid with payments; Paid from fundraising credit; Balance due; Unused payments; Fundraising credit; Available funds (plus a Total row) |
 | | Fees | Student; Fee; Event; Amount; Paid so far; Balance due; Status (Paid, Partly paid, Unpaid or Canceled) |
 | | Fundraising | Student; Fundraiser; Raised; Team share; Fundraising credit |
+| | Team money | Fundraiser; Name; Amount; Note (plus its own Total row; removed lines are left out; the student tables above do not include it) |
 | Health (Health) | Students | Student; Grade; Date of birth (like Apr 5, 2009); Emergency contact name; Emergency contact relationship; Emergency contact phone; Allergies; Medications; Medicine permissions; Insurance provider; Insurance policy number; Physician name; Physician phone; Permission forms accepted; Permission forms not accepted yet |
 | | Adults | Name; Role; Emergency contact name; Emergency contact relationship; Emergency contact phone |
 | Event (Events) | Summary | Detail; Answer. Details: Name; Type; Starts; Ends; Place; Fee (always "See the Money folder"); Capacity (a number or "No limit"); Permission form required; Overnight; Signed up; Confirmed; Ready (not counting fees); Waitlisted; Waiting for approval; Withdrew; Mentors accepted; and, once attendance exists, Clocked in (any time); Showed up (1 hour or more); No-shows; Walk-ins |

@@ -28,7 +28,7 @@ Venom Status decides what the key may do. This program only passes requests alon
 | Permission forms (`permissions`) | `permissions.status` | none (see only; a key never signs as a parent or records a signed form) |
 | Rooms and travel (`rooms`) | `rooms.workspace` | none (see only) |
 | Fees and payments (`fees`) | `fees.charges`, `fees.owedSummary` | `fees.addCharge` (up to 50 students), `fees.recordPayment`, `fees.recordPayments` (up to 50 payments, one approval), `fees.correctCharge`, `fees.setDueDate` |
-| Student funds (`funds`) | `funds.balance`, `fundraisers.list`, `fundraisers.get` | `fundraisers.create`, `fundraisers.postTotals` (up to 100 students) |
+| Student funds (`funds`) | `funds.balance`, `fundraisers.list`, `fundraisers.get` | `fundraisers.create`, `fundraisers.postTotals` (up to 100 students), `fundraisers.postTeamAmounts` (team money from sponsors, mentors or others: up to 20 lines, never a student's money) |
 | Health information (`health`) | `health.status` | never |
 | Announcements (`announcements`) | `announcements.list` | `announcements.create` |
 

@@ -41,6 +41,9 @@
 .details dt{color:var(--text-muted)}
 .details dd{margin:0;text-align:right}
 .history{display:grid;gap:10px}
+.rowAction{justify-self:start}
+.dialogActions{display:flex;flex-wrap:wrap;gap:10px}
+.detailsNote{grid-column:1/-1;margin:0}
 .historyRow{display:grid;gap:5px;padding:12px 0;border-top:1px solid var(--border-default);font-size:14px}
 @media(max-width:1023px){.columns{grid-template-columns:1fr}.tableWrap{display:none}.mobileRows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px;padding:12px}}
 @media(max-width:479px){.card{padding:16px}.amountsCard{padding:0}.actions>:global(button){flex:1 1 140px}.shares{flex-wrap:wrap}}
