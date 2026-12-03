@@ -5,11 +5,11 @@ import { useMutation, useQuery } from 'convex/react'
 import { ConfirmAction } from '../../ConfirmAction'
 import { Button } from '../../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card'
-import { ASSISTANT_EXPIRY_CHOICES, ASSISTANT_KEYS_PATH, type AssistantKeySummary, type AssistantOtherKeySummary, type AssistantPendingRequestSummary } from '../../../shared/assistant-keys'
+import { ASSISTANT_KEYS_PATH, type AssistantConnectionLifetime, type AssistantKeySummary, type AssistantOtherKeySummary, type AssistantPendingRequestSummary } from '../../../shared/assistant-keys'
 import { NotificationsBoundary } from '../../notifications/NotificationsBoundary'
 import { assistantKeysCopy as copy } from './copy'
 import { KeyWizard } from './KeyWizard'
-import { previewLinesToShow, scopeSummaryLines } from './logic'
+import { previewLinesToShow, renewChoices, scopeSummaryLines } from './logic'
 import { assistantKeyRefs } from './refs'
 import { formatDate, formatDateTime, useCoarseNow } from './time'
 
@@ -134,6 +134,7 @@ function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const [showActivity, setShowActivity] = useState(false)
+  const connector = item.source === 'connector'
   const context = <span className="sr-only"> {item.name}</span>
   const stateBadge = item.state === 'active' ? 'badge-ready' : item.state === 'expired' ? 'badge-todo' : 'badge-open'
 
@@ -146,7 +147,7 @@ function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit
     } catch (cause) { setProblem(userFacingError(cause, copy.keys.pauseFailed)) } finally { setBusy(false) }
   }
 
-  async function renewFor(expiry: (typeof ASSISTANT_EXPIRY_CHOICES)[number]) {
+  async function renewFor(expiry: AssistantConnectionLifetime) {
     setBusy(true); setProblem('')
     try { const result = await renew({ keyId: item.keyId, expiry }); setRenewing(false); onMessage(copy.keys.renewed(formatDate(result.expiresAt))) } catch (cause) { setProblem(userFacingError(cause, copy.keys.renewFailed)) } finally { setBusy(false) }
   }
@@ -155,10 +156,11 @@ function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit
     <div className="flex flex-wrap items-center gap-2">
       <h3 className="m-0 min-w-0 break-words">{item.name}</h3>
       <span className={`badge ${stateBadge}`}>{copy.keys.states[item.state]}</span>
+      {connector && <span className="badge badge-ready">{copy.keys.connectedApp}</span>}
       {paused && <span className="badge badge-todo">{copy.keys.paused}</span>}
     </div>
     {paused && <p role="status" className="m-0 font-semibold">{item.pausedBy ? copy.keys.pausedBy(item.pausedBy) : copy.keys.pausedAuto(item.pausedReason ?? '')}</p>}
-    <p className="m-0 text-sm text-muted-foreground">{copy.keys.startsWith(item.prefix)}</p>
+    <p className="m-0 text-sm text-muted-foreground">{connector ? `${copy.keys.connectedTo(item.prefix)}. ${copy.keys.connectedNote}` : copy.keys.startsWith(item.prefix)}</p>
     <div className="grid gap-1">
       {scopeSummaryLines(item.scopes).map(line => <p key={line} className="m-0">{line}</p>)}
       <p className="m-0">{copy.keys.confirmation[item.confirmationMode]}</p>
@@ -174,7 +176,7 @@ function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit
       ? <div className="grid gap-2" role="group" aria-label={`${copy.keys.renewFor}${item.name ? `: ${item.name}` : ''}`}>
         <p className="m-0 text-sm text-muted-foreground">{copy.keys.renewFor}: {copy.keys.renewNote}</p>
         <div className="flex flex-wrap gap-2">
-          {ASSISTANT_EXPIRY_CHOICES.map(choice => <Button key={choice} type="button" variant="outline" disabled={busy} onClick={() => void renewFor(choice)}>{copy.wizard.expiry.options[choice]}</Button>)}
+          {renewChoices().map(choice => <Button key={choice} type="button" variant="outline" disabled={busy} onClick={() => void renewFor(choice)}>{copy.wizard.lifetimeOptions[choice]}</Button>)}
           <Button type="button" variant="outline" disabled={busy} onClick={() => setRenewing(false)}>{copy.keys.cancel}</Button>
         </div>
       </div>
@@ -182,7 +184,7 @@ function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit
         <Button type="button" variant="outline" disabled={busy} onClick={() => { setProblem(''); setRenewing(true) }}>{copy.keys.renew}{context}</Button>
         <Button type="button" variant="outline" disabled={busy} onClick={onEdit}>{copy.keys.edit}{context}</Button>
         <Button type="button" variant="outline" disabled={busy} onClick={() => void togglePause()}>{paused ? copy.keys.resume : copy.keys.pause}{context}</Button>
-        <ConfirmAction title={copy.keys.revokeTitle(item.name)} description={copy.keys.revokeBody} confirmLabel={copy.keys.revokeConfirm} onConfirm={async () => { await revoke({ keyId: item.keyId }); onMessage(copy.keys.revoked(item.name)) }}>
+        <ConfirmAction title={copy.keys.revokeTitle(item.name)} description={connector ? copy.keys.revokeBodyConnector : copy.keys.revokeBody} confirmLabel={connector ? copy.keys.revokeConfirmConnector : copy.keys.revokeConfirm} onConfirm={async () => { await revoke({ keyId: item.keyId }); onMessage(copy.keys.revoked(item.name)) }}>
           <>{copy.keys.revoke}{context}</>
         </ConfirmAction>
       </div>)}

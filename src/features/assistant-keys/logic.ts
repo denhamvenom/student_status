@@ -1,7 +1,7 @@
 import {
-  ASSISTANT_CATEGORIES, ASSISTANT_CATEGORY_INFO, ASSISTANT_KEY_NAME_MAX, ASSISTANT_LEVELS, ASSISTANT_OPERATION_NAMES, ASSISTANT_OPERATIONS, ASSISTANT_PREVIEW_VISIBLE_LINES, ASSISTANT_SENSITIVE_CATEGORIES, ASSISTANT_SENSITIVE_EXTRAS, emptyAssistantScopes,
+  ASSISTANT_CATEGORIES, ASSISTANT_CATEGORY_INFO, ASSISTANT_CONNECT_PATH, ASSISTANT_CONNECTION_LIFETIMES, ASSISTANT_KEY_NAME_MAX, ASSISTANT_LEVELS, ASSISTANT_OPERATION_NAMES, ASSISTANT_OPERATIONS, ASSISTANT_PREVIEW_VISIBLE_LINES, ASSISTANT_SENSITIVE_CATEGORIES, ASSISTANT_SENSITIVE_EXTRAS, emptyAssistantScopes,
   levelWithinMax, operationNeedsApproval,
-  type AssistantCategory, type AssistantConfirmationMode, type AssistantLevel, type AssistantScopes,
+  type AssistantCategory, type AssistantConfirmationMode, type AssistantConnectionLifetime, type AssistantLevel, type AssistantScopes,
 } from '../../../shared/assistant-keys'
 import { assistantKeysCopy as copy } from './copy'
 
@@ -86,3 +86,36 @@ export function previewLinesToShow(lines: readonly string[], expanded: boolean, 
 export function canLeaveReveal(state: { copied: boolean; savedChecked: boolean }): boolean {
   return state.copied || state.savedChecked
 }
+
+/** The 64-character request id /authorize puts in the Connect Claude address. */
+const CONNECT_REQUEST_PATTERN = /^[0-9a-f]{64}$/
+
+/** The request id in a /connect address (`?request=…`), or null when it is missing or not shaped like one. */
+export function connectRequestFromSearch(search: string): string | null {
+  const value = new URLSearchParams(search).get('request')
+  return value !== null && CONNECT_REQUEST_PATTERN.test(value) ? value : null
+}
+
+/**
+ * Where sign-in should return to: /connect with the same request while a Coach is connecting an app, otherwise the home page.
+ * Drops everything else (such as the sign-in code) from the address.
+ */
+export function signInReturnPath(pathname: string, search: string): string {
+  if (pathname !== ASSISTANT_CONNECT_PATH) return '/'
+  const request = connectRequestFromSearch(search)
+  return request ? `${ASSISTANT_CONNECT_PATH}?request=${request}` : '/'
+}
+
+/** What Allow sends: exactly the Coach's choices, with the name trimmed. */
+export function approveConnectArgs(request: string, draft: { name: string; scopes: AssistantScopes; confirmationMode: AssistantConfirmationMode; lifetime: AssistantConnectionLifetime }) {
+  return { request, name: draft.name.trim(), scopes: draft.scopes, confirmationMode: draft.confirmationMode, lifetime: draft.lifetime }
+}
+
+/** Whether a connection request's ten minutes are over. */
+export const connectRequestExpired = (expiresAt: number, now: number) => now >= expiresAt
+
+export type ConnectStep = 'start' | 'access' | 'confirm' | 'lifetime' | 'review'
+export const CONNECT_STEPS: readonly ConnectStep[] = ['start', 'access', 'confirm', 'lifetime', 'review']
+
+/** Renew choices: every connection lifetime, for keys and connected apps alike. */
+export const renewChoices = (): readonly AssistantConnectionLifetime[] => ASSISTANT_CONNECTION_LIFETIMES

@@ -1,6 +1,6 @@
 import { makeFunctionReference } from 'convex/server'
 import type {
-  AssistantActivityItem, AssistantConfirmationMode, AssistantExpiryChoice, AssistantKeySummary, AssistantOtherKeySummary, AssistantPendingRequestSummary, AssistantScopes,
+  AssistantActivityItem, AssistantConfirmationMode, AssistantConnectionLifetime, AssistantExpiryChoice, AssistantKeySummary, AssistantOtherKeySummary, AssistantPendingRequestSummary, AssistantScopes,
 } from '../../../shared/assistant-keys'
 
 /**
@@ -12,7 +12,7 @@ export const assistantKeyRefs = {
   listKeys: makeFunctionReference<'query', { now: number }, AssistantKeySummary[]>('assistantKeys:listKeys'),
   createKey: makeFunctionReference<'mutation', { name: string; scopes: AssistantScopes; confirmationMode: AssistantConfirmationMode; expiry: AssistantExpiryChoice }, { keyId: string; token: string; prefix: string; expiresAt: number }>('assistantKeys:createKey'),
   updateKey: makeFunctionReference<'mutation', { keyId: string; name?: string; scopes?: AssistantScopes; confirmationMode?: AssistantConfirmationMode }, null>('assistantKeys:updateKey'),
-  renewKey: makeFunctionReference<'mutation', { keyId: string; expiry: AssistantExpiryChoice }, { expiresAt: number }>('assistantKeys:renewKey'),
+  renewKey: makeFunctionReference<'mutation', { keyId: string; expiry: AssistantConnectionLifetime }, { expiresAt: number }>('assistantKeys:renewKey'),
   revokeKey: makeFunctionReference<'mutation', { keyId: string }, null>('assistantKeys:revokeKey'),
   pauseKey: makeFunctionReference<'mutation', { keyId: string }, null>('assistantKeys:pauseKey'),
   resumeKey: makeFunctionReference<'mutation', { keyId: string }, null>('assistantKeys:resumeKey'),

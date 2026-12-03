@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useAuthActions } from '@convex-dev/auth/react'
 import { Button } from './components/ui/button'
 import { ParentEmailSignIn } from './ParentInvites'
+import { signInReturnPath } from './features/assistant-keys/logic'
 import { liveCopy } from './lib/live-copy'
 import { uiCopy } from './lib/ui-copy'
 import { useSignOutResult } from './notifications/useSignOut'
@@ -35,7 +36,7 @@ export default function SignIn({ oauthReturn, onDismissReturn }: { oauthReturn?:
     setBusy(true); setError('')
     const storage = intentStorage()
     if (storage && intent) writeSignInIntent(storage, intent, Date.now())
-    try { await signIn('google', {redirectTo: `${window.location.origin}/`}) }
+    try { await signIn('google', {redirectTo: `${window.location.origin}${signInReturnPath(window.location.pathname, window.location.search)}`}) }
     catch (cause) { if (storage) clearSignInIntent(storage); setError(userFacingError(cause, uiCopy.errors.signIn)); setBusy(false) }
   }
   const intentFor = (value: typeof screen): GoogleSignInIntent | null => value === 'student' || value === 'adult' ? value : null

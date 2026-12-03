@@ -1,4 +1,4 @@
-import { ASSISTANT_KEY_NAME_MAX, type AssistantConfirmationMode, type AssistantExpiryChoice } from '../../../shared/assistant-keys'
+import { ASSISTANT_KEY_NAME_MAX, type AssistantConfirmationMode, type AssistantConnectionLifetime, type AssistantExpiryChoice } from '../../../shared/assistant-keys'
 
 /** Wording for the Coach's Assistant keys page. Written to docs/LANGUAGE.md ("Assistant keys"). */
 export const assistantKeysCopy = {
@@ -43,6 +43,9 @@ export const assistantKeysCopy = {
     create: 'Create an assistant key',
     empty: 'You have no assistant keys yet. Create one to let an assistant on your computer help with Venom Status.',
     startsWith: (prefix: string) => `Key starts with ${prefix}`,
+    connectedApp: 'Connected app',
+    connectedTo: (host: string) => `Connected from ${host}`,
+    connectedNote: 'There is no key to copy. It signed in through Venom Status.',
     states: { active: 'Active', expired: 'Expired', revoked: 'Revoked' },
     paused: 'Paused',
     pausedBy: (name: string) => `Paused by ${name}. The assistant is refused until a Coach resumes this key.`,
@@ -63,14 +66,16 @@ export const assistantKeysCopy = {
     neverUsed: 'Never used',
     renew: 'Renew',
     renewFor: 'Renew for',
-    renewNote: 'Adds time to the expiry date. An expired key starts again from today.',
+    renewNote: 'Adds time to the expiry date. An expired key or connection starts again from today.',
     renewed: (date: string) => `Renewed. It now expires ${date}.`,
     renewFailed: 'The key was not renewed. Reload the page, then try again.',
     edit: 'Edit',
     revoke: 'Revoke',
     revokeTitle: (name: string) => `Revoke “${name}”?`,
     revokeBody: 'It stops working right away, and anything it was waiting to do is denied. You can’t undo this. If you need it later, create a new key.',
+    revokeBodyConnector: 'It stops working right away, and anything it was waiting to do is denied. You can’t undo this. Claude will need to connect again.',
     revokeConfirm: 'Revoke key',
+    revokeConfirmConnector: 'Revoke connection',
     revoked: (name: string) => `“${name}” was revoked.`,
     saved: 'Changes saved.',
     created: (name: string) => `“${name}” was created. It is ready to use.`,
@@ -159,5 +164,48 @@ export const assistantKeysCopy = {
       expires: (date: string) => `It works until ${date}.`,
     },
     back: 'Back',
+    lifetimeOptions: { '30d': '30 days', '60d': '60 days', '90d': '90 days', '1y': '1 year' } satisfies Record<AssistantConnectionLifetime, string>,
+  },
+
+  connect: {
+    title: 'Connect Claude to Venom Status',
+    loading: 'Loading…',
+    signInHeading: 'Sign in to connect Claude',
+    signInBody: 'Sign in as a Coach, then you’ll come right back here to finish connecting.',
+    next: 'Continue',
+    allow: 'Allow Claude',
+    allowing: 'Connecting…',
+    cancel: 'Cancel',
+    returning: 'Returning you to Claude…',
+    returningLink: 'If nothing happens, continue to Claude',
+    declined: 'Nothing was connected. Returning you to Claude…',
+    stateNextStep: {
+      notCoach: 'Ask a Coach to open Claude, add Venom Status, and connect it.',
+      expired: 'Go back to Claude and try connecting again.',
+      notFound: 'Go back to Claude and try connecting again.',
+      turnedOff: 'The person who set up Venom Status for your team can turn this on. Then go back to Claude and try connecting again.',
+    },
+    noRequest: 'This page needs a connection request from Claude.',
+    expiredMidway: 'This connection request expired before you finished. Nothing was connected. Go back to Claude and try connecting again.',
+    allowFailed: 'Claude was not connected. Try Allow Claude again. If it keeps happening, go back to Claude and try connecting again.',
+    denyFailed: 'That answer was not saved. Try Cancel again, or just close this page. Nothing was connected.',
+    start: {
+      heading: 'Connect Claude to Venom Status?',
+      asked: (host: string) => `Asked from ${host}`,
+      what: (app: string) => `${app} wants to help in Venom Status as you.`,
+      onlyIf: 'Only continue if you just added Venom Status in Claude.',
+      label: 'Connection name',
+      hint: `Use a name you will recognize on Admin → Assistant keys. Up to ${ASSISTANT_KEY_NAME_MAX} characters.`,
+    },
+    lifetime: {
+      heading: 'How long should it work?',
+      hint: 'After this the connection stops working and Claude needs your approval to connect again. You can renew it any time before then.',
+      preselected: 'Most teams choose 60 days.',
+    },
+    review: {
+      heading: 'Review the connection',
+      note: (host: string) => `Claude will come back to ${host} after you choose. You can pause or revoke the connection any time on Admin → Assistant keys.`,
+      app: 'Connecting',
+    },
   },
 } as const
