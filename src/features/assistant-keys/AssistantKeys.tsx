@@ -135,6 +135,7 @@ function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit
   const [problem, setProblem] = useState('')
   const [showActivity, setShowActivity] = useState(false)
   const connector = item.source === 'connector'
+  const reconnect = connector && item.needsReconnect && item.state !== 'revoked'
   const context = <span className="sr-only"> {item.name}</span>
   const stateBadge = item.state === 'active' ? 'badge-ready' : item.state === 'expired' ? 'badge-todo' : 'badge-open'
 
@@ -157,8 +158,10 @@ function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit
       <h3 className="m-0 min-w-0 break-words">{item.name}</h3>
       <span className={`badge ${stateBadge}`}>{copy.keys.states[item.state]}</span>
       {connector && <span className="badge badge-ready">{copy.keys.connectedApp}</span>}
+      {reconnect && <span className="badge badge-open">{copy.keys.needsReconnect}</span>}
       {paused && <span className="badge badge-todo">{copy.keys.paused}</span>}
     </div>
+    {reconnect && <p role="status" className="m-0 font-semibold">{copy.keys.needsReconnectLine}</p>}
     {paused && <p role="status" className="m-0 font-semibold">{item.pausedBy ? copy.keys.pausedBy(item.pausedBy) : copy.keys.pausedAuto(item.pausedReason ?? '')}</p>}
     <p className="m-0 text-sm text-muted-foreground">{connector ? `${copy.keys.connectedTo(item.prefix)}. ${copy.keys.connectedNote}` : copy.keys.startsWith(item.prefix)}</p>
     <div className="grid gap-1">
@@ -181,7 +184,7 @@ function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit
         </div>
       </div>
       : <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" disabled={busy} onClick={() => { setProblem(''); setRenewing(true) }}>{copy.keys.renew}{context}</Button>
+        {!reconnect && <Button type="button" variant="outline" disabled={busy} onClick={() => { setProblem(''); setRenewing(true) }}>{copy.keys.renew}{context}</Button>}
         <Button type="button" variant="outline" disabled={busy} onClick={onEdit}>{copy.keys.edit}{context}</Button>
         <Button type="button" variant="outline" disabled={busy} onClick={() => void togglePause()}>{paused ? copy.keys.resume : copy.keys.pause}{context}</Button>
         <ConfirmAction title={copy.keys.revokeTitle(item.name)} description={connector ? copy.keys.revokeBodyConnector : copy.keys.revokeBody} confirmLabel={connector ? copy.keys.revokeConfirmConnector : copy.keys.revokeConfirm} onConfirm={async () => { await revoke({ keyId: item.keyId }); onMessage(copy.keys.revoked(item.name)) }}>

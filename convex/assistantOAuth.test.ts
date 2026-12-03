@@ -325,7 +325,7 @@ describe("connected apps: renewal of sign-in, revocation and pause", () => {
     const response = await f.t.fetch("/revoke", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: tokens.refresh_token, client_id: client }).toString() });
     expect(response.status).toBe(200);
     expect((await f.t.run(ctx => ctx.db.get(approved.keyId)))?.revokedAt).toBeDefined();
-    expect((await f.notices()).find(n => n.title === "Connected app disconnected")?.body).toMatch(/disconnected from Venom Status by the app itself/);
+    expect((await f.notices()).find(n => n.title === "Connected app disconnected")?.body).toMatch(/Claude disconnected “.*” from Venom Status, for example because you removed it in Claude/);
   });
 
   it("with assistant keys turned off, /mcp, metadata, registration and /token give the turned-off answer", async () => {
@@ -367,7 +367,7 @@ describe("connected apps: the /connect screen", () => {
     expect(denied.searchParams.get("state")).toBe("synthetic-state");
     expect(denied.searchParams.get("iss")).toBe(SITE);
     expect((await f.as("coach").query(getConnectRequest, { request, now: Date.now() })).state).toBe("notFound");
-    await expect(f.as("coach").mutation(approveConnect, { request, name: "Claude", scopes: emptyAssistantScopes(), confirmationMode: "all", lifetime: "60d" })).rejects.toThrow(/expired or was already answered/);
+    await expect(f.as("coach").mutation(approveConnect, { request, name: "Claude", scopes: emptyAssistantScopes(), confirmationMode: "all", lifetime: "60d" })).rejects.toThrow(/ran out of time or was already answered/);
   });
 
   it("an old request shows as expired and can't be approved", async () => {
@@ -378,7 +378,7 @@ describe("connected apps: the /connect screen", () => {
     expect((await f.as("coach").query(getConnectRequest, { request, now: Date.now() + 4 * 60 * 1000 })).state).toBe("ready");
     expect((await f.as("coach").query(getConnectRequest, { request, now: Date.now() + 6 * 60 * 1000 })).state).toBe("expired");
     await f.t.run(async ctx => { for (const row of await ctx.db.query("assistantConsentRequests").take(5)) await ctx.db.patch(row._id, { expiresAt: Date.now() - 1 }); });
-    await expect(f.as("coach").mutation(approveConnect, { request, name: "Claude", scopes: emptyAssistantScopes(), confirmationMode: "all", lifetime: "60d" })).rejects.toThrow(/expired or was already answered/);
+    await expect(f.as("coach").mutation(approveConnect, { request, name: "Claude", scopes: emptyAssistantScopes(), confirmationMode: "all", lifetime: "60d" })).rejects.toThrow(/ran out of time or was already answered/);
   });
 
   it("refuses health changes on a connection, like on a key", async () => {

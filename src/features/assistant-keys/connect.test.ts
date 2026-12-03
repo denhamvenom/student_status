@@ -31,8 +31,8 @@ describe('connecting an app', () => {
   })
 
   it('tells the Coach what to do next in every blocked state', () => {
-    expect(copy.connect.stateNextStep.expired).toBe('Go back to Claude and try connecting again.')
-    expect(copy.connect.stateNextStep.notFound).toBe('Go back to Claude and try connecting again.')
+    expect(copy.connect.stateNextStep.expired).toBe('Go back to Claude and connect again.')
+    expect(copy.connect.stateNextStep.notFound).toBe('Go back to Claude and connect again.')
     expect(Object.keys(copy.connect.stateNextStep).sort()).toEqual(['expired', 'notCoach', 'notFound', 'turnedOff'])
   })
 })

@@ -49,6 +49,7 @@ function ConnectWizard({ request, ready }: { request: string; ready: Ready }) {
   const [returnTo, setReturnTo] = useState<{ url: string; message: string } | null>(null)
   const step: ConnectStep = CONNECT_STEPS[stepIndex]
   const last = step === 'review'
+  const scopesCanChange = Object.values(scopes).some(level => level === 'write')
 
   const goTo = (index: number) => { setProblem(''); setStepIndex(index) }
   const goNext = () => {
@@ -88,10 +89,10 @@ function ConnectWizard({ request, ready }: { request: string; ready: Ready }) {
     onBack={stepIndex > 0 ? () => goTo(stepIndex - 1) : undefined} onCancel={() => void cancel()} cancelLabel={copy.connect.cancel} busy={busy} error={problem}
   >
     {step === 'start' && <>
+      <p role="note" className="m-0 rounded-md border-2 border-destructive bg-card p-4 text-base font-bold">{copy.connect.start.warningLead} {copy.connect.start.onlyIf}</p>
       <p className="m-0 text-2xl font-bold">{copy.connect.start.asked(ready.appHost)}</p>
       <p className="m-0">{copy.connect.start.what(ready.appName)}</p>
-      <p role="note" className="m-0 rounded-md border-2 border-destructive bg-card p-4 text-base font-bold">{copy.connect.start.onlyIf}</p>
-      <p className="m-0 text-sm text-muted-foreground">{copy.connect.start.timeLimit}</p>
+      <p className="m-0">{copy.connect.start.timeLimit}</p>
       <label className="grid gap-2 font-semibold">{copy.connect.start.label}
         <Input value={name} maxLength={ASSISTANT_KEY_NAME_MAX} autoComplete="off" aria-invalid={problem === copy.wizard.name.required || undefined} onChange={event => { setName(event.target.value); setProblem('') }} />
       </label>
@@ -101,6 +102,7 @@ function ConnectWizard({ request, ready }: { request: string; ready: Ready }) {
     {step === 'confirm' && <ConfirmStep mode={mode} scopes={scopes} onChange={setMode} />}
     {step === 'lifetime' && <>
       <p className="m-0 text-sm text-muted-foreground">{copy.connect.lifetime.hint}</p>
+      <p className="m-0 font-semibold">{copy.connect.lifetime.preselected}</p>
       <div className="grid gap-2" role="radiogroup" aria-label={copy.connect.lifetime.heading}>
         {ASSISTANT_CONNECTION_LIFETIMES.map(option => <label key={option} className={`${choiceCard} items-center`}>
           <input type="radio" className={`${radio} mt-0`} name="connect-lifetime" checked={lifetime === option} onChange={() => setLifetime(option)} />
@@ -109,14 +111,16 @@ function ConnectWizard({ request, ready }: { request: string; ready: Ready }) {
       </div>
     </>}
     {step === 'review' && <>
+      <p className="m-0">{copy.connect.review.intro}</p>
+      {scopesCanChange && <p className="m-0 font-semibold">{mode === 'all' ? copy.connect.review.everyChange : copy.connect.review.sensitiveChanges}</p>}
       <dl className="m-0 grid">
         <ReviewRow label={copy.connect.review.app} value={`${ready.appName} · ${ready.appHost}`} />
         <ReviewRow label={copy.wizard.review.name} value={name.trim()} disabled={busy} onEdit={() => goTo(0)} />
         <ReviewRow label={copy.wizard.review.access} value={<span className="grid gap-1">{scopeSummaryLines(scopes).map(line => <span key={line}>{line}</span>)}</span>} disabled={busy} onEdit={() => goTo(1)} />
-        <ReviewRow label={copy.wizard.review.confirm} value={copy.wizard.confirm.options[mode].label} disabled={busy} onEdit={() => goTo(2)} />
+        <ReviewRow label={copy.wizard.review.confirm} value={copy.connect.review.confirmValue[mode]} disabled={busy} onEdit={() => goTo(2)} />
         <ReviewRow label={copy.wizard.review.expiry} value={copy.wizard.lifetimeOptions[lifetime]} disabled={busy} onEdit={() => goTo(3)} />
       </dl>
-      <p className="m-0 text-sm text-muted-foreground">{copy.connect.review.note(ready.appHost)}</p>
+      <p className="m-0 text-sm text-muted-foreground">{copy.connect.review.note}</p>
     </>}
   </StepWizard>
 }

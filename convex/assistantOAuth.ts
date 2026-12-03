@@ -172,7 +172,8 @@ function appFor(redirectUri: string) {
   return ASSISTANT_CONNECT_APPS[redirectUri] ?? { appName: "An app", host: new URL(redirectUri).host };
 }
 
-const EXPIRED_MESSAGE = "This connection request expired or was already answered. Start connecting again from Claude.";
+const CONNECT_OFF_MESSAGE = "Connecting apps is turned off for this Venom Status site.";
+const EXPIRED_MESSAGE = "This request ran out of time or was already answered. Nothing was connected.";
 
 /** Builds the redirect back to the app with these parameters, its state exactly as sent, and `iss` (RFC 9207). */
 function redirectTo(consent: Doc<"assistantConsentRequests">, params: Record<string, string>) {
@@ -197,7 +198,7 @@ export const getConnectRequest = query({
   handler: async (ctx, args) => {
     const person = await viewer(ctx);
     if (person.role !== "coach") return { state: "notCoach" as const, message: ASSISTANT_CONNECT_COACH_ONLY };
-    if (!assistantKeysEnabled()) return { state: "turnedOff" as const, message: `${ASSISTANT_KEYS_OFF} Apps can't be connected.` };
+    if (!assistantKeysEnabled()) return { state: "turnedOff" as const, message: CONNECT_OFF_MESSAGE };
     const consent = await consentByRequest(ctx, args.request);
     if (!consent) return { state: "notFound" as const, message: EXPIRED_MESSAGE };
     if (consent.expiresAt <= args.now) return { state: "expired" as const, message: EXPIRED_MESSAGE };
@@ -230,7 +231,7 @@ export const approveConnectRequest = mutation({
   returns: v.object({ redirectUrl: v.string(), keyId: v.id("assistantKeys"), expiresAt: v.number() }),
   handler: async (ctx, args) => {
     const coach = await coachForConsent(ctx);
-    if (!assistantKeysEnabled()) throw new ConvexError(`${ASSISTANT_KEYS_OFF} Apps can't be connected.`);
+    if (!assistantKeysEnabled()) throw new ConvexError(CONNECT_OFF_MESSAGE);
     const now = Date.now();
     const consent = await liveConsent(ctx, args.request, now);
     const name = cleanName(args.name);
@@ -387,7 +388,7 @@ export const revokeToken = internalMutation({
     if (coach) {
       const waiting = await denyWaitingRequests(ctx, key._id, coach._id, now);
       await audit(ctx, coach, "assistantKeys", key._id, "disconnectAssistantApp", null, { revokedAt: now, deniedRequests: waiting.length });
-      await notifyUsers(ctx, { userIds: [coach._id], title: "Connected app disconnected", body: `“${key.name}” was disconnected from Venom Status by the app itself, for example because the connector was removed in Claude. Connect it again from Claude if you still use it.`, url: ASSISTANT_KEYS_PATH, category: "staff" });
+      await notifyUsers(ctx, { userIds: [coach._id], title: "Connected app disconnected", body: `Claude disconnected “${key.name}” from Venom Status, for example because you removed it in Claude. Connect it again from Claude if you still use it.`, url: ASSISTANT_KEYS_PATH, category: "staff" });
     }
     return null;
   },
