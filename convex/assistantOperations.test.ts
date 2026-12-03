@@ -105,9 +105,9 @@ const CASES: Case[] = [
   },
   {
     operation: "fundraisers.postTotals", args: f => ({ fundraiserId: f.ids.fundraiser, rows: [{ studentId: f.ids.ava, grossCents: 12_550 }, { studentId: f.ids.ben, grossCents: 4_000 }], reason: "Freezer Raffle sheet, week 1", requestKey: "raffle-week-0001" }),
-    summary: /^Can I post Freezer Raffle totals for 2 students: \$99\.30 more in Fundraising credit for students and \$66\.20 more for the team\?$/,
-    note: ["Reason: Freezer Raffle sheet, week 1"],
-    lines: ["Ava Synthetic: raised $0.00 → $125.50, Fundraising credit $0.00 → $75.30", "Ben Synthetic: raised $0.00 → $40.00, Fundraising credit $0.00 → $24.00"],
+    summary: /^Can I post Freezer Raffle totals for 2 students: \$99\.30 in Fundraising credit for students and \$66\.20 for the team\?$/,
+    note: ["Credit pays open fees first: $25.00 goes to 1 student's fees right away.", "Reason: Freezer Raffle sheet, week 1"],
+    lines: ["Ava Synthetic: raised $0.00 → $125.50, Fundraising credit $0.00 → $75.30; pays $25.00 of open fees", "Ben Synthetic: raised $0.00 → $40.00, Fundraising credit $0.00 → $24.00"],
     effect: async f => {
       const job = await f.t.run(ctx => ctx.db.query("fundraiserPostingJobs").withIndex("by_fundraiserId", q => q.eq("fundraiserId", f.ids.fundraiser)).first());
       expect(job).toMatchObject({ state: "running", originalActorId: f.ids.people.coach.app, assistantKeyName: "Laptop" });
@@ -140,7 +140,7 @@ const CASES: Case[] = [
   {
     operation: "fees.recordPayment", args: f => ({ studentId: f.ids.ava, amountCents: 2_000, method: "check", reference: "1042", receivedAt: DEC_1, note: "Synthetic check", requestKey: "check-1042-ava" }),
     summary: /^Can I record Ava Synthetic's \$20\.00 check payment \(check 1042\), received Dec 1, 2026\?$/,
-    note: ["Note: Synthetic check"], lines: ["Balance due now $25.00", "It pays their fees in fee order."],
+    note: ["Note: Synthetic check"], lines: ["Balance due $25.00 → $5.00", "It pays their fees in fee order."],
     effect: async f => {
       expect(await payments(f, f.ids.ava)).toMatchObject([{ amountCents: 2_000, method: "check", reference: "1042", recordedBy: f.ids.people.coach.app }]);
       expect((await f.t.run(ctx => ctx.db.get(f.ids.charge)))?.appliedCents).toBe(2_000);
@@ -151,7 +151,7 @@ const CASES: Case[] = [
     operation: "fees.recordPayments", args: f => ({ payments: [{ studentId: f.ids.ava, amountCents: 1_000, method: "check", reference: "2001", receivedAt: DEC_1, rowKey: "row-1" }, { studentId: f.ids.ben, amountCents: 500, method: "cash", reference: "", receivedAt: DEC_1, rowKey: "row-2" }], requestKey: "payments-0001" }),
     summary: /^Can I record 2 payments totaling \$15\.00\?$/,
     note: ["For 2 students. Each payment pays that student's fees in fee order, and Parents are notified."],
-    lines: ["Ava Synthetic: $10.00 check (check 2001), received Dec 1, 2026. Balance due now $25.00", "Ben Synthetic: $5.00 cash, received Dec 1, 2026. Balance due now $0.00"],
+    lines: ["Ava Synthetic: $10.00 check (check 2001), received Dec 1, 2026. Balance due $25.00 → $15.00", "Ben Synthetic: $5.00 cash, received Dec 1, 2026. Balance due $0.00 → $0.00"],
     effect: async f => {
       expect(await payments(f, f.ids.ava)).toMatchObject([{ amountCents: 1_000, method: "check", reference: "2001" }]);
       expect(await payments(f, f.ids.ben)).toMatchObject([{ amountCents: 500, method: "cash" }]);
@@ -416,15 +416,42 @@ describe("assistant operations: one card per change, and the first answer for a 
     }));
     const before = await made();
     const again = await f.runOp(token, operation, args());
-    expect(again.body.status).toBe("done");
+    expect(again.body).toMatchObject({ status: "done", repeat: true, summary: "This was already done earlier; nothing new was changed." });
     const stored = await f.t.run(ctx => ctx.db.get(pending.body.requestId as Id<"assistantRequests">));
     expect(again.body.result).toEqual(JSON.parse(stored!.resultJson!));
+    expect((await f.runOp(token, operation, args())).body.repeat).toBe(true);
     expect(await made()).toEqual(before);
     const reused = await f.runOp(token, operation, { ...args(), ...(operation === "fees.correctCharge" ? { newAmountCents: 900 } : { reason: "A different synthetic reason" }) });
     if (operation === "fees.correctCharge" || operation === "fundraisers.postTotals") {
       expect(reused.status).toBe(400);
       expect(reused.body.error?.message).toMatch(/requestKey was already used for a different change/);
     }
+  });
+
+  it("says 'more' or 'less' only for fundraiser totals that were posted before", async () => {
+    const f = await fixture();
+    const token = await f.newKey(ALL_WRITE, "all");
+    const ask = async (grossCents: number) => (await f.runOp(token, "fundraisers.postTotals", { fundraiserId: f.ids.fundraiser, rows: [{ studentId: f.ids.ava, grossCents }], reason: "Freezer Raffle sheet, week 1", requestKey: `raffle-${grossCents}` }, true)).body.preview;
+    expect(await ask(12_550)).toBe("Can I post Freezer Raffle Ava Synthetic's total: $75.30 in Fundraising credit for students and $50.20 for the team?");
+    const pending = await f.runOp(token, "fundraisers.postTotals", { fundraiserId: f.ids.fundraiser, rows: [{ studentId: f.ids.ava, grossCents: 12_550 }], reason: "Freezer Raffle sheet, week 1", requestKey: "raffle-first-0001" });
+    expect((await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> })).status).toBe("approved");
+    const job = await f.t.run(ctx => ctx.db.query("fundraiserPostingJobs").withIndex("by_fundraiserId", q => q.eq("fundraiserId", f.ids.fundraiser)).first());
+    for (let i = 0; i < 4; i++) {
+      const current = await f.t.run(ctx => ctx.db.get(job!._id));
+      if (current?.state !== "running") break;
+      await f.t.mutation(postingPage, { jobId: job!._id, cursor: current.cursor });
+    }
+    expect(await ask(15_000)).toBe("Can I post Freezer Raffle Ava Synthetic's total: $14.70 more in Fundraising credit for students and $9.80 more for the team?");
+    expect(await ask(12_000)).toBe("Can I post Freezer Raffle Ava Synthetic's total: $3.30 less in Fundraising credit for students and $2.20 less for the team?");
+  });
+
+  it("says how much new Fundraising credit pays toward open fees", async () => {
+    const f = await fixture();
+    await f.as("coach").mutation(createCharge, { studentId: f.ids.ben, label: "Synthetic small fee", amountCents: 500, idempotencyKey: "synthetic-small-fee" });
+    const token = await f.newKey(ALL_WRITE, "all");
+    const preview = (await f.runOp(token, "fundraisers.postTotals", { fundraiserId: f.ids.fundraiser, rows: [{ studentId: f.ids.ava, grossCents: 4_000 }, { studentId: f.ids.ben, grossCents: 4_000 }], reason: "Freezer Raffle sheet, week 1", requestKey: "raffle-fees-0001" }, true)).body;
+    expect(preview.previewNote).toEqual(["Credit pays open fees first: $29.00 goes to 2 students' fees right away.", "Reason: Freezer Raffle sheet, week 1"]);
+    expect(preview.previewLines).toEqual(["Ava Synthetic: raised $0.00 → $40.00, Fundraising credit $0.00 → $24.00; pays $24.00 of open fees", "Ben Synthetic: raised $0.00 → $40.00, Fundraising credit $0.00 → $24.00; pays $5.00 of open fees"]);
   });
 
   it("keeps the app's retry keys apart for different assistant keys", async () => {

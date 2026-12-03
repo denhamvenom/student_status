@@ -133,6 +133,9 @@ function boundedArgs(args: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(args).map(([name, value]) => [name, typeof value === "string" && value.length > 100 ? `${value.slice(0, 100)}…` : Array.isArray(value) ? `${value.length} items` : value]));
 }
 
+/** Said when a request is sent again with the same requestKey and the first one was already done. */
+const REPEAT_SUMMARY = "This was already done earlier; nothing new was changed.";
+
 const pendingResponse = (request: Request) => ({ status: "pending" as const, operation: request.operation, requestId: request._id, preview: request.preview, previewNote: request.previewNote ?? [], previewLines: request.previewLines ?? [], expiresAt: request.expiresAt });
 
 // ---------- HTTP support (internal; called by convex/assistantHttp.ts) ----------
@@ -182,7 +185,7 @@ export const recordRead = internalMutation({
 
 const previewFields = { preview: v.string(), previewNote: v.array(v.string()), previewLines: v.array(v.string()) };
 const runWriteResult = v.union(
-  v.object({ status: v.literal("done"), operation: v.string(), result: v.any() }),
+  v.object({ status: v.literal("done"), operation: v.string(), result: v.any(), repeat: v.optional(v.boolean()), summary: v.optional(v.string()) }),
   v.object({ status: v.literal("preview"), operation: v.string(), ...previewFields, needsApproval: v.boolean() }),
   v.object({ status: v.literal("pending"), operation: v.string(), requestId: v.id("assistantRequests"), ...previewFields, expiresAt: v.number() }),
 );
@@ -225,7 +228,7 @@ export const runWrite = internalMutation({
       const earlier = await ctx.db.query("assistantRequests").withIndex("by_keyId_and_requestKey", q => q.eq("keyId", key._id).eq("requestKey", requestKey)).order("desc").first();
       if (earlier) {
         if (earlier.operation !== operation || earlier.argsJson !== argsJson) throw assistantError("bad_request", "This requestKey was already used for a different change.", "Use a new requestKey for a new change. Nothing was changed.");
-        if (earlier.status === "approved" || earlier.status === "done") return { status: "done" as const, operation, result: earlier.resultJson ? JSON.parse(earlier.resultJson) : null };
+        if (earlier.status === "approved" || earlier.status === "done") return { status: "done" as const, operation, result: earlier.resultJson ? JSON.parse(earlier.resultJson) : null, repeat: true, summary: REPEAT_SUMMARY };
         // The first answer was no: say so instead of asking the Coach again.
         if (earlier.status === "denied") throw assistantError("rejected", earlier.failureMessage ?? "The Coach denied this change. Nothing was changed.", "Don't send it again with this requestKey. If the Coach asks for it later, send it with a new requestKey.");
         if (earlier.status === "pending" && earlier.expiresAt > now) return pendingResponse(earlier);
@@ -238,7 +241,7 @@ export const runWrite = internalMutation({
     if (needsApproval && !args.dryRun) {
       const waiting = await ctx.db.query("assistantRequests").withIndex("by_keyId_and_status", q => q.eq("keyId", key._id).eq("status", "pending")).take(PENDING_PER_KEY);
       const same = waiting.find(row => row.operation === operation && row.expiresAt > now && changeJson(JSON.parse(row.argsJson) as Record<string, unknown>) === changeJson(parsed));
-      if (same) throw assistantError("conflict", "This same change is already waiting for the Coach's approval.", `Check it with GET /assistant/v1/requests/${same._id} instead of sending it again. Nothing new was sent to the Coach.`);
+      if (same) throw assistantError("conflict", "This same change is already waiting for the Coach's approval.", `Check it with GET /assistant/v1/requests/${same._id} instead of sending it again. Nothing new was sent to the Coach. Sending the same requestKey again returns the first answer and never makes the change twice.`);
       if (waiting.length >= PENDING_PER_KEY) throw assistantError("rate_limited", `The assistant key "${key.name}" already has ${PENDING_PER_KEY} requests waiting for approval.`, "Wait for the Coach to approve or deny them, then try again.");
     }
     // A change the app would refuse is refused now, with the app's own message, instead of reaching the Coach.

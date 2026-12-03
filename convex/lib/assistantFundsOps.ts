@@ -4,6 +4,7 @@ import type { QueryCtx } from "../_generated/server";
 import { createFundraiserFor, fundraiserStudentsFor, fundraiserWorkspaceFor, listFundraisersFor, postFundraiserTotalsFor, previewFundraiserRow } from "../fundraisers";
 import { activeSeason } from "./access";
 import { appRequestKey, assistantError, dollars, moreOrLess, nothingToChange, pageOptions, percent, plural, studentName, type Args } from "./assistantOpKit";
+import { balanceDue } from "./assistantFeesOps";
 import type { RegistryPart } from "./assistantOperations";
 
 /** Fundraisers (Money → Fundraisers): the same list, workspace, create and post the Coach uses. */
@@ -98,18 +99,38 @@ export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.ge
       const sum = (pick: (row: (typeof rows)[number]) => number) => posted.reduce((total, row) => total + pick(row), 0);
       const who = posted.length === 1 ? `${posted[0].name}'s total` : `totals for ${plural(posted.length, "student")}`;
       const credit = sum(row => row.travelDeltaCents), team = sum(row => row.teamDeltaCents);
+      // "more" only makes sense when something was posted for this fundraiser before; a first posting is just the amounts.
+      const postedBefore = rows.some(row => row.grossCents - row.grossDeltaCents > 0);
+      const amount = (cents: number) => postedBefore || cents < 0 ? moreOrLess(cents) : dollars(cents);
       const summary = posted.length
-        ? `Can I post ${fundraiser.name} ${who}: ${moreOrLess(credit)} in Fundraising credit for students and ${moreOrLess(team)} for the team?`
+        ? `Can I post ${fundraiser.name} ${who}: ${amount(credit)} in Fundraising credit for students and ${amount(team)} for the team?`
         : `Can I post ${fundraiser.name} totals for ${plural(held.length, "student")}? None of them can be added yet, so no money will change.`;
+      // New Fundraising credit pays the student's open fees first (in fee order), so say how much goes there, from Balance due as Money shows it.
+      const payment = new Map<Id<"students">, number | "maybe">();
+      for (const row of posted) {
+        if (row.travelDeltaCents <= 0) continue;
+        const due = await balanceDue(ctx, row.studentId);
+        const pays = due === null ? "maybe" as const : Math.min(due, row.travelDeltaCents);
+        if (pays === "maybe" || pays > 0) payment.set(row.studentId, pays);
+      }
+      const paid = [...payment.values()].filter((pays): pays is number => pays !== "maybe");
+      const maybe = payment.size - paid.length;
+      const paidTotal = paid.reduce((total, pays) => total + pays, 0);
+      const creditNote = [
+        paid.length ? `Credit pays open fees first: ${dollars(paidTotal)} goes to ${paid.length === 1 ? "1 student's" : `${paid.length} students'`} fees right away.` : "",
+        maybe ? `${paid.length ? "For" : "Credit pays open fees first. For"} ${plural(maybe, "student")} whose money is still updating, open fees may be paid first.` : "",
+      ].filter(Boolean).join(" ");
+      const reason = `Reason: ${String(args.reason).trim()}`;
+      const heldNote = held.length ? [`${held.length === 1 ? `${held[0].name} is` : `${plural(held.length, "student")} are`} not added yet: their Fundraising credit was already spent or moved, so it can't be lowered. A Coach sorts that out on Money.`] : [];
       return {
         summary,
-        note: [
-          ...(held.length ? [`${held.length === 1 ? `${held[0].name} is` : `${plural(held.length, "student")} are`} not added yet: their Fundraising credit was already spent or moved, so it can't be lowered. A Coach sorts that out on Money.`] : []),
-          `Reason: ${String(args.reason).trim()}`,
-        ],
+        // At most two lines: with a held student too, the credit sentence joins the reason line.
+        note: heldNote.length && creditNote ? [...heldNote, `${creditNote} ${reason}`] : [...heldNote, ...(creditNote ? [creditNote] : []), reason],
         lines: changing.map(row => {
           const before = { raised: row.grossCents - row.grossDeltaCents, credit: row.travelCreditCents - row.travelDeltaCents };
-          return `${row.name}: raised ${dollars(before.raised)} → ${dollars(row.grossCents)}, Fundraising credit ${dollars(before.credit)} → ${dollars(row.travelCreditCents)}${row.state === "hold" ? " (not added yet)" : ""}`;
+          const pays = payment.get(row.studentId);
+          const paysText = pays === undefined ? "" : pays === "maybe" ? "; open fees may be paid first" : `; pays ${dollars(pays)} of open fees`;
+          return `${row.name}: raised ${dollars(before.raised)} → ${dollars(row.grossCents)}, Fundraising credit ${dollars(before.credit)} → ${dollars(row.travelCreditCents)}${paysText}${row.state === "hold" ? " (not added yet)" : ""}`;
         }),
       };
     },

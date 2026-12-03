@@ -43,7 +43,7 @@ function withGuidance(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
   const status = (value as { status?: unknown }).status;
   if (status === "pending") {
-    return { ...value, guidance: "This change is waiting for the Coach to approve it in Venom Status. Nothing has changed yet. The Coach sees the question in preview, the lines in previewNote and (behind Show details) previewLines, exactly as shown here, and approves exactly that; if the records change before then, the approval is refused. Tell the Coach, then use check_request with this requestId to see the answer. Don't send the change again; the same change sent again is refused." };
+    return { ...value, guidance: "This change is waiting for the Coach to approve it in Venom Status. Nothing has changed yet. The Coach sees the question in preview, the lines in previewNote and (behind Show details) previewLines, exactly as shown here, and approves exactly that; if the records change before then, the approval is refused. Tell the Coach, then use check_request with this requestId to see the answer. Don't send the change again. Sending it again with the same requestKey returns this same answer and never makes the change twice; without a requestKey the same change is refused while it waits." };
   }
   if (status === "preview") {
     const needsApproval = (value as { needsApproval?: unknown }).needsApproval === true;
@@ -80,7 +80,7 @@ tool<{ category?: string }>("list_operations", {
 
 tool<{ operation: string; args?: Record<string, unknown>; dry_run?: boolean }>("run_operation", {
   title: "Run an operation",
-  description: "Runs one Venom Status operation from list_operations. Reading returns the data. For a change, use dry_run: true first to preview it; nothing is changed by a preview, and a change Venom Status would refuse is refused right away with its reason. Depending on the key, a real change either happens right away or waits for the Coach to approve it (you get a requestId; use check_request). Ids come from earlier results. Money is in cents and times are Unix milliseconds. Some arguments are lists (for example one row per student); each list has a most-items limit, so split bigger lists into several requests. Changes that move money take a requestKey you make up: sending the same change again with the same requestKey never makes it twice.",
+  description: "Runs one Venom Status operation from list_operations. Reading returns the data. For a change, use dry_run: true first to preview it; nothing is changed by a preview, and a change Venom Status would refuse is refused right away with its reason. Depending on the key, a real change either happens right away or waits for the Coach to approve it (you get a requestId; use check_request). Ids come from earlier results. Money is in cents and times are Unix milliseconds. Some arguments are lists (for example one row per student); each list has a most-items limit, so split bigger lists into several requests. Changes that move money take a requestKey you make up: sending the same change again with the same requestKey returns the first answer (marked repeat: true if it was already done) and never makes the change twice.",
   inputSchema: {
     operation: z.string().describe("The operation name, for example roster.list."),
     args: z.record(z.unknown()).optional().describe("The operation's arguments, as listed by list_operations."),

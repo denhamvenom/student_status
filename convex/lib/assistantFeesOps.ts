@@ -18,11 +18,13 @@ type BatchRow = PaymentRow & { rowKey: string };
 const METHOD_WORD: Record<Method, string> = { cash: "cash", check: "check", other: "other" };
 
 /** Balance due as Money shows it; a student with no money records yet owes nothing. Null while their money is updating. */
-async function balanceDue(ctx: QueryCtx, studentId: Id<"students">) {
+export async function balanceDue(ctx: QueryCtx, studentId: Id<"students">) {
   const row = await financeRow(ctx, studentId);
   return row.dueCents ?? (row.state === "uninitialized" ? 0 : null);
 }
 const dueText = (cents: number | null) => cents === null ? "Balance due is updating" : `Balance due now ${dollars(cents)}`;
+/** Balance due before → after a payment (never below $0, as the app computes it); "updating" while the money records are. */
+const dueAfterText = (cents: number | null, paidCents: number) => cents === null ? "Balance due updating" : `Balance due ${dollars(cents)} → ${dollars(Math.max(0, cents - paidCents))}`;
 const referenceText = (row: PaymentRow) => row.reference.trim() ? ` (${row.method === "check" ? "check" : "receipt"} ${row.reference.trim()})` : "";
 
 /**
@@ -112,7 +114,7 @@ export const FEES_OPERATIONS: RegistryPart<"fees.addCharge" | "fees.recordPaymen
           ...(over !== null ? [`This leaves ${name} ${dollars(over)} over Balance due.`] : []),
           ...(note ? [`Note: ${note}`] : []),
         ],
-        lines: [dueText(due), "It pays their fees in fee order."],
+        lines: [dueAfterText(due, row.amountCents), "It pays their fees in fee order."],
       };
     },
     // The preview shows Balance due; this adds whether the student is still on the roster.
@@ -133,7 +135,7 @@ export const FEES_OPERATIONS: RegistryPart<"fees.addCharge" | "fees.recordPaymen
         const name = await studentName(ctx, row.studentId);
         const due = await balanceDue(ctx, row.studentId);
         if (overpaymentCents(row.amountCents, due) !== null) over++;
-        lines.push(`${name}: ${dollars(row.amountCents)} ${METHOD_WORD[row.method]}${referenceText(row)}, received ${day(row.receivedAt)}. ${dueText(due)}${row.note?.trim() ? `. Note: ${row.note.trim()}` : ""}`);
+        lines.push(`${name}: ${dollars(row.amountCents)} ${METHOD_WORD[row.method]}${referenceText(row)}, received ${day(row.receivedAt)}. ${dueAfterText(due, row.amountCents)}${row.note?.trim() ? `. Note: ${row.note.trim()}` : ""}`);
       }
       const kind = methods.size === 1 ? `${METHOD_WORD[rows[0].method]} ` : "";
       return {

@@ -38,7 +38,7 @@ Never possible with any key: keys, roles, accounts and sign-in emails, linking p
 
 1. Preview it with `dry_run: true`. Venom Status builds, from its own records, one question for the Coach (`preview`, such as "Can I record 12 check payments totaling $1,450.00?"), up to two lines the Coach must see (`previewNote`: families told, fees added, students not added yet, the reason) and the details (`previewLines`, one per student, shown behind Show details). If Venom Status would refuse the change, or it would change nothing, it says why right away and nothing reaches the Coach.
 2. Run it for real. The Coach gets a notification and answers the question with one Approve or Deny. Every key asks first for sensitive changes: Fees and payments, Student funds, Permission forms, Announcements, roster changes, and new events, event details, canceling an event and Edit students. On a key set to "Confirm sensitive changes only", other changes happen right away and show in that key's Recent activity. If the records change before the Coach answers, approval is refused; check again and ask again.
-3. Sending the same change again while it waits is refused. Changes that take a `requestKey` (money changes and `events.create`) return the first answer when sent again with the same key, and never make the change twice. Make up a new key, 8 to 60 characters such as `raffle-2026-12-02-part1`, for each new change.
+3. Sending the same change again while it waits, without a `requestKey`, is refused. Changes that take a `requestKey` (money changes and `events.create`) return the first answer when sent again with the same key, and never make the change twice. If the first one was already done, the answer comes back with `repeat: true` and the summary "This was already done earlier; nothing new was changed." Make up a new key, 8 to 60 characters such as `raffle-2026-12-02-part1`, for each new change.
 4. Lists have a limit (shown in `list_operations`), and large lists count more toward the key's hourly limit. Split a longer list into several requests and send the next one after the previous one is done.
 
 ### Example: post fundraiser totals from a spreadsheet
@@ -74,7 +74,7 @@ Ask the assistant: "Post the Freezer Raffle totals from this sheet." It should:
 }
 ```
 
-The Coach sees one question, for example "Can I post Freezer Raffle totals for 2 students: $99.30 more in Fundraising credit for students and $66.20 more for the team?", with the reason under it and a line per student behind Show details (`Ava Example: raised $0.00 → $125.50, Fundraising credit $0.00 → $75.30`). Cam's total already matches, so Cam isn't listed. A student whose Fundraising credit would go down after it was already spent is named in the note as "not added yet"; a Coach sorts that out on Money.
+The Coach sees one question, for example "Can I post Freezer Raffle totals for 2 students: $99.30 in Fundraising credit for students and $66.20 for the team?", with the reason under it (on a later posting the amounts read "$5.00 more" or "$5.00 less") and a line per student behind Show details (`Ava Example: raised $0.00 → $125.50, Fundraising credit $0.00 → $75.30`). Cam's total already matches, so Cam isn't listed. A student whose Fundraising credit would go down after it was already spent is named in the note as "not added yet"; a Coach sorts that out on Money.
 
 4. Run the same request without `dry_run`. Up to 100 students fit in one request; for more, send the next group after `fundraisers.get` shows the latest posting finished.
 
