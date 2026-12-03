@@ -395,7 +395,10 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     .index("by_userId", ["userId"]),
   /** Assistant keys: a bot acts as the owning Coach within these scopes. Only the token's SHA-256 is stored. */
   assistantKeys: defineTable({
-    coachId: v.id("appUsers"), name: v.string(), tokenHash: v.string(), prefix: v.string(),
+    /** tokenHash: the vsk_ key's SHA-256. Connected apps (source "connector") have none; they use assistantOAuthTokens. */
+    coachId: v.id("appUsers"), name: v.string(), tokenHash: v.optional(v.string()), prefix: v.string(),
+    /** "connector": a Connected app (Claude) that signed in through /authorize; missing means an ordinary assistant key. */
+    source: v.optional(v.union(v.literal("key"), v.literal("connector"))), connectorClientId: v.optional(v.string()), lastRefreshAt: v.optional(v.number()),
     /** Stored values may include the retired "none"; it is read as "all" (effectiveConfirmationMode in shared/assistant-keys.ts). */
     scopes: assistantScopesValidator, confirmationMode: assistantStoredModeValidator,
     createdAt: v.number(), lastUsedAt: v.optional(v.number()), expiresAt: v.number(), revokedAt: v.optional(v.number()),
@@ -427,6 +430,27 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   assistantAlerts: defineTable({
     keyId: v.id("assistantKeys"), coachId: v.id("appUsers"), kind: v.union(v.literal("manyReads"), v.literal("refusals"), v.literal("afterQuiet"), v.literal("manyRequests")), message: v.string(), autoPaused: v.boolean(), createdAt: v.number(),
   }).index("by_keyId_and_createdAt", ["keyId", "createdAt"]).index("by_keyId_and_kind_and_createdAt", ["keyId", "kind", "createdAt"]),
+  /** Connected-app sign-in (OAuth 2.1, convex/assistantOAuth.ts): clients that registered themselves. Unused ones are removed after 7 days. */
+  assistantOAuthClients: defineTable({
+    clientId: v.string(), clientName: v.optional(v.string()), redirectUris: v.array(v.string()), createdAt: v.number(),
+    /** Set when a Coach first connects this client; until then it counts toward the cap on unused clients. */
+    usedAt: v.optional(v.number()),
+  }).index("by_clientId", ["clientId"]).index("by_usedAt_and_createdAt", ["usedAt", "createdAt"]),
+  /** A sign-in waiting for a Coach on the /connect screen. Only the request id's SHA-256 is stored. */
+  assistantConsentRequests: defineTable({
+    requestHash: v.string(), clientId: v.string(), redirectUri: v.string(), codeChallenge: v.string(), state: v.optional(v.string()),
+    resource: v.string(), scope: v.optional(v.string()), createdAt: v.number(), expiresAt: v.number(),
+  }).index("by_requestHash", ["requestHash"]).index("by_expiresAt", ["expiresAt"]),
+  /** One-time sign-in codes (60 seconds), bound to the client, redirect address, PKCE challenge and resource. */
+  assistantOAuthCodes: defineTable({
+    codeHash: v.string(), keyId: v.id("assistantKeys"), clientId: v.string(), redirectUri: v.string(), codeChallenge: v.string(), resource: v.string(),
+    createdAt: v.number(), expiresAt: v.number(), usedAt: v.optional(v.number()),
+  }).index("by_codeHash", ["codeHash"]).index("by_expiresAt", ["expiresAt"]),
+  /** Access (vsa_, 1 hour) and refresh (vsr_, rotating, never past the connection's expiry) values, stored as SHA-256 only. */
+  assistantOAuthTokens: defineTable({
+    kind: v.union(v.literal("access"), v.literal("refresh")), tokenHash: v.string(), keyId: v.id("assistantKeys"), clientId: v.string(), resource: v.string(),
+    createdAt: v.number(), expiresAt: v.number(), usedAt: v.optional(v.number()),
+  }).index("by_tokenHash", ["tokenHash"]).index("by_expiresAt", ["expiresAt"]).index("by_keyId_and_kind_and_usedAt", ["keyId", "kind", "usedAt"]),
   /** assistantKeyId/assistantKeyName: set when the Coach acted through an assistant key. */
   audit: defineTable({ actorId: v.id("appUsers"), entity: v.string(), entityId: v.string(), action: v.string(), beforeJson: v.optional(v.string()), afterJson: v.optional(v.string()), reason: v.optional(v.string()), at: v.number(), assistantKeyId: v.optional(v.id("assistantKeys")), assistantKeyName: v.optional(v.string()) })
     .index("by_entity_and_entityId", ["entity", "entityId"]).index("by_actorId_and_at", ["actorId", "at"]),

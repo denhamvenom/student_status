@@ -12,6 +12,8 @@ export const assistantModeValidator = v.union(v.literal("all"), v.literal("sensi
 /** What a stored key may hold: keys made before December 2, 2026 may still say "none", which is read as "all". */
 export const assistantStoredModeValidator = v.union(v.literal("all"), v.literal("sensitive"), v.literal("none"));
 export const assistantExpiryValidator = v.union(v.literal("30d"), v.literal("90d"), v.literal("1y"));
+/** Connected-app lifetimes (owner decision, December 3, 2026); renewKey accepts these for every key. */
+export const assistantLifetimeValidator = v.union(v.literal("30d"), v.literal("60d"), v.literal("90d"), v.literal("1y"));
 export const assistantRequestStatusValidator = v.union(v.literal("pending"), v.literal("approved"), v.literal("denied"), v.literal("expired"), v.literal("failed"), v.literal("done"));
 /** On background job rows an assistant started: the worker marks its audit rows with the same key (assistantAudit.ts). */
 export const assistantJobFields = { assistantKeyId: v.optional(v.id("assistantKeys")), assistantKeyName: v.optional(v.string()) };

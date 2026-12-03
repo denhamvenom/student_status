@@ -19,4 +19,6 @@ crons.cron("assistant key expiry reminders", "0 15 * * *", assistantRefs.sendExp
 crons.cron("expire assistant requests", "20 * * * *", assistantRefs.expirePendingRequests, {});
 // Hourly; looks for unusual use of each recently used assistant key (many reads, repeated refusals, many requests) and tells the owning Coach. Does nothing while assistant keys are turned off.
 crons.cron("check assistant key use", "40 * * * *", assistantRefs.checkUnusualUse, {});
+// Hourly; removes expired connected-app sign-in records and registered apps nobody connected within 7 days.
+crons.cron("clean up connected app sign-ins", "50 * * * *", assistantRefs.cleanupConnections, {});
 export default crons;
