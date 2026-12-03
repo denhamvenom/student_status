@@ -16,7 +16,7 @@ import { availableOriginalFundraiserCredit, readFundraiserAggregates } from "./l
 import { assistantJobFields } from "./lib/assistantAudit";
 
 const capabilities = v.object({ canCreate: v.boolean(), canChangePolicy: v.boolean(), canPost: v.boolean() });
-const totals = v.object({ grossCents: v.number(), teamCents: v.number(), travelCreditCents: v.number(), memberCount: v.number() });
+const totals = v.object({ grossCents: v.number(), teamCents: v.number(), travelCreditCents: v.number(), memberCount: v.number(), teamMoneyCents: v.number() });
 const studentRow = v.object({ studentId: v.id("students"), name: v.string(), grossCents: v.number(), teamCents: v.number(), travelCreditCents: v.number(), rowRevision: v.number(), financialRevision: v.union(v.number(), v.null()), financialState: v.union(v.literal("ready"), v.literal("updating")) });
 const command = v.object({ studentId: v.id("students"), grossCents: v.number(), expectedRowRevision: v.number(), expectedFinancialRevision: v.number() });
 const previewRow = v.object({ studentId: v.id("students"), grossCents: v.number(), teamCents: v.number(), travelCreditCents: v.number(), grossDeltaCents: v.number(), teamDeltaCents: v.number(), travelDeltaCents: v.number(), expectedRowRevision: v.number(), expectedFinancialRevision: v.union(v.number(), v.null()), availableOriginalCents: v.number(), requiredReductionCents: v.number(), state: v.union(v.literal("ready"), v.literal("hold"), v.literal("updating")), message: v.union(v.string(), v.null()) });
@@ -95,7 +95,99 @@ export async function fundraiserWorkspaceFor(ctx: QueryCtx, actor: AppUser, fund
   const maintenance = await seasonFinanceControl(ctx, fundraiser.seasonId);
   const currentCapabilities = fundraisingCapabilities(actor);
   if (maintenance && maintenance.state !== "ready") { currentCapabilities.canCreate = false; currentCapabilities.canPost = false; currentCapabilities.canChangePolicy = false; }
-  return { fundraiser, capabilities: currentCapabilities, totals: await readFundraiserAggregates(ctx, fundraiser._id), job };
+  // Team money counts in Raised and Team share; teamMoneyCents says how much of both it is.
+  const aggregates = await readFundraiserAggregates(ctx, fundraiser._id); const teamMoneyCents = fundraiser.teamOnlyCents ?? 0;
+  return { fundraiser, capabilities: currentCapabilities, totals: { ...aggregates, grossCents: aggregates.grossCents + teamMoneyCents, teamCents: aggregates.teamCents + teamMoneyCents, teamMoneyCents }, job };
+}
+
+const TEAM_LINE_CAP = 100;
+const teamLine = v.object({ label: v.string(), amountCents: v.number(), note: v.optional(v.string()) });
+const teamLineRow = schema.doc("fundraiserTeamLines").extend({ recordedByName: v.string(), removedByName: v.union(v.string(), v.null()) });
+
+/** Plain next-step message when a fundraiser's state does not allow team money to change; null when it does. */
+function teamMoneyStateProblem(state: Doc<"fundraisers">["state"]) {
+  if (state === "closed") return "This fundraiser is closed, so team money can't change. Ask a Coach if something needs to be corrected.";
+  if (state === "posting") return "Amounts are still posting for this fundraiser. Wait for posting to finish, then try again.";
+  if (state === "failed" || state === "held") return "Posting for this fundraiser stopped and needs a Coach's review. Resolve that first, then try again.";
+  return null;
+}
+function requireTeamMoneyEditor(actor: AppUser) {
+  authorizedActor(actor);
+  if (!fundraisingCapabilities(actor).canPost) throw new ConvexError("Only a Coach or a Travel Lead with Money editing access can change team money.");
+}
+const sameLine = (a: { label: string; amountCents: number; note?: string }, b: { label: string; amountCents: number; note?: string }) => a.label === b.label && a.amountCents === b.amountCents && (a.note ?? "") === (b.note ?? "");
+const cleanLine = (line: { label: string; amountCents: number; note?: string }) => ({ label: line.label.trim(), amountCents: line.amountCents, ...(line.note?.trim() ? { note: line.note.trim() } : {}) });
+
+export const teamLines = query({
+  args: { fundraiserId: v.id("fundraisers") },
+  returns: v.object({ lines: v.array(teamLineRow), totalCents: v.number() }),
+  handler: async (ctx, args) => publicErrorResult(await fundraiserTeamLinesFor(ctx, await viewer(ctx), args.fundraiserId)),
+});
+
+/** A fundraiser's team money lines (newest first, removed ones kept as history) and the total still counted, for this actor. At most 100 lines. */
+export async function fundraiserTeamLinesFor(ctx: QueryCtx, actor: AppUser, fundraiserId: Id<"fundraisers">) {
+  authorizedActor(actor); const fundraiser = await currentFundraiser(ctx, fundraiserId);
+  const rows = await ctx.db.query("fundraiserTeamLines").withIndex("by_fundraiserId", q => q.eq("fundraiserId", fundraiser._id)).order("desc").take(TEAM_LINE_CAP);
+  const names = new Map<Id<"appUsers">, string>();
+  const nameOf = async (id: Id<"appUsers">) => { if (!names.has(id)) names.set(id, (await ctx.db.get(id))?.name ?? "Unavailable person"); return names.get(id)!; };
+  const lines = [];
+  for (const row of rows) lines.push({ ...row, recordedByName: await nameOf(row.recordedBy), removedByName: row.removedBy ? await nameOf(row.removedBy) : null });
+  return { lines, totalCents: fundraiser.teamOnlyCents ?? 0 };
+}
+
+export const addTeamAmounts = mutation({
+  args: { fundraiserId: v.id("fundraisers"), expectedRevision: v.number(), lines: v.array(teamLine), reason: v.string(), idempotencyKey: v.string() }, returns: v.array(v.id("fundraiserTeamLines")),
+  handler: async (ctx, args) => await addTeamAmountsFor(ctx, await authorized(ctx), args),
+});
+
+/** Adds team money lines to a fundraiser as this actor (the signed-in viewer, or an assistant key's Coach). Student balances are never touched. */
+export async function addTeamAmountsFor(ctx: MutationCtx, actor: AppUser, args: { fundraiserId: Id<"fundraisers">; expectedRevision: number; lines: { label: string; amountCents: number; note?: string }[]; reason: string; idempotencyKey: string }): Promise<Id<"fundraiserTeamLines">[]> {
+  await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
+  requireTeamMoneyEditor(actor);
+  const fundraiser = await currentFundraiser(ctx, args.fundraiserId);
+  const lines = args.lines.map(cleanLine); const reason = args.reason.trim();
+  if (!lines.length || lines.length > 20) throw new ConvexError("Add between one and 20 team money lines at a time.");
+  if (lines.some(line => !line.label || line.label.length > 100 || !Number.isSafeInteger(line.amountCents) || line.amountCents < 1 || line.amountCents > 100_000_000 || (line.note?.length ?? 0) > 500)) throw new ConvexError("Give each line a name of 1 to 100 characters and an amount above $0.00 (at most $1,000,000.00). A note can be up to 500 characters.");
+  if (reason.length < 8 || reason.length > 1000 || args.idempotencyKey.length < 8 || args.idempotencyKey.length > 150) throw new ConvexError("Enter a reason of at least eight characters.");
+  const existing = await ctx.db.query("fundraiserTeamLines").withIndex("by_fundraiserId", q => q.eq("fundraiserId", fundraiser._id)).take(TEAM_LINE_CAP + 1);
+  const replay = existing.filter(row => row.recordedBy === actor._id && row.idempotencyKey === args.idempotencyKey);
+  if (replay.length) {
+    if (replay.length !== lines.length || replay[0].reason !== reason || !lines.every(line => replay.some(row => sameLine(row, line)))) throw new ConvexError("This was already submitted with different details. Reload to see the latest, then try again.");
+    return replay.map(row => row._id);
+  }
+  const problem = teamMoneyStateProblem(fundraiser.state);
+  if (problem) throw new ConvexError(problem);
+  if (fundraiser.revision !== args.expectedRevision) throw new ConvexError("This fundraiser changed since you opened it. Reload to see the latest, then try again.");
+  if (existing.length + lines.length > TEAM_LINE_CAP) throw new ConvexError(`A fundraiser can hold ${TEAM_LINE_CAP} team money lines, including removed ones. Ask a Coach how to record more.`);
+  const now = Date.now(); const ids: Id<"fundraiserTeamLines">[] = [];
+  for (const line of lines) ids.push(await ctx.db.insert("fundraiserTeamLines", { fundraiserId: fundraiser._id, seasonId: fundraiser.seasonId, ...line, reason, recordedBy: actor._id, recordedAt: now, idempotencyKey: args.idempotencyKey }));
+  const total = lines.reduce((sum, line) => sum + line.amountCents, 0);
+  await ctx.db.patch(fundraiser._id, { teamOnlyCents: (fundraiser.teamOnlyCents ?? 0) + total, revision: fundraiser.revision + 1, updatedAt: now });
+  await audit(ctx, actor, "fundraisers", fundraiser._id, "addTeamMoney", { teamOnlyCents: fundraiser.teamOnlyCents ?? 0 }, { teamOnlyCents: (fundraiser.teamOnlyCents ?? 0) + total, lines: lines.map(line => ({ label: line.label, amountCents: line.amountCents })) }, reason);
+  return ids;
+}
+
+export const removeTeamAmount = mutation({
+  args: { lineId: v.id("fundraiserTeamLines"), reason: v.string() }, returns: v.null(),
+  handler: async (ctx, args) => { await removeTeamAmountFor(ctx, await authorized(ctx), args); return null; },
+});
+
+/** Removes one team money line as this actor. The line stays in history with who removed it and why. To correct a line, remove it and add it again. */
+export async function removeTeamAmountFor(ctx: MutationCtx, actor: AppUser, args: { lineId: Id<"fundraiserTeamLines">; reason: string }): Promise<void> {
+  await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
+  requireTeamMoneyEditor(actor);
+  const line = await ctx.db.get(args.lineId);
+  if (!line) throw new ConvexError("This team money line isn't in the current season. Reload to see the latest.");
+  const fundraiser = await currentFundraiser(ctx, line.fundraiserId);
+  const reason = args.reason.trim();
+  if (reason.length < 8 || reason.length > 1000) throw new ConvexError("Enter a reason of at least eight characters.");
+  if (line.removedAt !== undefined) throw new ConvexError("This line was already removed. Reload to see the latest.");
+  const problem = teamMoneyStateProblem(fundraiser.state);
+  if (problem) throw new ConvexError(problem);
+  const now = Date.now(); const before = fundraiser.teamOnlyCents ?? 0;
+  await ctx.db.patch(line._id, { removedAt: now, removedBy: actor._id, removeReason: reason });
+  await ctx.db.patch(fundraiser._id, { teamOnlyCents: before - line.amountCents, revision: fundraiser.revision + 1, updatedAt: now });
+  await audit(ctx, actor, "fundraisers", fundraiser._id, "removeTeamMoney", { teamOnlyCents: before, label: line.label, amountCents: line.amountCents }, { teamOnlyCents: before - line.amountCents }, reason);
 }
 
 export const students = query({

@@ -1,7 +1,7 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
-import type { QueryCtx } from "../_generated/server";
-import { createFundraiserFor, fundraiserStudentsFor, fundraiserWorkspaceFor, listFundraisersFor, postFundraiserTotalsFor, previewFundraiserRow } from "../fundraisers";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { addTeamAmountsFor, createFundraiserFor, fundraiserStudentsFor, fundraiserWorkspaceFor, listFundraisersFor, postFundraiserTotalsFor, previewFundraiserRow } from "../fundraisers";
 import { activeSeason } from "./access";
 import { appRequestKey, assistantError, dollars, moreOrLess, nothingToChange, pageOptions, oneLine, percent, plural, quoted, studentName, type Args } from "./assistantOpKit";
 import { balanceDue } from "./assistantFeesOps";
@@ -40,7 +40,25 @@ async function fundraiserOrThrow(ctx: QueryCtx, args: Args) {
   return fundraiser;
 }
 
-export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.get" | "fundraisers.create" | "fundraisers.postTotals"> = {
+type TeamLine = { label: string; amountCents: number; note?: string };
+const teamLinesOf = (args: Args) => (args.lines as TeamLine[]).map(line => ({ label: String(line.label).trim(), amountCents: line.amountCents, ...(typeof line.note === "string" && line.note.trim() ? { note: line.note.trim() } : {}) }));
+const lineKey = (line: { label: string; amountCents: number }) => `${line.label.toLocaleLowerCase("en-US")}|${line.amountCents}`;
+
+/** The fundraiser's team money lines that still count (removed ones are history). At most 100 are ever stored. */
+async function activeTeamLines(ctx: QueryCtx | MutationCtx, fundraiserId: Id<"fundraisers">) {
+  return await ctx.db.query("fundraiserTeamLines").withIndex("by_fundraiserId", q => q.eq("fundraiserId", fundraiserId)).take(101);
+}
+/** A line with the same name and amount as one already counted (or twice in this request) is refused unless allowDuplicate is true. */
+function refuseDuplicates(fundraiser: Doc<"fundraisers">, existing: Doc<"fundraiserTeamLines">[], lines: TeamLine[], args: Args) {
+  if (args.allowDuplicate === true) return;
+  const seen = new Set(existing.filter(row => row.removedAt === undefined).map(lineKey));
+  for (const line of lines) {
+    if (seen.has(lineKey(line))) throw assistantError("rejected", `${quoted(line.label)} for ${dollars(line.amountCents)} is already on ${quoted(fundraiser.name)}, or appears twice in this request.`, "If it really is a second one, send the request again with allowDuplicate: true. Nothing was changed.");
+    seen.add(lineKey(line));
+  }
+}
+
+export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.get" | "fundraisers.create" | "fundraisers.postTotals" | "fundraisers.postTeamAmounts"> = {
   "fundraisers.list": {
     run: async ({ ctx, actor, args }) => {
       const result = await listFundraisersFor(ctx, actor, pageOptions(args, 30));
@@ -58,7 +76,7 @@ export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.ge
       const { fundraiser, totals, job } = workspace;
       return {
         fundraiser: { fundraiserId: fundraiser._id, name: fundraiser.name, state: fundraiser.state, studentBps: fundraiser.studentBps, teamBps: fundraiser.teamBps, revision: fundraiser.revision, updatedAt: fundraiser.updatedAt },
-        totals: { grossCents: totals.grossCents, studentCreditCents: totals.travelCreditCents, teamCents: totals.teamCents, students: totals.memberCount },
+        totals: { grossCents: totals.grossCents, studentCreditCents: totals.travelCreditCents, teamCents: totals.teamCents, teamMoneyCents: totals.teamMoneyCents, students: totals.memberCount },
         latestPosting: job ? { state: job.state, processed: job.processed, posted: job.committed, held: job.held, updatedAt: job.updatedAt } : null,
         canPost: workspace.capabilities.canPost,
         students: {
@@ -150,6 +168,35 @@ export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.ge
       }
       const postingId = await postFundraiserTotalsFor(ctx, actor, { fundraiserId: fundraiser._id, expectedRevision: fundraiser.revision, rows, reason: String(args.reason), idempotencyKey: appRequestKey(args, meta) });
       return { postingId, students: rows.length, note: "Posting runs in the background, one student at a time. Use fundraisers.get to see it finish before posting more students to this fundraiser." };
+    },
+  },
+  "fundraisers.postTeamAmounts": {
+    preview: async (ctx, _actor, args) => {
+      const fundraiser = await fundraiserOrThrow(ctx, args);
+      const lines = teamLinesOf(args);
+      refuseDuplicates(fundraiser, await activeTeamLines(ctx, fundraiser._id), lines, args);
+      const total = lines.reduce((sum, line) => sum + line.amountCents, 0);
+      return {
+        summary: `Can I add ${dollars(total)} of team money to the ${quoted(fundraiser.name)} fundraiser (${lines.map(line => `${quoted(line.label)} ${dollars(line.amountCents)}`).join(", ")})?`,
+        note: ["No student’s money will change.", `Reason: ${String(args.reason).trim()}`],
+        lines: lines.map(line => `${quoted(line.label)}: ${dollars(line.amountCents)}${line.note ? ` (note: ${quoted(line.note)})` : ""}`),
+      };
+    },
+    // The fundraiser's revision and state and every team money line it holds now: a stale approval is refused.
+    fingerprint: async (ctx, args) => {
+      const fundraiser = await ctx.db.get(fundraiserIdOf(args));
+      if (!fundraiser) return "missing";
+      const existing = await activeTeamLines(ctx, fundraiser._id);
+      return JSON.stringify([fundraiser.revision, fundraiser.state, fundraiser.teamOnlyCents ?? 0, existing.map(row => [row._id, row.removedAt ?? null])]);
+    },
+    run: async (ctx, actor, args, meta) => {
+      const fundraiser = await fundraiserOrThrow(ctx, args);
+      const lines = teamLinesOf(args); const key = appRequestKey(args, meta);
+      const existing = await activeTeamLines(ctx, fundraiser._id);
+      // Sent again with the same key, the app returns what it already recorded, so the duplicate check applies only to a first run.
+      if (!existing.some(row => row.idempotencyKey === key)) refuseDuplicates(fundraiser, existing, lines, args);
+      const ids = await addTeamAmountsFor(ctx, actor, { fundraiserId: fundraiser._id, expectedRevision: fundraiser.revision, lines, reason: String(args.reason), idempotencyKey: key });
+      return { lines: ids.length, teamMoneyCents: lines.reduce((sum, line) => sum + line.amountCents, 0), note: "Team money counts in the fundraiser's Raised and Team share. No student's money changed." };
     },
   },
 };
