@@ -3,7 +3,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { createFundraiserFor, fundraiserStudentsFor, fundraiserWorkspaceFor, listFundraisersFor, postFundraiserTotalsFor, previewFundraiserRow } from "../fundraisers";
 import { activeSeason } from "./access";
-import { appRequestKey, assistantError, dollars, moreOrLess, nothingToChange, pageOptions, percent, plural, studentName, type Args } from "./assistantOpKit";
+import { appRequestKey, assistantError, dollars, moreOrLess, nothingToChange, pageOptions, oneLine, percent, plural, quoted, studentName, type Args } from "./assistantOpKit";
 import { balanceDue } from "./assistantFeesOps";
 import type { RegistryPart } from "./assistantOperations";
 
@@ -72,7 +72,7 @@ export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.ge
     preview: async (_ctx, _actor, args) => {
       const { studentBps, teamBps } = splitArgs(args);
       return {
-        summary: `Can I add the ${String(args.name).trim()} fundraiser? Students get ${percent(studentBps)} of what they raise as Fundraising credit, and the team keeps ${percent(teamBps)}.`,
+        summary: `Can I add the ${quoted(args.name)} fundraiser? Students get ${percent(studentBps)} of what they raise as Fundraising credit, and the team keeps ${percent(teamBps)}.`,
         note: [], lines: [],
       };
     },
@@ -93,18 +93,18 @@ export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.ge
       const fundraiser = await fundraiserOrThrow(ctx, args);
       const rows = await previewRows(ctx, fundraiser, rowsOf(args));
       const changing = rows.filter(row => row.grossDeltaCents !== 0);
-      if (!changing.length) throw nothingToChange(`Nothing to post: these totals already match what ${fundraiser.name} shows for ${plural(rows.length, "student")}.`);
+      if (!changing.length) throw nothingToChange(`Nothing to post: these totals already match what ${quoted(fundraiser.name)} shows for ${plural(rows.length, "student")}.`);
       const held = changing.filter(row => row.state === "hold");
       const posted = changing.filter(row => row.state !== "hold");
       const sum = (pick: (row: (typeof rows)[number]) => number) => posted.reduce((total, row) => total + pick(row), 0);
-      const who = posted.length === 1 ? `${posted[0].name}'s total` : `totals for ${plural(posted.length, "student")}`;
+      const who = posted.length === 1 ? `${oneLine(posted[0].name)}'s total` : `totals for ${plural(posted.length, "student")}`;
       const credit = sum(row => row.travelDeltaCents), team = sum(row => row.teamDeltaCents);
       // "more" only makes sense when something was posted for this fundraiser before; a first posting is just the amounts.
       const postedBefore = rows.some(row => row.grossCents - row.grossDeltaCents > 0);
       const amount = (cents: number) => postedBefore || cents < 0 ? moreOrLess(cents) : dollars(cents);
       const summary = posted.length
-        ? `Can I post ${fundraiser.name} ${who}: ${amount(credit)} in Fundraising credit for students and ${amount(team)} for the team?`
-        : `Can I post ${fundraiser.name} totals for ${plural(held.length, "student")}? None of them can be added yet, so no money will change.`;
+        ? `Can I post ${quoted(fundraiser.name)} ${who}: ${amount(credit)} in Fundraising credit for students and ${amount(team)} for the team?`
+        : `Can I post ${quoted(fundraiser.name)} totals for ${plural(held.length, "student")}? None of them can be added yet, so no money will change.`;
       // New Fundraising credit pays the student's open fees first (in fee order), so say how much goes there, from Balance due as Money shows it.
       const payment = new Map<Id<"students">, number | "maybe">();
       for (const row of posted) {
@@ -121,7 +121,7 @@ export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.ge
         maybe ? `${paid.length ? "For" : "Credit pays open fees first. For"} ${plural(maybe, "student")} whose money is still updating, open fees may be paid first.` : "",
       ].filter(Boolean).join(" ");
       const reason = `Reason: ${String(args.reason).trim()}`;
-      const heldNote = held.length ? [`${held.length === 1 ? `${held[0].name} is` : `${plural(held.length, "student")} are`} not added yet: their Fundraising credit was already spent or moved, so it can't be lowered. A Coach sorts that out on Money.`] : [];
+      const heldNote = held.length ? [`${held.length === 1 ? `${oneLine(held[0].name)} is` : `${plural(held.length, "student")} are`} not added yet: their Fundraising credit was already spent or moved, so it can't be lowered. A Coach sorts that out on Money.`] : [];
       return {
         summary,
         // At most two lines: with a held student too, the credit sentence joins the reason line.
@@ -130,7 +130,7 @@ export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.ge
           const before = { raised: row.grossCents - row.grossDeltaCents, credit: row.travelCreditCents - row.travelDeltaCents };
           const pays = payment.get(row.studentId);
           const paysText = pays === undefined ? "" : pays === "maybe" ? "; open fees may be paid first" : `; pays ${dollars(pays)} of open fees`;
-          return `${row.name}: raised ${dollars(before.raised)} → ${dollars(row.grossCents)}, Fundraising credit ${dollars(before.credit)} → ${dollars(row.travelCreditCents)}${paysText}${row.state === "hold" ? " (not added yet)" : ""}`;
+          return `${oneLine(row.name)}: raised ${dollars(before.raised)} → ${dollars(row.grossCents)}, Fundraising credit ${dollars(before.credit)} → ${dollars(row.travelCreditCents)}${paysText}${row.state === "hold" ? " (not added yet)" : ""}`;
         }),
       };
     },
@@ -145,7 +145,7 @@ export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.ge
       const fundraiser = await fundraiserOrThrow(ctx, args);
       const rows = [];
       for (const row of await previewRows(ctx, fundraiser, rowsOf(args))) {
-        if (row.expectedFinancialRevision === null) throw new ConvexError(`${row.name}: ${row.message ?? "This student's money records are still updating. Wait a moment, then review again."}`);
+        if (row.expectedFinancialRevision === null) throw new ConvexError(`${oneLine(row.name)}: ${row.message ?? "This student's money records are still updating. Wait a moment, then review again."}`);
         rows.push({ studentId: row.studentId, grossCents: row.grossCents, expectedRowRevision: row.expectedRowRevision, expectedFinancialRevision: row.expectedFinancialRevision });
       }
       const postingId = await postFundraiserTotalsFor(ctx, actor, { fundraiserId: fundraiser._id, expectedRevision: fundraiser.revision, rows, reason: String(args.reason), idempotencyKey: appRequestKey(args, meta) });

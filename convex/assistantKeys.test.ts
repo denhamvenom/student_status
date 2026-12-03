@@ -215,7 +215,7 @@ describe("assistant keys: confirmation modes and approval", () => {
     const pending = await f.runOp(key.token, "events.updateSettings", { eventId: f.ids.event, capacity: 40, allowWithdrawal: true, isOutreach: true });
     // allowWithdrawal is already on, so only two settings change.
     expect(pending.body).toMatchObject({ status: "pending", previewLines: ["Capacity: no limit → 40", "Counts as Outreach: no → yes"] });
-    expect(pending.body.preview).toMatch(/^Can I change 2 settings for Synthetic Outreach on /);
+    expect(pending.body.preview).toMatch(/^Can I change 2 settings for “Synthetic Outreach” on /);
     expect(await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> })).toEqual({ status: "approved", failureMessage: null });
     expect(await f.t.run(ctx => ctx.db.get(f.ids.event))).toMatchObject({ capacity: 40, isOutreach: true });
   });

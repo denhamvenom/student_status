@@ -397,7 +397,9 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     refusalHour: v.optional(v.number()), refusalCount: v.optional(v.number()),
     /** Unusual-use checks count from here (set when a Coach resumes the key, so the same use does not pause it again). */
     usageCheckedFrom: v.optional(v.number()),
-  }).index("by_tokenHash", ["tokenHash"]).index("by_coachId_and_createdAt", ["coachId", "createdAt"]).index("by_expiresAt", ["expiresAt"]),
+    /** Reads per clock hour for the last 24 hours (at most 25 entries), so a key that reads far too much is paused at once, not at the next hourly check. */
+    readHours: v.optional(v.array(v.object({ hour: v.number(), count: v.number() }))),
+  }).index("by_tokenHash", ["tokenHash"]).index("by_coachId_and_createdAt", ["coachId", "createdAt"]).index("by_expiresAt", ["expiresAt"]).index("by_lastUsedAt", ["lastUsedAt"]),
   /** Writes from an assistant key that wait for the owning Coach's approval in the app. */
   assistantRequests: defineTable({
     keyId: v.id("assistantKeys"), coachId: v.id("appUsers"), operation: v.string(), argsJson: v.string(),

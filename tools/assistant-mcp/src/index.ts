@@ -22,7 +22,8 @@ function ok(value: unknown, untrusted: boolean): ToolResult {
   return { content: untrusted ? [{ type: "text", text: UNTRUSTED_NOTICE }, body] : [body] };
 }
 function fail(message: string): ToolResult {
-  return { content: [{ type: "text", text: message }], isError: true };
+  // Like a successful result: the notice is the first block, and the server's message (which can carry a typed name) only comes after it.
+  return { content: [{ type: "text", text: UNTRUSTED_NOTICE }, { type: "text", text: message }], isError: true };
 }
 
 /** Runs one API call and returns its result, or the server's plain-language error. */

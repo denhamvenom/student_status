@@ -103,7 +103,8 @@ export async function raiseAlert(ctx: MutationCtx, key: Key, coach: Doc<"appUser
   if (pause) {
     const reason = trip.kind === "manyReads" ? `It made ${trip.count} reads in the last day.` : `It was refused ${times(trip.count)} in the last hour.`;
     await ctx.db.patch(key._id, { pausedAt: now, pausedBy: undefined, pausedReason: reason });
-    await audit(ctx, coach, "assistantKeys", key._id, "autoPauseAssistantKey", null, { pausedAt: now, automatic: true, reason, kind: trip.kind, count: trip.count });
+    // A system action: the audit table needs an actor, so the owning Coach is recorded, but the distinct action, the "by" and the reason say Venom Status did it.
+    await audit(ctx, coach, "assistantKeys", key._id, "autoPauseAssistantKey", null, { pausedAt: now, automatic: true, by: "Venom Status", reason, kind: trip.kind, count: trip.count }, "Paused automatically by Venom Status");
   }
   const text = notification(trip.kind, trip.count, key.name, pause);
   // Lock-screen text: the key's name and a count only, never student names.
@@ -137,10 +138,31 @@ export async function noteUseAfterQuiet(ctx: MutationCtx, key: Key, coach: Doc<"
   await raiseAlert(ctx, key, coach, { kind: "afterQuiet", count: days, severe: false }, now, false);
 }
 
-/** Counts one refused call (401, 403 or 422) in the key's hourly counter. One patch, no row per refusal. */
+/**
+ * Counts one refused call (401, 403 or 422) in the key's hourly counter (one patch, no row per refusal). At the pause
+ * level in one hour the key is paused right away, the same way the hourly check pauses it.
+ */
 export async function countRefusal(ctx: MutationCtx, keyId: Id<"assistantKeys">, now: number) {
   const key = await ctx.db.get(keyId);
   if (!key) return;
   const hour = Math.floor(now / HOUR_MS) * HOUR_MS;
-  await ctx.db.patch(key._id, key.refusalHour === hour ? { refusalCount: (key.refusalCount ?? 0) + 1 } : { refusalHour: hour, refusalCount: 1 });
+  const count = key.refusalHour === hour ? (key.refusalCount ?? 0) + 1 : 1;
+  await ctx.db.patch(key._id, { refusalHour: hour, refusalCount: count });
+  if (count < ASSISTANT_PAUSE_REFUSALS) return;
+  const found = await checkableKey(ctx, keyId, now);
+  if (found) await raiseAlert(ctx, found.key, found.coach, { kind: "refusals", count, severe: true }, now, true);
+}
+
+/**
+ * Counts one read in the key's per-hour counters and, when the last 24 hours reach the pause level, pauses the key right
+ * away (same pause, notice and audit as the hourly check). Bounded: one patch and at most 25 small entries.
+ */
+export async function countRead(ctx: MutationCtx, key: Key, coach: Doc<"appUsers">, now: number) {
+  const hour = Math.floor(now / HOUR_MS) * HOUR_MS;
+  const kept = (key.readHours ?? []).filter(entry => entry.hour + HOUR_MS > now - DAY_MS && entry.hour !== hour);
+  const current = (key.readHours ?? []).find(entry => entry.hour === hour)?.count ?? 0;
+  const readHours = [...kept, { hour, count: current + 1 }];
+  await ctx.db.patch(key._id, { readHours });
+  const reads = readHours.reduce((sum, entry) => sum + entry.count, 0);
+  if (reads >= ASSISTANT_PAUSE_READS && key.pausedAt === undefined) await raiseAlert(ctx, key, coach, { kind: "manyReads", count: reads, severe: true }, now, true);
 }

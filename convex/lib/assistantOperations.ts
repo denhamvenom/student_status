@@ -16,7 +16,7 @@ import { authorizeActor, chargesFor, owedSummaryFor } from "../financeDetails";
 import { healthStatusFor } from "../workflowSummaries";
 import { createAnnouncementFor, staffAnnouncementsFor, type NewAnnouncement } from "../announcements";
 import { ConvexError } from "convex/values";
-import { assistantError, day, nothingToChange, page, pageOptions, plural, studentName, when, type Args, type ReadOperation, type WriteOperation } from "./assistantOpKit";
+import { assistantError, day, nothingToChange, page, pageOptions, plural, quoted, studentName, when, type Args, type ReadOperation, type WriteOperation } from "./assistantOpKit";
 import { FUNDS_OPERATIONS } from "./assistantFundsOps";
 import { FEES_OPERATIONS } from "./assistantFeesOps";
 import { ROSTER_OPERATIONS } from "./assistantRosterOps";
@@ -310,7 +310,7 @@ const OLDER_WRITES: Pick<Registry, "first.verify" | "events.updateSettings" | "a
       const event = await ctx.db.get(args.eventId as Id<"events">);
       if (!event || event.archived) throw new ConvexError("This event is no longer active. It may have moved to Past events. Reload to see current events.");
       const changed = settingChanges(event, args);
-      const title = `${event.name} on ${day(event.startsAt)}`;
+      const title = `${quoted(event.name)} on ${day(event.startsAt)}`;
       if (!changed.length) throw nothingToChange(`Nothing to change: the settings for ${title} already match.`);
       const lines = changed.map(field => `${SETTING_LABELS[field]}: ${settingText(field, event[field])} → ${settingText(field, args[field])}`);
       return changed.length === 1

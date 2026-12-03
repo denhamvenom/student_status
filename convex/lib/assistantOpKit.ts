@@ -59,9 +59,21 @@ export function page<T, U>(result: Pick<PaginationResult<T>, "page" | "isDone" |
   return { items: result.page.map(map), nextCursor: result.isDone ? null : result.continueCursor };
 }
 
-/** The name the app shows a Coach for a student (the roster's own rule). */
+/**
+ * Text the assistant typed (a fee label, an event or fundraiser name, an old or new value) as it appears in a question:
+ * on one line, in curly quotes, with any quote marks inside it replaced so it can never close its own quotes.
+ * Every operation's question uses this for typed text; student names come from the app's records and stay unquoted.
+ */
+export function quoted(text: unknown) {
+  const clean = String(text ?? "").replace(/["“”„‟″‶❝❞〝-〟＂«»]/g, "'").replace(/\s+/g, " ").trim();
+  return `“${clean}”`;
+}
+/** A record's text on one line (no line breaks), for names the app shows unquoted. */
+export const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/** The name the app shows a Coach for a student (the roster's own rule), on one line. */
 export function nameOf(student: Doc<"students"> | null) {
-  return student ? student.legalName || student.preferredName || "Unnamed student" : "A student who is no longer on the roster";
+  return student ? oneLine(student.legalName || student.preferredName || "") || "Unnamed student" : "A student who is no longer on the roster";
 }
 export async function studentName(ctx: QueryCtx, studentId: Id<"students">) {
   return nameOf(await ctx.db.get(studentId));

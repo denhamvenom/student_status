@@ -4,7 +4,7 @@ import type { QueryCtx } from "../_generated/server";
 import { updateRosterFor, type RosterChange } from "../admin";
 import { setSecondaryAndLeadershipFor } from "../studentSubteams";
 import { firstState, verifyFirstForActor } from "../firstRegistration";
-import { nameOf, nothingToChange, plural, studentName, studentsOrName, type Args } from "./assistantOpKit";
+import { nameOf, nothingToChange, plural, quoted, studentName, studentsOrName, type Args } from "./assistantOpKit";
 import type { RegistryPart } from "./assistantOperations";
 
 /** Roster corrections (Team → student record) and FIRST verification, through the app's own helpers. */
@@ -18,6 +18,8 @@ function rosterText(field: RosterField, value: unknown) {
   const text = typeof value === "string" ? value.trim() : "";
   return text || "not set";
 }
+/** How a value reads in a question: typed text in curly quotes, "not set" as is. */
+const rosterShown = (field: RosterField, value: unknown) => { const text = rosterText(field, value); return field === "legalName" || field === "preferredName" ? (text === "not set" ? text : quoted(text)) : text; };
 /** Fields the assistant sent that differ from the student's record; an unchanged name never asks for a reason. */
 function rosterChanges(student: Doc<"students">, args: Args) {
   return ROSTER_FIELDS.filter(field => args[field] !== undefined && rosterText(field, args[field]) !== rosterText(field, student[field]));
@@ -45,7 +47,7 @@ export const ROSTER_OPERATIONS: RegistryPart<"roster.update" | "roster.setGroups
       const one = changed.length === 1 ? changed[0] : null;
       const summary = one === "travelTeam" ? `Can I ${args.travelTeam ? `put ${name} on` : `take ${name} off`} the Travel Team?`
         : one === "active" ? `Can I ${args.active ? `bring ${name} back onto` : `move ${name} off`} the active roster?`
-        : one ? `Can I change ${name}'s ${ROSTER_LABELS[one]} from ${rosterText(one, student[one])} to ${rosterText(one, args[one])}?`
+        : one ? `Can I change ${name}'s ${ROSTER_LABELS[one]} from ${rosterShown(one, student[one])} to ${rosterShown(one, args[one])}?`
         : `Can I change ${plural(changed.length, "roster detail")} for ${name}?`;
       return {
         summary,
@@ -53,7 +55,7 @@ export const ROSTER_OPERATIONS: RegistryPart<"roster.update" | "roster.setGroups
           ...(joins ? [JOINS_EVENTS] : changed.includes("active") ? [`${name} moves off the active roster.`] : []),
           ...(reason ? [`Reason: ${reason}`] : []),
         ],
-        lines: changed.length === 1 ? [] : changed.map(field => `${ROSTER_LABELS[field][0].toUpperCase()}${ROSTER_LABELS[field].slice(1)}: ${rosterText(field, student[field])} → ${rosterText(field, args[field])}`),
+        lines: changed.length === 1 ? [] : changed.map(field => `${ROSTER_LABELS[field][0].toUpperCase()}${ROSTER_LABELS[field].slice(1)}: ${rosterShown(field, student[field])} → ${rosterShown(field, args[field])}`),
       };
     },
     // Every change is shown before and after; the profile revision catches anything else saved meanwhile.

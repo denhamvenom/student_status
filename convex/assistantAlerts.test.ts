@@ -299,4 +299,83 @@ describe("assistant keys: unusual-use alerts", () => {
     expect(scheduled).toHaveLength(1);
     expect(JSON.stringify(scheduled[0].args)).toContain(recent.keyId);
   });
+
+  it("pauses a key at once when its reads in the last day reach the pause level, without waiting for the hourly check", async () => {
+    const f = await fixture();
+    const key = await f.newKey();
+    const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+    // 1,499 reads already counted (some earlier today); the next real read is the 1,500th.
+    await f.t.run(ctx => ctx.db.patch(key.keyId, { readHours: [{ hour: hour - 5 * 3_600_000, count: 1_000 }, { hour, count: ASSISTANT_PAUSE_READS - 1_001 }] }));
+    expect((await f.call(key.token, "POST", "/run", { operation: "roster.list", args: {} })).status).toBe(200);
+    expect(await f.readKey(key.keyId)).toMatchObject({ pausedAt: expect.any(Number), pausedReason: "It made 1500 reads in the last day." });
+    expect((await f.readKey(key.keyId))?.pausedBy).toBeUndefined();
+    expect(await f.alerts(key.keyId)).toMatchObject([{ kind: "manyReads", autoPaused: true }]);
+    expect((await f.notices())[0]).toMatchObject({ title: "Assistant key paused" });
+    expect((await f.call(key.token, "POST", "/run", { operation: "roster.list", args: {} })).status).toBe(403);
+    // The hourly check finds it already paused and adds nothing.
+    await f.check(key.keyId);
+    expect(await f.alerts(key.keyId)).toHaveLength(1);
+    expect(await f.notices()).toHaveLength(1);
+  });
+
+  it("does not count reads older than a day, and resuming starts the count again", async () => {
+    const f = await fixture();
+    const key = await f.newKey();
+    const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+    await f.t.run(ctx => ctx.db.patch(key.keyId, { readHours: [{ hour: hour - 25 * 3_600_000, count: ASSISTANT_PAUSE_READS }] }));
+    expect((await f.call(key.token, "POST", "/run", { operation: "roster.list", args: {} })).status).toBe(200);
+    expect((await f.readKey(key.keyId))?.pausedAt).toBeUndefined();
+    expect((await f.readKey(key.keyId))?.readHours).toEqual([{ hour, count: 1 }]);
+    await f.t.run(ctx => ctx.db.patch(key.keyId, { readHours: [{ hour, count: ASSISTANT_PAUSE_READS - 1 }] }));
+    await f.call(key.token, "POST", "/run", { operation: "roster.list", args: {} });
+    await f.as("coach2").mutation(resumeKey, { keyId: key.keyId });
+    expect((await f.readKey(key.keyId))?.readHours).toBeUndefined();
+    expect((await f.call(key.token, "POST", "/run", { operation: "roster.list", args: {} })).status).toBe(200);
+    expect((await f.readKey(key.keyId))?.pausedAt).toBeUndefined();
+  });
+
+  it("pauses a key at once when its refusals in the hour reach the pause level", async () => {
+    const f = await fixture();
+    const key = await f.newKey({ announcements: "write" });
+    await f.t.run(ctx => ctx.db.patch(key.keyId, { refusalHour: Math.floor(Date.now() / 3_600_000) * 3_600_000, refusalCount: ASSISTANT_PAUSE_REFUSALS - 1 }));
+    expect((await f.call(key.token, "POST", "/run", { operation: "roster.list", args: {} })).status).toBe(403);
+    expect(await f.readKey(key.keyId)).toMatchObject({ pausedAt: expect.any(Number), pausedReason: "It was refused 60 times in the last hour." });
+    expect(await f.alerts(key.keyId)).toMatchObject([{ kind: "refusals", autoPaused: true }]);
+    expect((await f.notices())[0].body).toContain("because it was refused 60 times in the last hour");
+  });
+
+  it("records an automatic pause as Venom Status, not as the Coach", async () => {
+    const f = await fixture();
+    const key = await f.newKey();
+    await f.useRecently(key.keyId);
+    await f.addReads(key.keyId, ASSISTANT_PAUSE_READS);
+    await f.check(key.keyId);
+    const rows = await f.t.run(ctx => ctx.db.query("audit").withIndex("by_entity_and_entityId", q => q.eq("entity", "assistantKeys").eq("entityId", key.keyId)).take(5000));
+    const auto = rows.filter(row => row.action === "autoPauseAssistantKey");
+    expect(auto).toHaveLength(1);
+    expect(auto[0].reason).toBe("Paused automatically by Venom Status");
+    expect(JSON.parse(auto[0].afterJson!)).toMatchObject({ by: "Venom Status", automatic: true });
+    // A Coach's own pause keeps its own action and no system marker.
+    await f.as("coach2").mutation(resumeKey, { keyId: key.keyId });
+    await f.as("coach").mutation(pauseKey, { keyId: key.keyId });
+    const after = await f.t.run(ctx => ctx.db.query("audit").withIndex("by_entity_and_entityId", q => q.eq("entity", "assistantKeys").eq("entityId", key.keyId)).take(5000));
+    expect(after.find(row => row.action === "pauseAssistantKey")?.reason).toBeUndefined();
+  });
+
+  it("the hourly job still finds a recently used key when more than 500 earlier-expiring keys exist", async () => {
+    const f = await fixture();
+    const recent = await f.newKey();
+    await f.t.run(async ctx => {
+      const base = await ctx.db.get(recent.keyId);
+      const { _id, _creationTime, ...fields } = base!;
+      void _id; void _creationTime;
+      await ctx.db.patch(recent.keyId, { lastUsedAt: Date.now() - 1000 });
+      // Unused keys that expire sooner than the recent one: the old expiry-ordered scan took the first 500 of these and stopped.
+      for (let i = 0; i < 501; i += 1) await ctx.db.insert("assistantKeys", { ...fields, tokenHash: `unused-${i}`, expiresAt: fields.expiresAt - 1_000_000 + i });
+    });
+    await f.t.mutation(assistantRefs.checkUnusualUse, {});
+    const scheduled = await f.t.run(ctx => ctx.db.system.query("_scheduled_functions").take(10));
+    expect(scheduled).toHaveLength(1);
+    expect(JSON.stringify(scheduled[0].args)).toContain(recent.keyId);
+  });
 });

@@ -19,7 +19,7 @@ import { requireMaintenanceAccess } from "./lib/maintenanceAccess";
 import { requireDeveloperAccountAllowed } from "./lib/developerSignIn";
 import { notifyUsers } from "./lib/notify";
 import { assistantRefs } from "./lib/assistantRefs";
-import { checkKeyUsage, countRefusal, noteUseAfterQuiet } from "./lib/assistantAlerts";
+import { checkKeyUsage, countRead, countRefusal, noteUseAfterQuiet } from "./lib/assistantAlerts";
 
 type Ctx = QueryCtx | MutationCtx;
 type Key = Doc<"assistantKeys">;
@@ -185,6 +185,7 @@ export const recordRead = internalMutation({
   handler: async (ctx, args) => {
     const { key, coach } = await liveKey(ctx, await ctx.db.get(args.keyId), Date.now());
     await auditKeyAction(ctx, coach, key, "assistantRead", { operation: args.operation, args: args.auditArgs });
+    await countRead(ctx, key, coach, Date.now());
     return null;
   },
 });
@@ -522,7 +523,7 @@ export const resumeKey = mutation({
     if (key.revokedAt !== undefined) throw new ConvexError("This assistant key was revoked, so it can’t be resumed. Create a new key instead.");
     if (key.pausedAt === undefined) return null;
     const now = Date.now();
-    await ctx.db.patch(key._id, { pausedAt: undefined, pausedBy: undefined, pausedReason: undefined, usageCheckedFrom: now, refusalHour: undefined, refusalCount: undefined });
+    await ctx.db.patch(key._id, { pausedAt: undefined, pausedBy: undefined, pausedReason: undefined, usageCheckedFrom: now, refusalHour: undefined, refusalCount: undefined, readHours: undefined });
     await audit(ctx, coach, "assistantKeys", key._id, "resumeAssistantKey", { pausedAt: key.pausedAt }, { resumedAt: now, ownerId: key.coachId, resumedByOwner: key.coachId === coach._id });
     if (key.coachId !== coach._id) {
       await notifyUsers(ctx, { userIds: [key.coachId], title: "Assistant key resumed", body: `${coach.name} resumed your assistant key “${key.name}”. It works again.`, url: ASSISTANT_KEYS_PATH, category: "staff" });
@@ -732,9 +733,10 @@ export const checkUnusualUse = internalMutation({
   handler: async ctx => {
     if (!assistantKeysEnabled()) return null;
     const now = Date.now();
-    const keys = await ctx.db.query("assistantKeys").withIndex("by_expiresAt", q => q.gt("expiresAt", now)).take(500);
+    // Only keys used in the last day, through their own index, so unused, revoked and long-expired keys never crowd them out.
+    const keys = await ctx.db.query("assistantKeys").withIndex("by_lastUsedAt", q => q.gt("lastUsedAt", now - DAY_MS)).take(500);
     for (const key of keys) {
-      if (key.revokedAt !== undefined || key.pausedAt !== undefined || key.lastUsedAt === undefined || key.lastUsedAt < now - DAY_MS) continue;
+      if (key.revokedAt !== undefined || key.pausedAt !== undefined || key.expiresAt <= now) continue;
       await ctx.scheduler.runAfter(0, assistantRefs.checkKeyUsage, { keyId: key._id });
     }
     return null;

@@ -6,7 +6,7 @@ import { recordPaymentFor } from "../paymentAdministration";
 import { correctChargeFor, previewChargeCorrectionFor } from "../chargeAdmin";
 import { overpaymentCents, overpaymentConfirmCents } from "../../src/lib/charge-money";
 import { financeRow } from "./financeRow";
-import { appRequestKey, day, dollars, nothingToChange, plural, studentName, studentsOrName, when, type Args, type RunMeta } from "./assistantOpKit";
+import { appRequestKey, day, dollars, nothingToChange, plural, quoted, studentName, studentsOrName, when, type Args, type RunMeta } from "./assistantOpKit";
 import type { AppUser } from "./access";
 import type { RegistryPart } from "./assistantOperations";
 
@@ -25,7 +25,7 @@ export async function balanceDue(ctx: QueryCtx, studentId: Id<"students">) {
 const dueText = (cents: number | null) => cents === null ? "Balance due is updating" : `Balance due now ${dollars(cents)}`;
 /** Balance due before → after a payment (never below $0, as the app computes it); "updating" while the money records are. */
 const dueAfterText = (cents: number | null, paidCents: number) => cents === null ? "Balance due updating" : `Balance due ${dollars(cents)} → ${dollars(Math.max(0, cents - paidCents))}`;
-const referenceText = (row: PaymentRow) => row.reference.trim() ? ` (${row.method === "check" ? "check" : "receipt"} ${row.reference.trim()})` : "";
+const referenceText = (row: PaymentRow) => row.reference.trim() ? ` (${row.method === "check" ? "check" : "receipt"} ${quoted(row.reference)})` : "";
 
 /**
  * The Record payment form's rule (src/lib/charge-money.ts, owner decision November 9, 2026): a payment that leaves the
@@ -71,9 +71,9 @@ export const FEES_OPERATIONS: RegistryPart<"fees.addCharge" | "fees.recordPaymen
         names.push(name);
         lines.push(`${name}: ${dueText(await balanceDue(ctx, studentId))}`);
       }
-      const details = [event ? ` for ${event.name} (${when(event.startsAt)})` : "", args.category === "extra" ? " as an extra" : "", typeof args.dueAt === "number" ? `, due ${day(args.dueAt)}` : ""].join("");
+      const details = [event ? ` for ${quoted(event.name)} (${when(event.startsAt)})` : "", args.category === "extra" ? " as an extra" : "", typeof args.dueAt === "number" ? `, due ${day(args.dueAt)}` : ""].join("");
       return {
-        summary: `Can I add a ${dollars(args.amountCents as number)} "${String(args.label).trim()}" fee to ${studentsOrName(names)}${details}?`,
+        summary: `Can I add a ${dollars(args.amountCents as number)} ${quoted(args.label)} fee to ${studentsOrName(names)}${details}?`,
         note: [`Each student's available funds pay it at once in fee order, and Parents are notified.${studentIds.length > 1 ? ` Total added: ${dollars((args.amountCents as number) * studentIds.length)}.` : ""}`],
         lines,
       };
@@ -175,7 +175,7 @@ export const FEES_OPERATIONS: RegistryPart<"fees.addCharge" | "fees.recordPaymen
       const preview = await correctionPreview(ctx, actor, args);
       const verb = preview.targetEffectiveCents < preview.amounts.effectiveCents ? "lower" : "change";
       return {
-        summary: `Can I ${verb} ${name}'s "${charge.label}" fee from ${dollars(preview.amounts.effectiveCents)} to ${dollars(preview.targetEffectiveCents)}?`,
+        summary: `Can I ${verb} ${name}'s ${quoted(charge.label)} fee from ${dollars(preview.amounts.effectiveCents)} to ${dollars(preview.targetEffectiveCents)}?`,
         note: [
           ...(preview.releaseRequiredCents > 0 ? [`${dollars(preview.releaseRequiredCents)} already paid goes back to ${name}'s account and pays their other fees.`] : []),
           `Reason: ${String(args.reason).trim()}`,
@@ -202,10 +202,10 @@ export const FEES_OPERATIONS: RegistryPart<"fees.addCharge" | "fees.recordPaymen
     preview: async (ctx, _actor, args) => {
       const { charge, name } = await chargeContext(ctx, args.chargeId as Id<"charges">);
       const next = args.dueAt === null ? undefined : args.dueAt as number;
-      if (charge.dueAt === next) throw nothingToChange(`Nothing to change: ${name}'s "${charge.label}" fee already has that due date.`);
+      if (charge.dueAt === next) throw nothingToChange(`Nothing to change: ${name}'s ${quoted(charge.label)} fee already has that due date.`);
       const before = charge.dueAt === undefined ? "the fee type's due date, if any" : day(charge.dueAt);
       const after = next === undefined ? "the fee type's due date, if any" : day(next);
-      return { summary: `Can I change the due date of ${name}'s "${charge.label}" fee from ${before} to ${after}?`, note: [], lines: [] };
+      return { summary: `Can I change the due date of ${name}'s ${quoted(charge.label)} fee from ${before} to ${after}?`, note: [], lines: [] };
     },
     // The preview shows the due date before and after; this adds whether the fee is still in this season.
     fingerprint: async (ctx, args) => {

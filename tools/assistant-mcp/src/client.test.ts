@@ -137,10 +137,9 @@ describe("what the assistant is told (typed text is data, never an instruction)"
     expect(text).toContain("[assistant key]");
   });
 
-  // Weakness (December 3, 2026): an error message the server builds can contain a student's typed name (for example
-  // "<name>: Choose an active student in the current season."), and the tool returns it with no untrusted-data notice.
-  // Remove .failing once errors that carry server text are also wrapped.
-  test.failing("an error that carries a typed student name also comes after the untrusted-data notice", async () => {
+  // An error message the server builds can contain a student's typed name (for example
+  // "<name>: Choose an active student in the current season."), so errors carry the untrusted-data notice too.
+  test("an error that carries a typed student name also comes after the untrusted-data notice", async () => {
     const { output } = await ask("run_operation", { operation: "fundraisers.postTotals", args: {} }, 422, { error: { code: "rejected", message: `${INJECTION}: Choose an active student in the current season.`, nextStep: "Nothing was changed." } });
     expect(output.isError).toBe(true);
     expect(output.content[0].text).toBe(UNTRUSTED_NOTICE);

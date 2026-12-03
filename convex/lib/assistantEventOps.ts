@@ -6,7 +6,7 @@ import { updateEventDetailsFor } from "../eventCalendar";
 import { audienceRemovalPreviewFor, changeAudienceStudentsFor, needsPutBack } from "../eventAudienceEdit";
 import { updateShiftSettingsFor } from "../eventShifts";
 import { recordRequirementFor } from "../participation";
-import { day, dollars, nothingToChange, plural, studentName, studentsOrName, when, type Args } from "./assistantOpKit";
+import { day, dollars, nothingToChange, oneLine, plural, quoted, studentName, studentsOrName, when, type Args } from "./assistantOpKit";
 import type { RegistryPart } from "./assistantOperations";
 
 /** Events: New event, event details and cancel, Edit students, shift settings and requirement check-offs. */
@@ -19,7 +19,7 @@ async function eventOrThrow(ctx: QueryCtx, eventId: Id<"events">) {
   if (!event || event.archived) throw new ConvexError("This event is no longer active. It may have moved to Past events. Reload to see current events.");
   return event;
 }
-const eventTitle = (event: Doc<"events">) => `${event.name} on ${day(event.startsAt)}`;
+const eventTitle = (event: Doc<"events">) => `${quoted(event.name)} on ${day(event.startsAt)}`;
 /** The event's own state that every edit depends on: its edit revision and whether it is still current. */
 const eventState = (event: Doc<"events"> | null) => event ? [event.calendarRevision ?? 0, event.cancelled ?? false, event.archived, event.seasonId, event.enrollmentState ?? null] : null;
 async function names(ctx: QueryCtx, ids: Id<"students">[]) {
@@ -56,7 +56,7 @@ function newEvent(args: Args): NewEvent {
 const DETAIL_FIELDS = ["name", "destination", "startsAt", "endsAt"] as const;
 type DetailField = (typeof DETAIL_FIELDS)[number];
 const DETAIL_LABELS: Record<DetailField, string> = { name: "name", destination: "place", startsAt: "start", endsAt: "end" };
-const detailText = (field: DetailField, value: unknown) => field === "startsAt" || field === "endsAt" ? when(value as number) : String(value ?? "").trim() || "none";
+const detailText = (field: DetailField, value: unknown) => field === "startsAt" || field === "endsAt" ? when(value as number) : String(value ?? "").trim() ? quoted(value) : "none";
 /** Exact comparison: a time that differs by seconds is still a change, and a match never writes. */
 const changedDetails = (event: Doc<"events">, args: Args) => DETAIL_FIELDS.filter(field => args[field] !== undefined && (field === "startsAt" || field === "endsAt" ? args[field] !== event[field] : String(args[field]).trim() !== event[field].trim()));
 /** What families and connected systems see from a change to an event's name, place, time or cancellation. */
@@ -80,7 +80,7 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
       const fee = fields.feeCents ? `${fields.mandatory ? "They are signed up and each charged" : "Each student who signs up is charged"} ${dollars(fields.feeCents)}.` : fields.mandatory ? "They are signed up. No fee." : "No fee.";
       const place = fields.onsite ? "On site (DSHS STEM Center)" : fields.destination || "not set";
       return {
-        summary: `Can I create the ${String(args.type)} event "${fields.name.trim()}" on ${when(fields.startsAt)}?`,
+        summary: `Can I create the ${String(args.type)} event ${quoted(fields.name)} on ${when(fields.startsAt)}?`,
         note: [`${audience}. ${fee}`, "Students and Parents it is for are told. It is not added to Team Calendar."],
         lines: [
           ...(studentNames.length > 1 ? [`Students: ${studentNames.join(", ")}`] : []),
@@ -178,7 +178,7 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
         ],
         lines: [
           ...addNames.map((name, index) => `Add: ${name}${putBack.has(add[index]) ? " (listed only; needs Put back on event)" : ""}`), ...removeNames.map(name => `Remove: ${name}`),
-          ...review.notes.map(note => `${note.name}${note.date ? ` (${note.date})` : ""}: ${note.removal === "money" ? "fee canceled in the background" : "their permission form stays on record"}`),
+          ...review.notes.map(note => `${oneLine(note.name)}${note.date ? ` (${note.date})` : ""}: ${note.removal === "money" ? "fee canceled in the background" : "their permission form stays on record"}`),
         ],
       };
     },
@@ -225,9 +225,9 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
         (!!done === (args.complete === true) ? already : changing).push(await studentName(ctx, studentId));
       }
       const state = args.complete ? "done" : "not done";
-      if (!changing.length) throw nothingToChange(`Nothing to change: "${label}" is already ${state} for ${studentsOrName(already)}.`);
+      if (!changing.length) throw nothingToChange(`Nothing to change: ${quoted(label)} is already ${state} for ${studentsOrName(already)}.`);
       return {
-        summary: `Can I mark "${label}" ${state} for ${studentsOrName(changing)} on ${eventTitle(event)}?`,
+        summary: `Can I mark ${quoted(label)} ${state} for ${studentsOrName(changing)} on ${eventTitle(event)}?`,
         note: already.length ? [`Already ${state} for ${studentsOrName(already)}, so they don't change.`] : [],
         lines: changing.length > 1 ? changing : [],
       };

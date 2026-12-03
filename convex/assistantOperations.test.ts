@@ -93,19 +93,19 @@ const student = (f: Fixture, id: Id<"students">) => f.t.run(ctx => ctx.db.get(id
 const eventDoc = (f: Fixture, id: Id<"events">) => f.t.run(ctx => ctx.db.get(id)) as Promise<Doc<"events">>;
 const payments = (f: Fixture, id: Id<"students">) => f.t.run(async ctx => (await ctx.db.query("ledgerEntries").withIndex("by_studentId_and_recordedAt", q => q.eq("studentId", id)).take(50)).filter(entry => entry.kind === "payment"));
 const JOINS = "They are signed up for any future required events for the groups they are now in, and those events' fees are added.";
-const EVENT_DAY = "Synthetic Demo Night on [A-Z][a-z]{2} \\d{1,2}, \\d{4}";
+const EVENT_DAY = "“Synthetic Demo Night” on [A-Z][a-z]{2} \\d{1,2}, \\d{4}";
 const DEC_1 = Date.UTC(2026, 11, 1, 18);
 
 const CASES: Case[] = [
   {
     operation: "fundraisers.create", args: () => ({ name: "Synthetic Car Wash", studentBps: 5000, teamBps: 5000, requestKey: "car-wash-0001" }),
-    summary: /^Can I add the Synthetic Car Wash fundraiser\? Students get 50% of what they raise as Fundraising credit, and the team keeps 50%\.$/, note: [], lines: [],
+    summary: /^Can I add the “Synthetic Car Wash” fundraiser\? Students get 50% of what they raise as Fundraising credit, and the team keeps 50%\.$/, note: [], lines: [],
     effect: async f => expect(await f.t.run(ctx => ctx.db.query("fundraisers").withIndex("by_seasonId_and_nameKey", q => q.eq("seasonId", f.ids.season).eq("nameKey", "synthetic car wash")).unique())).toMatchObject({ studentBps: 5000, teamBps: 5000, state: "draft" }),
     drift: f => f.as("coach").mutation(createFundraiser, { name: "Synthetic Car Wash", teamBps: 5000, studentBps: 5000, idempotencyKey: "car-wash-by-hand" }),
   },
   {
     operation: "fundraisers.postTotals", args: f => ({ fundraiserId: f.ids.fundraiser, rows: [{ studentId: f.ids.ava, grossCents: 12_550 }, { studentId: f.ids.ben, grossCents: 4_000 }], reason: "Freezer Raffle sheet, week 1", requestKey: "raffle-week-0001" }),
-    summary: /^Can I post Freezer Raffle totals for 2 students: \$99\.30 in Fundraising credit for students and \$66\.20 for the team\?$/,
+    summary: /^Can I post “Freezer Raffle” totals for 2 students: \$99\.30 in Fundraising credit for students and \$66\.20 for the team\?$/,
     note: ["Credit pays open fees first: $25.00 goes to 1 student's fees right away.", "Reason: Freezer Raffle sheet, week 1"],
     lines: ["Ava Synthetic: raised $0.00 → $125.50, Fundraising credit $0.00 → $75.30; pays $25.00 of open fees", "Ben Synthetic: raised $0.00 → $40.00, Fundraising credit $0.00 → $24.00"],
     effect: async f => {
@@ -129,7 +129,7 @@ const CASES: Case[] = [
   },
   {
     operation: "fees.addCharge", args: f => ({ studentIds: [f.ids.ava, f.ids.ben], label: "Synthetic travel fee", amountCents: 7_500, dueAt: Date.UTC(2027, 0, 15, 18), requestKey: "travel-fee-0001" }),
-    summary: /^Can I add a \$75\.00 "Synthetic travel fee" fee to 2 students, due Jan 15, 2027\?$/,
+    summary: /^Can I add a \$75\.00 “Synthetic travel fee” fee to 2 students, due Jan 15, 2027\?$/,
     note: ["Each student's available funds pay it at once in fee order, and Parents are notified. Total added: $150.00."], lines: ["Ava Synthetic: Balance due now $25.00", "Ben Synthetic: Balance due now $0.00"],
     effect: async f => {
       const charges = await f.t.run(ctx => ctx.db.query("charges").take(20));
@@ -139,7 +139,7 @@ const CASES: Case[] = [
   },
   {
     operation: "fees.recordPayment", args: f => ({ studentId: f.ids.ava, amountCents: 2_000, method: "check", reference: "1042", receivedAt: DEC_1, note: "Synthetic check", requestKey: "check-1042-ava" }),
-    summary: /^Can I record Ava Synthetic's \$20\.00 check payment \(check 1042\), received Dec 1, 2026\?$/,
+    summary: /^Can I record Ava Synthetic's \$20\.00 check payment \(check “1042”\), received Dec 1, 2026\?$/,
     note: ["Note: Synthetic check"], lines: ["Balance due $25.00 → $5.00", "It pays their fees in fee order."],
     effect: async f => {
       expect(await payments(f, f.ids.ava)).toMatchObject([{ amountCents: 2_000, method: "check", reference: "1042", recordedBy: f.ids.people.coach.app }]);
@@ -151,7 +151,7 @@ const CASES: Case[] = [
     operation: "fees.recordPayments", args: f => ({ payments: [{ studentId: f.ids.ava, amountCents: 1_000, method: "check", reference: "2001", receivedAt: DEC_1, rowKey: "row-1" }, { studentId: f.ids.ben, amountCents: 500, method: "cash", reference: "", receivedAt: DEC_1, rowKey: "row-2" }], requestKey: "payments-0001" }),
     summary: /^Can I record 2 payments totaling \$15\.00\?$/,
     note: ["For 2 students. Each payment pays that student's fees in fee order, and Parents are notified."],
-    lines: ["Ava Synthetic: $10.00 check (check 2001), received Dec 1, 2026. Balance due $25.00 → $15.00", "Ben Synthetic: $5.00 cash, received Dec 1, 2026. Balance due $0.00 → $0.00"],
+    lines: ["Ava Synthetic: $10.00 check (check “2001”), received Dec 1, 2026. Balance due $25.00 → $15.00", "Ben Synthetic: $5.00 cash, received Dec 1, 2026. Balance due $0.00 → $0.00"],
     effect: async f => {
       expect(await payments(f, f.ids.ava)).toMatchObject([{ amountCents: 1_000, method: "check", reference: "2001" }]);
       expect(await payments(f, f.ids.ben)).toMatchObject([{ amountCents: 500, method: "cash" }]);
@@ -160,7 +160,7 @@ const CASES: Case[] = [
   },
   {
     operation: "fees.correctCharge", args: f => ({ chargeId: f.ids.charge, kind: "cancellation", newAmountCents: 1_000, reason: "Shirt size changed to youth", requestKey: "shirt-fix-0001" }),
-    summary: /^Can I lower Ava Synthetic's "Synthetic shirt fee" fee from \$25\.00 to \$10\.00\?$/,
+    summary: /^Can I lower Ava Synthetic's “Synthetic shirt fee” fee from \$25\.00 to \$10\.00\?$/,
     note: ["Reason: Shirt size changed to youth"], lines: ["Paid so far: $0.00", "Still owed on this fee afterwards: $10.00"],
     effect: async f => {
       const charge = await f.t.run(ctx => ctx.db.get(f.ids.charge));
@@ -171,7 +171,7 @@ const CASES: Case[] = [
   },
   {
     operation: "fees.setDueDate", args: f => ({ chargeId: f.ids.charge, dueAt: Date.UTC(2027, 1, 1, 18) }),
-    summary: /^Can I change the due date of Ava Synthetic's "Synthetic shirt fee" fee from the fee type's due date, if any to Feb 1, 2027\?$/, note: [], lines: [],
+    summary: /^Can I change the due date of Ava Synthetic's “Synthetic shirt fee” fee from the fee type's due date, if any to Feb 1, 2027\?$/, note: [], lines: [],
     effect: async f => expect((await f.t.run(ctx => ctx.db.get(f.ids.charge)))?.dueAt).toBe(Date.UTC(2027, 1, 1, 18)),
     drift: f => f.t.run(ctx => ctx.db.patch(f.ids.charge, { dueAt: Date.UTC(2027, 2, 1, 18) })),
   },
@@ -198,13 +198,13 @@ const CASES: Case[] = [
   },
   {
     operation: "events.checkOffRequirement", args: f => ({ eventId: f.ids.event, key: "school-form", studentIds: [f.ids.ava, f.ids.ben], complete: true }),
-    summary: new RegExp(`^Can I mark "Bring the signed school form" done for 2 students on ${EVENT_DAY}\\?$`), note: [], lines: ["Ava Synthetic", "Ben Synthetic"],
+    summary: new RegExp(`^Can I mark “Bring the signed school form” done for 2 students on ${EVENT_DAY}\\?$`), note: [], lines: ["Ava Synthetic", "Ben Synthetic"],
     effect: async f => expect((await f.t.run(ctx => ctx.db.query("requirementCompletions").take(5))).map(row => row.studentId).sort()).toEqual([f.ids.ava, f.ids.ben].sort()),
     drift: f => f.t.run(ctx => ctx.db.insert("requirementCompletions", { eventId: f.ids.event, studentId: f.ids.ben, key: "school-form", completedBy: f.ids.people.coach.app, completedAt: 1 })),
   },
   {
     operation: "events.create", args: f => ({ name: "Synthetic Library Demo", type: "Outreach", startsAt: Date.now() + 20 * DAY, endsAt: Date.now() + 20 * DAY + 2 * 60 * 60 * 1000, location: "elsewhere", destination: "Synthetic Public Library", feeCents: 0, audience: "students", studentIds: [f.ids.ava], required: false, allowWithdrawal: true, permissionRequired: false, firstRequired: false, requestKey: "library-demo-01" }),
-    summary: /^Can I create the Outreach event "Synthetic Library Demo" on .+\?$/,
+    summary: /^Can I create the Outreach event “Synthetic Library Demo” on .+\?$/,
     note: ["Optional for Ava Synthetic. No fee.", "Students and Parents it is for are told. It is not added to Team Calendar."],
     lines: ["Place: Synthetic Public Library", /^Ends: /, "Students may withdraw: yes", "Permission form: not required", "FIRST registration: not required", "Transportation: None"],
     effect: async f => {
@@ -215,7 +215,7 @@ const CASES: Case[] = [
   },
   {
     operation: "events.updateDetails", args: f => ({ eventId: f.ids.event, name: "Synthetic Demo Evening", destination: "Synthetic Library" }),
-    summary: new RegExp(`^Can I change the name of ${EVENT_DAY} from Synthetic Demo Night to Synthetic Demo Evening\\?$`), note: ["1 student and their Parents are told."], lines: [],
+    summary: new RegExp(`^Can I change the name of ${EVENT_DAY} from “Synthetic Demo Night” to “Synthetic Demo Evening”\\?$`), note: ["1 student and their Parents are told."], lines: [],
     effect: async f => expect(await eventDoc(f, f.ids.event)).toMatchObject({ name: "Synthetic Demo Evening", calendarRevision: 1 }),
     drift: f => f.t.run(ctx => ctx.db.patch(f.ids.event, { calendarRevision: 4 })),
   },
@@ -317,7 +317,7 @@ const REFUSALS: [string, (f: Fixture) => Record<string, unknown>, number, RegExp
   ["events.create", f => ({ name: "Synthetic Backwards", type: "Team", startsAt: Date.now() + 2 * DAY, endsAt: Date.now() + DAY, location: "onsite", feeCents: 0, audience: "students", studentIds: [f.ids.ava], required: false, allowWithdrawal: true, permissionRequired: false, firstRequired: false, requestKey: "backwards-01" }), 422, /it needs a name, an end after the start/],
   ["events.editStudents", f => ({ eventId: f.ids.everyone, add: [f.ids.ben] }), 422, /You can only change students on an event set to Specific students\./],
   ["events.checkOffRequirement", f => ({ eventId: f.ids.event, key: "pay", studentIds: [f.ids.ava], complete: true }), 422, /Ava Synthetic: This requirement can't be updated here/],
-  ["events.checkOffRequirement", f => ({ eventId: f.ids.event, key: "school-form", studentIds: [f.ids.ava], complete: false }), 422, /Nothing to change: "Bring the signed school form" is already not done/],
+  ["events.checkOffRequirement", f => ({ eventId: f.ids.event, key: "school-form", studentIds: [f.ids.ava], complete: false }), 422, /Nothing to change: “Bring the signed school form” is already not done/],
   ["events.updateShiftSettings", f => ({ eventId: f.ids.event, shiftsEnabled: false }), 422, /Nothing to change/],
   ["events.updateDetails", f => ({ eventId: f.ids.event, name: "Synthetic Demo Night" }), 422, /Nothing to change/],
   ["events.updateSettings", f => ({ eventId: f.ids.event, allowWithdrawal: true }), 422, /Nothing to change/],
@@ -377,7 +377,7 @@ describe("assistant operations: check on request", { timeout: SLOW_FIXTURE_MS },
     expect((await f.runOp(token, "events.updateSettings", { eventId: f.ids.event, signupClosesAt: closes }, true)).status).toBe(422);
     const moved = await f.runOp(token, "events.updateSettings", { eventId: f.ids.event, signupClosesAt: closes + 30_000 }, true);
     expect(moved.body).toMatchObject({ status: "preview" });
-    expect(moved.body.preview).toMatch(/^Can I change signup deadline for Synthetic Demo Night/);
+    expect(moved.body.preview).toMatch(/^Can I change signup deadline for “Synthetic Demo Night”/);
   });
 });
 
@@ -432,7 +432,7 @@ describe("assistant operations: one card per change, and the first answer for a 
     const f = await fixture();
     const token = await f.newKey(ALL_WRITE, "all");
     const ask = async (grossCents: number) => (await f.runOp(token, "fundraisers.postTotals", { fundraiserId: f.ids.fundraiser, rows: [{ studentId: f.ids.ava, grossCents }], reason: "Freezer Raffle sheet, week 1", requestKey: `raffle-${grossCents}` }, true)).body.preview;
-    expect(await ask(12_550)).toBe("Can I post Freezer Raffle Ava Synthetic's total: $75.30 in Fundraising credit for students and $50.20 for the team?");
+    expect(await ask(12_550)).toBe("Can I post “Freezer Raffle” Ava Synthetic's total: $75.30 in Fundraising credit for students and $50.20 for the team?");
     const pending = await f.runOp(token, "fundraisers.postTotals", { fundraiserId: f.ids.fundraiser, rows: [{ studentId: f.ids.ava, grossCents: 12_550 }], reason: "Freezer Raffle sheet, week 1", requestKey: "raffle-first-0001" });
     expect((await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> })).status).toBe("approved");
     const job = await f.t.run(ctx => ctx.db.query("fundraiserPostingJobs").withIndex("by_fundraiserId", q => q.eq("fundraiserId", f.ids.fundraiser)).first());
@@ -441,8 +441,8 @@ describe("assistant operations: one card per change, and the first answer for a 
       if (current?.state !== "running") break;
       await f.t.mutation(postingPage, { jobId: job!._id, cursor: current.cursor });
     }
-    expect(await ask(15_000)).toBe("Can I post Freezer Raffle Ava Synthetic's total: $14.70 more in Fundraising credit for students and $9.80 more for the team?");
-    expect(await ask(12_000)).toBe("Can I post Freezer Raffle Ava Synthetic's total: $3.30 less in Fundraising credit for students and $2.20 less for the team?");
+    expect(await ask(15_000)).toBe("Can I post “Freezer Raffle” Ava Synthetic's total: $14.70 more in Fundraising credit for students and $9.80 more for the team?");
+    expect(await ask(12_000)).toBe("Can I post “Freezer Raffle” Ava Synthetic's total: $3.30 less in Fundraising credit for students and $2.20 less for the team?");
   });
 
   it("says how much new Fundraising credit pays toward open fees", async () => {
@@ -531,7 +531,7 @@ describe("assistant operations: confirmation, the server switch and Recent activ
     await f.as("coach").mutation(deny, { requestId: waiting.body.requestId as Id<"assistantRequests"> });
     const activity = await f.as("coach").query(keyActivity, { keyId: key.keyId, now: Date.now() });
     expect(activity.map(item => item.status).sort()).toEqual(["denied", "done"]);
-    expect(activity.find(item => item.status === "done")?.preview).toMatch(/^Can I change the shift settings for Synthetic Demo Night/);
+    expect(activity.find(item => item.status === "done")?.preview).toMatch(/^Can I change the shift settings for “Synthetic Demo Night”/);
   });
 });
 
