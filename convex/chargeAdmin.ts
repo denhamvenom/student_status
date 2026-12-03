@@ -6,11 +6,12 @@ import { mutation, query } from "./_generated/server";
 import type { QueryCtx, MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
-import { activeSeason, audit, studentAccess, viewer } from "./lib/access";
+import { activeSeason, audit, studentAccess, viewer, type AppUser } from "./lib/access";
 import { correctionSnapshot } from "./lib/chargeCorrection";
 import { ensureFinancialAccount, financialAccount, saveFinancialAccount } from "./lib/financialSources";
 import { tokenHash } from "./lib/invitationIdentity";
 import { requireEnrollmentComplete } from "./lib/eventEnrollmentState";
+import { assistantJobFields } from "./lib/assistantAudit";
 
 const kind = v.union(v.literal("adjustment"), v.literal("cancellation"));
 const financialState = v.union(v.literal("ready"), v.literal("updating"), v.literal("failed"), v.literal("uninitialized"));
@@ -22,7 +23,10 @@ const amounts = v.object({ amountCents: v.number(), adjustedCents: v.number(), c
 const previewResult = v.object({ state: v.union(v.literal("ready"), v.literal("updating"), v.literal("hold")), message: v.union(v.string(), v.null()), chargeId: v.id("charges"), amounts, targetEffectiveCents: v.number(), releaseRequiredCents: v.number(), targetOutstandingCents: v.number(), expectedChargeRevision: v.number(), expectedFinancialRevision: v.union(v.number(), v.null()) });
 
 async function accessibleCharge(ctx: QueryCtx | MutationCtx, chargeId: Id<"charges">) {
-  const actor = await viewer(ctx); const charge = await ctx.db.get(chargeId);
+  return await accessibleChargeFor(ctx, await viewer(ctx), chargeId);
+}
+async function accessibleChargeFor(ctx: QueryCtx | MutationCtx, actor: AppUser, chargeId: Id<"charges">) {
+  const charge = await ctx.db.get(chargeId);
   if (!charge) throw new ConvexError("This fee no longer exists. Reload to see the latest.");
   const student = await studentAccess(ctx, actor, charge.studentId); const season = await activeSeason(ctx);
   if (student.seasonId !== season._id) throw new ConvexError("This fee isn't in the current season. Reload to see the latest.");
@@ -48,8 +52,13 @@ export const detail = query({
 
 export const previewCorrection = query({
   args: { chargeId: v.id("charges"), targetEffectiveCents: v.number(), kind }, returns: previewResult,
-  handler: async (ctx, args) => {
-    const { actor, charge, event } = await accessibleCharge(ctx, args.chargeId);
+  handler: async (ctx, args) => await previewChargeCorrectionFor(ctx, await viewer(ctx), args),
+});
+
+/** What correcting a fee to this amount would do, as Correct fee's review shows it, for this actor. */
+export async function previewChargeCorrectionFor(ctx: QueryCtx, actor: AppUser, args: { chargeId: Id<"charges">; targetEffectiveCents: number; kind: "adjustment" | "cancellation" }) {
+  {
+    const { charge, event } = await accessibleChargeFor(ctx, actor, args.chargeId);
     if (actor.role !== "coach") throw new ConvexError("Only a Coach can correct or cancel fees.");
     targetCents(args.targetEffectiveCents);
     const before = correctionSnapshot(charge); const account = await financialAccount(ctx, charge.studentId);
@@ -57,15 +66,24 @@ export const previewCorrection = query({
     const oversized = args.kind === "adjustment" && !Number.isSafeInteger(args.targetEffectiveCents + before.cancelledCents);
     const hold = !!event?.archived || oversized || args.targetEffectiveCents === before.effectiveCents || args.kind === "cancellation" && args.targetEffectiveCents > before.effectiveCents;
     return { state: event?.archived ? "hold" as const : updating ? "updating" as const : hold ? "hold" as const : "ready" as const, message: event?.archived ? "This fee belongs to a past event, so it can't be changed here." : updating ? "Money records or signups are still updating. Wait a moment, then review the correction again." : oversized ? "That amount is too large. Enter a smaller amount." : hold ? args.targetEffectiveCents === before.effectiveCents ? "The fee is already this amount. Enter a different amount." : "Canceling can only lower a fee. Enter a smaller amount." : null, chargeId: charge._id, amounts: before, targetEffectiveCents: args.targetEffectiveCents, releaseRequiredCents: Math.max(0, before.appliedCents - args.targetEffectiveCents), targetOutstandingCents: Math.max(0, args.targetEffectiveCents - before.appliedCents), expectedChargeRevision: before.revision, expectedFinancialRevision: account?.state === "ready" && account.allocationSourceVersion === 1 ? account.revision : null };
-  },
-});
+  }
+}
 
 export const correct = mutation({
   args: { chargeId: v.id("charges"), kind, targetEffectiveCents: v.number(), expectedChargeRevision: v.number(), expectedFinancialRevision: v.number(), reason: v.string(), idempotencyKey: v.string() },
   returns: v.object({ jobId: v.id("financialOperationJobs"), state: v.union(v.literal("running"), v.literal("failed"), v.literal("complete")), chargeRevisionId: v.union(v.id("chargeRevisions"), v.null()) }),
   handler: async (ctx, args) => {
     await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
-    const { actor, charge, student, event } = await accessibleCharge(ctx, args.chargeId);
+    return await correctChargeFor(ctx, await viewer(ctx), args);
+  },
+});
+
+export type ChargeCorrection = { chargeId: Id<"charges">; kind: "adjustment" | "cancellation"; targetEffectiveCents: number; expectedChargeRevision: number; expectedFinancialRevision: number; reason: string; idempotencyKey: string };
+/** Corrects or cancels part of a fee as this actor; money released runs through the financial operations worker. */
+export async function correctChargeFor(ctx: MutationCtx, actor: AppUser, args: ChargeCorrection) {
+  {
+    await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
+    const { charge, student, event } = await accessibleChargeFor(ctx, actor, args.chargeId);
     if (actor.role !== "coach") throw new ConvexError("Only a Coach can correct or cancel fees.");
     targetCents(args.targetEffectiveCents);
     if (args.reason.trim().length < 8 || args.reason.length > 1000 || args.idempotencyKey.length < 8 || args.idempotencyKey.length > 150 || !Number.isSafeInteger(args.expectedChargeRevision) || !Number.isSafeInteger(args.expectedFinancialRevision)) throw new ConvexError("Review the correction and enter a reason, then try again.");
@@ -83,15 +101,15 @@ export const correct = mutation({
     if (args.kind === "adjustment" && !Number.isSafeInteger(args.targetEffectiveCents + before.cancelledCents)) throw new ConvexError("That amount is too large. Enter a smaller amount.");
     const releaseRequiredCents = Math.max(0, before.appliedCents - args.targetEffectiveCents);
     const now = Date.now();
-    const jobId = await ctx.db.insert("financialOperationJobs", { requiredFinancialProjectionVersion: 4, kind: "chargeCorrection", studentId: student._id, actorId: actor._id, originalActorId: actor._id, generation: account.generation, state: "running", step: 0, amountCents: releaseRequiredCents, committedCents: 0, idempotencyKey: args.idempotencyKey, operationHash: hash, eventId: charge.eventId, chargeId: charge._id, correctionKind: args.kind, targetEffectiveCents: args.targetEffectiveCents, originalEffectiveCents: before.effectiveCents, originalAppliedCents: before.appliedCents, releaseRequiredCents, chargeBeforeJson: JSON.stringify(before), chargeCursor: null, reason: args.reason.trim(), updatedAt: now });
+    const jobId = await ctx.db.insert("financialOperationJobs", { requiredFinancialProjectionVersion: 4, ...assistantJobFields(ctx), kind: "chargeCorrection", studentId: student._id, actorId: actor._id, originalActorId: actor._id, generation: account.generation, state: "running", step: 0, amountCents: releaseRequiredCents, committedCents: 0, idempotencyKey: args.idempotencyKey, operationHash: hash, eventId: charge.eventId, chargeId: charge._id, correctionKind: args.kind, targetEffectiveCents: args.targetEffectiveCents, originalEffectiveCents: before.effectiveCents, originalAppliedCents: before.appliedCents, releaseRequiredCents, chargeBeforeJson: JSON.stringify(before), chargeCursor: null, reason: args.reason.trim(), updatedAt: now });
     account.state = "posting"; account.operationJobId = jobId; await saveFinancialAccount(ctx, account);
     await audit(ctx, actor, "charges", charge._id, "startCorrection", before, { jobId, targetEffectiveCents: args.targetEffectiveCents, releaseRequiredCents, state: "running" }, args.reason.trim());
     await ctx.runMutation(makeFunctionReference<"mutation">("financialOperationsWorker:processPage"), { jobId, step: 0 });
     const job = await ctx.db.get(jobId);
     if (!job) throw new ConvexError("This correction no longer exists. Reload to see the latest.");
     return { jobId, state: job.state, chargeRevisionId: job.chargeRevisionId ?? null };
-  },
-});
+  }
+}
 
 export const status = query({
   args: { chargeId: v.id("charges"), jobId: v.optional(v.id("financialOperationJobs")) },

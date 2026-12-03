@@ -4,6 +4,7 @@ import { audit } from "./access";
 import { activeApprovedWithdrawal, withdrawalHistory } from "./withdrawalState";
 import { addCharge, addCharges, type ChargeDraft } from "./money";
 import { makeFunctionReference } from "convex/server";
+import { assistantJobFields } from "./assistantAudit";
 
 const notifyAssignedRef = makeFunctionReference<"mutation", { studentId: Id<"students">; eventIds: Id<"events">[] }, null>("participation:notifyWholeTeamAssigned");
 
@@ -35,7 +36,7 @@ export const MEMBERSHIP_SYNC_PAGE = 50;
 export type MembershipSyncAfter = { startsAt: number; creationTime: number };
 export type MembershipSyncOptions = { after?: MembershipSyncAfter; notifiedSeriesIds?: Id<"eventSeries">[] };
 
-const continueSyncRef = makeFunctionReference<"mutation", { kind: "wholeTeam" | "subteams"; studentId: Id<"students">; actorId: Id<"appUsers">; after: MembershipSyncAfter; notifiedSeriesIds: Id<"eventSeries">[] }, null>("membershipSync:continueSync");
+const continueSyncRef = makeFunctionReference<"mutation", { kind: "wholeTeam" | "subteams"; studentId: Id<"students">; actorId: Id<"appUsers">; after: MembershipSyncAfter; notifiedSeriesIds: Id<"eventSeries">[]; assistantKeyId?: Id<"assistantKeys">; assistantKeyName?: string }, null>("membershipSync:continueSync");
 
 /**
  * One bounded page of future events from an index ordered by startsAt (no .paginate(): a caller may run both syncs in one
@@ -75,7 +76,7 @@ export async function finishMembershipPage(ctx: MutationCtx, actor: Doc<"appUser
   const notice = assignmentNoticeEventIds(added, notified);
   if (notice.length) await ctx.scheduler.runAfter(0, notifyAssignedRef, { studentId: student._id, eventIds: notice });
   const last = page.page[page.page.length - 1];
-  if (page.more && last) await ctx.scheduler.runAfter(0, continueSyncRef, { kind, studentId: student._id, actorId: actor._id, after: { startsAt: last.startsAt, creationTime: last._creationTime }, notifiedSeriesIds: [...notified] });
+  if (page.more && last) await ctx.scheduler.runAfter(0, continueSyncRef, { kind, studentId: student._id, actorId: actor._id, after: { startsAt: last.startsAt, creationTime: last._creationTime }, notifiedSeriesIds: [...notified], ...assistantJobFields(ctx) });
 }
 
 /** Joins future Whole Team events (bounded pages; later pages continue in the background instead of failing the caller). */

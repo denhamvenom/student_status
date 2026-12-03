@@ -12,6 +12,7 @@ import { financialAccount, recordProjectedEntry, requireNoFinancialJob, saveFina
 import { availableOriginalFundraiserCredit, updateFundraiserAggregate } from "./lib/reportAggregates";
 import { allocateUnapplied } from "./lib/money";
 import { refreshStudentFinance } from "./lib/financeSummaries";
+import { remarkAssistantJob } from "./lib/assistantAudit";
 
 const runRef = makeFunctionReference<"mutation">("fundraiserPosting:run");
 const pageRef = makeFunctionReference<"mutation">("fundraiserPosting:processPage");
@@ -20,6 +21,7 @@ export const processPage = internalMutation({
   args: { jobId: v.id("fundraiserPostingJobs"), cursor: v.union(v.string(), v.null()) }, returns: v.null(),
   handler: async (ctx, args) => {
     const job = await ctx.db.get(args.jobId);
+    remarkAssistantJob(ctx, job);
     if (!job || job.state !== "running" || job.cursor !== args.cursor) return null;
     const actor = await ctx.db.get(job.actorId); const season = await activeSeason(ctx);
     await requireSeasonTransitionFinancialAccess(ctx, season._id, true); const fundraiser = await ctx.db.get(job.fundraiserId);

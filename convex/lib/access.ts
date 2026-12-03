@@ -6,6 +6,7 @@ import { timeclockTransitionLocked } from "./timeclockTransition";
 import { requireMaintenanceAccess } from "./maintenanceAccess";
 import { isCoachOrTravelLead } from "./staffRule";
 import { isDeveloperEmail, requireDeveloperAccountAllowed, developerSignInEnabled } from "./developerSignIn";
+import { assistantRunMarker } from "./assistantAudit";
 
 export { isCoachOrTravelLead };
 
@@ -193,6 +194,8 @@ export function privateStudent(student: Doc<"students">) {
   return { ...publicStudent(student), ...studentGroups(student), profileRevision: student.profileRevision ?? 0, profileSetupRequired: student.profileCompletedAt === undefined, structuredConsentProfileComplete: confirmed, email: student.email, shirtSize: student.shirtSize ?? null, emergencyName: profile?.emergency.name ?? student.emergencyName ?? null, emergencyRelationship: profile?.emergency.relationship ?? student.emergencyRelationship ?? null, emergencyPhone: profile?.emergency.phone ?? student.emergencyPhone ?? null, allergies, medications, otcAuthorization: profile ? null : student.otcAuthorization ?? null };
 }
 
+/** Records who changed what. When the Coach acts through an assistant key, the row also names the key. */
 export async function audit(ctx: MutationCtx, actor: AppUser, entity: string, entityId: string, action: string, before: unknown, after: unknown, reason?: string) {
-  await ctx.db.insert("audit", { actorId: actor._id, entity, entityId, action, beforeJson: before === null ? undefined : JSON.stringify(before), afterJson: after === null ? undefined : JSON.stringify(after), reason, at: Date.now() });
+  const assistant = assistantRunMarker(ctx);
+  await ctx.db.insert("audit", { actorId: actor._id, entity, entityId, action, beforeJson: before === null ? undefined : JSON.stringify(before), afterJson: after === null ? undefined : JSON.stringify(after), reason, at: Date.now(), ...(assistant ? { assistantKeyId: assistant.keyId, assistantKeyName: assistant.keyName } : {}) });
 }

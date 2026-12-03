@@ -12,6 +12,7 @@ import { toStoredEventFields, validateAudienceInput, type AssignmentScope, type 
 import { isSubteamMandatory } from "./subteamEnrollment";
 import { isMentorCapable, mentorMatchesSubteams } from "./mentorMeetings";
 import type { cleanQuestion, cleanShift } from "./eventSignupExtras";
+import { assistantJobFields } from "./assistantAudit";
 
 export const MAX_MENTOR_INVITES = 200;
 export const MAX_AUDIENCE_STUDENTS = 200;
@@ -153,7 +154,7 @@ export async function createEventCore(ctx: MutationCtx, user: Doc<"appUsers">, s
   }
   if (enrollsByJob) {
     const now = Date.now();
-    const jobId = await ctx.db.insert("eventEnrollmentJobs", { requiredFinancialProjectionVersion: 4, eventId: id, actorId: user._id, state: "running", cursor: null, processed: 0, startedAt: now, updatedAt: now });
+    const jobId = await ctx.db.insert("eventEnrollmentJobs", { requiredFinancialProjectionVersion: 4, ...assistantJobFields(ctx), eventId: id, actorId: user._id, state: "running", cursor: null, processed: 0, startedAt: now, updatedAt: now });
     for (const studentId of assigned) await ctx.db.insert("eventEnrollmentMembers", { jobId, studentId });
     await ctx.db.patch(id, { enrollmentJobId: jobId });
     if (options.silentEnrollment) await ctx.scheduler.runAfter(0, internal.eventSeries.runEnrollment, { jobId });

@@ -318,8 +318,14 @@ export const studentOptions = query({
 /** Records one payment from the Record payment form. */
 export const recordPayment = mutation({
   args: { studentId: v.id("students"), amountCents: v.number(), method, reference: v.string(), occurredAt: v.number(), note: v.string(), idempotencyKey: v.string() }, returns: v.id("ledgerEntries"),
-  handler: async (ctx, args) => {
-    const actor = await viewer(ctx); editor(actor); const key = text(args.idempotencyKey, "a save key");
+  handler: async (ctx, args) => await recordPaymentFor(ctx, await viewer(ctx), args),
+});
+
+export type NewPayment = { studentId: Id<"students">; amountCents: number; method: Method; reference: string; occurredAt: number; note: string; idempotencyKey: string };
+/** Records one payment as this actor (the signed-in viewer, or an assistant key's Coach), as Record payment does. */
+export async function recordPaymentFor(ctx: MutationCtx, actor: Doc<"appUsers">, args: NewPayment): Promise<Id<"ledgerEntries">> {
+  {
+    editor(actor); const key = text(args.idempotencyKey, "a save key");
     receiptFields({ ...args, rowReference: "1" }); const reference = paymentReference(args.reference, args.method);
     const note = args.note.trim(); if (note.length > 1000) throw new ConvexError("Keep the note to 1,000 characters or fewer.");
     const season = await activeSeason(ctx); await requireSeasonFinanceReady(ctx, season._id);
@@ -328,8 +334,8 @@ export const recordPayment = mutation({
     const saved = await insertPayment(ctx, actor, student, { amountCents: args.amountCents, method: args.method, reference, occurredAt: args.occurredAt, reason, key: `payment-form:${actor._id}:${key}` });
     if (!saved.replay) { await audit(ctx, actor, "ledgerEntries", saved.id, "recordPayment", null, { amountCents: args.amountCents, method: args.method, reference, occurredAt: args.occurredAt }, reason); await queueMoneyDigest(ctx, student._id, "payment"); }
     return saved.id;
-  },
-});
+  }
+}
 
 /**
  * Edit payment (owner decision November 9, 2026). A Coach, or a Travel Lead with Money editing access, can change the

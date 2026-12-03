@@ -1,5 +1,5 @@
 import { requireSeasonFinanceReady } from "./lib/seasonFinance";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { invalidateAttendanceSession } from "./lib/attendanceReports";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -30,8 +30,12 @@ async function roster(ctx: QueryCtx | MutationCtx, eventId: Id<"events">) {
 
 export const workspace = query({
   args: { eventId: v.id("events") }, returns: v.any(),
-  handler: async (ctx, args) => {
-    const user = await viewer(ctx); requireOperations(user);
+  handler: async (ctx, args) => eventWorkspaceForActor(ctx, await viewer(ctx), args),
+});
+
+/** The event page's signups and settings for this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function eventWorkspaceForActor(ctx: QueryCtx, user: Doc<"appUsers">, args: { eventId: Id<"events"> }) {
+    requireOperations(user);
     const event = await currentEvent(ctx, args.eventId);
     const participants = await roster(ctx, event._id);
     const students = await Promise.all(participants.map(async p => {
@@ -59,8 +63,7 @@ export const workspace = query({
     withdrawn.sort((a, b) => a.name.localeCompare(b.name));
     const shiftSettings = { shiftsEnabled: event.shiftsEnabled ?? false, maxShiftsPerStudent: event.maxShiftsPerStudent ?? null, minShiftsPerStudent: event.minShiftsPerStudent ?? 1, shiftCount: (await activeShifts(ctx, event._id)).length };
     return { event, canEdit: user.role === "coach", shiftSettings, questionCount: (await activeQuestions(ctx, event._id)).length, reserved, available: event.capacity === undefined ? null : Math.max(0, event.capacity - reserved), participants: students.filter(p => p.status !== "waitlist").sort((a, b) => a.name.localeCompare(b.name)), waitlist, withdrawn, requirements };
-  },
-});
+}
 
 export const reviewSignup = mutation({
   args: { eventId: v.id("events"), studentId: v.id("students"), decision: v.union(v.literal("approve"), v.literal("decline"), v.literal("promote")), reason: v.optional(v.string()) }, returns: v.null(),
@@ -101,11 +104,16 @@ export const reviewSignup = mutation({
   },
 });
 
+const updateSettingsArgs = v.object({ eventId: v.id("events"), capacity: v.optional(v.union(v.number(), v.null())), signupClosesAt: v.optional(v.union(v.number(), v.null())), roomDeadline: v.optional(v.union(v.number(), v.null())), allowWithdrawal: v.optional(v.boolean()), isOutreach: v.optional(v.boolean()) });
+export type EventSettingsChange = Infer<typeof updateSettingsArgs>;
 export const updateSettings = mutation({
-  args: { eventId: v.id("events"), capacity: v.optional(v.union(v.number(), v.null())), signupClosesAt: v.optional(v.union(v.number(), v.null())), roomDeadline: v.optional(v.union(v.number(), v.null())), allowWithdrawal: v.optional(v.boolean()), isOutreach: v.optional(v.boolean()) }, returns: v.null(),
-  handler: async (ctx, args) => {
+  args: updateSettingsArgs.fields, returns: v.null(),
+  handler: async (ctx, args) => updateEventSettingsForActor(ctx, await viewer(ctx), args),
+});
+
+/** Change event settings as this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function updateEventSettingsForActor(ctx: MutationCtx, user: Doc<"appUsers">, args: EventSettingsChange) {
     await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
-    const user = await viewer(ctx);
     // A Travel Lead may only mark or unmark Outreach; every other setting stays with Coaches.
     const outreachOnly = Object.keys(args).every(key => key === "eventId" || key === "isOutreach");
     if (user.role !== "coach" && !(outreachOnly && user.role === "mentor" && user.travelLead)) throw new ConvexError(outreachOnly ? "Only a Coach or Travel Lead can mark an event as Outreach." : "Only a Coach can edit event settings.");
@@ -145,8 +153,7 @@ export const updateSettings = mutation({
     await ctx.db.patch(event._id, patch);
     await audit(ctx, user, "events", event._id, "updateSettings", { capacity: event.capacity, signupClosesAt: event.signupClosesAt, roomDeadline: event.roomDeadline, allowWithdrawal: event.allowWithdrawal }, patch);
     return null;
-  },
-});
+}
 
 /**
  * Adds a requirement (no key: the short name is made from the display name, unique for the event) or edits one (its key).

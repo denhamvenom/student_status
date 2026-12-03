@@ -123,8 +123,13 @@ export const removeShift = mutation({
 /** Turns shifts on or off and sets per-student limits. null clears a limit (no maximum; minimum back to 1). Turning shifts off keeps chosen places. */
 export const updateShiftSettings = mutation({
   args: { eventId: v.id("events"), shiftsEnabled: v.boolean(), maxShiftsPerStudent: v.optional(v.union(v.number(), v.null())), minShiftsPerStudent: v.optional(v.union(v.number(), v.null())) }, returns: v.null(),
-  handler: async (ctx, args) => {
-    const user = await viewer(ctx); requireEventStaff(user);
+  handler: async (ctx, args) => await updateShiftSettingsFor(ctx, await viewer(ctx), args),
+});
+
+/** Shift settings as this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function updateShiftSettingsFor(ctx: MutationCtx, user: Doc<"appUsers">, args: { eventId: Id<"events">; shiftsEnabled: boolean; maxShiftsPerStudent?: number | null; minShiftsPerStudent?: number | null }): Promise<null> {
+  {
+    requireEventStaff(user);
     const event = await liveEvent(ctx, args.eventId);
     if (event.cancelled) throw new ConvexError("This event is canceled, so its shifts can't be changed.");
     requireEnrollmentComplete(event);
@@ -135,8 +140,8 @@ export const updateShiftSettings = mutation({
     await ctx.db.patch(event._id, patch);
     await audit(ctx, user, "events", event._id, "updateShiftSettings", { shiftsEnabled: event.shiftsEnabled ?? false, maxShiftsPerStudent: event.maxShiftsPerStudent, minShiftsPerStudent: event.minShiftsPerStudent }, patch);
     return null;
-  },
-});
+  }
+}
 
 async function signedUp(ctx: MutationCtx, eventId: Id<"events">, studentId: Id<"students">, message: string) {
   const participant = await ctx.db.query("participants").withIndex("by_eventId_and_studentId", q => q.eq("eventId", eventId).eq("studentId", studentId)).unique();

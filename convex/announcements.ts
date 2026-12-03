@@ -1,4 +1,4 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -45,7 +45,10 @@ function managerRole(user: AppUser): AuthorRole | null {
 const URGENT_COACH_ONLY = "Only a Coach can change an urgent announcement.";
 
 async function requireManager(ctx: Ctx) {
-  const actor = await viewer(ctx);
+  return await managerFor(ctx, await viewer(ctx));
+}
+
+async function managerFor(ctx: Ctx, actor: AppUser) {
   const role = managerRole(actor);
   if (!role) throw new ConvexError("Only a Coach or Travel Lead can manage announcements.");
   return { actor, role, season: await activeSeason(ctx) };
@@ -153,8 +156,12 @@ export const pinnedForParentHome = query({
 export const listForStaff = query({
   args: {},
   returns: v.object({ pinned: v.array(staffAnnouncement), notPinned: v.array(staffAnnouncement), moreNotPinned: v.boolean(), pinLimit: v.number() }),
-  handler: async ctx => {
-    const { season } = await requireManager(ctx);
+  handler: async ctx => staffAnnouncementsFor(ctx, await viewer(ctx)),
+});
+
+/** The management list for this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function staffAnnouncementsFor(ctx: QueryCtx, actor: AppUser) {
+    const { season } = await managerFor(ctx, actor);
     const pinned = await ctx.db.query("teamAnnouncements").withIndex("by_seasonId_and_pinned_and_pinnedAt", q => q.eq("seasonId", season._id).eq("pinned", true)).order("desc").take(PIN_WINDOW);
     // Up to ten distinct rows may be pinned across the two destinations; include those plus twenty unpinned rows and a more-results sentinel.
     const recent = await ctx.db.query("teamAnnouncements").withIndex("by_seasonId_and_archivedAt_and_createdAt", q => q.eq("seasonId", season._id).eq("archivedAt", undefined)).order("desc").take(NOT_PINNED_LIMIT + PIN_WINDOW);
@@ -170,14 +177,19 @@ export const listForStaff = query({
       moreNotPinned: unpinned.length > NOT_PINNED_LIMIT,
       pinLimit: PIN_LIMIT,
     };
-  },
+}
+
+const createArgs = v.object({ title: v.optional(v.string()), body: v.string(), showUntil: v.optional(v.number()), pin: v.boolean(), audience: v.optional(audience), urgent: v.optional(v.boolean()) });
+export type NewAnnouncement = Infer<typeof createArgs>;
+export const create = mutation({
+  args: createArgs.fields,
+  returns: v.id("teamAnnouncements"),
+  handler: async (ctx, args) => createAnnouncementFor(ctx, await viewer(ctx), args),
 });
 
-export const create = mutation({
-  args: { title: v.optional(v.string()), body: v.string(), showUntil: v.optional(v.number()), pin: v.boolean(), audience: v.optional(audience), urgent: v.optional(v.boolean()) },
-  returns: v.id("teamAnnouncements"),
-  handler: async (ctx, args) => {
-    const { actor, role, season } = await requireManager(ctx);
+/** Post an announcement as this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function createAnnouncementFor(ctx: MutationCtx, author: AppUser, args: NewAnnouncement) {
+    const { actor, role, season } = await managerFor(ctx, author);
     if (coachOnly(args.audience ?? "students") && role !== "coach") throw new ConvexError("Only a Coach can manage parent announcements.");
     if (args.urgent && role !== "coach") throw new ConvexError("Only a Coach can send an urgent announcement.");
     const now = Date.now();
@@ -191,8 +203,7 @@ export const create = mutation({
     await audit(ctx, actor, "teamAnnouncements", id, "createAnnouncement", null, auditView(row));
     await ctx.scheduler.runAfter(0, notifyAudienceRef, { announcementId: id, urgent: urgent ?? false });
     return id;
-  },
-});
+}
 
 /** Replaces the title, message and Show until date. The author and pin order stay the same. */
 export const update = mutation({

@@ -53,7 +53,9 @@ type Student = Doc<"students">;
 type AppUser = Doc<"appUsers">;
 
 async function requireStaff(ctx: Ctx): Promise<AppUser> {
-  const user = await viewer(ctx);
+  return requireStaffActor(await viewer(ctx));
+}
+function requireStaffActor(user: AppUser): AppUser {
   if (!isCoachOrTravelLead(user)) throw new ConvexError(STAFF_ONLY);
   return user;
 }
@@ -311,21 +313,24 @@ export const removalPreview = query({
     notes: v.array(v.object({ studentId: v.id("students"), name: v.string(), date: v.union(v.string(), v.null()), removal: v.union(v.literal("money"), v.literal("form")), fee: v.union(v.literal("fee"), v.literal("payment"), v.null()), form: v.boolean() })),
     refusal: v.union(v.string(), v.null()), meetings: v.number(),
   }),
-  handler: async (ctx, args) => {
-    const user = await requireStaff(ctx);
-    const sink = { notes: [] as RemovalNote[], meetings: 0 };
-    try {
-      const checked = await checkChange(ctx, user, { eventId: args.eventId, add: args.add ?? [], remove: args.remove, scope: args.scope }, sink);
-      return { notes: sink.notes, refusal: null, meetings: checked.meetings.length };
-    } catch (error) {
-      const text = errorText(error);
-      if (text === null) throw error;
-      return { notes: sink.notes, refusal: text, meetings: sink.meetings };
-    }
-  },
+  handler: async (ctx, args) => await audienceRemovalPreviewFor(ctx, await requireStaff(ctx), { eventId: args.eventId, add: args.add ?? [], remove: args.remove, scope: args.scope }),
 });
 
-type ChangeArgs = { eventId: Id<"events">; add: Id<"students">[]; remove: Id<"students">[]; scope?: "this" | "thisAndFuture" };
+/** Edit students' review step as this actor: removal notes, the refusal (or null) and how many meetings change. Writes nothing. */
+export async function audienceRemovalPreviewFor(ctx: Ctx, actor: AppUser, args: ChangeArgs) {
+  const user = requireStaffActor(actor);
+  const sink = { notes: [] as RemovalNote[], meetings: 0 };
+  try {
+    const checked = await checkChange(ctx, user, args, sink);
+    return { notes: sink.notes, refusal: null, meetings: checked.meetings.length };
+  } catch (error) {
+    const text = errorText(error);
+    if (text === null) throw error;
+    return { notes: sink.notes, refusal: text, meetings: sink.meetings };
+  }
+}
+
+export type ChangeArgs = { eventId: Id<"events">; add: Id<"students">[]; remove: Id<"students">[]; scope?: "this" | "thisAndFuture" };
 
 /**
  * Every check change makes, in order, without writing: throws the first refusal (a ConvexError with the message people
@@ -424,6 +429,16 @@ async function removeFromMeeting(ctx: MutationCtx, user: AppUser, event: Event, 
   return { listed: rows.length > 0, signupRemoved: participant.status };
 }
 
+/**
+ * A student who left a required event through a withdrawal: adding them lists them again but doesn't sign them up; only
+ * Put back on event does. Read-only, so Edit students' review (and an assistant's question) can say so first.
+ */
+export async function needsPutBack(ctx: Ctx, event: Event, studentId: Id<"students">, participant?: Doc<"participants"> | null) {
+  if (event.signupMode !== "assigned") return false;
+  const row = participant === undefined ? await participantRow(ctx, event._id, studentId) : participant;
+  return row?.status === "withdrawn" && (await withdrawalHistory(ctx, event._id, studentId)).length > 0;
+}
+
 /** Adds the student to the list and, on a required event, signs them up as creation does. Returns what happened. */
 async function addToMeeting(ctx: MutationCtx, user: AppUser, event: Event, student: Student): Promise<"signedUp" | "listed" | "needsPutBack" | "already"> {
   const listed = await ctx.db.query("eventAudienceStudents").withIndex("by_eventId_and_studentId", q => q.eq("eventId", event._id).eq("studentId", student._id)).first();
@@ -432,7 +447,7 @@ async function addToMeeting(ctx: MutationCtx, user: AppUser, event: Event, stude
   const participant = await participantRow(ctx, event._id, student._id);
   if (participant && participant.status !== "withdrawn") return listed ? "already" : "listed";
   // A withdrawal on record (the student asked to leave, or a Coach decided it) is undone only with Put back on event.
-  if (participant && (await withdrawalHistory(ctx, event._id, student._id)).length > 0) return "needsPutBack";
+  if (participant && await needsPutBack(ctx, event, student._id, participant)) return "needsPutBack";
   const now = Date.now();
   if (participant) {
     await ctx.db.patch(participant._id, { status: "confirmed", createdAt: now, updatedAt: now });
@@ -462,8 +477,13 @@ type MeetingChange = { event: Event; add: Student[]; remove: Id<"students">[]; m
 export const change = mutation({
   args: { eventId: v.id("events"), add: v.array(v.id("students")), remove: v.array(v.id("students")), scope: scopeArg },
   returns: changeResult,
-  handler: async (ctx, args) => {
-    const user = await requireStaff(ctx);
+  handler: async (ctx, args) => await changeAudienceStudentsFor(ctx, await requireStaff(ctx), args),
+});
+
+/** Edit students as this actor (the signed-in viewer, or an assistant key's Coach). All checks run before anything is written. */
+export async function changeAudienceStudentsFor(ctx: MutationCtx, actor: AppUser, args: ChangeArgs) {
+  {
+    const user = requireStaffActor(actor);
     const { event, series, seriesList, plan, names } = await checkChange(ctx, user, args);
 
     const result = { meetings: plan.length, added: 0, signedUp: 0, removed: 0, signupsRemoved: 0, feesCanceling: 0, needPutBack: [] as string[] };
@@ -527,5 +547,5 @@ export const change = mutation({
     if (joined) await queueMentorMeetingActivityDigest(ctx, { eventId: event._id, activity: "studentJoined" });
     if (left) await queueMentorMeetingActivityDigest(ctx, { eventId: event._id, activity: "studentLeft" });
     return result;
-  },
-});
+  }
+}

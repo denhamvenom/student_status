@@ -32,6 +32,8 @@ const app = defineApp({ env: {
   VAPID_PUBLIC_KEY: v.optional(v.string()),
   VAPID_PRIVATE_KEY: v.optional(v.string()),
   VAPID_SUBJECT: v.optional(v.string()),
+  /** "true" turns assistant keys on for this deployment; anything else turns every key, key creation and approval off. */
+  ASSISTANT_KEYS_ENABLED: v.optional(v.string()),
 } });
 app.use(rateLimiter);
 app.use(aggregate, { name: "reportAggregates" });

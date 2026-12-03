@@ -14,6 +14,7 @@ import { withdrawalStep } from "./lib/financialWithdrawal";
 import { finalizeWithdrawal } from "./withdrawals";
 import { requireEnrollmentComplete } from "./lib/eventEnrollmentState";
 import { chargeCorrectionStep } from "./lib/chargeCorrection";
+import { remarkAssistantJob } from "./lib/assistantAudit";
 
 const runRef = makeFunctionReference<"mutation">("financialOperationsWorker:run");
 const pageRef = makeFunctionReference<"mutation">("financialOperationsWorker:processPage");
@@ -43,6 +44,7 @@ export const processPage = internalMutation({
   args: { jobId: v.id("financialOperationJobs"), step: v.number() }, returns: v.null(),
   handler: async (ctx, args) => {
     const job = await ctx.db.get(args.jobId);
+    remarkAssistantJob(ctx, job);
     if (!job || job.state !== "running" || job.step !== args.step) return null;
     if (job.historicalCorrectionSessionId) return ctx.runMutation(makeFunctionReference<"mutation">("historicalFinancialCorrections:processPage"), args);
     if (job.kind === "paymentCorrection") return ctx.runMutation(makeFunctionReference<"mutation">("paymentAdministration:correctionPage"), args);

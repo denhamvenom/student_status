@@ -19,6 +19,7 @@ import { addDays, firstOccurrence, isLocalDate, MAX_OCCURRENCES_PER_QUERY, occur
 import { assignSubteamMember, isSubteamMandatory } from "./lib/subteamEnrollment";
 import { onsiteLocation, teamTransportEnabled } from "./lib/transportation";
 import { assignWholeTeamMember } from "./lib/wholeTeam";
+import { remarkAssistantJob } from "./lib/assistantAudit";
 
 /**
  * Recurring Team Meetings. A series is a template plus a weekly rule (America/Chicago); its meetings are ordinary events
@@ -270,6 +271,7 @@ export const enrollPage = internalMutation({
   args: { jobId: v.id("eventEnrollmentJobs"), expectedCursor: v.union(v.string(), v.null()) }, returns: v.null(),
   handler: async (ctx, args) => {
     const job = await ctx.db.get(args.jobId);
+    remarkAssistantJob(ctx, job);
     if (!job || job.state !== "running" || job.cursor !== args.expectedCursor) return null;
     const event = await ctx.db.get(job.eventId); const actor = await ctx.db.get(job.actorId); const season = await activeSeason(ctx);
     if (event?.cancelled) return stopCancelledJob(ctx, event);

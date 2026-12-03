@@ -17,6 +17,7 @@ import { notifyEventAssigned, notifyRemovedFromEvent, notifyWithdrawalDecision, 
 
 import { ensureFinancialAccount, saveFinancialAccount } from "./lib/financialSources";
 import { makeFunctionReference } from "convex/server";
+import { assistantJobFields } from "./lib/assistantAudit";
 
 type Context = MutationCtx | QueryCtx;
 const decision = v.union(v.literal("full"), v.literal("retain"), v.literal("partial"), v.literal("deny"));
@@ -420,7 +421,7 @@ export async function startWithdrawalDisposition(ctx: MutationCtx, user: Doc<"ap
   const totalPaid = charges.reduce((n, c) => n + c.appliedCents, 0);
   const account = await ensureFinancialAccount(ctx, request.studentId);
   const key = `withdraw:${request._id}`;
-  const jobId = await ctx.db.insert("financialOperationJobs", { requiredFinancialProjectionVersion: 4, kind: "withdrawal", studentId: request.studentId, actorId: user._id, generation: account.generation, state: "running", step: 0, amountCents: options.returned, committedCents: 0, idempotencyKey: key, withdrawalRequestId: request._id, eventId: request.eventId, decision: options.decision, returnCents: options.returned, cancelUnpaidMain: options.cancelUnpaidMain, chargeCursor: null, reason: options.reason, updatedAt: Date.now() });
+  const jobId = await ctx.db.insert("financialOperationJobs", { requiredFinancialProjectionVersion: 4, ...assistantJobFields(ctx), kind: "withdrawal", studentId: request.studentId, actorId: user._id, generation: account.generation, state: "running", step: 0, amountCents: options.returned, committedCents: 0, idempotencyKey: key, withdrawalRequestId: request._id, eventId: request.eventId, decision: options.decision, returnCents: options.returned, cancelUnpaidMain: options.cancelUnpaidMain, chargeCursor: null, reason: options.reason, updatedAt: Date.now() });
   let remaining = options.returned;
   const ordered = [...charges].sort((a, b) => (a.category ?? "main") === (b.category ?? "main") ? a.createdAt - b.createdAt : (a.category ?? "main") === "main" ? -1 : 1);
   for (const charge of ordered) {

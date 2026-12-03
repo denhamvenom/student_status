@@ -4,13 +4,16 @@ import { makeFunctionReference, paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { PaginationOptions } from "convex/server";
+import type { AppUser } from "./lib/access";
 import schema from "./schema";
 import { activeSeason, audit, viewer, isCoachOrTravelLead } from "./lib/access";
 import { fundraisingCapabilities, fundraisingSplit } from "./lib/fundraisingMath";
 import { tokenHash } from "./lib/invitationIdentity";
 import { financialAccount } from "./lib/financialSources";
 import { availableOriginalFundraiserCredit, readFundraiserAggregates } from "./lib/reportAggregates";
+import { assistantJobFields } from "./lib/assistantAudit";
 
 const capabilities = v.object({ canCreate: v.boolean(), canChangePolicy: v.boolean(), canPost: v.boolean() });
 const totals = v.object({ grossCents: v.number(), teamCents: v.number(), travelCreditCents: v.number(), memberCount: v.number() });
@@ -19,7 +22,9 @@ const command = v.object({ studentId: v.id("students"), grossCents: v.number(), 
 const previewRow = v.object({ studentId: v.id("students"), grossCents: v.number(), teamCents: v.number(), travelCreditCents: v.number(), grossDeltaCents: v.number(), teamDeltaCents: v.number(), travelDeltaCents: v.number(), expectedRowRevision: v.number(), expectedFinancialRevision: v.union(v.number(), v.null()), availableOriginalCents: v.number(), requiredReductionCents: v.number(), state: v.union(v.literal("ready"), v.literal("hold"), v.literal("updating")), message: v.union(v.string(), v.null()) });
 
 async function authorized(ctx: QueryCtx | MutationCtx) {
-  const actor = await viewer(ctx);
+  return authorizedActor(await viewer(ctx));
+}
+function authorizedActor(actor: AppUser) {
   if (!isCoachOrTravelLead(actor)) throw new ConvexError("Only a Coach or Travel Lead can see fundraisers.");
   return actor;
 }
@@ -33,20 +38,31 @@ async function currentFundraiser(ctx: QueryCtx | MutationCtx, id: Id<"fundraiser
 export const list = query({
   args: { paginationOpts: paginationOptsValidator },
   returns: v.object({ page: v.array(schema.doc("fundraisers")), isDone: v.boolean(), continueCursor: v.string(), capabilities }),
-  handler: async (ctx, args) => {
-    const actor = await authorized(ctx); const season = await activeSeason(ctx);
-    if (!Number.isSafeInteger(args.paginationOpts.numItems) || args.paginationOpts.numItems < 1 || args.paginationOpts.numItems > 30) throw new ConvexError("Request at most 30 fundraisers per page.");
-    const page = await ctx.db.query("fundraisers").withIndex("by_seasonId_and_updatedAt", q => q.eq("seasonId", season._id)).order("desc").paginate({ ...args.paginationOpts, maximumRowsRead: 31 });
-    if (page.page.length > 30) throw new ConvexError("This list couldn't load. Reload the page to try again.");
-    return publicErrorResult({ page: page.page, isDone: page.isDone, continueCursor: page.continueCursor, capabilities: fundraisingCapabilities(actor) });
-  },
+  handler: async (ctx, args) => publicErrorResult(await listFundraisersFor(ctx, await viewer(ctx), args.paginationOpts)),
 });
+
+/** A page of this season's fundraisers, newest change first (Money, Fundraisers), for this actor. */
+export async function listFundraisersFor(ctx: QueryCtx, actor: AppUser, paginationOpts: PaginationOptions) {
+  authorizedActor(actor); const season = await activeSeason(ctx);
+  if (!Number.isSafeInteger(paginationOpts.numItems) || paginationOpts.numItems < 1 || paginationOpts.numItems > 30) throw new ConvexError("Request at most 30 fundraisers per page.");
+  const page = await ctx.db.query("fundraisers").withIndex("by_seasonId_and_updatedAt", q => q.eq("seasonId", season._id)).order("desc").paginate({ ...paginationOpts, maximumRowsRead: 31 });
+  if (page.page.length > 30) throw new ConvexError("This list couldn't load. Reload the page to try again.");
+  return { page: page.page, isDone: page.isDone, continueCursor: page.continueCursor, capabilities: fundraisingCapabilities(actor) };
+}
 
 export const create = mutation({
   args: { name: v.string(), teamBps: v.number(), studentBps: v.number(), idempotencyKey: v.string() }, returns: v.id("fundraisers"),
   handler: async (ctx, args) => {
     await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
-    const actor = await authorized(ctx);
+    return await createFundraiserFor(ctx, await authorized(ctx), args);
+  },
+});
+
+/** Creates a fundraiser as this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function createFundraiserFor(ctx: MutationCtx, actor: AppUser, args: { name: string; teamBps: number; studentBps: number; idempotencyKey: string }): Promise<Id<"fundraisers">> {
+  {
+    await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
+    authorizedActor(actor);
     if (!fundraisingCapabilities(actor).canCreate) throw new ConvexError("Only a Coach can create a fundraiser.");
     const season = await activeSeason(ctx); const name = args.name.trim();
     if (!name || name.length > 150 || args.idempotencyKey.length < 8 || args.idempotencyKey.length > 150) throw new ConvexError("Enter a fundraiser name.");
@@ -63,29 +79,37 @@ export const create = mutation({
     const id = await ctx.db.insert("fundraisers", { seasonId: season._id, name, nameKey, teamBps: args.teamBps, studentBps: args.studentBps, state: "draft", revision: 0, createdBy: actor._id, createdAt: now, updatedAt: now, creationIdempotencyKey: args.idempotencyKey, creationHash: hash });
     await audit(ctx, actor, "fundraisers", id, "create", null, { name, teamBps: args.teamBps, studentBps: args.studentBps });
     return id;
-  },
-});
+  }
+}
 
 export const workspace = query({
   args: { fundraiserId: v.id("fundraisers") },
   returns: v.object({ fundraiser: schema.doc("fundraisers"), capabilities, totals, job: v.union(schema.doc("fundraiserPostingJobs"), v.null()) }),
-  handler: async (ctx, args) => {
-    const actor = await authorized(ctx); const fundraiser = await currentFundraiser(ctx, args.fundraiserId);
-    const job = fundraiser.postingJobId ? await ctx.db.get(fundraiser.postingJobId) : null;
-    const maintenance = await seasonFinanceControl(ctx, fundraiser.seasonId);
-    const currentCapabilities = fundraisingCapabilities(actor);
-    if (maintenance && maintenance.state !== "ready") { currentCapabilities.canCreate = false; currentCapabilities.canPost = false; currentCapabilities.canChangePolicy = false; }
-    return publicErrorResult({ fundraiser, capabilities: currentCapabilities, totals: await readFundraiserAggregates(ctx, fundraiser._id), job });
-  },
+  handler: async (ctx, args) => publicErrorResult(await fundraiserWorkspaceFor(ctx, await viewer(ctx), args.fundraiserId)),
 });
+
+/** One current-season fundraiser with its totals and latest posting, for this actor. */
+export async function fundraiserWorkspaceFor(ctx: QueryCtx, actor: AppUser, fundraiserId: Id<"fundraisers">) {
+  authorizedActor(actor); const fundraiser = await currentFundraiser(ctx, fundraiserId);
+  const job = fundraiser.postingJobId ? await ctx.db.get(fundraiser.postingJobId) : null;
+  const maintenance = await seasonFinanceControl(ctx, fundraiser.seasonId);
+  const currentCapabilities = fundraisingCapabilities(actor);
+  if (maintenance && maintenance.state !== "ready") { currentCapabilities.canCreate = false; currentCapabilities.canPost = false; currentCapabilities.canChangePolicy = false; }
+  return { fundraiser, capabilities: currentCapabilities, totals: await readFundraiserAggregates(ctx, fundraiser._id), job };
+}
 
 export const students = query({
   args: { fundraiserId: v.id("fundraisers"), paginationOpts: paginationOptsValidator },
   returns: v.object({ page: v.array(studentRow), isDone: v.boolean(), continueCursor: v.string() }),
-  handler: async (ctx, args) => {
-    await authorized(ctx); const fundraiser = await currentFundraiser(ctx, args.fundraiserId);
-    if (!Number.isSafeInteger(args.paginationOpts.numItems) || args.paginationOpts.numItems < 1 || args.paginationOpts.numItems > 30) throw new ConvexError("Request at most 30 students per page.");
-    const page = await ctx.db.query("students").withIndex("by_seasonId", q => q.eq("seasonId", fundraiser.seasonId)).paginate({ ...args.paginationOpts, maximumRowsRead: 31 });
+  handler: async (ctx, args) => publicErrorResult(await fundraiserStudentsFor(ctx, await viewer(ctx), args.fundraiserId, args.paginationOpts)),
+});
+
+/** A page of active students with what is posted for them on one fundraiser, for this actor. */
+export async function fundraiserStudentsFor(ctx: QueryCtx, actor: AppUser, fundraiserId: Id<"fundraisers">, paginationOpts: PaginationOptions) {
+  {
+    authorizedActor(actor); const fundraiser = await currentFundraiser(ctx, fundraiserId);
+    if (!Number.isSafeInteger(paginationOpts.numItems) || paginationOpts.numItems < 1 || paginationOpts.numItems > 30) throw new ConvexError("Request at most 30 students per page.");
+    const page = await ctx.db.query("students").withIndex("by_seasonId", q => q.eq("seasonId", fundraiser.seasonId)).paginate({ ...paginationOpts, maximumRowsRead: 31 });
     if (page.page.length > 30) throw new ConvexError("This list couldn't load. Reload the page to try again.");
     const rows = [];
     for (const student of page.page) {
@@ -94,9 +118,9 @@ export const students = query({
       const account = await financialAccount(ctx, student._id);
       rows.push({ studentId: student._id, name: student.legalName || student.preferredName, grossCents: row?.grossCents ?? 0, teamCents: row?.teamCents ?? 0, travelCreditCents: row?.travelCreditCents ?? 0, rowRevision: row?.revision ?? 0, financialRevision: account?.state === "ready" && account.allocationSourceVersion === 1 ? account.revision : null, financialState: account?.state === "ready" && account.allocationSourceVersion === 1 ? "ready" as const : "updating" as const });
     }
-    return publicErrorResult({ page: rows, isDone: page.isDone, continueCursor: page.continueCursor });
-  },
-});
+    return { page: rows, isDone: page.isDone, continueCursor: page.continueCursor };
+  }
+}
 
 export const preview = query({
   args: { fundraiserId: v.id("fundraisers"), expectedRevision: v.number(), rows: v.array(v.object({ studentId: v.id("students"), grossCents: v.number() })) },
@@ -108,26 +132,38 @@ export const preview = query({
     if (fundraiser.revision !== args.expectedRevision || ["posting", "failed", "held", "closed"].includes(fundraiser.state)) throw new ConvexError("This fundraiser changed or is still posting amounts. Reload, then review the amounts again.");
     if (!args.rows.length || args.rows.length > 20 || new Set(args.rows.map(r => r.studentId)).size !== args.rows.length) throw new ConvexError("Review up to 20 students at a time.");
     const rows = [];
-    for (const input of args.rows) {
-      const student = await ctx.db.get(input.studentId);
-      if (!student?.active || student.seasonId !== fundraiser.seasonId) throw new ConvexError("Choose an active student in the current season.");
-      const split = fundraisingSplit(input.grossCents, fundraiser.studentBps, fundraiser.teamBps);
-      const previous = await ctx.db.query("fundraiserStudentTotals").withIndex("by_fundraiserId_and_studentId", q => q.eq("fundraiserId", fundraiser._id).eq("studentId", student._id)).unique();
-      const account = await financialAccount(ctx, student._id);
-      const available = account?.state === "ready" ? await availableOriginalFundraiserCredit(ctx, student._id, account.generation, fundraiser._id) : 0;
-      const required = Math.max(0, (previous?.travelCreditCents ?? 0) - split.travelCreditCents);
-      const state = account?.state !== "ready" || account?.allocationSourceVersion !== 1 ? "updating" as const : required > available ? "hold" as const : "ready" as const;
-      rows.push({ studentId: student._id, ...split, grossDeltaCents: split.grossCents - (previous?.grossCents ?? 0), teamDeltaCents: split.teamCents - (previous?.teamCents ?? 0), travelDeltaCents: split.travelCreditCents - (previous?.travelCreditCents ?? 0), expectedRowRevision: previous?.revision ?? 0, expectedFinancialRevision: account?.state === "ready" && account.allocationSourceVersion === 1 ? account.revision : null, availableOriginalCents: available, requiredReductionCents: required, state, message: state === "updating" ? "This student's money records are still updating. Wait a moment, then review again." : state === "hold" ? "This student's Fundraising credit was already spent or moved, so it can't be lowered yet. Balances have not changed. A Coach needs to sort it out." : null });
-    }
+    for (const input of args.rows) rows.push(await previewFundraiserRow(ctx, fundraiser, input));
     return publicErrorResult({ fundraiserRevision: fundraiser.revision, rows });
   },
 });
+
+/** What posting one student's gross total would do: the split, the change from what is posted now, and whether it can post. */
+export async function previewFundraiserRow(ctx: QueryCtx, fundraiser: Doc<"fundraisers">, input: { studentId: Id<"students">; grossCents: number }) {
+  const student = await ctx.db.get(input.studentId);
+  if (!student?.active || student.seasonId !== fundraiser.seasonId) throw new ConvexError("Choose an active student in the current season.");
+  const split = fundraisingSplit(input.grossCents, fundraiser.studentBps, fundraiser.teamBps);
+  const previous = await ctx.db.query("fundraiserStudentTotals").withIndex("by_fundraiserId_and_studentId", q => q.eq("fundraiserId", fundraiser._id).eq("studentId", student._id)).unique();
+  const account = await financialAccount(ctx, student._id);
+  const available = account?.state === "ready" ? await availableOriginalFundraiserCredit(ctx, student._id, account.generation, fundraiser._id) : 0;
+  const required = Math.max(0, (previous?.travelCreditCents ?? 0) - split.travelCreditCents);
+  const state = account?.state !== "ready" || account?.allocationSourceVersion !== 1 ? "updating" as const : required > available ? "hold" as const : "ready" as const;
+  return { studentId: student._id, ...split, grossDeltaCents: split.grossCents - (previous?.grossCents ?? 0), teamDeltaCents: split.teamCents - (previous?.teamCents ?? 0), travelDeltaCents: split.travelCreditCents - (previous?.travelCreditCents ?? 0), expectedRowRevision: previous?.revision ?? 0, expectedFinancialRevision: account?.state === "ready" && account.allocationSourceVersion === 1 ? account.revision : null, availableOriginalCents: available, requiredReductionCents: required, state, message: state === "updating" ? "This student's money records are still updating. Wait a moment, then review again." : state === "hold" ? "This student's Fundraising credit was already spent or moved, so it can't be lowered yet. Balances have not changed. A Coach needs to sort it out." : null };
+}
 
 export const post = mutation({
   args: { fundraiserId: v.id("fundraisers"), expectedRevision: v.number(), rows: v.array(command), reason: v.string(), idempotencyKey: v.string() }, returns: v.id("fundraiserPostingJobs"),
   handler: async (ctx, args) => {
     await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
-    const actor = await authorized(ctx);
+    return await postFundraiserTotalsFor(ctx, await authorized(ctx), args);
+  },
+});
+
+type PostCommand = { studentId: Id<"students">; grossCents: number; expectedRowRevision: number; expectedFinancialRevision: number };
+/** Starts posting gross totals as this actor; the background posting job applies each row (fundraiserPosting.ts). */
+export async function postFundraiserTotalsFor(ctx: MutationCtx, actor: AppUser, args: { fundraiserId: Id<"fundraisers">; expectedRevision: number; rows: PostCommand[]; reason: string; idempotencyKey: string }): Promise<Id<"fundraiserPostingJobs">> {
+  {
+    await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
+    authorizedActor(actor);
     if (!fundraisingCapabilities(actor).canPost) throw new ConvexError("Only a Coach or a Travel Lead with Money editing access can do this.");
     const fundraiser = await currentFundraiser(ctx, args.fundraiserId);
     if (!args.rows.length || args.rows.length > 500 || new Set(args.rows.map(r => r.studentId)).size !== args.rows.length || args.reason.trim().length < 8 || args.reason.length > 1000 || args.idempotencyKey.length < 8 || args.idempotencyKey.length > 150) throw new ConvexError("Enter each student's amount once and a reason of at least eight characters.");
@@ -144,14 +180,14 @@ export const post = mutation({
       if (!student?.active || student.seasonId !== fundraiser.seasonId) throw new ConvexError("Choose only active students in the current season, then post again.");
     }
     const now = Date.now();
-    const jobId = await ctx.db.insert("fundraiserPostingJobs", { requiredFinancialProjectionVersion: 4, fundraiserId: fundraiser._id, actorId: actor._id, originalActorId: actor._id, state: "running", cursor: null, processed: 0, committed: 0, held: 0, idempotencyKey: args.idempotencyKey, operationHash: hash, reason: args.reason.trim(), createdAt: now, updatedAt: now });
+    const jobId = await ctx.db.insert("fundraiserPostingJobs", { requiredFinancialProjectionVersion: 4, ...assistantJobFields(ctx), fundraiserId: fundraiser._id, actorId: actor._id, originalActorId: actor._id, state: "running", cursor: null, processed: 0, committed: 0, held: 0, idempotencyKey: args.idempotencyKey, operationHash: hash, reason: args.reason.trim(), createdAt: now, updatedAt: now });
     for (const row of args.rows) await ctx.db.insert("fundraiserPostingRows", { jobId, ...row, state: "pending" });
     await ctx.db.patch(fundraiser._id, { state: "posting", revision: fundraiser.revision + 1, postingJobId: jobId, updatedAt: now });
     await audit(ctx, actor, "fundraisers", fundraiser._id, "startPosting", { revision: fundraiser.revision }, { jobId, rows: args.rows.length }, args.reason.trim());
     await ctx.scheduler.runAfter(0, makeFunctionReference<"mutation">("fundraiserPosting:run"), { jobId });
     return jobId;
-  },
-});
+  }
+}
 
 export const updatePolicy = mutation({
   args: { fundraiserId: v.id("fundraisers"), expectedRevision: v.number(), teamBps: v.number(), studentBps: v.number(), reason: v.string() }, returns: v.null(),
