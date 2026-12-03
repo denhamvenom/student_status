@@ -376,6 +376,8 @@ export type AssistantKeySummary = {
   pausedBy: string | null; pausedReason: string | null;
   /** "connector": a Connected app (Claude) that signed in through Venom Status; it has no key to copy and its prefix is the app's host. */
   source: "key" | "connector";
+  /** A Connected app that is no longer signed in: show it as needing to reconnect from Claude, not as working (renewKey refuses it). */
+  needsReconnect: boolean;
 };
 export type AssistantPendingRequestSummary = {
   requestId: string; keyId: string; keyName: string; operation: AssistantOperationName; operationLabel: string;
@@ -417,7 +419,12 @@ export const ASSISTANT_BACKGROUND_OPERATIONS: readonly AssistantOperationName[] 
  * deny; anyone else gets the plain message ASSISTANT_CONNECT_COACH_ONLY (the query says so as state "notCoach").
  */
 export const ASSISTANT_CONNECT_PATH = "/connect";
-export const ASSISTANT_CONNECT_REQUEST_TTL_MS = 10 * 60 * 1000;
+export const ASSISTANT_CONNECT_REQUEST_TTL_MS = 5 * 60 * 1000;
+/**
+ * renewKey refuses a Connected app that is no longer signed in (no current sign-in renewal), and listKeys marks it with
+ * needsReconnect: renewing can't bring it back; Claude must connect again.
+ */
+export const ASSISTANT_CONNECTOR_RECONNECT = "Claude is no longer signed in to this connected app, so renewing it won't bring it back. Connect Venom Status again from Claude (Customize → Connectors), then revoke this one.";
 export const ASSISTANT_CONNECT_COACH_ONLY = "Only a Coach can connect an app to Venom Status. Ask a Coach to connect it.";
 /** The redirect addresses a connected app may use, and the name shown for each (never the name the app sends about itself). */
 export const ASSISTANT_CONNECT_APPS: Readonly<Record<string, { appName: string; host: string }>> = {

@@ -68,7 +68,8 @@ async function fixture() {
 }
 
 describe("MCP endpoint: handshake and transport", () => {
-  it.each([["2025-03-26", "2025-03-26"], ["2025-06-18", "2025-06-18"], ["2025-11-25", "2025-11-25"], ["1999-01-01", "2025-11-25"]])("initialize asked for %s answers %s", async (asked, expected) => {
+  // 2025-03-26 (which allowed batches) is no longer offered; a client asking for it gets the latest version instead.
+  it.each([["2025-06-18", "2025-06-18"], ["2025-11-25", "2025-11-25"], ["2025-03-26", "2025-11-25"], ["1999-01-01", "2025-11-25"]])("initialize asked for %s answers %s", async (asked, expected) => {
     const f = await fixture();
     const key = await f.newKey({ roster: "read" });
     const response = await f.rpc(key.token, "initialize", { protocolVersion: asked, capabilities: {}, clientInfo: { name: "synthetic", version: "1" } });
@@ -97,6 +98,7 @@ describe("MCP endpoint: handshake and transport", () => {
     ["DELETE", async (f) => { const r = await f.t.fetch("/mcp", { method: "DELETE" }); return { status: r.status, body: null }; }, 405, null],
     ["a foreign Origin", (f, token) => f.rpc(token, "ping", undefined, { Origin: "https://evil.example" }), 403, -32000],
     ["an unsupported MCP-Protocol-Version", (f, token) => f.rpc(token, "ping", undefined, { "MCP-Protocol-Version": "1999-01-01" }), 400, -32600],
+    ["MCP-Protocol-Version 2025-03-26", (f, token) => f.rpc(token, "ping", undefined, { "MCP-Protocol-Version": "2025-03-26" }), 400, -32600],
     ["a body that isn't JSON", (f, token) => f.post(token, "{nope"), 400, -32700],
     ["a batch", (f, token) => f.post(token, [{ jsonrpc: "2.0", id: 1, method: "ping" }]), 400, -32600],
     ["an unknown method", (f, token) => f.rpc(token, "resources/list"), 200, -32601],

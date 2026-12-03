@@ -30,8 +30,13 @@ export const CONNECT_CODE_TTL_MS = 60 * 1000;
 export const CONNECT_ACCESS_TTL_MS = HOUR;
 /** Registered clients nobody connected are removed after this long. */
 export const CONNECT_UNUSED_CLIENT_MS = 7 * DAY_MS;
-/** Most registered-but-unused clients at once; registration is refused beyond this until the cleanup removes old ones. */
+/** Most registered-but-unused clients at once; a new registration beyond this removes the oldest unused one. */
 export const CONNECT_UNUSED_CLIENT_CAP = 100;
+/**
+ * A used refresh value sent again this soon after its first use, while its replacement is still unused, is treated as a
+ * retry (the answer was lost on the way), not as a copy: the unused replacement is voided and a fresh pair is issued.
+ */
+export const REFRESH_RETRY_GRACE_MS = 60 * 1000;
 export const ACCESS_PREFIX = "vsa_";
 export const REFRESH_PREFIX = "vsr_";
 const CLEANUP_BATCH = 200;
@@ -39,17 +44,27 @@ const STATE_MAX = 1000;
 const SCOPE_MAX = 200;
 const CLIENT_NAME_MAX = 100;
 
-/** Whole-deployment limits for the unauthenticated sign-in endpoints. */
+/**
+ * Limits for the unauthenticated sign-in endpoints, chosen so outsiders can't use them up for real sign-ins: registration
+ * per deployment per hour; /authorize per registered app; /token counts only guesses (unknown apps, codes or values).
+ */
 const limiter = new RateLimiter(components.rateLimiter, {
   connectorRegister: { kind: "fixed window", rate: 20, period: HOUR },
   connectorAuthorize: { kind: "token bucket", rate: 30, period: MINUTE, capacity: 30 },
-  connectorToken: { kind: "token bucket", rate: 120, period: MINUTE, capacity: 120 },
+  connectorTokenMiss: { kind: "token bucket", rate: 30, period: MINUTE, capacity: 30 },
 });
 
-/** An OAuth error for the HTTP layer: `error` is the RFC 6749 code; `description` is plain words. */
-const oauthError = v.object({ ok: v.literal(false), error: v.string(), description: v.string() });
-type OAuthError = { ok: false; error: string; description: string };
+/** An OAuth error for the HTTP layer: `error` is the RFC 6749 code; `description` is plain words; retryAfterMs means 429. */
+const oauthError = v.object({ ok: v.literal(false), error: v.string(), description: v.string(), retryAfterMs: v.optional(v.number()) });
+type OAuthError = { ok: false; error: string; description: string; retryAfterMs?: number };
 const fail = (error: string, description: string): OAuthError => ({ ok: false, error, description });
+
+/** A failed guess at /token: counted toward the miss limit; past it the answer is a 429 (invalid_request with Retry-After). */
+async function missed(ctx: MutationCtx, error: string, description: string): Promise<OAuthError> {
+  const limit = await limiter.limit(ctx, "connectorTokenMiss", {});
+  if (!limit.ok) return { ok: false, error: "invalid_request", description: "Too many failed sign-in attempts. Try again in a minute.", retryAfterMs: limit.retryAfter };
+  return fail(error, description);
+}
 
 export const ALLOWED_REDIRECT_URIS = Object.keys(ASSISTANT_CONNECT_APPS);
 
@@ -93,10 +108,11 @@ export const registerClient = internalMutation({
     const unknown = args.redirectUris.find(uri => !ALLOWED_REDIRECT_URIS.includes(uri));
     if (unknown !== undefined) return fail("invalid_redirect_uri", `Venom Status only connects to these apps: ${ALLOWED_REDIRECT_URIS.join(", ")}.`);
     const limit = await limiter.limit(ctx, "connectorRegister", {});
-    if (!limit.ok) return fail("temporarily_unavailable", "Too many apps tried to register in the last hour. Try again later.");
+    if (!limit.ok) return { ...fail("temporarily_unavailable", "Too many apps tried to register in the last hour. Try again later."), retryAfterMs: limit.retryAfter };
     const now = Date.now();
-    const unused = await ctx.db.query("assistantOAuthClients").withIndex("by_usedAt_and_createdAt", q => q.eq("usedAt", undefined).gt("createdAt", now - CONNECT_UNUSED_CLIENT_MS)).take(CONNECT_UNUSED_CLIENT_CAP);
-    if (unused.length >= CONNECT_UNUSED_CLIENT_CAP) return fail("temporarily_unavailable", "Too many apps are waiting to connect. Try again later.");
+    // At the cap, the oldest app nobody connected makes room, so registrations can't be blocked by filling the table.
+    const unused = await ctx.db.query("assistantOAuthClients").withIndex("by_usedAt_and_createdAt", q => q.eq("usedAt", undefined)).take(CONNECT_UNUSED_CLIENT_CAP);
+    if (unused.length >= CONNECT_UNUSED_CLIENT_CAP) await ctx.db.delete(unused[0]._id);
     const clientId = `vsc_${newToken().slice(0, 32)}`;
     const clientName = args.clientName ? args.clientName.trim().slice(0, CLIENT_NAME_MAX) || null : null;
     const redirectUris = [...new Set(args.redirectUris)];
@@ -114,7 +130,7 @@ export const registerClient = internalMutation({
 export const startConsent = internalMutation({
   args: {
     clientId: v.string(), redirectUri: v.string(), responseType: v.union(v.string(), v.null()), codeChallenge: v.union(v.string(), v.null()), codeChallengeMethod: v.union(v.string(), v.null()),
-    state: v.union(v.string(), v.null()), resource: v.union(v.string(), v.null()), scope: v.union(v.string(), v.null()), expectedResource: v.string(),
+    state: v.union(v.string(), v.null()), resource: v.union(v.string(), v.null()), scope: v.union(v.string(), v.null()), expectedResource: v.string(), issuer: v.string(),
   },
   returns: v.union(
     v.object({ kind: v.literal("badClient"), description: v.string() }),
@@ -132,13 +148,13 @@ export const startConsent = internalMutation({
     if (args.state !== null && args.state.length > STATE_MAX) return bad("invalid_request", "state is too long.");
     if (args.scope !== null && args.scope.length > SCOPE_MAX) return bad("invalid_scope", "scope is too long.");
     if (!sameResource(args.resource, args.expectedResource)) return bad("invalid_target", "This sign-in is for a different server.");
-    const limit = await limiter.limit(ctx, "connectorAuthorize", {});
+    const limit = await limiter.limit(ctx, "connectorAuthorize", { key: client.clientId });
     if (!limit.ok) return bad("temporarily_unavailable", "Too many sign-ins were started in the last minute. Try again in a minute.");
     const now = Date.now();
     const requestId = newToken();
     await ctx.db.insert("assistantConsentRequests", {
       requestHash: await tokenHash(requestId), clientId: client.clientId, redirectUri: args.redirectUri, codeChallenge: args.codeChallenge, resource: args.expectedResource,
-      createdAt: now, expiresAt: now + ASSISTANT_CONNECT_REQUEST_TTL_MS, ...(args.state !== null ? { state: args.state } : {}), ...(args.scope ? { scope: args.scope } : {}),
+      createdAt: now, expiresAt: now + ASSISTANT_CONNECT_REQUEST_TTL_MS, issuer: args.issuer, ...(args.state !== null ? { state: args.state } : {}), ...(args.scope ? { scope: args.scope } : {}),
     });
     return { kind: "ok" as const, requestId };
   },
@@ -158,11 +174,12 @@ function appFor(redirectUri: string) {
 
 const EXPIRED_MESSAGE = "This connection request expired or was already answered. Start connecting again from Claude.";
 
-/** Builds the redirect back to the app with these parameters (state is returned exactly as the app sent it). */
+/** Builds the redirect back to the app with these parameters, its state exactly as sent, and `iss` (RFC 9207). */
 function redirectTo(consent: Doc<"assistantConsentRequests">, params: Record<string, string>) {
   const url = new URL(consent.redirectUri);
   for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
   if (consent.state !== undefined) url.searchParams.set("state", consent.state);
+  if (consent.issuer !== undefined) url.searchParams.set("iss", consent.issuer);
   return url.toString();
 }
 
@@ -262,9 +279,22 @@ async function issueTokens(ctx: MutationCtx, key: Key, clientId: string, resourc
   const accessToken = `${ACCESS_PREFIX}${newToken()}`;
   const refreshToken = `${REFRESH_PREFIX}${newToken()}`;
   const accessExpiresAt = Math.min(now + CONNECT_ACCESS_TTL_MS, key.expiresAt);
-  await ctx.db.insert("assistantOAuthTokens", { kind: "access", tokenHash: await tokenHash(accessToken), keyId: key._id, clientId, resource, createdAt: now, expiresAt: accessExpiresAt });
-  await ctx.db.insert("assistantOAuthTokens", { kind: "refresh", tokenHash: await tokenHash(refreshToken), keyId: key._id, clientId, resource, createdAt: now, expiresAt: key.expiresAt });
-  return { ok: true as const, accessToken, refreshToken, expiresIn: Math.max(1, Math.floor((accessExpiresAt - now) / 1000)) };
+  const accessId = await ctx.db.insert("assistantOAuthTokens", { kind: "access", tokenHash: await tokenHash(accessToken), keyId: key._id, clientId, resource, createdAt: now, expiresAt: accessExpiresAt });
+  const refreshId = await ctx.db.insert("assistantOAuthTokens", { kind: "refresh", tokenHash: await tokenHash(refreshToken), keyId: key._id, clientId, resource, createdAt: now, expiresAt: key.expiresAt, accessId });
+  return { tokens: { ok: true as const, accessToken, refreshToken, expiresIn: Math.max(1, Math.floor((accessExpiresAt - now) / 1000)) }, refreshId };
+}
+
+/**
+ * The retry grace: a used refresh value sent again within REFRESH_RETRY_GRACE_MS of its first use, while the value that
+ * replaced it is still unused. Voids that unused replacement (and the access issued with it). Anything else is reuse.
+ */
+async function voidUnusedReplacement(ctx: MutationCtx, row: Doc<"assistantOAuthTokens">, now: number) {
+  if (row.usedAt === undefined || now - row.usedAt > REFRESH_RETRY_GRACE_MS || row.replacedBy === undefined) return false;
+  const replacement = await ctx.db.get(row.replacedBy);
+  if (!replacement || replacement.kind !== "refresh" || replacement.usedAt !== undefined) return false;
+  if (replacement.accessId !== undefined && await ctx.db.get(replacement.accessId)) await ctx.db.delete(replacement.accessId);
+  await ctx.db.delete(replacement._id);
+  return true;
 }
 
 /**
@@ -287,12 +317,11 @@ export const exchangeCode = internalMutation({
   returns: v.union(oauthError, tokenSet),
   handler: async (ctx, args) => {
     if (!assistantKeysEnabled()) return fail("invalid_grant", ASSISTANT_KEYS_OFF);
-    const limit = await limiter.limit(ctx, "connectorToken", {});
-    if (!limit.ok) return fail("temporarily_unavailable", "Too many sign-in requests. Try again in a minute.");
     const now = Date.now();
+    if (!await clientById(ctx, args.clientId)) return await missed(ctx, "invalid_client", "This app isn't registered with Venom Status.");
     const codeHash = /^[0-9a-f]{64}$/.test(args.code) ? await tokenHash(args.code) : null;
     const row = codeHash ? await ctx.db.query("assistantOAuthCodes").withIndex("by_codeHash", q => q.eq("codeHash", codeHash)).unique() : null;
-    if (!row) return fail("invalid_grant", "This sign-in code isn't valid.");
+    if (!row) return await missed(ctx, "invalid_grant", "This sign-in code isn't valid.");
     if (row.usedAt !== undefined) {
       await revokeForReuse(ctx, row.keyId, "code", now);
       return fail("invalid_grant", "This sign-in code was already used.");
@@ -306,7 +335,7 @@ export const exchangeCode = internalMutation({
     await ctx.db.patch(row._id, { usedAt: now });
     const key = await ctx.db.get(row.keyId);
     if (!key || !await grantUsable(ctx, key, now)) return fail("invalid_grant", "This connection no longer works.");
-    return await issueTokens(ctx, key, row.clientId, row.resource, now);
+    return (await issueTokens(ctx, key, row.clientId, row.resource, now)).tokens;
   },
 });
 
@@ -315,24 +344,27 @@ export const refreshGrant = internalMutation({
   returns: v.union(oauthError, tokenSet),
   handler: async (ctx, args) => {
     if (!assistantKeysEnabled()) return fail("invalid_grant", ASSISTANT_KEYS_OFF);
-    const limit = await limiter.limit(ctx, "connectorToken", {});
-    if (!limit.ok) return fail("temporarily_unavailable", "Too many sign-in requests. Try again in a minute.");
     const now = Date.now();
+    if (!await clientById(ctx, args.clientId)) return await missed(ctx, "invalid_client", "This app isn't registered with Venom Status.");
     const valid = args.refreshToken.startsWith(REFRESH_PREFIX) && /^[0-9a-f]{64}$/.test(args.refreshToken.slice(REFRESH_PREFIX.length));
     const hash = valid ? await tokenHash(args.refreshToken) : null;
     const row = hash ? await ctx.db.query("assistantOAuthTokens").withIndex("by_tokenHash", q => q.eq("tokenHash", hash)).unique() : null;
-    if (!row || row.kind !== "refresh") return fail("invalid_grant", "This sign-in renewal isn't valid.");
+    if (!row || row.kind !== "refresh") return await missed(ctx, "invalid_grant", "This sign-in renewal isn't valid.");
     if (row.clientId !== args.clientId) return fail("invalid_grant", "This sign-in renewal belongs to a different app.");
-    if (row.usedAt !== undefined) {
+    if (row.expiresAt <= now) return fail("invalid_grant", "This sign-in renewal expired. Connect it again.");
+    if (!sameResource(args.resource, row.resource) || !sameResource(row.resource, args.expectedResource)) return fail("invalid_target", "This sign-in is for a different server.");
+    if (row.usedAt !== undefined && !await voidUnusedReplacement(ctx, row, now)) {
       await revokeForReuse(ctx, row.keyId, "refresh", now);
       return fail("invalid_grant", "This sign-in renewal was already used.");
     }
-    if (!sameResource(args.resource, row.resource) || !sameResource(row.resource, args.expectedResource)) return fail("invalid_target", "This sign-in is for a different server.");
     const key = await ctx.db.get(row.keyId);
     if (!key || !await grantUsable(ctx, key, now)) return fail("invalid_grant", "This connection was revoked or expired. Connect it again.");
-    await ctx.db.patch(row._id, { usedAt: now });
+    // A retry within the grace keeps its first-use time, so the grace never stretches.
+    if (row.usedAt === undefined) await ctx.db.patch(row._id, { usedAt: now });
     await ctx.db.patch(key._id, { lastRefreshAt: now });
-    return await issueTokens(ctx, key, row.clientId, row.resource, now);
+    const issued = await issueTokens(ctx, key, row.clientId, row.resource, now);
+    await ctx.db.patch(row._id, { replacedBy: issued.refreshId });
+    return issued.tokens;
   },
 });
 
@@ -355,12 +387,15 @@ export const revokeToken = internalMutation({
     if (coach) {
       const waiting = await denyWaitingRequests(ctx, key._id, coach._id, now);
       await audit(ctx, coach, "assistantKeys", key._id, "disconnectAssistantApp", null, { revokedAt: now, deniedRequests: waiting.length });
+      await notifyUsers(ctx, { userIds: [coach._id], title: "Connected app disconnected", body: `“${key.name}” was disconnected from Venom Status by the app itself, for example because the connector was removed in Claude. Connect it again from Claude if you still use it.`, url: ASSISTANT_KEYS_PATH, category: "staff" });
     }
     return null;
   },
 });
 
 // ---------- MCP calls ----------
+
+export const CONNECTION_SIGNED_OUT = "This connection isn't signed in to Venom Status.";
 
 /** Step 1 of every MCP call made with a connection's access value (vsa_). Unknown, expired or other-server values are a 401. */
 export const authorizeAccess = internalMutation({
@@ -370,17 +405,23 @@ export const authorizeAccess = internalMutation({
     const now = Date.now();
     if (!assistantKeysEnabled()) throw assistantError("disabled", ASSISTANT_KEYS_OFF, "Ask the person who set up Venom Status to turn assistant keys on. Nothing was changed.");
     const row = await ctx.db.query("assistantOAuthTokens").withIndex("by_tokenHash", q => q.eq("tokenHash", args.tokenHash)).unique();
-    if (!row || row.kind !== "access" || row.expiresAt <= now || !sameResource(row.resource, args.expectedResource)) {
-      throw assistantError("unauthorized", "This connection's sign-in expired or isn't valid here.", "Claude signs in again on its own. If it can't, reconnect Venom Status in Claude.");
+    // One fixed answer for every 401, so a caller never learns a connection's name or why it stopped working.
+    const signedOut = () => assistantError("unauthorized", CONNECTION_SIGNED_OUT, "Claude signs in again on its own. If it can't, reconnect Venom Status in Claude.");
+    if (!row || row.kind !== "access" || row.expiresAt <= now || !sameResource(row.resource, args.expectedResource)) throw signedOut();
+    let live: Awaited<ReturnType<typeof liveKey>>;
+    try {
+      live = await liveKey(ctx, await ctx.db.get(row.keyId), now);
+    } catch (error) {
+      if (error instanceof ConvexError && (error.data as { code?: unknown } | null)?.code === "unauthorized") throw signedOut();
+      throw error;
     }
-    const { key, coach } = await liveKey(ctx, await ctx.db.get(row.keyId), now);
-    return await admitKey(ctx, key, coach, now);
+    return await admitKey(ctx, live.key, live.coach, now);
   },
 });
 
 // ---------- Cleanup (cron) ----------
 
-/** Hourly: removes expired sign-in requests, codes and access/renewal values, and clients nobody connected within 7 days. */
+/** Hourly: removes expired sign-in requests, codes and access/renewal values (keeping those of working connections), and clients nobody connected within 7 days. */
 export const cleanupConnections = internalMutation({
   args: {}, returns: v.null(),
   handler: async ctx => {
@@ -390,7 +431,15 @@ export const cleanupConnections = internalMutation({
     const codes = await ctx.db.query("assistantOAuthCodes").withIndex("by_expiresAt", q => q.lte("expiresAt", now)).take(CLEANUP_BATCH);
     for (const row of codes) await ctx.db.delete(row._id);
     const tokens = await ctx.db.query("assistantOAuthTokens").withIndex("by_expiresAt", q => q.lte("expiresAt", now)).take(CLEANUP_BATCH);
-    for (const row of tokens) await ctx.db.delete(row._id);
+    for (const row of tokens) {
+      if (row.kind === "refresh") {
+        // A renewed connection still needs its refresh rows (the current one, and used ones to catch reuse): they are kept
+        // and carried to the connection's expiry, as renewKey does, so they leave this expired range.
+        const key = await ctx.db.get(row.keyId);
+        if (key && key.revokedAt === undefined && key.expiresAt > now) { await ctx.db.patch(row._id, { expiresAt: key.expiresAt }); continue; }
+      }
+      await ctx.db.delete(row._id);
+    }
     const clients = await ctx.db.query("assistantOAuthClients").withIndex("by_usedAt_and_createdAt", q => q.eq("usedAt", undefined).lte("createdAt", now - CONNECT_UNUSED_CLIENT_MS)).take(CLEANUP_BATCH);
     for (const row of clients) await ctx.db.delete(row._id);
     if ([consents, codes, tokens, clients].some(rows => rows.length === CLEANUP_BATCH)) await ctx.scheduler.runAfter(0, assistantRefs.cleanupConnections, {});

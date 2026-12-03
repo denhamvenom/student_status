@@ -4,7 +4,7 @@ import { components } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import {
-  ASSISTANT_BACKGROUND_OPERATIONS, ASSISTANT_CATEGORIES, ASSISTANT_EXPIRY_DAYS, ASSISTANT_LIFETIME_DAYS, ASSISTANT_EXPIRY_REMINDER_DAYS, ASSISTANT_KEY_NAME_MAX, ASSISTANT_KEYS_PATH, ASSISTANT_KEYS_PER_COACH,
+  ASSISTANT_BACKGROUND_OPERATIONS, ASSISTANT_CATEGORIES, ASSISTANT_CONNECTOR_RECONNECT, ASSISTANT_EXPIRY_DAYS, ASSISTANT_LIFETIME_DAYS, ASSISTANT_EXPIRY_REMINDER_DAYS, ASSISTANT_KEY_NAME_MAX, ASSISTANT_KEYS_PATH, ASSISTANT_KEYS_PER_COACH,
   ASSISTANT_MAX_LEVEL, ASSISTANT_OPERATIONS, ASSISTANT_PREVIEW_MAX_LINES, ASSISTANT_PREVIEW_NOTE_MAX, ASSISTANT_REQUEST_TTL_MS, ASSISTANT_TOKEN_PREFIX, ASSISTANT_TOKEN_VISIBLE_LENGTH, ASSISTANT_CATEGORY_INFO, DAY_MS,
   effectiveConfirmationMode, isAssistantOperationName, isSensitiveOperation, levelAllows, levelWithinMax, operationNeedsApproval,
   type AssistantArgsSpec, type AssistantOperationName, type AssistantPreview, type AssistantScopes,
@@ -384,7 +384,7 @@ const keySummary = v.object({
   createdAt: v.number(), lastUsedAt: v.union(v.number(), v.null()), expiresAt: v.number(), revokedAt: v.union(v.number(), v.null()),
   state: v.union(v.literal("active"), v.literal("expired"), v.literal("revoked")),
   pausedAt: v.union(v.number(), v.null()), pausedBy: v.union(v.string(), v.null()), pausedReason: v.union(v.string(), v.null()),
-  source: v.union(v.literal("key"), v.literal("connector")),
+  source: v.union(v.literal("key"), v.literal("connector")), needsReconnect: v.boolean(),
 });
 
 /** This Coach's keys, newest first. `now` is the browser's clock and only decides the "expired" label. */
@@ -396,10 +396,12 @@ export const listKeys = query({
     const out = [];
     for (const key of keys) {
       const pausedBy = key.pausedBy ? (await ctx.db.get(key.pausedBy))?.name ?? "A Coach" : null;
+      const working = key.revokedAt === undefined && key.expiresAt > args.now;
+      const needsReconnect = key.source === "connector" && working && args.now - key.createdAt > CONNECTOR_SIGN_IN_WINDOW_MS && (await liveRefreshRows(ctx, key._id, args.now)).length === 0;
       out.push({
         keyId: key._id, name: key.name, prefix: key.prefix, scopes: key.scopes, confirmationMode: effectiveConfirmationMode(key.confirmationMode), createdAt: key.createdAt, lastUsedAt: key.lastUsedAt ?? null,
         expiresAt: key.expiresAt, revokedAt: key.revokedAt ?? null, state: key.revokedAt !== undefined ? "revoked" as const : key.expiresAt <= args.now ? "expired" as const : "active" as const,
-        pausedAt: key.pausedAt ?? null, pausedBy, pausedReason: key.pausedReason ?? null, source: key.source ?? "key" as const,
+        pausedAt: key.pausedAt ?? null, pausedBy, pausedReason: key.pausedReason ?? null, source: key.source ?? "key" as const, needsReconnect,
       });
     }
     return out;
@@ -422,6 +424,14 @@ export const otherCoachesKeys = query({
     return out;
   },
 });
+
+/** A connected app's current (unused, unexpired) sign-in renewals. None means Claude is no longer signed in. */
+async function liveRefreshRows(ctx: Ctx, keyId: Id<"assistantKeys">, now: number) {
+  const rows = await ctx.db.query("assistantOAuthTokens").withIndex("by_keyId_and_kind_and_usedAt", q => q.eq("keyId", keyId).eq("kind", "refresh").eq("usedAt", undefined)).take(10);
+  return rows.filter(row => row.expiresAt > now);
+}
+/** How long a just-approved connection may have no sign-in renewal yet (its one-time code is still being exchanged). */
+const CONNECTOR_SIGN_IN_WINDOW_MS = 2 * MINUTE;
 
 /** Refuses an 11th working key or connected app for one Coach. */
 export async function requireRoomForKey(ctx: MutationCtx, coach: AppUser, now: number) {
@@ -477,12 +487,15 @@ export const renewKey = mutation({
     const coach = await requireCoach(ctx);
     const key = await ownKey(ctx, coach, args.keyId);
     if (key.revokedAt !== undefined) throw new ConvexError("This assistant key was revoked, so it can't be renewed. Create a new key instead.");
-    const expiresAt = Math.max(Date.now(), key.expiresAt) + ASSISTANT_LIFETIME_DAYS[args.expiry] * DAY_MS;
-    await ctx.db.patch(key._id, { expiresAt });
+    const now = Date.now();
+    const expiresAt = Math.max(now, key.expiresAt) + ASSISTANT_LIFETIME_DAYS[args.expiry] * DAY_MS;
     if (key.source === "connector") {
-      const current = await ctx.db.query("assistantOAuthTokens").withIndex("by_keyId_and_kind_and_usedAt", q => q.eq("keyId", key._id).eq("kind", "refresh").eq("usedAt", undefined)).take(10);
+      // Renewing helps only while Claude is still signed in; otherwise it must connect again.
+      const current = await liveRefreshRows(ctx, key._id, now);
+      if (current.length === 0) throw new ConvexError(ASSISTANT_CONNECTOR_RECONNECT);
       for (const row of current) await ctx.db.patch(row._id, { expiresAt });
     }
+    await ctx.db.patch(key._id, { expiresAt });
     await audit(ctx, coach, "assistantKeys", key._id, "renewAssistantKey", { expiresAt: key.expiresAt }, { expiresAt });
     return { expiresAt };
   },

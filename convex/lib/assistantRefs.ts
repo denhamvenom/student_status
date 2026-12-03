@@ -37,12 +37,13 @@ export const assistantRefs = {
   authorizeAccess: makeFunctionReference<"mutation", { tokenHash: string; expectedResource: string }, AuthorizedKey>("assistantOAuth:authorizeAccess"),
   registerClient: makeFunctionReference<"mutation", { clientName: string | null; redirectUris: string[] }, OAuthFailure | { ok: true; clientId: string; createdAt: number; redirectUris: string[]; clientName: string | null }>("assistantOAuth:registerClient"),
   startConsent: makeFunctionReference<"mutation", {
-    clientId: string; redirectUri: string; responseType: string | null; codeChallenge: string | null; codeChallengeMethod: string | null; state: string | null; resource: string | null; scope: string | null; expectedResource: string;
+    clientId: string; redirectUri: string; responseType: string | null; codeChallenge: string | null; codeChallengeMethod: string | null; state: string | null; resource: string | null; scope: string | null; expectedResource: string; issuer: string;
   }, { kind: "badClient"; description: string } | { kind: "redirectError"; error: string; description: string } | { kind: "ok"; requestId: string }>("assistantOAuth:startConsent"),
   exchangeCode: makeFunctionReference<"mutation", { code: string; clientId: string; redirectUri: string; codeVerifier: string; resource: string | null; expectedResource: string }, OAuthFailure | OAuthTokens>("assistantOAuth:exchangeCode"),
   refreshGrant: makeFunctionReference<"mutation", { refreshToken: string; clientId: string; resource: string | null; expectedResource: string }, OAuthFailure | OAuthTokens>("assistantOAuth:refreshGrant"),
   revokeToken: makeFunctionReference<"mutation", { token: string; clientId: string | null }, null>("assistantOAuth:revokeToken"),
   cleanupConnections: makeFunctionReference<"mutation", Record<string, never>, null>("assistantOAuth:cleanupConnections"),
 };
-export type OAuthFailure = { ok: false; error: string; description: string };
+/** retryAfterMs: a rate limit, answered with 429 and Retry-After. */
+export type OAuthFailure = { ok: false; error: string; description: string; retryAfterMs?: number };
 export type OAuthTokens = { ok: true; accessToken: string; refreshToken: string; expiresIn: number };

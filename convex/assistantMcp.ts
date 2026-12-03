@@ -18,7 +18,8 @@ import { mcpUrl, resourceMetadataUrl, turnedOff } from "./assistantOAuthHttp";
  * Every tool result starts with the untrusted-data notice, then one text block holding the typed data as JSON (errors too).
  */
 
-export const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"] as const;
+/** 2025-03-26 is not offered: it allowed JSON-RPC batches, which this endpoint refuses. */
+export const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18"] as const;
 const LATEST_PROTOCOL = MCP_PROTOCOL_VERSIONS[0];
 const MAX_BODY_CHARS = 50_000;
 /** Claude's hosted surfaces accept about 150,000 characters per tool result; stay well under with the notice included. */

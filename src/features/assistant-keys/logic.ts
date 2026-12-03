@@ -111,7 +111,7 @@ export function approveConnectArgs(request: string, draft: { name: string; scope
   return { request, name: draft.name.trim(), scopes: draft.scopes, confirmationMode: draft.confirmationMode, lifetime: draft.lifetime }
 }
 
-/** Whether a connection request's ten minutes are over. */
+/** Whether a connection request's time limit is over. */
 export const connectRequestExpired = (expiresAt: number, now: number) => now >= expiresAt
 
 export type ConnectStep = 'start' | 'access' | 'confirm' | 'lifetime' | 'review'

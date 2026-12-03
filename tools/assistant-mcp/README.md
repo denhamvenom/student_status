@@ -132,7 +132,7 @@ Claude Code keeps the key in its own settings file on that computer. Keep that c
 Venom Status also runs these tools itself, as a **custom connector**, so Claude in the browser or the desktop app can use them without this program (owner decision, December 3, 2026). Nothing is installed and no key is copied: the Coach signs in to Venom Status and chooses what Claude may do.
 
 1. In Claude, open **Customize → Connectors**, choose **Add**, then **Add custom connector**.
-2. Name it **Venom Status** and enter the server URL `https://YOUR-DEPLOYMENT.convex.site/mcp` (the same `.convex.site` address as above, ending in `/mcp`). Keep the sign-in options Claude marks **Detected** (it registers itself automatically). Click **Add**, then **Connect**.
+2. Name it **Venom Status** and enter the server URL exactly as `https://<deployment>.convex.site/mcp`, where `<deployment>` is the same `.convex.site` name as above. It ends in `/mcp` with **no trailing slash** (`…/mcp/` doesn't match and sign-in fails). Keep the sign-in options Claude marks **Detected** (it registers itself automatically). Click **Add**, then **Connect**.
 3. Claude opens Venom Status. Sign in as a **Coach** (only a Coach can connect an app), then choose its name, what it can see and change, when it should ask you first, and how long it should work: 30 days, **60 days** (preselected), 90 days or 1 year. Choose **Connect**; you go back to Claude.
 4. The connection shows on **Admin → Assistant keys** as a Connected app. Pause, Revoke, Renew, Edit and Recent activity work exactly as for a key; you get a notification when it is connected. Removing the connector in Claude also disconnects it.
 

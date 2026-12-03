@@ -1,4 +1,4 @@
-import { ASSISTANT_KEY_NAME_MAX, type AssistantConfirmationMode, type AssistantConnectionLifetime, type AssistantExpiryChoice } from '../../../shared/assistant-keys'
+import { ASSISTANT_CONNECT_REQUEST_TTL_MS, ASSISTANT_KEY_NAME_MAX, type AssistantConfirmationMode, type AssistantConnectionLifetime, type AssistantExpiryChoice } from '../../../shared/assistant-keys'
 
 /** Wording for the Coach's Assistant keys page. Written to docs/LANGUAGE.md ("Assistant keys"). */
 export const assistantKeysCopy = {
@@ -175,7 +175,7 @@ export const assistantKeysCopy = {
     next: 'Continue',
     allow: 'Allow Claude',
     allowing: 'Connecting…',
-    cancel: 'Cancel',
+    cancel: 'Don’t connect',
     returning: 'Returning you to Claude…',
     returningLink: 'If nothing happens, continue to Claude',
     declined: 'Nothing was connected. Returning you to Claude…',
@@ -188,12 +188,13 @@ export const assistantKeysCopy = {
     noRequest: 'This page needs a connection request from Claude.',
     expiredMidway: 'This connection request expired before you finished. Nothing was connected. Go back to Claude and try connecting again.',
     allowFailed: 'Claude was not connected. Try Allow Claude again. If it keeps happening, go back to Claude and try connecting again.',
-    denyFailed: 'That answer was not saved. Try Cancel again, or just close this page. Nothing was connected.',
+    denyFailed: 'That answer was not saved. Try Don’t connect again, or just close this page. Nothing was connected.',
     start: {
       heading: 'Connect Claude to Venom Status?',
       asked: (host: string) => `Asked from ${host}`,
       what: (app: string) => `${app} wants to help in Venom Status as you.`,
-      onlyIf: 'Only continue if you just added Venom Status in Claude.',
+      onlyIf: 'Only continue if you started this from Claude yourself just now. If someone sent you this link, choose Don’t connect.',
+      timeLimit: `Finish within ${ASSISTANT_CONNECT_REQUEST_TTL_MS / 60000} minutes, or start again from Claude.`,
       label: 'Connection name',
       hint: `Use a name you will recognize on Admin → Assistant keys. Up to ${ASSISTANT_KEY_NAME_MAX} characters.`,
     },

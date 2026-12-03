@@ -440,6 +440,8 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   assistantConsentRequests: defineTable({
     requestHash: v.string(), clientId: v.string(), redirectUri: v.string(), codeChallenge: v.string(), state: v.optional(v.string()),
     resource: v.string(), scope: v.optional(v.string()), createdAt: v.number(), expiresAt: v.number(),
+    /** This deployment's issuer, returned as `iss` with the answer (RFC 9207). */
+    issuer: v.optional(v.string()),
   }).index("by_requestHash", ["requestHash"]).index("by_expiresAt", ["expiresAt"]),
   /** One-time sign-in codes (60 seconds), bound to the client, redirect address, PKCE challenge and resource. */
   assistantOAuthCodes: defineTable({
@@ -450,6 +452,8 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   assistantOAuthTokens: defineTable({
     kind: v.union(v.literal("access"), v.literal("refresh")), tokenHash: v.string(), keyId: v.id("assistantKeys"), clientId: v.string(), resource: v.string(),
     createdAt: v.number(), expiresAt: v.number(), usedAt: v.optional(v.number()),
+    /** Refresh rows: the access value issued with it, and (once used) the refresh value that replaced it, for the retry grace. */
+    accessId: v.optional(v.id("assistantOAuthTokens")), replacedBy: v.optional(v.id("assistantOAuthTokens")),
   }).index("by_tokenHash", ["tokenHash"]).index("by_expiresAt", ["expiresAt"]).index("by_keyId_and_kind_and_usedAt", ["keyId", "kind", "usedAt"]),
   /** assistantKeyId/assistantKeyName: set when the Coach acted through an assistant key. */
   audit: defineTable({ actorId: v.id("appUsers"), entity: v.string(), entityId: v.string(), action: v.string(), beforeJson: v.optional(v.string()), afterJson: v.optional(v.string()), reason: v.optional(v.string()), at: v.number(), assistantKeyId: v.optional(v.id("assistantKeys")), assistantKeyName: v.optional(v.string()) })

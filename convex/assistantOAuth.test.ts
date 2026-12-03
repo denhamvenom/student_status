@@ -6,7 +6,7 @@ import { makeFunctionReference } from "convex/server";
 import schema from "./schema";
 import { createTest } from "../testUtils";
 import type { Id } from "./_generated/dataModel";
-import { ASSISTANT_CONNECT_COACH_ONLY, emptyAssistantScopes, type AssistantConfirmationMode, type AssistantConnectRequestView, type AssistantKeySummary, type AssistantScopes } from "../shared/assistant-keys";
+import { ASSISTANT_CONNECT_COACH_ONLY, ASSISTANT_CONNECTOR_RECONNECT, emptyAssistantScopes, type AssistantConfirmationMode, type AssistantConnectRequestView, type AssistantKeySummary, type AssistantScopes } from "../shared/assistant-keys";
 import { assistantRefs } from "./lib/assistantRefs";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -121,10 +121,31 @@ describe("connected apps: discovery and registration", () => {
     else expect(response.body.error).toBe("invalid_redirect_uri");
   });
 
-  it("caps registrations", async () => {
+  it("limits registrations per hour with a 429", async () => {
     const f = await fixture();
     for (let i = 0; i < 20; i++) expect((await f.register()).status).toBe(201);
-    expect((await f.register()).body).toMatchObject({ error: "temporarily_unavailable" });
+    const limited = await f.t.fetch("/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ redirect_uris: [CALLBACK] }) });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("Retry-After")).toMatch(/^\d+$/);
+  });
+
+  it("at the cap of unused apps, a new registration removes the oldest unused one instead of being refused", async () => {
+    const f = await fixture();
+    await f.t.run(async ctx => {
+      for (let i = 0; i < 100; i++) await ctx.db.insert("assistantOAuthClients", { clientId: `vsc_synthetic${i}`, redirectUris: [CALLBACK], createdAt: Date.now() - (100 - i) * 1000 });
+    });
+    const registered = await f.register();
+    expect(registered.status).toBe(201);
+    const ids = await f.t.run(async ctx => (await ctx.db.query("assistantOAuthClients").take(200)).map(row => row.clientId));
+    expect(ids).toHaveLength(100);
+    expect(ids).not.toContain("vsc_synthetic0");
+    expect(ids).toContain(registered.body.client_id);
+  });
+
+  it("advertises iss in the authorization response (RFC 9207)", async () => {
+    const f = await fixture();
+    const server = await (await f.t.fetch("/.well-known/oauth-authorization-server", { method: "GET" })).json() as Record<string, unknown>;
+    expect(server.authorization_response_iss_parameter_supported).toBe(true);
   });
 });
 
@@ -147,6 +168,7 @@ describe("connected apps: sign-in", () => {
     const back = new URL(approved.redirectUrl);
     expect(`${back.origin}${back.pathname}`).toBe(CALLBACK);
     expect(back.searchParams.get("state")).toBe("synthetic-state");
+    expect(back.searchParams.get("iss")).toBe(SITE);
     expect(approved.expiresAt).toBeGreaterThan(Date.now() + 59 * DAY);
     expect((await f.notices()).map(n => n.title)).toContain("Claude was connected to Venom Status");
 
@@ -181,6 +203,7 @@ describe("connected apps: sign-in", () => {
     expect(`${back.origin}${back.pathname}`).toBe(CALLBACK);
     expect(back.searchParams.get("error")).toBe(error);
     expect(back.searchParams.get("state")).toBe("synthetic-state");
+    expect(back.searchParams.get("iss")).toBe(SITE);
   });
 
   it.each<[string, (client: string) => Record<string, string | null>]>([
@@ -302,6 +325,7 @@ describe("connected apps: renewal of sign-in, revocation and pause", () => {
     const response = await f.t.fetch("/revoke", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: tokens.refresh_token, client_id: client }).toString() });
     expect(response.status).toBe(200);
     expect((await f.t.run(ctx => ctx.db.get(approved.keyId)))?.revokedAt).toBeDefined();
+    expect((await f.notices()).find(n => n.title === "Connected app disconnected")?.body).toMatch(/disconnected from Venom Status by the app itself/);
   });
 
   it("with assistant keys turned off, /mcp, metadata, registration and /token give the turned-off answer", async () => {
@@ -341,6 +365,7 @@ describe("connected apps: the /connect screen", () => {
     const denied = new URL((await f.as("coach").mutation(denyConnect, { request })).redirectUrl);
     expect(denied.searchParams.get("error")).toBe("access_denied");
     expect(denied.searchParams.get("state")).toBe("synthetic-state");
+    expect(denied.searchParams.get("iss")).toBe(SITE);
     expect((await f.as("coach").query(getConnectRequest, { request, now: Date.now() })).state).toBe("notFound");
     await expect(f.as("coach").mutation(approveConnect, { request, name: "Claude", scopes: emptyAssistantScopes(), confirmationMode: "all", lifetime: "60d" })).rejects.toThrow(/expired or was already answered/);
   });
@@ -349,7 +374,9 @@ describe("connected apps: the /connect screen", () => {
     const f = await fixture();
     const client = (await f.register()).body.client_id as string;
     const request = new URL((await f.authorize(client)).location!).searchParams.get("request")!;
-    expect((await f.as("coach").query(getConnectRequest, { request, now: Date.now() + 11 * 60 * 1000 })).state).toBe("expired");
+    // Requests last 5 minutes.
+    expect((await f.as("coach").query(getConnectRequest, { request, now: Date.now() + 4 * 60 * 1000 })).state).toBe("ready");
+    expect((await f.as("coach").query(getConnectRequest, { request, now: Date.now() + 6 * 60 * 1000 })).state).toBe("expired");
     await f.t.run(async ctx => { for (const row of await ctx.db.query("assistantConsentRequests").take(5)) await ctx.db.patch(row._id, { expiresAt: Date.now() - 1 }); });
     await expect(f.as("coach").mutation(approveConnect, { request, name: "Claude", scopes: emptyAssistantScopes(), confirmationMode: "all", lifetime: "60d" })).rejects.toThrow(/expired or was already answered/);
   });
@@ -376,5 +403,155 @@ describe("connected apps: cleanup", () => {
     expect(left.clients).toEqual([connected]);
     expect(left.clients).not.toContain(unused);
     expect(left.codes).toHaveLength(0);
+  });
+});
+
+describe("connected apps: review fixes (December 3, 2026)", () => {
+  it("a refresh retried within 60 seconds, before its replacement was used, gets a fresh pair and stays connected", async () => {
+    const f = await fixture();
+    const { client, code, approved } = await f.connect();
+    const first = (await f.exchange(client, code)).body;
+    const lost = (await f.refresh(client, first.refresh_token)).body;
+    const retried = await f.refresh(client, first.refresh_token);
+    expect(retried.status).toBe(200);
+    expect(retried.body.refresh_token).not.toBe(lost.refresh_token);
+    expect((await f.t.run(ctx => ctx.db.get(approved.keyId)))?.revokedAt).toBeUndefined();
+    expect((await f.notices()).map(n => n.title)).not.toContain("Connected app disconnected");
+    // The lost pair was voided: its refresh value is unknown now, and its access no longer works.
+    expect((await f.refresh(client, lost.refresh_token)).body.error).toBe("invalid_grant");
+    expect((await f.mcp(lost.access_token, "tools/list")).status).toBe(401);
+    expect((await f.t.run(ctx => ctx.db.get(approved.keyId)))?.revokedAt).toBeUndefined();
+    expect((await f.toolData(retried.body.access_token, "whoami")).isError).toBe(false);
+    expect((await f.refresh(client, retried.body.refresh_token)).status).toBe(200);
+  });
+
+  it.each<[string, (f: Awaited<ReturnType<typeof fixture>>, client: string, first: string, second: string) => Promise<void>]>([
+    ["more than 60 seconds after its first use", async (f, _client, first) => {
+      await f.t.run(async ctx => { const row = (await ctx.db.query("assistantOAuthTokens").take(20)).find(r => r.kind === "refresh" && r.usedAt !== undefined); await ctx.db.patch(row!._id, { usedAt: Date.now() - 61_000 }); void first; });
+    }],
+    ["after its replacement was used", async (f, client, _first, second) => { expect((await f.refresh(client, second)).status).toBe(200); }],
+  ])("a refresh value sent again %s disconnects the app and tells the Coach", async (_label, between) => {
+    const f = await fixture();
+    const { client, code, approved } = await f.connect();
+    const first = (await f.exchange(client, code)).body.refresh_token as string;
+    const second = (await f.refresh(client, first)).body.refresh_token as string;
+    await between(f, client, first, second);
+    expect((await f.refresh(client, first)).body.error).toBe("invalid_grant");
+    expect((await f.t.run(ctx => ctx.db.get(approved.keyId)))?.revokedAt).toBeDefined();
+    expect((await f.notices()).map(n => n.title)).toContain("Connected app disconnected");
+  });
+
+  it("only failed guesses use up the /token limit: valid sign-ins keep working after it is spent", async () => {
+    const f = await fixture();
+    const { client, code } = await f.connect();
+    let tokens = (await f.exchange(client, code)).body;
+    // More valid renewals than the limit allows guesses: none are refused.
+    for (let i = 0; i < 35; i++) {
+      const next = await f.refresh(client, tokens.refresh_token);
+      expect(next.status).toBe(200);
+      tokens = next.body;
+    }
+    for (let i = 0; i < 30; i++) expect((await f.refresh(client, `vsr_${i.toString(16).padStart(64, "0")}`)).status).toBe(400);
+    const limited = await f.t.fetch("/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: `vsr_${"f".repeat(64)}`, client_id: client }).toString() });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("Retry-After")).toMatch(/^\d+$/);
+    expect(await limited.json()).toMatchObject({ error: "invalid_request" });
+    expect((await f.refresh(client, tokens.refresh_token)).status).toBe(200);
+  });
+
+  it("/authorize is limited per app, so another app can't use up a real sign-in's allowance", async () => {
+    const f = await fixture();
+    const noisy = (await f.register()).body.client_id as string;
+    for (let i = 0; i < 30; i++) expect((await f.authorize(noisy)).status).toBe(302);
+    expect(new URL((await f.authorize(noisy)).location!).searchParams.get("error")).toBe("temporarily_unavailable");
+    const real = (await f.register()).body.client_id as string;
+    expect(new URL((await f.authorize(real)).location!).pathname).toBe("/connect");
+  });
+
+  it.each<[string, Record<string, string>, string | null, number, string]>([
+    ["no client_id", { grant_type: "refresh_token", refresh_token: `vsr_${"0".repeat(64)}` }, "application/x-www-form-urlencoded", 400, "invalid_request"],
+    ["an unknown client_id", { grant_type: "refresh_token", refresh_token: `vsr_${"0".repeat(64)}`, client_id: "vsc_unknown" }, "application/x-www-form-urlencoded", 401, "invalid_client"],
+    ["a JSON body", { grant_type: "refresh_token" }, "application/json", 400, "invalid_request"],
+    ["an unsupported grant type", { grant_type: "client_credentials", client_id: "vsc_any" }, "application/x-www-form-urlencoded", 400, "unsupported_grant_type"],
+  ])("/token with %s answers %i %s", async (_label, form, type, status, error) => {
+    const f = await fixture();
+    const response = await f.t.fetch("/token", { method: "POST", headers: type ? { "Content-Type": type } : {}, body: new URLSearchParams(form).toString() });
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ error });
+    if (error === "invalid_client") expect(response.headers.get("WWW-Authenticate")).toContain("Basic");
+  });
+
+  it("a refresh value past its own expiry is refused without disconnecting the app", async () => {
+    const f = await fixture();
+    const { client, code, approved } = await f.connect();
+    const tokens = (await f.exchange(client, code)).body;
+    await f.t.run(async ctx => { for (const row of await ctx.db.query("assistantOAuthTokens").take(10)) if (row.kind === "refresh") await ctx.db.patch(row._id, { expiresAt: Date.now() - 1 }); });
+    expect((await f.refresh(client, tokens.refresh_token)).body.error).toBe("invalid_grant");
+    expect((await f.t.run(ctx => ctx.db.get(approved.keyId)))?.revokedAt).toBeUndefined();
+  });
+
+  it("cleanup keeps a working connection's refresh values and carries them to its expiry", async () => {
+    const f = await fixture();
+    const { client, code, approved } = await f.connect();
+    const first = (await f.exchange(client, code)).body;
+    const second = (await f.refresh(client, first.refresh_token)).body;
+    await f.t.run(async ctx => { for (const row of await ctx.db.query("assistantOAuthTokens").take(10)) await ctx.db.patch(row._id, { expiresAt: Date.now() - 1 }); });
+    await f.t.mutation(assistantRefs.cleanupConnections, {});
+    const left = await f.t.run(async ctx => ({ rows: await ctx.db.query("assistantOAuthTokens").take(10), key: await ctx.db.get(approved.keyId) }));
+    expect(left.rows.map(row => row.kind)).toEqual(["refresh", "refresh"]);
+    expect(left.rows.every(row => row.expiresAt === left.key!.expiresAt)).toBe(true);
+    expect((await f.refresh(client, second.refresh_token)).status).toBe(200);
+  });
+
+  it.each<[string, (f: Awaited<ReturnType<typeof fixture>>, keyId: Id<"assistantKeys">) => Promise<unknown>, boolean]>([
+    ["after it expired and cleanup removed its sign-in", async (f, keyId) => {
+      // Refresh values never outlast their connection, so they expire with it.
+      await f.t.run(async ctx => {
+        await ctx.db.patch(keyId, { expiresAt: Date.now() - 1 });
+        for (const row of await ctx.db.query("assistantOAuthTokens").take(10)) await ctx.db.patch(row._id, { expiresAt: Date.now() - 1 });
+      });
+      await f.t.mutation(assistantRefs.cleanupConnections, {});
+      expect(await f.t.run(ctx => ctx.db.query("assistantOAuthTokens").take(10))).toHaveLength(0);
+    }, false],
+    ["while it is no longer signed in", async (f, keyId) => {
+      await f.t.run(async ctx => {
+        await ctx.db.patch(keyId, { createdAt: Date.now() - DAY });
+        for (const row of await ctx.db.query("assistantOAuthTokens").take(10)) await ctx.db.delete(row._id);
+      });
+    }, true],
+  ])("renewing a connected app %s tells the Coach to reconnect from Claude", async (_label, setup, flagged) => {
+    const f = await fixture();
+    const { client, code, approved } = await f.connect();
+    await f.exchange(client, code);
+    await setup(f, approved.keyId);
+    const before = (await f.t.run(ctx => ctx.db.get(approved.keyId)))?.expiresAt;
+    await expect(f.as("coach").mutation(renewKey, { keyId: approved.keyId, expiry: "60d" })).rejects.toThrow(ASSISTANT_CONNECTOR_RECONNECT);
+    expect((await f.t.run(ctx => ctx.db.get(approved.keyId)))?.expiresAt).toBe(before);
+    const listed = (await f.as("coach").query(listKeys, { now: Date.now() })).find(key => key.keyId === approved.keyId);
+    expect(listed?.needsReconnect).toBe(flagged);
+  });
+
+  it("a signed-in connection is not marked as needing to reconnect", async () => {
+    const f = await fixture();
+    const { client, code, approved } = await f.connect();
+    await f.exchange(client, code);
+    await f.t.run(ctx => ctx.db.patch(approved.keyId, { createdAt: Date.now() - DAY }));
+    expect((await f.as("coach").query(listKeys, { now: Date.now() })).find(key => key.keyId === approved.keyId)?.needsReconnect).toBe(false);
+  });
+
+  it.each<[string, (f: Awaited<ReturnType<typeof fixture>>, keyId: Id<"assistantKeys">) => Promise<unknown>]>([
+    ["revoked", (f, keyId) => f.as("coach").mutation(revokeKey, { keyId })],
+    ["expired", (f, keyId) => f.t.run(ctx => ctx.db.patch(keyId, { expiresAt: Date.now() - 1 }))],
+    ["its Coach is no longer a Coach", (f) => f.t.run(ctx => ctx.db.patch(f.people.coach.app, { role: "mentor" }))],
+  ])("the 401 for a connection that is %s never names it", async (_label, change) => {
+    const f = await fixture();
+    const { client, code, approved } = await f.connect();
+    const tokens = (await f.exchange(client, code)).body;
+    await f.t.run(ctx => ctx.db.patch(approved.keyId, { name: "Synthetic private name" }));
+    await change(f, approved.keyId);
+    const response = await f.mcp(tokens.access_token, "tools/list");
+    expect(response.status).toBe(401);
+    expect(response.body?.error?.message).toBe("This connection isn't signed in to Venom Status.");
+    expect(JSON.stringify(response.body)).not.toContain("Synthetic private name");
   });
 });

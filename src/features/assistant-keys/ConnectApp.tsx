@@ -85,12 +85,13 @@ function ConnectWizard({ request, ready }: { request: string; ready: Ready }) {
   return <StepWizard
     title={copy.connect.title} step={stepIndex + 1} total={CONNECT_STEPS.length} heading={headings[step]}
     onNext={last ? () => void allow() : goNext} nextLabel={last ? (busy ? copy.connect.allowing : copy.connect.allow) : copy.connect.next}
-    onBack={stepIndex > 0 ? () => goTo(stepIndex - 1) : undefined} onCancel={() => void cancel()} busy={busy} error={problem}
+    onBack={stepIndex > 0 ? () => goTo(stepIndex - 1) : undefined} onCancel={() => void cancel()} cancelLabel={copy.connect.cancel} busy={busy} error={problem}
   >
     {step === 'start' && <>
       <p className="m-0 text-2xl font-bold">{copy.connect.start.asked(ready.appHost)}</p>
       <p className="m-0">{copy.connect.start.what(ready.appName)}</p>
-      <p className="m-0 font-semibold">{copy.connect.start.onlyIf}</p>
+      <p role="note" className="m-0 rounded-md border-2 border-destructive bg-card p-4 text-base font-bold">{copy.connect.start.onlyIf}</p>
+      <p className="m-0 text-sm text-muted-foreground">{copy.connect.start.timeLimit}</p>
       <label className="grid gap-2 font-semibold">{copy.connect.start.label}
         <Input value={name} maxLength={ASSISTANT_KEY_NAME_MAX} autoComplete="off" aria-invalid={problem === copy.wizard.name.required || undefined} onChange={event => { setName(event.target.value); setProblem('') }} />
       </label>

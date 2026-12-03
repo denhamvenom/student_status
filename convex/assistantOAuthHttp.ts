@@ -36,9 +36,16 @@ function text(status: number, body: string) {
 export function turnedOff() {
   return json(503, { error: { code: "disabled", message: ASSISTANT_KEYS_OFF, nextStep: ASSISTANT_OFF_NEXT_STEP } });
 }
+/**
+ * RFC 6749 5.2 error answers: 400, or 401 with WWW-Authenticate for invalid_client. A rate limit is a 429 with Retry-After
+ * (RFC 6749 has no rate-limit code, so /token says invalid_request).
+ */
 function oauthErrorResponse(failure: OAuthFailure) {
-  const status = failure.error === "temporarily_unavailable" ? 429 : failure.error === "invalid_client" ? 401 : 400;
-  return json(status, { error: failure.error, error_description: failure.description });
+  if (failure.retryAfterMs !== undefined) {
+    return json(429, { error: failure.error, error_description: failure.description }, { "Retry-After": String(Math.max(1, Math.ceil(failure.retryAfterMs / 1000))) });
+  }
+  if (failure.error === "invalid_client") return json(401, { error: failure.error, error_description: failure.description }, { "WWW-Authenticate": 'Basic realm="Venom Status"' });
+  return json(400, { error: failure.error, error_description: failure.description });
 }
 
 export const protectedResourceMetadata = httpAction(async (_ctx, request) => {
@@ -64,6 +71,7 @@ export const authorizationServerMetadata = httpAction(async (_ctx, request) => {
     response_modes_supported: ["query"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
+    authorization_response_iss_parameter_supported: true,
     token_endpoint_auth_methods_supported: ["none"],
     revocation_endpoint_auth_methods_supported: ["none"],
     scopes_supported: ["offline_access"],
@@ -104,7 +112,7 @@ export const authorize = httpAction(async (ctx, request) => {
   const redirectUri = get("redirect_uri") ?? "";
   const result = await ctx.runMutation(assistantRefs.startConsent, {
     clientId, redirectUri, responseType: get("response_type"), codeChallenge: get("code_challenge"), codeChallengeMethod: get("code_challenge_method"),
-    state: get("state"), resource: get("resource"), scope: get("scope"), expectedResource: mcpUrl(request),
+    state: get("state"), resource: get("resource"), scope: get("scope"), expectedResource: mcpUrl(request), issuer: siteOrigin(request),
   });
   // An unknown app or return address is never redirected to (it could be anyone's address).
   if (result.kind === "badClient") return text(400, result.description);
@@ -114,6 +122,7 @@ export const authorize = httpAction(async (ctx, request) => {
     back.searchParams.set("error_description", result.description);
     const state = get("state");
     if (state !== null) back.searchParams.set("state", state);
+    back.searchParams.set("iss", siteOrigin(request));
     return new Response(null, { status: 302, headers: { Location: back.toString(), "Cache-Control": "no-store" } });
   }
   const site = env.SITE_URL;
@@ -154,7 +163,7 @@ export const token = httpAction(async (ctx, request) => {
   const form = await formBody(request);
   if (!form) return oauthErrorResponse({ ok: false, error: "invalid_request", description: "Send the request as application/x-www-form-urlencoded." });
   const clientId = clientIdFrom(form, request);
-  if (!clientId) return oauthErrorResponse({ ok: false, error: "invalid_client", description: "client_id is required." });
+  if (!clientId) return oauthErrorResponse({ ok: false, error: "invalid_request", description: "client_id is required." });
   const grantType = form.get("grant_type");
   if (grantType === "authorization_code") {
     const code = form.get("code"); const redirectUri = form.get("redirect_uri"); const codeVerifier = form.get("code_verifier");
