@@ -78,7 +78,7 @@ export default defineSchema({
   // Team money: sponsor, mentor or other money that belongs to the team and never to a student. Removed lines stay as history.
   fundraiserTeamLines: defineTable({
     fundraiserId: v.id("fundraisers"), seasonId: v.id("seasons"), label: v.string(), amountCents: v.number(), note: v.optional(v.string()),
-    reason: v.string(), recordedBy: v.id("appUsers"), recordedAt: v.number(), idempotencyKey: v.string(),
+    reason: v.string(), recordedBy: v.id("appUsers"), recordedAt: v.number(), idempotencyKey: v.string(), viaAssistantKeyName: v.optional(v.string()),
     removedAt: v.optional(v.number()), removedBy: v.optional(v.id("appUsers")), removeReason: v.optional(v.string()),
   }).index("by_fundraiserId", ["fundraiserId"]).index("by_seasonId", ["seasonId"]),
   fundraiserStudentTotals: defineTable({

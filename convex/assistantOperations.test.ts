@@ -719,9 +719,25 @@ describe("fundraisers.postTeamAmounts", () => {
     expect((await ask(f, token, { lines: [{ label: "A", amountCents: 100 }, { label: "a", amountCents: 100 }] }, "team-twice-0001")).status).toBe(422);
     const allowed = await ask(f, token, { allowDuplicate: true }, "team-third-0001");
     expect(allowed.body.status).toBe("pending");
+    // The Coach sees which line repeats one already on the fundraiser.
+    const shown = await f.runOp(token, "fundraisers.postTeamAmounts", { fundraiserId: f.ids.fundraiser, lines: [{ label: "Entergy", amountCents: 101_000 }, { label: "New sponsor", amountCents: 500 }], allowDuplicate: true, reason: "Sponsor check, week 1", requestKey: "team-show-0001" }, true);
+    expect(shown.body.previewLines).toEqual(["“Entergy”: $1,010.00 (the same name and amount is already on this fundraiser)", "“New sponsor”: $5.00"]);
     await approveFirst(f, allowed);
+    // The line records which assistant key added it.
+    expect((await f.t.run(ctx => ctx.db.query("fundraiserTeamLines").take(10))).every(line => line.viaAssistantKeyName === "Laptop")).toBe(true);
     expect(await f.t.run(ctx => ctx.db.get(f.ids.fundraiser))).toMatchObject({ teamOnlyCents: 202_000 });
     expect((await f.runOp(token, "fundraisers.removeTeamAmount", { lineId: "x", reason: "Entered twice by mistake" })).status).toBe(404);
+  });
+
+  it("refuses a fundraiser from another season", async () => {
+    const f = await fixture();
+    const token = await f.newKey(ALL_WRITE, "all");
+    await f.t.run(async ctx => { const old = await ctx.db.insert("seasons", { name: "Old", year: 2025, status: "archived", startsAt: 0, permissionVersion: "DRAFT", createdBy: f.ids.people.coach.app }); await ctx.db.patch(f.ids.fundraiser, { seasonId: old }); });
+    for (const [operation, args] of [["fundraisers.postTeamAmounts", { lines: [{ label: "Entergy", amountCents: 100 }], reason: "Sponsor check, week 1", requestKey: "old-season-0001" }], ["fundraisers.postTotals", { rows: [{ studentId: f.ids.ava, grossCents: 100 }], reason: "Synthetic sheet totals", requestKey: "old-season-0002" }]] as const) {
+      const response = await f.runOp(token, operation, { fundraiserId: f.ids.fundraiser, ...args });
+      expect(response.status).toBe(422);
+      expect(response.body.error?.message).toMatch(/isn't in the current season/);
+    }
   });
 
   it("is refused on a closed fundraiser with a plain next step, before anything is stored", async () => {

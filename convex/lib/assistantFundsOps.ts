@@ -36,7 +36,7 @@ async function previewRows(ctx: QueryCtx, fundraiser: Doc<"fundraisers">, rows: 
 
 async function fundraiserOrThrow(ctx: QueryCtx, args: Args) {
   const fundraiser = await ctx.db.get(fundraiserIdOf(args));
-  if (!fundraiser) throw new ConvexError("This fundraiser isn't in the current season. Reload to see the latest.");
+  if (!fundraiser || fundraiser.seasonId !== (await activeSeason(ctx))._id) throw new ConvexError("This fundraiser isn't in the current season. Reload to see the latest.");
   return fundraiser;
 }
 
@@ -48,14 +48,16 @@ const lineKey = (line: { label: string; amountCents: number }) => `${line.label.
 async function activeTeamLines(ctx: QueryCtx | MutationCtx, fundraiserId: Id<"fundraisers">) {
   return await ctx.db.query("fundraiserTeamLines").withIndex("by_fundraiserId", q => q.eq("fundraiserId", fundraiserId)).take(101);
 }
-/** A line with the same name and amount as one already counted (or twice in this request) is refused unless allowDuplicate is true. */
-function refuseDuplicates(fundraiser: Doc<"fundraisers">, existing: Doc<"fundraiserTeamLines">[], lines: TeamLine[], args: Args) {
-  if (args.allowDuplicate === true) return;
+/**
+ * Which lines have the same name and amount as one already counted on the fundraiser, or as an earlier line in this request.
+ * Refused unless allowDuplicate is true; when it is, the question marks those lines so the Coach sees them.
+ */
+function duplicateLines(fundraiser: Doc<"fundraisers">, existing: Doc<"fundraiserTeamLines">[], lines: TeamLine[], args: Args) {
   const seen = new Set(existing.filter(row => row.removedAt === undefined).map(lineKey));
-  for (const line of lines) {
-    if (seen.has(lineKey(line))) throw assistantError("rejected", `${quoted(line.label)} for ${dollars(line.amountCents)} is already on ${quoted(fundraiser.name)}, or appears twice in this request.`, "If it really is a second one, send the request again with allowDuplicate: true. Nothing was changed.");
-    seen.add(lineKey(line));
-  }
+  const duplicates = lines.map(line => { const dup = seen.has(lineKey(line)); seen.add(lineKey(line)); return dup; });
+  const first = lines.findIndex((_, index) => duplicates[index]);
+  if (first >= 0 && args.allowDuplicate !== true) throw assistantError("rejected", `${quoted(lines[first].label)} for ${dollars(lines[first].amountCents)} is already on ${quoted(fundraiser.name)}, or appears twice in this request.`, "If it really is a second one, send the request again with allowDuplicate: true. Nothing was changed.");
+  return duplicates;
 }
 
 export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.get" | "fundraisers.create" | "fundraisers.postTotals" | "fundraisers.postTeamAmounts"> = {
@@ -174,12 +176,12 @@ export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.ge
     preview: async (ctx, _actor, args) => {
       const fundraiser = await fundraiserOrThrow(ctx, args);
       const lines = teamLinesOf(args);
-      refuseDuplicates(fundraiser, await activeTeamLines(ctx, fundraiser._id), lines, args);
+      const duplicates = duplicateLines(fundraiser, await activeTeamLines(ctx, fundraiser._id), lines, args);
       const total = lines.reduce((sum, line) => sum + line.amountCents, 0);
       return {
         summary: `Can I add ${dollars(total)} of team money to the ${quoted(fundraiser.name)} fundraiser (${lines.map(line => `${quoted(line.label)} ${dollars(line.amountCents)}`).join(", ")})?`,
         note: ["No student’s money will change.", `Reason: ${String(args.reason).trim()}`],
-        lines: lines.map(line => `${quoted(line.label)}: ${dollars(line.amountCents)}${line.note ? ` (note: ${quoted(line.note)})` : ""}`),
+        lines: lines.map((line, index) => `${quoted(line.label)}: ${dollars(line.amountCents)}${line.note ? ` (note: ${quoted(line.note)})` : ""}${duplicates[index] ? " (the same name and amount is already on this fundraiser)" : ""}`),
       };
     },
     // The fundraiser's revision and state and every team money line it holds now: a stale approval is refused.
@@ -194,7 +196,7 @@ export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.ge
       const lines = teamLinesOf(args); const key = appRequestKey(args, meta);
       const existing = await activeTeamLines(ctx, fundraiser._id);
       // Sent again with the same key, the app returns what it already recorded, so the duplicate check applies only to a first run.
-      if (!existing.some(row => row.idempotencyKey === key)) refuseDuplicates(fundraiser, existing, lines, args);
+      if (!existing.some(row => row.idempotencyKey === key)) duplicateLines(fundraiser, existing, lines, args);
       const ids = await addTeamAmountsFor(ctx, actor, { fundraiserId: fundraiser._id, expectedRevision: fundraiser.revision, lines, reason: String(args.reason), idempotencyKey: key });
       return { lines: ids.length, teamMoneyCents: lines.reduce((sum, line) => sum + line.amountCents, 0), note: "Team money counts in the fundraiser's Raised and Team share. No student's money changed." };
     },

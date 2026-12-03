@@ -82,6 +82,42 @@ describe("team money on a fundraiser", () => {
     await expect(f.as("coach").mutation(addTeam, { fundraiserId: f.fundraiserId, expectedRevision: 0, lines: LINES, reason: "Sponsor checks, week 1", idempotencyKey: "team-add-0002" })).rejects.toThrow("changed since you opened it");
   });
 
+  it("treats a retry as the same request whatever order the lines come in, and refuses a different set of lines", async () => {
+    const f = await fixture();
+    const lines = [{ label: "A", amountCents: 100 }, { label: "A", amountCents: 100 }, { label: "B", amountCents: 200 }];
+    const first = await f.add("coach", lines, "team-multi-0001");
+    const again = (changed: typeof lines) => f.as("coach").mutation(addTeam, { fundraiserId: f.fundraiserId, expectedRevision: 0, lines: changed, reason: "Sponsor checks, week 1", idempotencyKey: "team-multi-0001" });
+    expect([...await again([lines[2], lines[0], lines[1]])].sort()).toEqual([...first].sort());
+    // Same size and every line also appears in the original, but the counts differ.
+    await expect(again([lines[0], lines[2], lines[2]])).rejects.toThrow("already submitted with different details");
+  });
+
+  it("returns the recorded lines for a retry even while season fees are updating, but refuses new additions", async () => {
+    const f = await fixture();
+    const first = await f.add("coach");
+    await f.t.run(ctx => ctx.db.insert("seasonFinanceControls", { seasonId: f.ids.season, revision: 1, state: "draining", updatedAt: 0 }));
+    expect(await f.as("coach").mutation(addTeam, { fundraiserId: f.fundraiserId, expectedRevision: 0, lines: LINES, reason: "Sponsor checks, week 1", idempotencyKey: "team-add-0001" })).toEqual(first);
+    await expect(f.add("coach", [{ label: "Bake sale", amountCents: 500 }], "team-add-0002")).rejects.toThrow("Season fees are updating");
+  });
+
+  it("records 'Added: name' when no reason is given, refuses a too-short one, and gives a bad key its own message", async () => {
+    const f = await fixture();
+    const args = { fundraiserId: f.fundraiserId, expectedRevision: 0, lines: [{ label: "Entergy", amountCents: 100 }] };
+    await expect(f.as("coach").mutation(addTeam, { ...args, reason: "short", idempotencyKey: "team-reason-0001" })).rejects.toThrow("at least 8 characters, or leave it empty");
+    await expect(f.as("coach").mutation(addTeam, { ...args, idempotencyKey: "k" })).rejects.toThrow("couldn't be sent safely");
+    await f.as("coach").mutation(addTeam, { ...args, idempotencyKey: "team-reason-0002" });
+    const listed = await f.as("coach").query(teamLines, { fundraiserId: f.fundraiserId });
+    expect(listed.lines[0].reason).toBe("Added: Entergy");
+  });
+
+  it("shows Coaches and Travel Leads only a minimized line, never keys or raw ids", async () => {
+    const f = await fixture();
+    await f.add("coach", [LINES[1]]);
+    const [line] = (await f.as("lead").query(teamLines, { fundraiserId: f.fundraiserId })).lines;
+    expect(Object.keys(line).sort()).toEqual(["_id", "amountCents", "label", "note", "reason", "recordedAt", "recordedByName", "removeReason", "removedAt", "removedByName", "viaAssistantKeyName"]);
+    expect(line).toMatchObject({ label: "Mentor", note: "Cash at the booth", recordedByName: "Synthetic coach", viaAssistantKeyName: null, removedAt: null });
+  });
+
   it.each([
     ["closed", /closed, so team money can't change/],
     ["posting", /still posting for this fundraiser/],
@@ -129,7 +165,7 @@ describe("team money on a fundraiser", () => {
   it("refuses removing a line twice or without a reason", async () => {
     const f = await fixture();
     const [lineId] = await f.add("coach");
-    await expect(f.as("coach").mutation(removeTeam, { lineId, reason: "short" })).rejects.toThrow("at least eight characters");
+    await expect(f.as("coach").mutation(removeTeam, { lineId, reason: "short" })).rejects.toThrow("at least 8 characters");
     await f.as("coach").mutation(removeTeam, { lineId, reason: "Entered by mistake" });
     await expect(f.as("coach").mutation(removeTeam, { lineId, reason: "Entered by mistake" })).rejects.toThrow("already removed");
   });
