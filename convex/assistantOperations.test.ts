@@ -10,6 +10,7 @@ import { ensureFinancialAccount, financialAccount } from "./lib/financialSources
 import { effectiveChargeCents } from "./lib/chargeObligation";
 import { refreshStudentFinance } from "./lib/financeSummaries";
 import { coachFacingFailure } from "./assistantKeys";
+import { chicagoLocal, withLocalTimes } from "./lib/assistantTimes";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -260,7 +261,7 @@ const textOrPattern = (items: (string | RegExp)[]) => items.map(item => typeof i
 describe("assistant operations: every change", { timeout: SLOW_FIXTURE_MS }, () => {
   it("covers every write operation", () => {
     const writes = Object.entries(ASSISTANT_OPERATIONS).filter(([, op]) => op.access === "write").map(([name]) => name);
-    const covered = new Set([...CASES.map(c => c.operation), "first.verify", "events.updateSettings", "announcements.create"]);
+    const covered = new Set([...CASES.map(c => c.operation), "first.verify", "events.updateSettings", "announcements.create", "announcements.update", "fundraisers.removeTeamAmount"]);
     expect(writes.filter(name => !covered.has(name))).toEqual([]);
   });
 
@@ -527,7 +528,7 @@ describe("assistant operations: confirmation, the server switch and Recent activ
     const key = await f.newKeyFull(ALL_WRITE, "assistant");
     expect((await f.call(key.token, "GET", "/whoami")).body.confirmationMode).toBe("assistant");
     const listed = (await f.call(key.token, "GET", "/operations")).body.operations as { name: string; approval: string }[];
-    expect(listed.filter(op => op.name.startsWith("fees.") && op.name !== "fees.charges" && op.name !== "fees.owedSummary").every(op => op.approval === "notRequired")).toBe(true);
+    expect(listed.filter(op => op.name.startsWith("fees.") && !["fees.charges", "fees.owedSummary", "fees.whoOwes"].includes(op.name)).every(op => op.approval === "notRequired")).toBe(true);
     const preview = await f.runOp(key.token, "fees.addCharge", { ...args, requestKey: "same-money-0002" }, true);
     expect(preview.body).toMatchObject({ status: "preview", needsApproval: false });
     const made = await f.runOp(key.token, "fees.addCharge", { ...args, requestKey: "same-money-0002" });
@@ -619,6 +620,7 @@ describe("assistant operations: what reads send (owner decision, December 2, 202
     ["permissions.status", f => ({ studentId: f.ids.ava })], ["fees.charges", f => ({ studentId: f.ids.ava })], ["fees.owedSummary", f => ({ studentId: f.ids.ava })],
     ["funds.balance", f => ({ studentId: f.ids.ava })], ["health.status", f => ({ studentId: f.ids.ava })], ["announcements.list", () => ({})],
     ["fundraisers.list", () => ({})], ["fundraisers.get", f => ({ fundraiserId: f.ids.fundraiser })],
+    ["fees.whoOwes", () => ({})], ["permissions.missing", () => ({})], ["health.incomplete", () => ({})], ["requests.list", () => ({})], ["fundraisers.teamLines", f => ({ fundraiserId: f.ids.fundraiser })],
   ];
 
   it("covers every read operation", () => {
@@ -769,7 +771,7 @@ describe("fundraisers.postTeamAmounts", () => {
   const ask = (f: Fixture, token: string, extra: Record<string, unknown> = {}, requestKey = "team-dup-0001") => f.runOp(token, "fundraisers.postTeamAmounts", { fundraiserId: f.ids.fundraiser, lines: [{ label: "Entergy", amountCents: 101_000 }], reason: "Sponsor check, week 1", requestKey, ...extra });
   const approveFirst = async (f: Fixture, pending: { body: Record<string, unknown> }) => expect((await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> })).status).toBe("approved");
 
-  it("refuses a line already on the fundraiser unless allowDuplicate is true, and never lets the key remove one", async () => {
+  it("refuses a line already on the fundraiser unless allowDuplicate is true", async () => {
     const f = await fixture();
     const token = await f.newKey(ALL_WRITE, "all");
     await approveFirst(f, await ask(f, token, {}, "team-first-0001"));
@@ -786,7 +788,6 @@ describe("fundraisers.postTeamAmounts", () => {
     // The line records which assistant key added it.
     expect((await f.t.run(ctx => ctx.db.query("fundraiserTeamLines").take(10))).every(line => line.viaAssistantKeyName === "Laptop")).toBe(true);
     expect(await f.t.run(ctx => ctx.db.get(f.ids.fundraiser))).toMatchObject({ teamOnlyCents: 202_000 });
-    expect((await f.runOp(token, "fundraisers.removeTeamAmount", { lineId: "x", reason: "Entered twice by mistake" })).status).toBe(404);
   });
 
   it("refuses a fundraiser from another season", async () => {
@@ -809,5 +810,394 @@ describe("fundraisers.postTeamAmounts", () => {
     expect(response.status).toBe(422);
     expect(response.body.error?.message).toMatch(/This fundraiser is closed, so team money can't change/);
     expect(await f.footprint()).toEqual(before);
+  });
+});
+
+// ---------- Duet's streamlining requests (owner decisions, December 8, 2026) ----------
+
+const addTeamAmounts = makeFunctionReference<"mutation", { fundraiserId: Id<"fundraisers">; expectedRevision: number; lines: { label: string; amountCents: number }[]; reason?: string; idempotencyKey: string }, Id<"fundraiserTeamLines">[]>("fundraisers:addTeamAmounts");
+const editAnnouncement = makeFunctionReference<"mutation", { id: Id<"teamAnnouncements">; title?: string; body: string }, null>("announcements:update");
+const recordPayment = makeFunctionReference<"mutation", Record<string, unknown>, unknown>("paymentAdministration:recordPayment");
+type Listed = { items: Record<string, unknown>[]; nextCursor: string | null };
+const listed = (response: { body: Record<string, unknown> }) => response.body.result as Listed;
+const names = (response: { body: Record<string, unknown> }) => listed(response).items.map(item => item.name);
+
+describe("assistant operations: name search", { timeout: SLOW_FIXTURE_MS }, () => {
+  it.each<[string, string[]]>([
+    ["ava", ["Ava Synthetic"]], ["AVA", ["Ava Synthetic"]], ["  synth  ", ["Ava Synthetic", "Ben Synthetic"]], ["ava synth", ["Ava Synthetic"]], ["synth ben", ["Ben Synthetic"]],
+    ["nobody", []], ["gone", []],
+  ])("roster.list search %j finds %j (active students only, any capitalization)", async (search, expected) => {
+    const f = await fixture();
+    const token = await f.newKey({ roster: "read" }, "all");
+    const found = await f.runOp(token, "roster.list", { search });
+    expect(found.status).toBe(200);
+    expect(names(found)).toEqual(expected);
+    expect(listed(found).nextCursor).toBeNull();
+  });
+
+  it("shows the same fields as the plain list, pages a search with a cursor, and never sends private details", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ roster: "read" }, "all");
+    const plain = listed(await f.runOp(token, "roster.list", {})).items.find(item => item.name === "Ava Synthetic")!;
+    const first = await f.runOp(token, "roster.list", { search: "synthetic", limit: 1 });
+    expect(listed(first).items).toEqual([plain]);
+    expect(listed(first).nextCursor).toEqual(expect.any(String));
+    const second = await f.runOp(token, "roster.list", { search: "synthetic", limit: 1, cursor: listed(first).nextCursor });
+    expect(names(second)).toEqual(["Ben Synthetic"]);
+    expect(listed(second).nextCursor).toBeNull();
+    for (const value of PRIVATE) expect(JSON.stringify([first.body, second.body])).not.toContain(value);
+    // A cursor that isn't from this list is refused plainly.
+    expect((await f.runOp(token, "roster.list", { search: "synthetic", cursor: "x" })).status).toBe(400);
+  });
+
+  it.each<[string, string[]]>([["freezer", ["Freezer Raffle"]], ["RAFFLE", ["Freezer Raffle"]], ["freezer raff", ["Freezer Raffle"]], ["car wash", []]])("fundraisers.list search %j finds %j", async (search, expected) => {
+    const f = await fixture();
+    const token = await f.newKey({ funds: "read" }, "all");
+    const found = await f.runOp(token, "fundraisers.list", { search });
+    expect(names(found)).toEqual(expected);
+    expect(listed(found).nextCursor).toBeNull();
+  });
+});
+
+describe("assistant operations: team-wide lists", { timeout: SLOW_FIXTURE_MS }, () => {
+  it("fees.whoOwes lists what the app's Balance due summary says, with the oldest due date, a page at a time", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ fees: "read" }, "all");
+    const dueAt = Date.UTC(2026, 11, 10, 0, 0);
+    await f.t.run(ctx => ctx.db.patch(f.ids.charge, { dueAt }));
+    await f.as("coach").mutation(createCharge, { studentId: f.ids.ben, label: "Synthetic club fee", amountCents: 1_000, idempotencyKey: "synthetic-club-fee" });
+    const all = listed(await f.runOp(token, "fees.whoOwes", {}));
+    expect(all.items).toEqual([
+      { studentId: f.ids.ava, name: "Ava Synthetic", owedCents: 2_500, oldestDueAt: dueAt, oldestDueAtLocal: "Wed, Dec 9, 2026, 6:00 PM CST" },
+      { studentId: f.ids.ben, name: "Ben Synthetic", owedCents: 1_000, oldestDueAt: null },
+    ]);
+    for (const item of all.items) {
+      const summary = (await f.runOp(token, "fees.owedSummary", { studentId: item.studentId })).body.result as { owedCents: number; soonestDueAt: number | null };
+      expect([summary.owedCents, summary.soonestDueAt]).toEqual([item.owedCents, item.oldestDueAt]);
+    }
+    const first = await f.runOp(token, "fees.whoOwes", { limit: 1 });
+    expect(names(first)).toEqual(["Ava Synthetic"]);
+    expect(names(await f.runOp(token, "fees.whoOwes", { limit: 1, cursor: listed(first).nextCursor }))).toEqual(["Ben Synthetic"]);
+    // Paying it in full takes the student off the list.
+    await f.as("coach").mutation(recordPayment, { studentId: f.ids.ben, amountCents: 1_000, method: "cash", reference: "", occurredAt: Date.now(), note: "", idempotencyKey: "synthetic-pay-ben" });
+    expect(names(await f.runOp(token, "fees.whoOwes", {}))).toEqual(["Ava Synthetic"]);
+  });
+
+  it("permissions.missing lists confirmed signups with no complete form, with the status only", async () => {
+    const f = await fixture(1);
+    const token = await f.newKey({ permissions: "read" }, "all");
+    await f.t.run(async ctx => {
+      await ctx.db.patch(f.ids.event, { permissionRequired: true });
+      await ctx.db.insert("participants", { eventId: f.ids.event, studentId: f.ids.ben, status: "confirmed", createdAt: 0, updatedAt: 0 });
+      await ctx.db.insert("participants", { eventId: f.ids.event, studentId: f.ids.extra[0], status: "waitlist", createdAt: 0, updatedAt: 0 });
+      await ctx.db.insert("permissionCoverage", { seasonId: f.ids.season, studentId: f.ids.ben, eventId: f.ids.event, state: "pending", revision: 1, updatedAt: 0, updatedBy: f.ids.people.coach.app });
+    });
+    const expected = [
+      { studentId: f.ids.ava, name: "Ava Synthetic", eventId: f.ids.event, eventName: "Synthetic Demo Night", status: "notSigned" },
+      { studentId: f.ids.ben, name: "Ben Synthetic", eventId: f.ids.event, eventName: "Synthetic Demo Night", status: "inReview" },
+    ];
+    for (const args of [{ eventId: f.ids.event }, {}]) {
+      const response = await f.runOp(token, "permissions.missing", args);
+      expect(response.status).toBe(200);
+      expect(listed(response).items).toMatchObject(expected);
+      // Only these fields (and the event's start with its readable form): never health, contacts or notes.
+      expect(Object.keys(listed(response).items[0]).sort()).toEqual(["eventId", "eventName", "eventStartsAt", "eventStartsAtLocal", "name", "status", "studentId"]);
+      for (const value of PRIVATE) expect(JSON.stringify(response.body)).not.toContain(value);
+    }
+    expect(((await f.runOp(token, "permissions.missing", {})).body.result as { events: { name: string }[] }).events.map(event => event.name)).toEqual(["Synthetic Demo Night"]);
+    const first = await f.runOp(token, "permissions.missing", { limit: 1 });
+    expect(names(first)).toEqual(["Ava Synthetic"]);
+    expect(names(await f.runOp(token, "permissions.missing", { limit: 1, cursor: listed(first).nextCursor }))).toEqual(["Ben Synthetic"]);
+    // An event that needs no form has no one missing it.
+    await f.t.run(ctx => ctx.db.patch(f.ids.event, { permissionRequired: false }));
+    expect(await f.runOp(token, "permissions.missing", { eventId: f.ids.event })).toMatchObject({ body: { result: { items: [], note: expect.stringMatching(/doesn't need a permission form/) } } });
+  });
+
+  it("health.incomplete names students whose health information is not complete, and nothing else", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ health: "read" }, "all");
+    expect(listed(await f.runOp(token, "health.incomplete", {})).items).toEqual([{ studentId: f.ids.ava, name: "Ava Synthetic", status: "incomplete" }, { studentId: f.ids.ben, name: "Ben Synthetic", status: "incomplete" }]);
+    // A confirmed health form takes the student off the list, as health.status says.
+    await f.t.run(ctx => ctx.db.patch(f.ids.ben, { consentProfileV2CompletedAt: 2, consentProfileV2ConfirmedBy: f.ids.people.parent.app, consentProfileV2: { grade: "11", dateOfBirth: "2010-01-01", guardian: { name: "Synthetic Guardian", relationship: "Parent", phone: "555-0100", email: "guardian@example.invalid" }, emergency: { name: "Synthetic Contact", relationship: "Family", phone: "555-0199" }, allergies: { state: "none", entries: [] }, prescriptions: { state: "none", entries: [] }, insurance: { state: "unavailable", provider: null, policy: null }, physician: { state: "unavailable", name: null, phone: null } } }));
+    const response = await f.runOp(token, "health.incomplete", {});
+    expect(names(response)).toEqual(["Ava Synthetic"]);
+    expect((await f.runOp(token, "health.status", { studentId: f.ids.ben })).body.result).toEqual({ status: "complete" });
+    for (const value of PRIVATE) expect(JSON.stringify(response.body)).not.toContain(value);
+  });
+
+  it.each(["fees.whoOwes", "permissions.missing", "health.incomplete"])("%s needs its own area's access", async operation => {
+    const f = await fixture();
+    const token = await f.newKey({ roster: "read", announcements: "read" }, "all");
+    const refused = await f.runOp(token, operation, {});
+    expect(refused.status).toBe(403);
+    expect(refused.body.error?.message).toMatch(/doesn't have read access to/);
+    expect((await f.call(token, "GET", "/operations")).body.operations).not.toContainEqual(expect.objectContaining({ name: operation }));
+  });
+});
+
+describe("assistant operations: this connection's own requests", { timeout: SLOW_FIXTURE_MS }, () => {
+  const feeArgs = (f: Fixture, requestKey: string) => ({ studentIds: [f.ids.ben], label: "Synthetic club fee", amountCents: 1_000, requestKey });
+
+  it("lists only this key's requests, waiting ones by default, newest first, with the fields check_request returns", async () => {
+    const f = await fixture();
+    const [a, b, none] = [await f.newKey({ fees: "write", events: "write" }, "all"), await f.newKey({ fees: "write" }, "all"), await f.newKey({}, "all")];
+    const first = (await f.runOp(a, "fees.addCharge", feeArgs(f, "list-a-0001"))).body.requestId as string;
+    const second = (await f.runOp(a, "events.updateShiftSettings", { eventId: f.ids.event, shiftsEnabled: true })).body.requestId as string;
+    const others = (await f.runOp(b, "fees.addCharge", feeArgs(f, "list-b-0001"))).body.requestId as string;
+    const waiting = listed(await f.runOp(a, "requests.list", {}));
+    expect(waiting.items.map(item => item.requestId)).toEqual([second, first]);
+    expect(JSON.stringify(waiting)).not.toContain(others);
+    expect(listed(await f.runOp(a, "requests.list", { limit: 1 })).items.map(item => item.requestId)).toEqual([second]);
+    // The same fields check_request returns, plus its one-sentence summary.
+    const checked = (await f.call(a, "GET", `/requests/${first}`)).body;
+    const item = waiting.items.find(row => row.requestId === first)!;
+    for (const [field, value] of Object.entries(checked)) expect(item[field]).toEqual(value);
+    expect(item).toMatchObject({ status: "pending", summary: "Still waiting for the Coach to approve it in Venom Status.", createdAtLocal: expect.stringMatching(/ (CST|CDT)$/) });
+    // A key with no areas at all can still list its own (empty) requests, and never sees another key's.
+    expect(listed(await f.runOp(none, "requests.list", {})).items).toEqual([]);
+    expect((await f.call(none, "GET", "/operations")).body.operations).toContainEqual(expect.objectContaining({ name: "requests.list", access: "read" }));
+    expect((await f.call(none, "GET", `/requests/${first}`)).status).toBe(404);
+    // Another status shows what happened to each.
+    await f.as("coach").mutation(deny, { requestId: first as Id<"assistantRequests"> });
+    expect(listed(await f.runOp(a, "requests.list", { status: "denied" })).items.map(row => row.requestId)).toEqual([first]);
+    expect(listed(await f.runOp(a, "requests.list", {})).items.map(row => row.requestId)).toEqual([second]);
+    // A waiting request past its time reads as expired.
+    await f.t.run(ctx => ctx.db.patch(second as Id<"assistantRequests">, { expiresAt: Date.now() - 1000 }));
+    expect(listed(await f.runOp(a, "requests.list", {})).items).toEqual([]);
+    expect(listed(await f.runOp(a, "requests.list", { status: "expired" })).items).toMatchObject([{ requestId: second, status: "expired" }]);
+  });
+
+  it("lists changes made right away under Approve in the assistant as done", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ events: "write" }, "assistant");
+    expect((await f.runOp(token, "events.updateShiftSettings", { eventId: f.ids.event, shiftsEnabled: true })).body.status).toBe("done");
+    expect(listed(await f.runOp(token, "requests.list", { status: "done" })).items).toMatchObject([{ operation: "events.updateShiftSettings", status: "done", summary: "The change was made right away." }]);
+    expect(listed(await f.runOp(token, "requests.list", {})).items).toEqual([]);
+  });
+});
+
+describe("assistant operations: readable times", () => {
+  // One fixed moment on each side of both daylight-saving changes (2026: March 8 and November 1), in Central time.
+  it.each<[number, string]>([
+    [Date.UTC(2026, 11, 10, 0, 0), "Wed, Dec 9, 2026, 6:00 PM CST"],
+    [Date.UTC(2026, 6, 4, 19, 30), "Sat, Jul 4, 2026, 2:30 PM CDT"],
+    [Date.UTC(2026, 2, 8, 7, 59), "Sun, Mar 8, 2026, 1:59 AM CST"],
+    [Date.UTC(2026, 2, 8, 8, 0), "Sun, Mar 8, 2026, 3:00 AM CDT"],
+    [Date.UTC(2026, 10, 1, 6, 59), "Sun, Nov 1, 2026, 1:59 AM CDT"],
+    [Date.UTC(2026, 10, 1, 7, 0), "Sun, Nov 1, 2026, 1:00 AM CST"],
+  ])("%d reads %s", (ms, text) => {
+    expect(chicagoLocal(ms)).toBe(text);
+  });
+
+  it("adds a Local string beside each time, keeps the number, and leaves other numbers and text alone", () => {
+    const at = Date.UTC(2026, 11, 10, 0, 0);
+    expect(withLocalTimes({ dueAt: at, startsAt: at, scheduledStart: at, showUntil: at, feeCents: at, capacity: 12, name: "dueAt", updatedAt: 5, soonestDueAt: null, items: [{ inAt: at }] })).toEqual({
+      dueAt: at, dueAtLocal: "Wed, Dec 9, 2026, 6:00 PM CST", startsAt: at, startsAtLocal: "Wed, Dec 9, 2026, 6:00 PM CST", scheduledStart: at, scheduledStartLocal: "Wed, Dec 9, 2026, 6:00 PM CST",
+      showUntil: at, showUntilLocal: "Wed, Dec 9, 2026, 6:00 PM CST", feeCents: at, capacity: 12, name: "dueAt", updatedAt: 5, soonestDueAt: null, items: [{ inAt: at, inAtLocal: "Wed, Dec 9, 2026, 6:00 PM CST" }],
+    });
+  });
+
+  it("comes back with every read, in one place", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ events: "read" }, "all");
+    await f.t.run(ctx => ctx.db.patch(f.ids.event, { startsAt: Date.UTC(2026, 11, 10, 0, 0), endsAt: Date.UTC(2026, 6, 4, 19, 30), signupClosesAt: Date.UTC(2026, 2, 8, 8, 0) }));
+    const event = ((await f.runOp(token, "events.get", { eventId: f.ids.event })).body.result as { event: Record<string, unknown> }).event;
+    expect(event).toMatchObject({
+      startsAt: Date.UTC(2026, 11, 10, 0, 0), startsAtLocal: "Wed, Dec 9, 2026, 6:00 PM CST", endsAt: Date.UTC(2026, 6, 4, 19, 30), endsAtLocal: "Sat, Jul 4, 2026, 2:30 PM CDT",
+      signupClosesAt: Date.UTC(2026, 2, 8, 8, 0), signupClosesAtLocal: "Sun, Mar 8, 2026, 3:00 AM CDT",
+    });
+    expect(event).not.toHaveProperty("capacityLocal");
+  });
+});
+
+describe("assistant operations: fundraisers.get hideZero", { timeout: SLOW_FIXTURE_MS }, () => {
+  it("leaves out students with $0 raised and keeps the totals", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ funds: "write" }, "assistant");
+    const posted = await f.runOp(token, "fundraisers.postTotals", { fundraiserId: f.ids.fundraiser, rows: [{ studentId: f.ids.ava, grossCents: 12_550 }], reason: "Freezer Raffle sheet, week 1", requestKey: "hide-zero-0001" });
+    expect(posted.body.status).toBe("done");
+    const job = await f.t.run(ctx => ctx.db.query("fundraiserPostingJobs").withIndex("by_fundraiserId", q => q.eq("fundraiserId", f.ids.fundraiser)).first());
+    for (let i = 0; i < 4; i++) {
+      const current = await f.t.run(ctx => ctx.db.get(job!._id));
+      if (current?.state !== "running") break;
+      await f.t.mutation(postingPage, { jobId: job!._id, cursor: current.cursor });
+    }
+    type Got = { totals: unknown; students: { items: { name: string; grossCents: number }[] } };
+    const everyone = (await f.runOp(token, "fundraisers.get", { fundraiserId: f.ids.fundraiser })).body.result as Got;
+    const raised = (await f.runOp(token, "fundraisers.get", { fundraiserId: f.ids.fundraiser, hideZero: true })).body.result as Got;
+    expect(everyone.students.items.map(item => item.name)).toEqual(["Ava Synthetic", "Ben Synthetic"]);
+    expect(raised.students.items).toMatchObject([{ name: "Ava Synthetic", grossCents: 12_550 }]);
+    expect(raised.totals).toEqual(everyone.totals);
+    expect(((await f.runOp(token, "fundraisers.get", { fundraiserId: f.ids.fundraiser, hideZero: false })).body.result as Got).students.items).toHaveLength(2);
+  });
+});
+
+describe("assistant operations: team money this connection added", { timeout: SLOW_FIXTURE_MS }, () => {
+  /** Adds one line through this key (waiting for the Coach's approval where the mode needs it) and returns its id. */
+  const addOwn = async (f: Fixture, token: string, label: string, requestKey: string) => {
+    const asked = await f.runOp(token, "fundraisers.postTeamAmounts", { fundraiserId: f.ids.fundraiser, lines: [{ label, amountCents: 5_000 }], reason: "Sponsor check, week 2", requestKey });
+    if (asked.body.status === "pending") expect((await f.as("coach").mutation(approve, { requestId: asked.body.requestId as Id<"assistantRequests"> })).status).toBe("approved");
+    return (await f.t.run(ctx => ctx.db.query("fundraiserTeamLines").take(20))).find(line => line.label === label)!._id;
+  };
+  const teamCents = async (f: Fixture) => (await f.t.run(ctx => ctx.db.get(f.ids.fundraiser)))?.teamOnlyCents ?? 0;
+  const removalAudit = async (f: Fixture) => (await f.t.run(ctx => ctx.db.query("audit").take(100))).find(row => row.action === "removeTeamMoney");
+  const personLine = async (f: Fixture, key: string) => (await f.as("coach").mutation(addTeamAmounts, { fundraiserId: f.ids.fundraiser, expectedRevision: (await f.t.run(ctx => ctx.db.get(f.ids.fundraiser)))!.revision, lines: [{ label: "By a person", amountCents: 700 }], idempotencyKey: key }))[0];
+  /** A line from before lines recorded their connection: it has the connection's name but no id. */
+  const olderLine = (f: Fixture, key: string) => f.t.run(async ctx => {
+    await ctx.db.patch(f.ids.fundraiser, { teamOnlyCents: ((await ctx.db.get(f.ids.fundraiser))!.teamOnlyCents ?? 0) + 300 });
+    return await ctx.db.insert("fundraiserTeamLines", { fundraiserId: f.ids.fundraiser, seasonId: f.ids.season, label: "Before key ids", amountCents: 300, reason: "Added: Before key ids", recordedBy: f.ids.people.coach.app, recordedAt: 1, idempotencyKey: key, viaAssistantKeyName: "Laptop" });
+  });
+
+  it.each<[AssistantConfirmationMode, "pending" | "done", "coach" | "auto" | "assistant"]>([["all", "pending", "coach"], ["sensitive", "done", "auto"], ["assistant", "done", "assistant"]])(
+    "under %s, removing a line this connection added is %s, and the history keeps it", async (mode, status, approval) => {
+      const f = await fixture();
+      const key = await f.newKeyFull({ funds: "write" }, mode);
+      const lineId = await addOwn(f, key.token, "Mistaken sponsor", "own-line-0001");
+      expect(await teamCents(f)).toBe(5_000);
+      const listedOps = (await f.call(key.token, "GET", "/operations")).body.operations as { name: string; approval: string; sensitive: boolean }[];
+      expect(listedOps.find(op => op.name === "fundraisers.removeTeamAmount")).toMatchObject({ sensitive: false, approval: mode === "all" ? "required" : "notRequired" });
+      const args = { lineId, reason: "Entered twice by mistake" };
+      const preview = await f.runOp(key.token, "fundraisers.removeTeamAmount", args, true);
+      expect(preview.body).toMatchObject({ status: "preview", needsApproval: mode === "all", preview: "Can I remove the team money line “Mistaken sponsor” ($50.00) from the “Freezer Raffle” fundraiser?", previewNote: ["The fundraiser's Raised and Team share go down by $50.00. No student's money changes.", "Reason: Entered twice by mistake"] });
+      const asked = await f.runOp(key.token, "fundraisers.removeTeamAmount", args);
+      expect(asked.body.status).toBe(status);
+      if (status === "pending") {
+        expect(await teamCents(f)).toBe(5_000);
+        expect((await f.as("coach").mutation(approve, { requestId: asked.body.requestId as Id<"assistantRequests"> })).status).toBe("approved");
+      }
+      expect(await teamCents(f)).toBe(0);
+      expect(await f.t.run(ctx => ctx.db.get(lineId))).toMatchObject({ removedAt: expect.any(Number), removedBy: f.ids.people.coach.app, removeReason: "Entered twice by mistake", amountCents: 5_000 });
+      expect(await removalAudit(f)).toMatchObject({ assistantKeyId: key.keyId, assistantKeyName: "Laptop", assistantApproval: approval, reason: "Entered twice by mistake" });
+      // The key's own read shows it removed, through this connection.
+      const lines = (await f.runOp(key.token, "fundraisers.teamLines", { fundraiserId: f.ids.fundraiser })).body.result as { items: Record<string, unknown>[]; totalCents: number };
+      expect(lines).toMatchObject({ totalCents: 0, items: [{ lineId, removed: true, removeReason: "Entered twice by mistake", removedThrough: "Laptop", canRemoveWithThisConnection: false }] });
+    });
+
+  it("lists each line with whether this connection added it, and shows no key ids", async () => {
+    const f = await fixture();
+    const mine = await f.newKeyFull({ funds: "write" }, "assistant"), other = await f.newKeyFull({ funds: "write" }, "assistant");
+    await addOwn(f, mine.token, "Mine", "mine-0001");
+    await addOwn(f, other.token, "Other connection", "other-0001");
+    await personLine(f, "person-line-0001");
+    await olderLine(f, "legacy-0001");
+    const response = await f.runOp(mine.token, "fundraisers.teamLines", { fundraiserId: f.ids.fundraiser });
+    const items = (response.body.result as { items: Record<string, unknown>[] }).items;
+    expect(Object.fromEntries(items.map(item => [item.label, [item.addedThrough, item.addedThroughThisConnection, item.canRemoveWithThisConnection]]))).toEqual({
+      "Mine": ["Laptop", true, true], "Other connection": ["Laptop", false, false], "By a person": [null, false, false], "Before key ids": ["Laptop", false, false],
+    });
+    expect(items.find(item => item.label === "By a person")).toMatchObject({ addedByName: "Synthetic coach", amountCents: 700, reason: "Added: By a person", removed: false });
+    expect(JSON.stringify(response.body)).not.toContain(mine.keyId);
+    expect(JSON.stringify(response.body)).not.toContain(other.keyId);
+  });
+
+  it.each<AssistantConfirmationMode>(["all", "sensitive", "assistant"])("under %s, refuses a line a person, another connection or an older version added, before anything reaches the Coach", async mode => {
+    const f = await fixture();
+    const key = await f.newKeyFull({ funds: "write" }, mode);
+    const other = await f.newKeyFull({ funds: "write" }, "assistant");
+    const otherLine = await addOwn(f, other.token, "Other connection", "other-0002");
+    const byPerson = await personLine(f, "person-line-0002");
+    const older = await olderLine(f, "legacy-0002");
+    const total = await teamCents(f);
+    const before = await f.footprint();
+    for (const lineId of [otherLine, byPerson, older]) for (const dryRun of [true, false]) {
+      const refused = await f.runOp(key.token, "fundraisers.removeTeamAmount", { lineId, reason: "Entered twice by mistake" }, dryRun);
+      expect(refused.status).toBe(422);
+      expect(refused.body.error?.message).toBe("Only a Coach can remove team money this assistant didn't add. Remove it on Money > Fundraisers.");
+    }
+    expect(await teamCents(f)).toBe(total);
+    expect(await f.footprint()).toEqual(before);
+    expect((await f.t.run(ctx => ctx.db.query("fundraiserTeamLines").take(10))).filter(line => line.removedAt !== undefined)).toEqual([]);
+  });
+
+  it("needs a reason of at least 8 characters, and keeps the app's own rules (closed, already removed)", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ funds: "write" }, "assistant");
+    const lineId = await addOwn(f, token, "Mistaken sponsor", "own-line-0003");
+    expect((await f.runOp(token, "fundraisers.removeTeamAmount", { lineId, reason: "oops" })).status).toBe(400);
+    await f.t.run(ctx => ctx.db.patch(f.ids.fundraiser, { state: "closed" }));
+    const closed = await f.runOp(token, "fundraisers.removeTeamAmount", { lineId, reason: "Entered twice by mistake" });
+    expect([closed.status, closed.body.error?.message]).toEqual([422, expect.stringMatching(/This fundraiser is closed, so team money can't change/)]);
+    await f.t.run(ctx => ctx.db.patch(f.ids.fundraiser, { state: "draft" }));
+    expect((await f.runOp(token, "fundraisers.removeTeamAmount", { lineId, reason: "Entered twice by mistake" })).body.status).toBe("done");
+    const again = await f.runOp(token, "fundraisers.removeTeamAmount", { lineId, reason: "Entered twice by mistake" });
+    expect([again.status, again.body.error?.message]).toEqual([422, expect.stringMatching(/already removed/)]);
+    expect(await teamCents(f)).toBe(0);
+  });
+
+  it("is refused without Student funds write access", async () => {
+    const f = await fixture();
+    const writer = await f.newKey({ funds: "write" }, "assistant");
+    const lineId = await addOwn(f, writer, "Mistaken sponsor", "own-line-0004");
+    const reader = await f.newKey({ funds: "read" }, "assistant");
+    expect((await f.runOp(reader, "fundraisers.removeTeamAmount", { lineId, reason: "Entered twice by mistake" })).status).toBe(403);
+  });
+});
+
+describe("assistant operations: announcements.update", { timeout: SLOW_FIXTURE_MS }, () => {
+  const posted = (f: Fixture) => f.t.run(ctx => ctx.db.insert("teamAnnouncements", { seasonId: f.ids.season, audience: "students", title: "Old title", body: "Old body", authorId: f.ids.people.coach.app, authorRole: "coach", pinned: false, createdAt: Date.now(), updatedAt: Date.now() }));
+  const row = (f: Fixture, id: Id<"teamAnnouncements">) => f.t.run(ctx => ctx.db.get(id));
+
+  it.each<[AssistantConfirmationMode, "pending" | "done"]>([["all", "pending"], ["sensitive", "pending"], ["assistant", "done"]])("under %s an edit is %s (announcements are sensitive)", async (mode, status) => {
+    const f = await fixture();
+    const token = await f.newKey({ announcements: "write" }, mode);
+    const announcementId = await posted(f);
+    const args = { announcementId, title: "New title", body: "New body" };
+    const asked = await f.runOp(token, "announcements.update", args);
+    expect(asked.body.status).toBe(status);
+    expect(((await f.call(token, "GET", "/operations")).body.operations as { name: string; sensitive: boolean }[]).find(op => op.name === "announcements.update")?.sensitive).toBe(true);
+    if (status === "pending") {
+      expect(await row(f, announcementId)).toMatchObject({ title: "Old title", body: "Old body" });
+      expect((await f.as("coach").mutation(approve, { requestId: asked.body.requestId as Id<"assistantRequests"> })).status).toBe("approved");
+    }
+    expect(await row(f, announcementId)).toMatchObject({ title: "New title", body: "New body", audience: "students", pinned: false });
+    expect((await f.t.run(ctx => ctx.db.query("audit").take(100))).find(entry => entry.action === "updateAnnouncement")).toMatchObject({ assistantKeyName: "Laptop", assistantApproval: mode === "assistant" ? "assistant" : "coach" });
+  });
+
+  it("asks one question from the records with the old and the new text, and a preview changes nothing", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ announcements: "write" }, "all");
+    const announcementId = await posted(f);
+    const before = await f.footprint();
+    const preview = await f.runOp(token, "announcements.update", { announcementId, body: "Bring a \"synthetic\" jacket", audience: "both", showUntil: Date.now() + 5 * DAY }, true);
+    expect(preview.body).toMatchObject({
+      status: "preview", needsApproval: true,
+      preview: "Can I change this announcement to Students and Parents? People who already got it are not sent it again.",
+      previewNote: ["Was: “Old title: Old body”", "Now: “Old title: Bring a 'synthetic' jacket”"],
+      previewLines: ["Message: “Old body” → “Bring a 'synthetic' jacket”", "Audience: Students → Students and Parents", expect.stringMatching(/^Show until: none → [A-Z][a-z]{2} \d{1,2}, \d{4}$/)],
+    });
+    expect(await f.footprint()).toEqual(before);
+    expect(await row(f, announcementId)).toMatchObject({ body: "Old body", audience: "students" });
+  });
+
+  it("removes a title with an empty one, and says so when nothing would change", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ announcements: "write" }, "assistant");
+    const announcementId = await posted(f);
+    expect((await f.runOp(token, "announcements.update", { announcementId, title: "" })).body.status).toBe("done");
+    expect((await row(f, announcementId))?.title).toBeUndefined();
+    const same = await f.runOp(token, "announcements.update", { announcementId, body: "Old body" });
+    expect([same.status, same.body.error?.message]).toEqual([422, expect.stringMatching(/^Nothing to change/)]);
+  });
+
+  it("stops an approval when the announcement was edited meanwhile, and refuses a removed one", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ announcements: "write" }, "all");
+    const announcementId = await posted(f);
+    const asked = await f.runOp(token, "announcements.update", { announcementId, body: "New body" });
+    await f.as("coach").mutation(editAnnouncement, { id: announcementId, title: "Old title", body: "Edited by a Coach" });
+    expect(await f.as("coach").mutation(approve, { requestId: asked.body.requestId as Id<"assistantRequests"> })).toMatchObject({ status: "failed", failureMessage: expect.stringMatching(/Something changed after the assistant asked/) });
+    expect((await row(f, announcementId))?.body).toBe("Edited by a Coach");
+    await f.t.run(ctx => ctx.db.patch(announcementId, { archivedAt: Date.now() }));
+    const gone = await f.runOp(token, "announcements.update", { announcementId, body: "Newer body" });
+    expect([gone.status, gone.body.error?.message]).toEqual([422, expect.stringMatching(/was removed/)]);
+  });
+
+  it("is never a way to delete: no operation deletes, archives or purges, and the only removal is team money this connection added", async () => {
+    const f = await fixture();
+    const operations = Object.keys(ASSISTANT_OPERATIONS);
+    expect(operations.filter(name => /delete|archive|purge|destroy|remove/i.test(name))).toEqual(["fundraisers.removeTeamAmount"]);
+    expect(operations.filter(name => name.startsWith("announcements."))).toEqual(["announcements.list", "announcements.create", "announcements.update"]);
+    const token = await f.newKey(ALL_WRITE, "assistant");
+    for (const operation of ["announcements.delete", "announcements.archive", "announcements.remove"]) expect((await f.runOp(token, operation, {})).status).toBe(404);
   });
 });

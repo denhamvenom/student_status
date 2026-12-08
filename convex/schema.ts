@@ -79,6 +79,8 @@ export default defineSchema({
   fundraiserTeamLines: defineTable({
     fundraiserId: v.id("fundraisers"), seasonId: v.id("seasons"), label: v.string(), amountCents: v.number(), note: v.optional(v.string()),
     reason: v.string(), recordedBy: v.id("appUsers"), recordedAt: v.number(), idempotencyKey: v.string(), viaAssistantKeyName: v.optional(v.string()),
+    // The connection that added the line (never sent to a client): only that same connection may remove it. Lines added before this existed have none.
+    viaAssistantKeyId: v.optional(v.id("assistantKeys")),
     removedAt: v.optional(v.number()), removedBy: v.optional(v.id("appUsers")), removeReason: v.optional(v.string()),
   }).index("by_fundraiserId", ["fundraiserId"]).index("by_seasonId", ["seasonId"]),
   fundraiserStudentTotals: defineTable({

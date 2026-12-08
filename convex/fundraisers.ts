@@ -51,6 +51,17 @@ export async function listFundraisersFor(ctx: QueryCtx, actor: AppUser, paginati
   return { page: page.page, isDone: page.isDone, continueCursor: page.continueCursor, capabilities: fundraisingCapabilities(actor) };
 }
 
+/**
+ * Fundraisers whose name contains every word of `terms` (lower case), newest change first, for this actor. A bounded read of the
+ * season's fundraisers (at most 100), paged by position: `offset` is how many matches to skip.
+ */
+export async function searchFundraisersFor(ctx: QueryCtx, actor: AppUser, terms: string[], offset: number, limit: number) {
+  authorizedActor(actor); const season = await activeSeason(ctx);
+  const rows = await ctx.db.query("fundraisers").withIndex("by_seasonId_and_updatedAt", q => q.eq("seasonId", season._id)).order("desc").take(100);
+  const matches = rows.filter(row => terms.every(term => row.nameKey.includes(term)));
+  return { page: matches.slice(offset, offset + limit), hasMore: matches.length > offset + limit };
+}
+
 export const create = mutation({
   args: { name: v.string(), teamBps: v.number(), studentBps: v.number(), idempotencyKey: v.string() }, returns: v.id("fundraisers"),
   handler: async (ctx, args) => {
@@ -184,8 +195,9 @@ export async function addTeamAmountsFor(ctx: MutationCtx, actor: AppUser, args: 
   if (fundraiser.revision !== args.expectedRevision) throw new ConvexError("This fundraiser changed since you opened it. Reload to see the latest, then try again.");
   if (existing.length + lines.length > TEAM_LINE_CAP) throw new ConvexError(`A fundraiser can hold ${TEAM_LINE_CAP} team money lines, including removed ones. Ask a Coach how to record more.`);
   const now = Date.now(); const ids: Id<"fundraiserTeamLines">[] = [];
-  const via = assistantRunMarker(ctx)?.keyName;
-  for (const line of effective) ids.push(await ctx.db.insert("fundraiserTeamLines", { fundraiserId: fundraiser._id, seasonId: fundraiser.seasonId, ...line, recordedBy: actor._id, recordedAt: now, idempotencyKey: args.idempotencyKey, ...(via ? { viaAssistantKeyName: via } : {}) }));
+  const marker = assistantRunMarker(ctx);
+  const via = marker ? { viaAssistantKeyName: marker.keyName, viaAssistantKeyId: marker.keyId } : {};
+  for (const line of effective) ids.push(await ctx.db.insert("fundraiserTeamLines", { fundraiserId: fundraiser._id, seasonId: fundraiser.seasonId, ...line, recordedBy: actor._id, recordedAt: now, idempotencyKey: args.idempotencyKey, ...via }));
   const total = lines.reduce((sum, line) => sum + line.amountCents, 0);
   await ctx.db.patch(fundraiser._id, { teamOnlyCents: (fundraiser.teamOnlyCents ?? 0) + total, revision: fundraiser.revision + 1, updatedAt: now });
   await audit(ctx, actor, "fundraisers", fundraiser._id, "addTeamMoney", { teamOnlyCents: fundraiser.teamOnlyCents ?? 0 }, { teamOnlyCents: (fundraiser.teamOnlyCents ?? 0) + total, lines: lines.map(line => ({ label: line.label, amountCents: line.amountCents })) }, given || effective.map(line => line.reason).join("; ").slice(0, 1000));

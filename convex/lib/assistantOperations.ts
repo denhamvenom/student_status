@@ -5,7 +5,7 @@ import {
 } from "../../shared/assistant-keys";
 import { activeSeason, requireRole } from "./access";
 import { financeRow } from "./financeRow";
-import { rosterDetailFor, rosterDirectoryFor } from "../coachRoster";
+import { directoryRowFor, rosterDetailFor, rosterDirectoryFor } from "../coachRoster";
 import { firstState, verifyFirstForActor } from "../firstRegistration";
 import { eventReadinessFor, listEventsFor, readinessEventsFor } from "../app";
 import { eventWorkspaceForActor, updateEventSettingsForActor, type EventSettingsChange } from "../eventOperations";
@@ -14,13 +14,14 @@ import { permissionWorkspaceFor } from "../permissions";
 import { roomWorkspaceFor } from "../rooms";
 import { authorizeActor, chargesFor, owedSummaryFor } from "../financeDetails";
 import { healthStatusFor } from "../workflowSummaries";
-import { createAnnouncementFor, staffAnnouncementsFor, type NewAnnouncement } from "../announcements";
+import { createAnnouncementFor, staffAnnouncementsFor, updateAnnouncementFor, type NewAnnouncement } from "../announcements";
 import { ConvexError } from "convex/values";
 import { assistantError, day, nothingToChange, page, pageOptions, plural, quoted, studentName, when, type Args, type ReadOperation, type WriteOperation } from "./assistantOpKit";
 import { FUNDS_OPERATIONS } from "./assistantFundsOps";
 import { FEES_OPERATIONS } from "./assistantFeesOps";
 import { ROSTER_OPERATIONS } from "./assistantRosterOps";
 import { EVENT_OPERATIONS } from "./assistantEventOps";
+import { LIST_OPERATIONS, scanActiveStudents, searchTerms, studentMatches } from "./assistantListOps";
 
 export { assistantError, type WriteOperation } from "./assistantOpKit";
 
@@ -130,17 +131,41 @@ function settingChanges(event: Doc<"events">, args: Args) {
 const AUDIENCE_LABELS: Record<string, string> = { students: "Students", parents: "Parents", both: "Students and Parents", staff: "Mentors and Travel Leads", everyone: "Everyone" };
 
 /**
+ * An announcement as it is now and as the edit would leave it (the same cleaning the app applies: the message's line breaks and
+ * the title's spaces trimmed). Refuses one that was removed or is from an earlier season, and an edit that changes nothing.
+ */
+async function announcementChange(ctx: QueryCtx, args: Args) {
+  const row = await ctx.db.get(args.announcementId as Id<"teamAnnouncements">);
+  if (!row || row.archivedAt !== undefined) throw new ConvexError("This announcement was removed. Reload to see current announcements.");
+  if (row.seasonId !== (await activeSeason(ctx))._id) throw new ConvexError("This announcement is from an earlier season. Reload to see this season's announcements.");
+  const title = args.title === undefined ? row.title ?? undefined : String(args.title).trim() || undefined;
+  const body = args.body === undefined ? row.body : String(args.body).replace(/\r\n?/g, "\n").trim();
+  const audience = (args.audience as string | undefined) ?? row.audience ?? "students";
+  const showUntil = args.showUntil === undefined ? row.showUntil : args.showUntil === null ? undefined : args.showUntil as number;
+  const change = { title, body, audience: audience as NonNullable<Doc<"teamAnnouncements">["audience"]>, showUntil };
+  if (title === (row.title ?? undefined) && body === row.body && audience === (row.audience ?? "students") && showUntil === row.showUntil) throw nothingToChange("Nothing to change: the announcement already says that.");
+  return { row, change };
+}
+
+/**
  * Owner decision (December 2, 2026): what a key may send about students. Every read below builds its result field by
  * field from an allow-list: names, subteams and groups, event signups, fees, payments and funds, attendance, FIRST and
  * form status. Never health details (only complete or not), and never phone numbers, emails or home addresses of
  * students, parents, guardians or emergency contacts. Nothing from an app query is passed through whole.
  */
-const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fundraisers.get">> = {
+const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fundraisers.get" | "fundraisers.teamLines" | keyof typeof LIST_OPERATIONS>> = {
   "roster.list": {
-    run: async ({ ctx, actor, args }) => page(await rosterDirectoryFor(ctx, actor, { paginationOpts: pageOptions(args) }), row => ({
-      studentId: row.studentId, name: row.name, lastName: row.lastName, subteam: row.subteam, secondarySubteam: row.secondarySubteam, leadership: row.leadership,
-      travelTeam: row.travelTeam, active: row.active, grade: row.grade, hasAccount: row.connected,
-    })),
+    run: async ({ ctx, actor, args }) => {
+      const item = (row: Awaited<ReturnType<typeof directoryRowFor>>) => ({
+        studentId: row.studentId, name: row.name, lastName: row.lastName, subteam: row.subteam, secondarySubteam: row.secondarySubteam, leadership: row.leadership,
+        travelTeam: row.travelTeam, active: row.active, grade: row.grade, hasAccount: row.connected,
+      });
+      const terms = searchTerms(args.search);
+      if (!terms) return page(await rosterDirectoryFor(ctx, actor, { paginationOpts: pageOptions(args) }), item);
+      // A name search looks through the active students (a bounded walk) and shows the same fields as the plain list.
+      requireRole(actor, "coach");
+      return await scanActiveStudents(ctx, args, pageOptions(args).numItems, async student => studentMatches(student, terms) ? item(await directoryRowFor(ctx, student)) : null);
+    },
   },
   "roster.get": {
     run: async ({ ctx, actor, args, now }) => {
@@ -292,7 +317,7 @@ const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fu
   },
 };
 
-const OLDER_WRITES: Pick<Registry, "first.verify" | "events.updateSettings" | "announcements.create"> = {
+const OLDER_WRITES: Pick<Registry, "first.verify" | "events.updateSettings" | "announcements.create" | "announcements.update"> = {
   "first.verify": {
     preview: async (ctx, _actor, args) => {
       const name = await studentName(ctx, args.studentId as Id<"students">);
@@ -350,9 +375,37 @@ const OLDER_WRITES: Pick<Registry, "first.verify" | "events.updateSettings" | "a
     fingerprint: async () => "new",
     run: async (ctx, actor, args) => ({ announcementId: await createAnnouncementFor(ctx, actor, args as NewAnnouncement) }),
   },
+  "announcements.update": {
+    preview: async (ctx, _actor, args) => {
+      const { row, change } = await announcementChange(ctx, args);
+      const audience = AUDIENCE_LABELS[change.audience];
+      const text = (title: string | undefined, body: string) => `${title ? `${title}: ` : ""}${body}`;
+      const lines = [
+        ...(change.title !== (row.title ?? undefined) ? [`Title: ${row.title ? quoted(row.title) : "none"} → ${change.title ? quoted(change.title) : "none"}`] : []),
+        ...(change.body !== row.body ? [`Message: ${quoted(row.body)} → ${quoted(change.body)}`] : []),
+        ...(change.audience !== (row.audience ?? "students") ? [`Audience: ${AUDIENCE_LABELS[row.audience ?? "students"]} → ${audience}`] : []),
+        ...(change.showUntil !== (row.showUntil ?? undefined) ? [`Show until: ${row.showUntil === undefined ? "none" : day(row.showUntil)} → ${change.showUntil === undefined ? "none" : day(change.showUntil)}`] : []),
+      ];
+      return {
+        summary: `Can I change this announcement to ${audience}? People who already got it are not sent it again.`,
+        note: [`Was: ${quoted(text(row.title ?? undefined, row.body))}`, `Now: ${quoted(text(change.title, change.body))}`],
+        lines,
+      };
+    },
+    // The announcement as it is now: any edit, pin change or removal since the Coach saw the question stops the approval.
+    fingerprint: async (ctx, args) => {
+      const row = await ctx.db.get(args.announcementId as Id<"teamAnnouncements">);
+      return JSON.stringify(row ? [row.seasonId, row.updatedAt, row.archivedAt ?? null, row.pinned, row.title ?? null, row.body, row.audience ?? "students", row.showUntil ?? null] : null);
+    },
+    run: async (ctx, actor, args) => {
+      const { row, change } = await announcementChange(ctx, args);
+      await updateAnnouncementFor(ctx, actor, { id: row._id, ...(change.title ? { title: change.title } : {}), body: change.body, audience: change.audience, ...(change.showUntil !== undefined ? { showUntil: change.showUntil } : {}) });
+      return { announcementId: row._id, updated: true };
+    },
+  },
 };
 
-export const ASSISTANT_REGISTRY: Registry = { ...READ_OPERATIONS, ...OLDER_WRITES, ...FUNDS_OPERATIONS, ...FEES_OPERATIONS, ...ROSTER_OPERATIONS, ...EVENT_OPERATIONS };
+export const ASSISTANT_REGISTRY: Registry = { ...READ_OPERATIONS, ...LIST_OPERATIONS, ...OLDER_WRITES, ...FUNDS_OPERATIONS, ...FEES_OPERATIONS, ...ROSTER_OPERATIONS, ...EVENT_OPERATIONS };
 
 export function isReadOperation(name: AssistantOperationName) {
   return ASSISTANT_OPERATIONS[name].access === "read";

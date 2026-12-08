@@ -18,7 +18,8 @@ export function assistantError(code: AssistantErrorCode, message: string, nextSt
 }
 
 export type Args = Record<string, unknown>;
-export type ReadContext = { ctx: QueryCtx; actor: AppUser; args: Args; scopes: AssistantScopes; now: number };
+/** `keyId` is the key or connection making the read, for the few reads that depend on which one it is (its own requests, the team money it added). */
+export type ReadContext = { ctx: QueryCtx; actor: AppUser; args: Args; scopes: AssistantScopes; now: number; keyId: Id<"assistantKeys"> };
 export type ReadOperation = { run: (input: ReadContext) => Promise<unknown> };
 
 /**

@@ -210,11 +210,18 @@ export async function createAnnouncementFor(ctx: MutationCtx, author: AppUser, a
 }
 
 /** Replaces the title, message and Show until date. The author and pin order stay the same. */
+const updateArgs = v.object({ id: v.id("teamAnnouncements"), title: v.optional(v.string()), body: v.string(), showUntil: v.optional(v.number()), audience: v.optional(audience) });
+export type AnnouncementUpdate = Infer<typeof updateArgs>;
 export const update = mutation({
-  args: { id: v.id("teamAnnouncements"), title: v.optional(v.string()), body: v.string(), showUntil: v.optional(v.number()), audience: v.optional(audience) },
+  args: updateArgs.fields,
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const { actor, season } = await requireManager(ctx);
+  handler: async (ctx, args) => updateAnnouncementFor(ctx, await viewer(ctx), args),
+});
+
+/** Edit an announcement as this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function updateAnnouncementFor(ctx: MutationCtx, user: AppUser, args: AnnouncementUpdate): Promise<null> {
+  {
+    const { actor, season } = await managerFor(ctx, user);
     const row = await currentAnnouncement(ctx, args.id, season._id);
     if (row.urgent && actor.role !== "coach") throw new ConvexError(URGENT_COACH_ONLY);
     const targetAudience = args.audience ?? destinationOf(row);
@@ -228,8 +235,8 @@ export const update = mutation({
     await ctx.db.patch("teamAnnouncements", row._id, { title: content.title, body: content.body, showUntil, audience: targetAudience, updatedAt: now });
     await audit(ctx, actor, "teamAnnouncements", row._id, "updateAnnouncement", auditView(row), auditView({ ...row, ...content, showUntil, audience: targetAudience }));
     return null;
-  },
-});
+  }
+}
 
 export const pin = mutation({
   args: { id: v.id("teamAnnouncements") },

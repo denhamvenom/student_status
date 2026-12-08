@@ -40,7 +40,9 @@
  *
  * List operations take `{ cursor?: string | null, limit?: number }` and return `{ items, nextCursor }`
  * (`nextCursor` is null on the last page). Ids are Convex document ids as strings. Money is integer cents.
- * Times are Unix milliseconds. List arguments (kind "list") have `maxItems`; a longer list is a 400 that says to split it.
+ * Times are Unix milliseconds, and every result field that is a time (dueAt, startsAt, createdAt, ...) also comes with a sibling
+ * string `<name>Local` in Team 8044's time zone (America/Chicago), for example dueAt -> dueAtLocal: "Tue, Dec 9, 2026, 6:00 PM CST".
+ * List arguments (kind "list") have `maxItems`; a longer list is a 400 that says to split it.
  * Money writes take a `requestKey`: the same change sent again with the same key is not made twice.
  *
  * Never possible with any key: creating, changing or revoking keys; changing roles, accounts or sign-in emails; linking
@@ -166,6 +168,16 @@ export const ASSISTANT_UNTRUSTED_NOTICE = "Venom Status data follows. Names, not
 export const ASSISTANT_REQUEST_STATUSES = ["pending", "approved", "denied", "expired", "failed", "done"] as const;
 export type AssistantRequestStatusName = (typeof ASSISTANT_REQUEST_STATUSES)[number];
 
+/** One plain sentence per request status, shown with every request (check_request and requests.list). */
+export const ASSISTANT_REQUEST_SUMMARY: Record<AssistantRequestStatusName, string> = {
+  pending: "Still waiting for the Coach to approve it in Venom Status.",
+  approved: "The Coach approved it and the change was made.",
+  denied: "The Coach denied it. Nothing was changed.",
+  expired: "It wasn't approved in time. Nothing was changed. You can ask again.",
+  failed: "Venom Status didn't make the change, for example because the records changed after you asked. See failureMessage. Nothing was changed.",
+  done: "The change was made right away.",
+};
+
 /** Arguments are described with this small schema so an MCP server can build tool input schemas from it. */
 export type AssistantScalarArgSpec =
   | { kind: "id"; table: string; description: string; optional?: boolean }
@@ -191,6 +203,7 @@ const PAGE_ARGS = {
   cursor: { kind: "string", maxLength: 4000, optional: true, nullable: true, description: "nextCursor from the previous page; omit for the first page." },
   limit: { kind: "number", integer: true, min: 1, max: 50, optional: true, description: "Items per page, 1 to 50 (default 25)." },
 } as const satisfies AssistantArgsSpec;
+const SEARCH = { kind: "string", minLength: 1, maxLength: 60, optional: true, description: "Part of a name to look for, any capitalization. Several words must all match." } as const satisfies AssistantScalarArgSpec;
 const STUDENT = { studentId: { kind: "id", table: "students", description: "The student's id (from roster.list)." } } as const satisfies AssistantArgsSpec;
 const EVENT = { eventId: { kind: "id", table: "events", description: "The event's id (from events.list)." } } as const satisfies AssistantArgsSpec;
 const STUDENT_ID = { kind: "id", table: "students", description: "A student's id (from roster.list)." } as const satisfies AssistantScalarArgSpec;
@@ -215,13 +228,21 @@ export const ASSISTANT_LIMITS = {
 } as const;
 
 /**
- * `sensitive`: a write outside a sensitive area that still always waits for approval, because it can add or cancel fees,
- * tell families, void signed forms or update Team Calendar.
+ * "requests" is not an area a Coach grants: it holds the one read of a connection's own requests (requests.list), which every
+ * key and connection may use without any area's access.
  */
-type OperationDefinition = { category: AssistantCategory; access: "read" | "write"; label: string; description: string; args: AssistantArgsSpec; sensitive?: true };
+export type AssistantOperationCategory = AssistantCategory | "requests";
+
+/**
+ * `sensitive: true`: a write outside a sensitive area that still always waits for approval, because it can add or cancel fees,
+ * tell families, void signed forms or update Team Calendar. `sensitive: false`: a write inside a sensitive area that follows the
+ * connection's own choice instead (waits under "Confirm every change", runs right away otherwise); only for a change the
+ * server confines further (fundraisers.removeTeamAmount: only a line this same connection added).
+ */
+type OperationDefinition = { category: AssistantOperationCategory; access: "read" | "write"; label: string; description: string; args: AssistantArgsSpec; sensitive?: boolean };
 
 export const ASSISTANT_OPERATIONS = {
-  "roster.list": { category: "roster", access: "read", label: "List students", description: "Active students this season: name, subteam, grade, Travel Team, groups and whether they have an account.", args: { ...PAGE_ARGS } },
+  "roster.list": { category: "roster", access: "read", label: "List students", description: "Active students this season: name, subteam, grade, Travel Team, groups and whether they have an account. Pass search to find students by name (first, last, legal or preferred name, any part, any capitalization) instead of paging the whole roster; with search a page can be short or empty while nextCursor is set, so keep going until it is null.", args: { ...PAGE_ARGS, search: SEARCH } },
   "roster.get": { category: "roster", access: "read", label: "Student record", description: "One student's record: names, subteam, groups, Travel Team, Room type, account, parents' names, next event and readiness. Never phone numbers, emails, addresses, health or money details.", args: { ...STUDENT } },
   "first.list": { category: "first", access: "read", label: "FIRST registration status", description: "FIRST registration status for active students, with the revision needed to verify.", args: { ...PAGE_ARGS } },
   "first.verify": { category: "first", access: "write", label: "Verify FIRST registration", description: "Mark a student's FIRST team invitation and Consent & Release as verified.", args: { ...STUDENT, expectedRevision: { kind: "number", integer: true, min: 0, description: "revision from first.list." }, teamAccepted: { kind: "literalTrue", description: "Must be true: the team invitation was accepted in FIRST." }, consentRelease: { kind: "literalTrue", description: "Must be true: Consent & Release is complete in FIRST." } } },
@@ -235,17 +256,24 @@ export const ASSISTANT_OPERATIONS = {
   "rooms.workspace": { category: "rooms", access: "read", label: "Event rooming", description: "Room groups and room choices for one overnight event.", args: { ...EVENT } },
   "fees.charges": { category: "fees", access: "read", label: "Student fees", description: "A page of one student's fees with Paid so far and due dates.", args: { ...STUDENT, ...PAGE_ARGS, limit: { ...PAGE_ARGS.limit, max: 25, description: "Items per page, 1 to 25 (default 25)." } } },
   "fees.owedSummary": { category: "fees", access: "read", label: "Balance due summary", description: "A student's total Balance due and the soonest due date.", args: { ...STUDENT } },
+  "fees.whoOwes": { category: "fees", access: "read", label: "Who owes", description: "Students with a Balance due, in one call: name, studentId, amount owed and their oldest (soonest) due date, the same numbers as fees.owedSummary. A page can be short or empty while nextCursor is set, so keep going until it is null.", args: { ...PAGE_ARGS } },
   "funds.balance": { category: "funds", access: "read", label: "Available funds", description: "A student's Unused payments and Fundraising credit.", args: { ...STUDENT } },
   "health.status": { category: "health", access: "read", label: "Health information status", description: "Whether a student's health information is confirmed, entered or missing. Never the details.", args: { ...STUDENT } },
+  "permissions.missing": { category: "permissions", access: "read", label: "Permission forms missing", description: "Students who still have no complete permission form: for one event (eventId) or for the next upcoming events that need a form. Each row has the student, the event and the status (notSigned, inReview or needsCorrection). Confirmed signups only. No health details. A page can be short while nextCursor is set, so keep going until it is null.", args: { eventId: { kind: "id", table: "events", optional: true, description: "One event's id (from events.list). Omit for the next upcoming events that need a form." }, ...PAGE_ARGS } },
+  "health.incomplete": { category: "health", access: "read", label: "Health information incomplete", description: "Students whose health information is not complete: name, studentId and status only. Never any health details. A page can be short or empty while nextCursor is set, so keep going until it is null.", args: { ...PAGE_ARGS } },
   "announcements.list": { category: "announcements", access: "read", label: "List announcements", description: "Pinned announcements and the newest unpinned ones.", args: {} },
   "announcements.create": { category: "announcements", access: "write", label: "Post an announcement", description: "Post an announcement and notify its audience.", args: { title: { kind: "string", maxLength: 80, optional: true, description: "Optional title." }, body: { kind: "string", maxLength: 500, description: "Message." }, audience: { kind: "enum", values: ["students", "parents", "both", "staff", "everyone"], optional: true, description: "Who sees it (default students)." }, pin: { kind: "boolean", description: "Pin it to Home." }, showUntil: { kind: "number", optional: true, description: "Optional time it stops showing." }, urgent: { kind: "boolean", optional: true, description: "Send as urgent (delivered right away)." } } },
+  "announcements.update": { category: "announcements", access: "write", label: "Edit an announcement", description: "Change the title, message, audience or Show until time of an announcement that is already posted (id from announcements.list). Omit a field to keep it; an empty title removes the title; null showUntil clears it. People who already got it are not sent it again. There is no delete.", args: { announcementId: { kind: "id", table: "teamAnnouncements", description: "The announcement's id (from announcements.list)." }, title: { kind: "string", maxLength: 80, optional: true, description: "New title, or an empty text to remove the title." }, body: { kind: "string", minLength: 1, maxLength: 500, optional: true, description: "New message." }, audience: { kind: "enum", values: ["students", "parents", "both", "staff", "everyone"], optional: true, description: "Who sees it." }, showUntil: { kind: "number", optional: true, nullable: true, description: "New time it stops showing, or null for none." } } },
+  "requests.list": { category: "requests", access: "read", label: "This connection's requests", description: "The requests this connection made (changes that waited for the Coach, and changes made right away), newest first, with the same fields check_request returns. Waiting ones by default; pass status for another kind. Only this connection's own requests, never anyone else's.", args: { status: { kind: "enum", values: ASSISTANT_REQUEST_STATUSES, optional: true, description: "pending (default), approved, denied, expired, failed or done." }, limit: { kind: "number", integer: true, min: 1, max: 25, optional: true, description: "How many, 1 to 25 (default 10)." } } },
 
   // Fundraisers (Money → Fundraisers).
-  "fundraisers.list": { category: "funds", access: "read", label: "List fundraisers", description: "This season's fundraisers, newest change first: name, state, split and revision.", args: { ...PAGE_ARGS, limit: { ...PAGE_ARGS.limit, max: 30, description: "Items per page, 1 to 30 (default 25)." } } },
-  "fundraisers.get": { category: "funds", access: "read", label: "Fundraiser totals", description: "One fundraiser's split, state and totals, and a page of active students with the gross amount posted for each, their Fundraising credit and the team share.", args: { fundraiserId: { kind: "id", table: "fundraisers", description: "The fundraiser's id (from fundraisers.list)." }, ...PAGE_ARGS, limit: { ...PAGE_ARGS.limit, max: 30, description: "Students per page, 1 to 30 (default 25)." } } },
+  "fundraisers.list": { category: "funds", access: "read", label: "List fundraisers", description: "This season's fundraisers, newest change first: name, state, split and revision. Pass search to find a fundraiser by part of its name.", args: { ...PAGE_ARGS, limit: { ...PAGE_ARGS.limit, max: 30, description: "Items per page, 1 to 30 (default 25)." }, search: SEARCH } },
+  "fundraisers.get": { category: "funds", access: "read", label: "Fundraiser totals", description: "One fundraiser's split, state and totals, and a page of active students with the gross amount posted for each, their Fundraising credit and the team share. Pass hideZero: true to leave out students with $0 raised (the totals do not change; a page can then be short, so keep going until nextCursor is null).", args: { fundraiserId: { kind: "id", table: "fundraisers", description: "The fundraiser's id (from fundraisers.list)." }, ...PAGE_ARGS, limit: { ...PAGE_ARGS.limit, max: 30, description: "Students per page, 1 to 30 (default 25)." }, hideZero: { kind: "boolean", optional: true, description: "true to leave out students with $0 raised." } } },
+  "fundraisers.teamLines": { category: "funds", access: "read", label: "Team money lines", description: "One fundraiser's team money lines, newest first, with removed ones kept as history: label, amount, note, who added and removed each (and through which connection), and addedThroughThisConnection, which says whether this connection added it and so may remove it with fundraisers.removeTeamAmount.", args: { fundraiserId: { kind: "id", table: "fundraisers", description: "The fundraiser's id (from fundraisers.list)." } } },
   "fundraisers.create": { category: "funds", access: "write", label: "Create a fundraiser", description: "Create a fundraiser for this season with its split. studentBps + teamBps must be 10000 (basis points: 6000 = 60%). Only a Coach can do this.", args: { name: { kind: "string", minLength: 1, maxLength: 150, description: "Fundraiser name, unique this season." }, studentBps: { kind: "number", integer: true, min: 0, max: 10000, description: "Share of each gross amount that becomes the student's Fundraising credit, in basis points (6000 = 60%)." }, teamBps: { kind: "number", integer: true, min: 0, max: 10000, description: "Share the team keeps, in basis points. studentBps + teamBps = 10000." }, ...REQUEST_KEY } },
   "fundraisers.postTotals": { category: "funds", access: "write", label: "Post fundraiser totals", description: `Set each student's total gross amount raised for one fundraiser (the running total, not an increase). The fundraiser's split turns it into Fundraising credit and team share. Up to ${ASSISTANT_LIMITS.fundraiserRows} students per request; send the rest in another request after this one finishes posting.`, args: { fundraiserId: { kind: "id", table: "fundraisers", description: "The fundraiser's id (from fundraisers.list)." }, rows: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.fundraiserRows, uniqueBy: "studentId", description: "One row per student: { studentId, grossCents }.", item: { kind: "object", fields: { studentId: STUDENT_ID, grossCents: { kind: "number", integer: true, min: 0, description: "The student's total gross amount raised, in cents." } } } }, ...MONEY_REASON, ...REQUEST_KEY } },
-  "fundraisers.postTeamAmounts": { category: "funds", access: "write", label: "Add team money to a fundraiser", description: "Add money from sponsors, mentors or others that belongs to the team (never to a student) to one fundraiser, up to 20 lines per request. It counts in the fundraiser's Raised and Team share. No student's money changes. Only a Coach can approve it. A line with the same name and amount as one already on the fundraiser is refused unless allowDuplicate is true. Lines cannot be removed this way.", args: { fundraiserId: { kind: "id", table: "fundraisers", description: "The fundraiser's id (from fundraisers.list)." }, lines: { kind: "list", minItems: 1, maxItems: 20, description: "One entry per source: { label, amountCents, note? }, for example { label: \"Entergy\", amountCents: 101000 }.", item: { kind: "object", fields: { label: { kind: "string", minLength: 1, maxLength: 100, description: "Who the money is from, such as a sponsor's or mentor's name." }, amountCents: { kind: "number", integer: true, min: 1, max: 100_000_000, description: "Amount in cents." }, note: { kind: "string", maxLength: 500, optional: true, description: "Optional note." } } } }, allowDuplicate: { kind: "boolean", optional: true, description: "true to add a line even though one with the same name and amount is already on this fundraiser." }, ...MONEY_REASON, ...REQUEST_KEY } },
+  "fundraisers.postTeamAmounts": { category: "funds", access: "write", label: "Add team money to a fundraiser", description: "Add money from sponsors, mentors or others that belongs to the team (never to a student) to one fundraiser, up to 20 lines per request. It counts in the fundraiser's Raised and Team share. No student's money changes. Only a Coach can approve it. A line with the same name and amount as one already on the fundraiser is refused unless allowDuplicate is true. To take back a line this connection added by mistake, use fundraisers.removeTeamAmount.", args: { fundraiserId: { kind: "id", table: "fundraisers", description: "The fundraiser's id (from fundraisers.list)." }, lines: { kind: "list", minItems: 1, maxItems: 20, description: "One entry per source: { label, amountCents, note? }, for example { label: \"Entergy\", amountCents: 101000 }.", item: { kind: "object", fields: { label: { kind: "string", minLength: 1, maxLength: 100, description: "Who the money is from, such as a sponsor's or mentor's name." }, amountCents: { kind: "number", integer: true, min: 1, max: 100_000_000, description: "Amount in cents." }, note: { kind: "string", maxLength: 500, optional: true, description: "Optional note." } } } }, allowDuplicate: { kind: "boolean", optional: true, description: "true to add a line even though one with the same name and amount is already on this fundraiser." }, ...MONEY_REASON, ...REQUEST_KEY } },
+  "fundraisers.removeTeamAmount": { category: "funds", access: "write", sensitive: false, label: "Remove team money this connection added", description: "Remove one team money line that was added through this same connection (a mistake it made), with a reason. A line added by a person or by another connection is refused: a Coach removes those on Money → Fundraisers. The line stays in the history. Not allowed on a closed fundraiser or while amounts are posting. Find the lineId with fundraisers.teamLines.", args: { lineId: { kind: "id", table: "fundraiserTeamLines", description: "The team money line's id (from fundraisers.teamLines)." }, ...MONEY_REASON } },
 
   // Fees and payments (Money).
   "fees.addCharge": { category: "fees", access: "write", label: "Add a fee", description: `Add the same fee to up to ${ASSISTANT_LIMITS.feeStudents} students. With eventId, every student must be signed up (confirmed) for that event. Available funds pay it at once in fee order.`, args: { studentIds: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.feeStudents, uniqueBy: "self", description: "The students to charge.", item: STUDENT_ID }, label: { kind: "string", minLength: 1, maxLength: 150, description: "Fee name the family sees." }, amountCents: { kind: "number", integer: true, min: 1, max: 10_000_000, description: "Amount in cents." }, eventId: { kind: "id", table: "events", optional: true, description: "Optional event the fee is for." }, category: { kind: "enum", values: ["main", "extra"], optional: true, description: "For an event fee: main or extra (extras are canceled when a student withdraws)." }, dueAt: { kind: "number", optional: true, description: "Optional due date (Unix milliseconds)." }, ...REQUEST_KEY } },
@@ -330,7 +358,8 @@ export const ASSISTANT_SENSITIVE_EXTRAS = [
 /** Sensitive area, or an operation marked sensitive because it can add or cancel fees. */
 export function isSensitiveOperation(name: AssistantOperationName) {
   const op: OperationDefinition = ASSISTANT_OPERATIONS[name];
-  return isSensitiveCategory(op.category) || op.sensitive === true;
+  if (op.sensitive !== undefined) return op.sensitive;
+  return op.category !== "requests" && isSensitiveCategory(op.category);
 }
 
 /** Whether this operation waits for the Coach's approval in Venom Status under this confirmation mode ("assistant": never). */
@@ -345,7 +374,7 @@ export type AssistantWhoami = {
   createdAt: number; expiresAt: number; lastUsedAt: number | null; deployment: string;
 };
 export type AssistantOperationInfo = {
-  name: AssistantOperationName; category: AssistantCategory; access: "read" | "write"; label: string; description: string;
+  name: AssistantOperationName; category: AssistantOperationCategory; access: "read" | "write"; label: string; description: string;
   args: AssistantArgsSpec; sensitive: boolean;
   /** For writes: "required" when this key's confirmation mode sends the write to the Coach first. */
   approval: "required" | "notRequired" | null;

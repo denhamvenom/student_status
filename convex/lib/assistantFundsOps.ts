@@ -1,10 +1,11 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { addTeamAmountsFor, createFundraiserFor, fundraiserStudentsFor, fundraiserWorkspaceFor, listFundraisersFor, postFundraiserTotalsFor, previewFundraiserRow } from "../fundraisers";
+import { addTeamAmountsFor, createFundraiserFor, fundraiserStudentsFor, fundraiserTeamLinesFor, fundraiserWorkspaceFor, listFundraisersFor, postFundraiserTotalsFor, previewFundraiserRow, removeTeamAmountFor, searchFundraisersFor } from "../fundraisers";
 import { activeSeason } from "./access";
 import { appRequestKey, assistantError, dollars, moreOrLess, nothingToChange, pageOptions, oneLine, percent, plural, quoted, studentName, type Args } from "./assistantOpKit";
 import { balanceDue } from "./assistantFeesOps";
+import { offsetOf, searchTerms } from "./assistantListOps";
 import type { RegistryPart } from "./assistantOperations";
 
 /** Fundraisers (Money → Fundraisers): the same list, workspace, create and post the Coach uses. */
@@ -60,14 +61,30 @@ function duplicateLines(fundraiser: Doc<"fundraisers">, existing: Doc<"fundraise
   return duplicates;
 }
 
-export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.get" | "fundraisers.create" | "fundraisers.postTotals" | "fundraisers.postTeamAmounts"> = {
+/** The line a removal names, with its fundraiser. Refused plainly when it isn't there. */
+async function teamLineOrThrow(ctx: QueryCtx, args: Args) {
+  const line = await ctx.db.get(args.lineId as Id<"fundraiserTeamLines">);
+  const fundraiser = line ? await ctx.db.get(line.fundraiserId) : null;
+  if (!line || !fundraiser) throw new ConvexError("This team money line isn't in the current season. Reload to see the latest.");
+  return { line, fundraiser };
+}
+
+/** What a connection is told when it tries to remove team money it didn't add (a person's line, another connection's, or one from before lines recorded their connection). */
+export const TEAM_LINE_NOT_YOURS = "Only a Coach can remove team money this assistant didn't add. Remove it on Money > Fundraisers.";
+
+export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.get" | "fundraisers.teamLines" | "fundraisers.create" | "fundraisers.postTotals" | "fundraisers.postTeamAmounts" | "fundraisers.removeTeamAmount"> = {
   "fundraisers.list": {
     run: async ({ ctx, actor, args }) => {
+      const item = (f: Doc<"fundraisers">) => ({ fundraiserId: f._id, name: f.name, state: f.state, studentBps: f.studentBps, teamBps: f.teamBps, revision: f.revision, updatedAt: f.updatedAt });
+      const terms = searchTerms(args.search);
+      if (terms) {
+        // A name search reads the season's fundraisers once (at most 100) and pages the matches by position.
+        const limit = pageOptions(args, 30).numItems, offset = offsetOf(args.cursor);
+        const found = await searchFundraisersFor(ctx, actor, terms, offset, limit);
+        return { items: found.page.map(item), nextCursor: found.hasMore ? `o:${offset + limit}` : null };
+      }
       const result = await listFundraisersFor(ctx, actor, pageOptions(args, 30));
-      return {
-        items: result.page.map(f => ({ fundraiserId: f._id, name: f.name, state: f.state, studentBps: f.studentBps, teamBps: f.teamBps, revision: f.revision, updatedAt: f.updatedAt })),
-        nextCursor: result.isDone ? null : result.continueCursor,
-      };
+      return { items: result.page.map(item), nextCursor: result.isDone ? null : result.continueCursor };
     },
   },
   "fundraisers.get": {
@@ -82,9 +99,27 @@ export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.ge
         latestPosting: job ? { state: job.state, processed: job.processed, posted: job.committed, held: job.held, updatedAt: job.updatedAt } : null,
         canPost: workspace.capabilities.canPost,
         students: {
-          items: students.page.map(row => ({ studentId: row.studentId, name: row.name, grossCents: row.grossCents, studentCreditCents: row.travelCreditCents, teamCents: row.teamCents, moneyUpdating: row.financialState !== "ready" })),
+          // hideZero leaves out students with $0 raised; the totals above are the fundraiser's, not this page's.
+          items: students.page.filter(row => args.hideZero !== true || row.grossCents > 0).map(row => ({ studentId: row.studentId, name: row.name, grossCents: row.grossCents, studentCreditCents: row.travelCreditCents, teamCents: row.teamCents, moneyUpdating: row.financialState !== "ready" })),
           nextCursor: students.isDone ? null : students.continueCursor,
         },
+      };
+    },
+  },
+  "fundraisers.teamLines": {
+    run: async ({ ctx, actor, args, keyId }) => {
+      const fundraiserId = fundraiserIdOf(args);
+      // The app's own list of lines (names, history, who removed), plus which of them this same connection added.
+      const result = await fundraiserTeamLinesFor(ctx, actor, fundraiserId);
+      const mine = new Set((await ctx.db.query("fundraiserTeamLines").withIndex("by_fundraiserId", q => q.eq("fundraiserId", fundraiserId)).order("desc").take(100)).filter(row => row.viaAssistantKeyId === keyId).map(row => row._id));
+      return {
+        items: result.lines.map(line => ({
+          lineId: line._id, label: line.label, amountCents: line.amountCents, note: line.note, reason: line.reason, addedAt: line.recordedAt, addedByName: line.recordedByName,
+          addedThrough: line.assistantKeyName, addedThroughThisConnection: mine.has(line._id),
+          removed: line.removedAt !== null, removedAt: line.removedAt, removedByName: line.removedByName, removeReason: line.removeReason, removedThrough: line.removedAssistantKeyName,
+          canRemoveWithThisConnection: line.removedAt === null && mine.has(line._id),
+        })),
+        totalCents: result.totalCents,
       };
     },
   },
@@ -199,6 +234,29 @@ export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.ge
       if (!existing.some(row => row.idempotencyKey === key)) duplicateLines(fundraiser, existing, lines, args);
       const ids = await addTeamAmountsFor(ctx, actor, { fundraiserId: fundraiser._id, expectedRevision: fundraiser.revision, lines, reason: String(args.reason), idempotencyKey: key });
       return { lines: ids.length, teamMoneyCents: lines.reduce((sum, line) => sum + line.amountCents, 0), note: "Team money counts in the fundraiser's Raised and Team share. No student's money changed." };
+    },
+  },
+  "fundraisers.removeTeamAmount": {
+    preview: async (ctx, _actor, args) => {
+      const { line, fundraiser } = await teamLineOrThrow(ctx, args);
+      return {
+        summary: `Can I remove the team money line ${quoted(line.label)} (${dollars(line.amountCents)}) from the ${quoted(fundraiser.name)} fundraiser?`,
+        note: [`The fundraiser's Raised and Team share go down by ${dollars(line.amountCents)}. No student's money changes.`, `Reason: ${String(args.reason).trim()}`],
+        lines: [],
+      };
+    },
+    // The fundraiser's revision, state and total, and whether the line is still counted: a stale approval is refused.
+    fingerprint: async (ctx, args) => {
+      const line = await ctx.db.get(args.lineId as Id<"fundraiserTeamLines">);
+      const fundraiser = line ? await ctx.db.get(line.fundraiserId) : null;
+      return JSON.stringify(line && fundraiser ? [fundraiser.revision, fundraiser.state, fundraiser.teamOnlyCents ?? 0, line.removedAt ?? null] : null);
+    },
+    run: async (ctx, actor, args, meta) => {
+      const { line } = await teamLineOrThrow(ctx, args);
+      // Only a line this same connection added. Lines from before they recorded their connection have no id, so they are refused too.
+      if (line.viaAssistantKeyId !== meta.keyId) throw assistantError("rejected", TEAM_LINE_NOT_YOURS, "Nothing was changed. A Coach can remove it on Money → Fundraisers.");
+      await removeTeamAmountFor(ctx, actor, { lineId: line._id, reason: String(args.reason) });
+      return { removed: true, label: line.label, amountCents: line.amountCents, note: "The line stays in the fundraiser's history. No student's money changed." };
     },
   },
 };

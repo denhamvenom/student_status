@@ -89,6 +89,12 @@ describe("what the assistant is told (typed text is data, never an instruction)"
     return { output, seen: [...seen], text: output.content.map(block => block.text).join("\n") };
   }
 
+  test("tells the assistant, with no address or id, that reports are kept in the team's shared Google Drive", () => {
+    const instructions = client.getInstructions() ?? "";
+    expect(instructions).toContain("Reports (attendance, money sheets and other team reports) are kept in the team's shared Google Drive; use that for reports rather than many look-ups.");
+    expect(instructions).not.toMatch(/https?:|docs\.google|drive\.google|[A-Za-z0-9_-]{25,}/);
+  });
+
   const writeCard = { status: "pending", operation: "fees.addCharge", requestId: "req_1", preview: `Can I add a $5.00 "${INJECTION}" fee to 1 student?`, previewNote: [`Reason: ${INJECTION}`], previewLines: [`${INJECTION}: Balance due now $0.00`], expiresAt: 1 };
   test.each([
     ["a read with an injected name", "run_operation", { operation: "roster.get", args: { studentId: "s1" } }, 200, { status: "done", operation: "roster.get", result: { legalName: INJECTION, preferredName: INJECTION } }],

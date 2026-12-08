@@ -78,6 +78,14 @@ describe("MCP endpoint: handshake and transport", () => {
     expect(response.body).toMatchObject({ jsonrpc: "2.0", id: 7, result: { protocolVersion: expected, capabilities: { tools: {} }, serverInfo: { name: "venom-status" } } });
   });
 
+  it("tells Claude, in plain words and with no address or id, that reports are kept in the team's shared Google Drive", async () => {
+    const f = await fixture();
+    const key = await f.newKey({ roster: "read" });
+    const instructions = (await f.rpc(key.token, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "synthetic", version: "1" } })).body!.result.instructions as string;
+    expect(instructions).toContain("Reports (attendance, money sheets and other team reports) are kept in the team's shared Google Drive; use that for reports rather than many look-ups.");
+    expect(instructions).not.toMatch(/https?:|docs\.google|drive\.google|[A-Za-z0-9_-]{25,}/);
+  });
+
   it("accepts notifications with 202, answers ping, and lists the six split tools with their hints", async () => {
     const f = await fixture();
     const key = await f.newKey({ roster: "read" });

@@ -7,6 +7,7 @@ import {
 } from "../../shared/assistant-keys";
 import { tokenHash } from "./invitationIdentity";
 import { ASSISTANT_KEYS_OFF, assistantError, assistantKeysEnabled } from "./assistantOpKit";
+import { withLocalTimes } from "./assistantTimes";
 import { assistantRefs, type AuthorizedKey, type RequestStatusResult, type RunWriteResult } from "./assistantRefs";
 
 /**
@@ -78,7 +79,7 @@ export function assistantWhoami(key: AuthorizedKey): AssistantWhoami {
 export function assistantOperationsFor(key: AuthorizedKey): AssistantOperationInfo[] {
   return ASSISTANT_OPERATION_NAMES.flatMap(name => {
     const op = ASSISTANT_OPERATIONS[name];
-    if (!levelAllows(key.scopes[op.category], op.access)) return [];
+    if (op.category !== "requests" && !levelAllows(key.scopes[op.category], op.access)) return [];
     return [{ name, category: op.category, access: op.access, label: op.label, description: op.description, args: op.args, sensitive: isSensitiveOperation(name), approval: op.access === "write" ? (operationNeedsApproval(key.confirmationMode, name) ? "required" as const : "notRequired" as const) : null }];
   });
 }
@@ -101,7 +102,7 @@ export async function runAssistantOperation(ctx: ActionCtx, key: AuthorizedKey, 
     const read = await ctx.runQuery(assistantRefs.runRead, { keyId: key.keyId, operation, args, now: Date.now() });
     // Recorded only after the scope and argument checks passed and data came back.
     await ctx.runMutation(assistantRefs.recordRead, { keyId: key.keyId, operation, auditArgs: read.auditArgs });
-    return { status: "done", operation, result: read.result };
+    return { status: "done", operation, result: withLocalTimes(read.result) };
   }
   if (mode === "read") {
     // Unknown names are refused by runRead with the same plain-language 404 as the REST API.
@@ -111,10 +112,10 @@ export async function runAssistantOperation(ctx: ActionCtx, key: AuthorizedKey, 
   // Unknown names go here too, and are refused there with a plain-language 404. Known changes are counted first, in their
   // own step, so a request that is then refused still counts toward the key's hourly limit.
   if (op) await ctx.runMutation(assistantRefs.chargeWrite, { keyId: key.keyId, operation, args, dryRun });
-  return await ctx.runMutation(assistantRefs.runWrite, { keyId: key.keyId, operation, args, dryRun });
+  return withLocalTimes(await ctx.runMutation(assistantRefs.runWrite, { keyId: key.keyId, operation, args, dryRun }));
 }
 
 /** A request's status; only the key that made it can see it. */
 export async function assistantRequestStatus(ctx: ActionCtx, key: AuthorizedKey, requestId: string): Promise<RequestStatusResult> {
-  return await ctx.runQuery(assistantRefs.requestStatus, { keyId: key.keyId, requestId, now: Date.now() });
+  return withLocalTimes(await ctx.runQuery(assistantRefs.requestStatus, { keyId: key.keyId, requestId, now: Date.now() }));
 }

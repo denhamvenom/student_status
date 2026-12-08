@@ -75,6 +75,8 @@ async function keyByHash(ctx: Ctx, hash: string) {
 
 function requireScope(key: Key, operation: AssistantOperationName, needed: "read" | "write") {
   const { category } = ASSISTANT_OPERATIONS[operation];
+  // The connection's own requests are readable with any key or connection, whatever areas it was given.
+  if (category === "requests") return;
   if (needed === "write" && !levelWithinMax(category, "write")) throw assistantError("forbidden", `${ASSISTANT_CATEGORY_INFO[category].label} can't be changed with an assistant key.`, "Make this change in Venom Status yourself.");
   if (!levelAllows(key.scopes[category], needed)) {
     throw assistantError("forbidden", `The assistant key "${key.name}" doesn't have ${needed} access to ${ASSISTANT_CATEGORY_INFO[category].label}.`, `The Coach who owns the key can give it ${needed} access to ${ASSISTANT_CATEGORY_INFO[category].label} in Venom Status.`);
@@ -184,7 +186,7 @@ export const runRead = internalQuery({
     if (!isReadOperation(operation)) throw assistantError("bad_request", `"${operation}" changes data, so it isn't a read.`, "Send it to POST /assistant/v1/run as a write.");
     requireScope(key, operation, "read");
     const parsed = parseAssistantArgs(ctx, ASSISTANT_OPERATIONS[operation].args, args.args);
-    const result = await readOperation(operation).run({ ctx, actor: coach, args: parsed, scopes: key.scopes, now: args.now });
+    const result = await readOperation(operation).run({ ctx, actor: coach, args: parsed, scopes: key.scopes, now: args.now, keyId: key._id });
     return { result, auditArgs: boundedArgs(parsed) };
   },
 });
@@ -596,6 +598,7 @@ export const listPendingRequests = query({
       if (row.expiresAt <= args.now || !isAssistantOperationName(row.operation)) continue;
       const key = await ctx.db.get(row.keyId);
       const info = ASSISTANT_OPERATIONS[row.operation];
+      if (info.category === "requests") continue;
       out.push({ requestId: row._id, keyId: row.keyId, keyName: key?.name ?? "Deleted key", operation: row.operation, operationLabel: info.label, category: info.category, sensitive: isSensitiveOperation(row.operation), preview: row.preview, previewNote: row.previewNote ?? [], previewLines: row.previewLines ?? [], createdAt: row.createdAt, expiresAt: row.expiresAt, background: ASSISTANT_BACKGROUND_OPERATIONS.includes(row.operation), keyPaused: key?.pausedAt !== undefined });
     }
     return out;
