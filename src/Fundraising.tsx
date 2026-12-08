@@ -12,6 +12,7 @@ import { Input } from './components/ui/input'
 import { chargeCurrency, parseChargeTarget } from './lib/charge-money'
 import { fundraisingCopy as copy } from './lib/fundraising-copy'
 import { TeamMoney } from './TeamMoney'
+import { nameThrough } from './lib/assistant-history'
 import styles from './Fundraising.module.css'
 
 type AllocationMode = 'team' | 'student' | 'split'
@@ -220,7 +221,7 @@ function FundraiserJobHistory({ fundraiserId, currentJobId }: { fundraiserId: Id
   const history = usePaginatedQuery(api.fundraisers.jobs, { fundraiserId }, { initialNumItems: 20 })
   const [selectedId, setSelectedId] = useState<Id<'fundraiserPostingJobs'> | null>(null)
   const selected = history.results.find(row => row._id === selectedId)
-  return <Card className={styles.card}><CardTitle>{copy.postingHistory}</CardTitle>{history.results.map(row => <button type="button" className={styles.selectCard} key={row._id} aria-pressed={selectedId === row._id} onClick={() => setSelectedId(selectedId === row._id ? null : row._id)}><span>Started {new Date(row.createdAt).toLocaleString('en-US', { timeZone: 'America/Chicago' })} · Processing actor: {row.actorName}</span><span>{postingStatus(row.state)} · {row.committed} saved · {row.held} need review</span><span className={styles.muted}>{row.reason}</span></button>)}{history.status === 'Exhausted' && history.results.length === 0 && <p>{copy.noHistory}</p>}{history.status === 'CanLoadMore' && <Button variant="outline" onClick={() => history.loadMore(20)}>{copy.loadMore}</Button>}{['LoadingFirstPage', 'LoadingMore'].includes(history.status) && <p>{copy.loading}</p>}{selected && selected._id !== currentJobId && <FundraiserPosting key={selected._id} job={selected} coach={false} />}{selected && selected._id === currentJobId && <p className={styles.muted}>The current posting and any Try again buttons are shown above.</p>}</Card>
+  return <Card className={styles.card}><CardTitle>{copy.postingHistory}</CardTitle>{history.results.map(row => <button type="button" className={styles.selectCard} key={row._id} aria-pressed={selectedId === row._id} onClick={() => setSelectedId(selectedId === row._id ? null : row._id)}><span>Started {new Date(row.createdAt).toLocaleString('en-US', { timeZone: 'America/Chicago' })} · Processing actor: {nameThrough(row.actorName, row)}</span><span>{postingStatus(row.state)} · {row.committed} saved · {row.held} need review</span><span className={styles.muted}>{row.reason}</span></button>)}{history.status === 'Exhausted' && history.results.length === 0 && <p>{copy.noHistory}</p>}{history.status === 'CanLoadMore' && <Button variant="outline" onClick={() => history.loadMore(20)}>{copy.loadMore}</Button>}{['LoadingFirstPage', 'LoadingMore'].includes(history.status) && <p>{copy.loading}</p>}{selected && selected._id !== currentJobId && <FundraiserPosting key={selected._id} job={selected} coach={false} />}{selected && selected._id === currentJobId && <p className={styles.muted}>The current posting and any Try again buttons are shown above.</p>}</Card>
 }
 
 function FundraiserPolicy({ workspace }: { workspace: FunctionReturnType<typeof api.fundraisers.workspace> }) {
@@ -248,7 +249,7 @@ function FundraiserPolicy({ workspace }: { workspace: FunctionReturnType<typeof 
   return <Card className={styles.card}><CardTitle>{copy.coachControls}</CardTitle>{workspace.fundraiser.state === 'draft' ? <div className={styles.percentages}><label className={styles.field}>{copy.teamPercent}<Input inputMode="decimal" value={team} disabled={busy} onChange={event => setTeam(event.target.value)} /></label><label className={styles.field}>{copy.studentPercent}<Input inputMode="decimal" value={student} disabled={busy} onChange={event => setStudent(event.target.value)} /></label></div> : <p className={styles.muted}>{copy.policyLocked}</p>}<label className={styles.field}>Reason for split change or closure<Input value={reason} disabled={busy} onChange={event => setReason(event.target.value)} minLength={8} maxLength={1000} /></label><div className={styles.actions}>{workspace.fundraiser.state === 'draft' && <Button variant="outline" disabled={busy || !valid || reason.trim().length < 8} onClick={() => void submit('split')}>{copy.saveAllocation}</Button>}<Button variant="outline" disabled={busy || reason.trim().length < 8} onClick={() => void submit('close')}>{copy.closeFundraiser}</Button></div>{error && <p className={styles.error} role="alert">{error}</p>}</Card>
 }
 
-function FundraiserPosting({ job, coach }: { job: NonNullable<FunctionReturnType<typeof api.fundraisers.workspace>['job']>; coach: boolean }) {
+function FundraiserPosting({ job, coach }: { job: Omit<NonNullable<FunctionReturnType<typeof api.fundraisers.workspace>['job']>, 'assistantKeyName' | 'assistantApproval'>; coach: boolean }) {
   const rows = usePaginatedQuery(api.fundraiserPosting.rows, { jobId: job._id }, { initialNumItems: 20 })
   const retry = useMutation(api.fundraiserPosting.retry)
   const client = useConvex()

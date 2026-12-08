@@ -192,6 +192,27 @@ describe("MCP endpoint: tools", () => {
     expect((await f.firstState())?.status).toBe("verified");
   });
 
+  it("under Approve in the assistant, make_change is done at once with a plain summary, and the tool text says to get a clear yes first", async () => {
+    const f = await fixture();
+    const key = await f.newKey({ first: "write", announcements: "write" }, "assistant");
+    const tools = (await f.rpc(key.token, "tools/list")).body!.result.tools as { name: string; description: string; annotations: Record<string, boolean> }[];
+    const change = tools.find(tool => tool.name === "make_change")!;
+    expect(change.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(change.description).toMatch(/Approve in the assistant.*IMMEDIATELY.*clear yes in the chat/s);
+    expect(tools.find(tool => tool.name === "whoami")!.description).toMatch(/confirmationMode.*assistant.*clear yes/s);
+    expect((await f.tool(key.token, "whoami", {})).data).toMatchObject({ confirmationMode: "assistant" });
+    const args = { studentId: f.ids.student, expectedRevision: 0, teamAccepted: true, consentRelease: true };
+    const preview = await f.tool(key.token, "preview_change", { operation: "first.verify", args });
+    expect(preview.data).toMatchObject({ status: "preview", needsApproval: false, guidance: expect.stringMatching(/immediately.*clear yes in the chat/) });
+    const made = await f.tool(key.token, "make_change", { operation: "first.verify", args });
+    expect(made).toMatchObject({ isError: false, data: { status: "done", operation: "first.verify", result: { revision: 1 }, summary: expect.stringMatching(/made right away/), guidance: expect.stringMatching(/nothing is waiting/) } });
+    expect(made.data).not.toHaveProperty("requestId");
+    expect((await f.firstState())?.status).toBe("verified");
+    // A sensitive change is made right away too: this key's Coach already said yes in the chat.
+    const posted = await f.tool(key.token, "make_change", { operation: "announcements.create", args: { body: "Synthetic message", pin: false } });
+    expect(posted.data).toMatchObject({ status: "done" });
+  });
+
   it("a paused key still completes the handshake but every tool answers that it is paused", async () => {
     const f = await fixture();
     const key = await f.newKey({ roster: "read" });

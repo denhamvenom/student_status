@@ -7,6 +7,7 @@ import schema from "./schema";
 import { startFinancialRebuild } from "./financialSources";
 import { financialAccount } from "./lib/financialSources";
 import { effectiveChargeCents } from "./lib/chargeObligation";
+import { emptyAssistantScopes } from "../shared/assistant-keys";
 const modules = import.meta.glob("./**/*.ts");
 const preview = makeFunctionReference<"query">("chargeAdmin:previewCorrection");
 const correct = makeFunctionReference<"mutation">("chargeAdmin:correct");
@@ -138,6 +139,29 @@ describe("charge obligation administration", () => {
     const second = await f.student.query(source, { chargeId: f.ids.charge, paginationOpts: { numItems: 20, cursor: first.continueCursor } }) as { continueCursor: string };
     await expect(f.student.query(source, { chargeId: f.ids.charge, paginationOpts: { numItems: 1, cursor: null, endCursor: second.continueCursor, maximumRowsRead: 10000 } })).rejects.toThrow("list couldn't load");
     await expect(f.student.query(source, { chargeId: f.ids.charge, paginationOpts: { numItems: 1, cursor: null, maximumRowsRead: Number.NaN } })).rejects.toThrow("list couldn't load");
+  });
+
+  it.each([
+    ["approved inside the assistant", "assistant"],
+    ["not approved in a way this app records", undefined],
+  ] as const)("a fee correction made through a connection (%s) shows its name at the time, never its key id; a Coach's own correction shows nothing", async (_label, approval) => {
+    const f = await fixture();
+    await f.coach.mutation(correct, await command(f, 150, "adjustment", "human-correction"));
+    const human = await f.t.run(ctx => ctx.db.query("chargeRevisions").first());
+    const keyId = await f.t.run(ctx => ctx.db.insert("assistantKeys", { coachId: f.ids.coach.id, name: "Duet", prefix: "vsk_synthetic", scopes: emptyAssistantScopes(), confirmationMode: "assistant", createdAt: 1, expiresAt: Date.now() + 1e9 }));
+    await f.coach.mutation(correct, await command(f, 0, "cancellation", "assistant-correction"));
+    // The job a correction runs as carries the connection's name and approval (written when it was started from an assistant run).
+    const job = await f.t.run(async ctx => {
+      const revision = (await ctx.db.query("chargeRevisions").collect()).find(row => row._id !== human?._id);
+      await ctx.db.patch(revision!.jobId!, { assistantKeyId: keyId, assistantKeyName: "Duet", ...(approval ? { assistantApproval: approval } : {}) });
+      return revision!.jobId!;
+    });
+    const history = await f.coach.query(makeFunctionReference<"query">("chargeAdmin:history"), { chargeId: f.ids.charge, paginationOpts: { numItems: 20, cursor: null } }) as { page: { _id: string; assistantKeyName: string | null; assistantApproval: string | null }[] };
+    expect(history.page.find(row => row._id === human?._id)).toMatchObject({ assistantKeyName: null, assistantApproval: null });
+    expect(history.page.find(row => row._id !== human?._id)).toMatchObject({ assistantKeyName: "Duet", assistantApproval: approval ?? null });
+    const status = await f.coach.query(makeFunctionReference<"query">("chargeAdmin:status"), { chargeId: f.ids.charge, jobId: job });
+    expect(status).toMatchObject({ assistantKeyName: "Duet", assistantApproval: approval ?? null });
+    expect(JSON.stringify([history, status])).not.toContain(keyId);
   });
 
   it("denies cross-season charges and concurrent contradictory commands before any extra money movement", async () => {

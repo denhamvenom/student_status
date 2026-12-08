@@ -6,6 +6,7 @@ import { makeFunctionReference } from "convex/server";
 import { activeSeason, audit, isCoachOrTravelLead, viewer, type AppUser } from "./lib/access";
 import { coachOnly, reaches, type Audience } from "../shared/announcement-audience";
 import { notifyUsers, parentUserIdsForStudents, studentUserIds } from "./lib/notify";
+import { assistantStampFields, assistantStampFromAudit } from "./lib/assistantHistory";
 
 /** Student Home shows at most this many pinned messages; pinning one more is refused. */
 const PIN_LIMIT = 5;
@@ -33,6 +34,7 @@ const pinnedAnnouncement = v.object({
 const staffAnnouncement = v.object({
   id: v.id("teamAnnouncements"), audience, title: v.union(v.string(), v.null()), body: v.string(), authorName: v.string(), authorRole,
   pinned: v.boolean(), pinnedAt: v.union(v.number(), v.null()), showUntil: v.union(v.number(), v.null()), urgent: v.boolean(), createdAt: v.number(), updatedAt: v.number(),
+  ...assistantStampFields,
 });
 
 /** A Coach, or a Mentor with Travel Lead access (including a Parent who selected Travel Lead for this session). */
@@ -170,6 +172,8 @@ export async function staffAnnouncementsFor(ctx: QueryCtx, actor: AppUser) {
     const project = async (row: Announcement) => ({
       id: row._id, audience: row.audience ?? "students", title: row.title ?? null, body: row.body, authorName: await nameOf(row), authorRole: row.authorRole,
       pinned: row.pinned, pinnedAt: row.pinnedAt ?? null, showUntil: row.showUntil ?? null, urgent: row.urgent ?? false, createdAt: row.createdAt, updatedAt: row.updatedAt,
+      // Staff see when an assistant connection wrote the announcement (the author is still the Coach).
+      ...await assistantStampFromAudit(ctx, "teamAnnouncements", row._id, { actions: ["createAnnouncement"] }),
     });
     return {
       pinned: await Promise.all(pinned.filter(row => row.archivedAt === undefined).map(project)),

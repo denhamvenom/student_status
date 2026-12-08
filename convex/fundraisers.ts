@@ -14,6 +14,7 @@ import { tokenHash } from "./lib/invitationIdentity";
 import { financialAccount } from "./lib/financialSources";
 import { availableOriginalFundraiserCredit, readFundraiserAggregates } from "./lib/reportAggregates";
 import { assistantJobFields, assistantRunMarker } from "./lib/assistantAudit";
+import { assistantStamp, assistantStampFields, auditStamps, withoutAssistantKeyId } from "./lib/assistantHistory";
 
 const capabilities = v.object({ canCreate: v.boolean(), canChangePolicy: v.boolean(), canPost: v.boolean() });
 const totals = v.object({ grossCents: v.number(), teamCents: v.number(), travelCreditCents: v.number(), memberCount: v.number(), teamMoneyCents: v.number() });
@@ -97,14 +98,16 @@ export async function fundraiserWorkspaceFor(ctx: QueryCtx, actor: AppUser, fund
   if (maintenance && maintenance.state !== "ready") { currentCapabilities.canCreate = false; currentCapabilities.canPost = false; currentCapabilities.canChangePolicy = false; }
   // Team money counts in Raised and Team share; teamMoneyCents says how much of both it is.
   const aggregates = await readFundraiserAggregates(ctx, fundraiser._id); const teamMoneyCents = fundraiser.teamOnlyCents ?? 0;
-  return { fundraiser, capabilities: currentCapabilities, totals: { ...aggregates, grossCents: aggregates.grossCents + teamMoneyCents, teamCents: aggregates.teamCents + teamMoneyCents, teamMoneyCents }, job };
+  return { fundraiser, capabilities: currentCapabilities, totals: { ...aggregates, grossCents: aggregates.grossCents + teamMoneyCents, teamCents: aggregates.teamCents + teamMoneyCents, teamMoneyCents }, job: job ? withoutAssistantKeyId(job) : null };
 }
 
 const TEAM_LINE_CAP = 100;
 const teamLine = v.object({ label: v.string(), amountCents: v.number(), note: v.optional(v.string()) });
 const teamLineRow = v.object({
   _id: v.id("fundraiserTeamLines"), label: v.string(), amountCents: v.number(), note: v.union(v.string(), v.null()), reason: v.string(), recordedAt: v.number(), recordedByName: v.string(),
-  viaAssistantKeyName: v.union(v.string(), v.null()), removedAt: v.union(v.number(), v.null()), removedByName: v.union(v.string(), v.null()), removeReason: v.union(v.string(), v.null()),
+  ...assistantStampFields, removedAt: v.union(v.number(), v.null()), removedByName: v.union(v.string(), v.null()), removeReason: v.union(v.string(), v.null()),
+  // Set when the line was removed through an assistant connection: its name then, and how that removal was approved.
+  removedAssistantKeyName: assistantStampFields.assistantKeyName, removedAssistantApproval: assistantStampFields.assistantApproval,
 });
 
 /** Plain next-step message when a fundraiser's state does not allow team money to change; null when it does. */
@@ -134,10 +137,18 @@ export async function fundraiserTeamLinesFor(ctx: QueryCtx, actor: AppUser, fund
   const names = new Map<Id<"appUsers">, string>();
   const nameOf = async (id: Id<"appUsers">) => { if (!names.has(id)) names.set(id, (await ctx.db.get(id))?.name ?? "Unavailable person"); return names.get(id)!; };
   const lines = [];
-  for (const row of rows) lines.push({
-    _id: row._id, label: row.label, amountCents: row.amountCents, note: row.note ?? null, reason: row.reason, recordedAt: row.recordedAt, recordedByName: await nameOf(row.recordedBy), viaAssistantKeyName: row.viaAssistantKeyName ?? null,
-    removedAt: row.removedAt ?? null, removedByName: row.removedBy ? await nameOf(row.removedBy) : null, removeReason: row.removeReason ?? null,
-  });
+  // The line stores the connection's name; how it was approved is on the audit row written with it (same run, so the same time).
+  const picked = await auditStamps(ctx, "fundraisers", fundraiser._id);
+  for (const row of rows) {
+    const added = picked({ actions: ["addTeamMoney"], at: row.recordedAt });
+    const removed = row.removedAt === undefined ? assistantStamp(null) : picked({ actions: ["removeTeamMoney"], at: row.removedAt });
+    lines.push({
+      _id: row._id, label: row.label, amountCents: row.amountCents, note: row.note ?? null, reason: row.reason, recordedAt: row.recordedAt, recordedByName: await nameOf(row.recordedBy),
+      assistantKeyName: row.viaAssistantKeyName ?? null, assistantApproval: row.viaAssistantKeyName && added.assistantKeyName === row.viaAssistantKeyName ? added.assistantApproval : null,
+      removedAt: row.removedAt ?? null, removedByName: row.removedBy ? await nameOf(row.removedBy) : null, removeReason: row.removeReason ?? null,
+      removedAssistantKeyName: removed.assistantKeyName, removedAssistantApproval: removed.assistantApproval,
+    });
+  }
   return { lines, totalCents: fundraiser.teamOnlyCents ?? 0 };
 }
 
@@ -346,14 +357,14 @@ export const history = query({
 
 export const jobs = query({
   args: { fundraiserId: v.id("fundraisers"), paginationOpts: paginationOptsValidator },
-  returns: v.object({ page: v.array(schema.doc("fundraiserPostingJobs").extend({ actorName: v.string() })), isDone: v.boolean(), continueCursor: v.string() }),
+  returns: v.object({ page: v.array(schema.doc("fundraiserPostingJobs").omit("assistantKeyId", "assistantKeyName", "assistantApproval").extend({ actorName: v.string(), ...assistantStampFields })), isDone: v.boolean(), continueCursor: v.string() }),
   handler: async (ctx, args) => {
     await authorized(ctx); const fundraiser = await currentFundraiser(ctx, args.fundraiserId);
     if (!Number.isSafeInteger(args.paginationOpts.numItems) || args.paginationOpts.numItems < 1 || args.paginationOpts.numItems > 30) throw new ConvexError("Request at most 30 posting jobs per page.");
     const page = await ctx.db.query("fundraiserPostingJobs").withIndex("by_fundraiserId", q => q.eq("fundraiserId", fundraiser._id)).order("desc").paginate({ ...args.paginationOpts, maximumRowsRead: 31 });
     if (page.page.length > 30) throw new ConvexError("This list couldn't load. Reload the page to try again.");
     const named = [];
-    for (const job of page.page) { const actor = await ctx.db.get(job.actorId); named.push({ ...job, actorName: actor?.name ?? "Unavailable operator" }); }
+    for (const job of page.page) { const actor = await ctx.db.get(job.actorId); named.push({ ...withoutAssistantKeyId(job), actorName: actor?.name ?? "Unavailable operator", ...assistantStamp(job) }); }
     return publicErrorResult({ page: named, isDone: page.isDone, continueCursor: page.continueCursor });
   },
 });

@@ -112,7 +112,7 @@ function ConnectWizard({ request, ready }: { request: string; ready: Ready }) {
     </>}
     {step === 'review' && <>
       <p className="m-0">{copy.connect.review.intro}</p>
-      {scopesCanChange && <p className="m-0 font-semibold">{mode === 'all' ? copy.connect.review.everyChange : copy.connect.review.sensitiveChanges}</p>}
+      {scopesCanChange && <p className="m-0 font-semibold">{mode === 'all' ? copy.connect.review.everyChange : mode === 'assistant' ? copy.connect.review.assistantChanges : copy.connect.review.sensitiveChanges}</p>}
       <dl className="m-0 grid">
         <ReviewRow label={copy.connect.review.app} value={`${ready.appName} · ${ready.appHost}`} />
         <ReviewRow label={copy.wizard.review.name} value={name.trim()} disabled={busy} onEdit={() => goTo(0)} />

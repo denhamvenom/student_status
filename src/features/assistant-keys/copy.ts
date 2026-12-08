@@ -3,7 +3,7 @@ import { ASSISTANT_CONNECT_REQUEST_TTL_MS, ASSISTANT_KEY_NAME_MAX, type Assistan
 /** Wording for the Coach's Assistant keys page. Written to docs/LANGUAGE.md ("Assistant keys"). */
 export const assistantKeysCopy = {
   title: 'Assistant keys',
-  description: 'An assistant key is like a password you give an assistant app on your computer, so it can help in Venom Status as you. Only you choose what each key can see and change, sensitive changes always wait for your approval, and everything it does is recorded under your name.',
+  description: 'An assistant key is like a password you give an assistant app on your computer, so it can help in Venom Status as you. Only you choose what each key can see and change and when it must ask you first, and everything it does is recorded under your name.',
   off: 'Assistant keys are turned off for this Venom Status site. Keys don’t work and new keys can’t be made. The person who set up Venom Status for your team can turn them on.',
   loading: 'Loading…',
   loadFailed: 'Assistant keys could not load. Reload the page, then try again. If it keeps happening, contact the person who set up Venom Status for your team.',
@@ -60,7 +60,7 @@ export const assistantKeysCopy = {
     canNothing: 'Can’t see or change anything yet.',
     canChange: (labels: string) => `Can see and change: ${labels}`,
     canSee: (labels: string) => `Can see: ${labels}`,
-    confirmation: { all: 'Every change waits for your approval.', sensitive: 'Sensitive changes wait for your approval. Other changes happen right away and show under Recent activity.' } satisfies Record<AssistantConfirmationMode, string>,
+    confirmation: { all: 'Every change waits for your approval.', sensitive: 'Sensitive changes wait for your approval. Other changes happen right away and show under Recent activity.', assistant: 'Changes happen as soon as you approve them in the assistant’s chat. Venom Status doesn’t ask you again.' } satisfies Record<AssistantConfirmationMode, string>,
     expires: (date: string) => `Expires ${date}`,
     expiredOn: (date: string) => `Expired ${date}`,
     revokedOn: (date: string) => `Revoked ${date}`,
@@ -133,7 +133,10 @@ export const assistantKeysCopy = {
       options: {
         all: { label: 'Confirm every change', help: 'Every change waits for your approval.' },
         sensitive: { label: 'Confirm sensitive changes only', help: 'These changes wait for your approval. Other changes happen right away and show under Recent activity:' },
+        assistant: { label: 'Approve in the assistant', help: 'Changes happen as soon as you approve them in the assistant’s chat. Venom Status won’t ask you again. Use this once you trust it.' },
       } satisfies Record<AssistantConfirmationMode, { label: string; help: string }>,
+      assistantCaution: 'Careful: money changes (fees, payments and fundraisers) and roster changes happen as soon as you approve them in the assistant. Venom Status won’t ask you again, so read what the assistant says before you answer yes.',
+      affectsAssistant: 'With your choices, no changes would wait for you in Venom Status. The assistant asks you in its own chat.',
       affects: (labels: string) => `With your choices, these changes would wait for you: ${labels}.`,
       affectsNone: 'With your choices, no changes would wait for you.',
       noChanges: 'This key can’t change anything with your choices, so it never needs to ask.',
@@ -211,7 +214,8 @@ export const assistantKeysCopy = {
       intro: 'Claude will be able to do only what is listed here, as you. Everything else stays off.',
       everyChange: 'Every change waits for your approval in Venom Status.',
       sensitiveChanges: 'Sensitive changes wait for your approval; others happen right away.',
-      confirmValue: { all: 'Every change waits for your approval', sensitive: 'Sensitive changes wait for your approval' } satisfies Record<AssistantConfirmationMode, string>,
+      assistantChanges: 'Changes happen as soon as you approve them in Claude’s chat, including money and roster changes. Venom Status won’t ask you again.',
+      confirmValue: { all: 'Every change waits for your approval', sensitive: 'Sensitive changes wait for your approval', assistant: 'Approve in the assistant' } satisfies Record<AssistantConfirmationMode, string>,
       note: 'After you choose Allow Claude, you’ll go back to Claude. You can pause or revoke this on Admin → Assistant keys.',
       app: 'Connecting',
     },

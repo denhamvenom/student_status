@@ -7,7 +7,7 @@ import { consentProfileV2Validator } from "./consentProfileV2Schema";
 import { adminContactTopicValidator } from "./lib/adminContact";
 import { answerValue, questionKind } from "./lib/eventSignupExtras";
 import { sheetFileKind, sheetFolder } from "./lib/sheetKinds";
-import { assistantJobFields, assistantRequestStatusValidator, assistantScopesValidator, assistantStoredModeValidator } from "./lib/assistantKeyValidators";
+import { assistantApprovalValidator, assistantJobFields, assistantRequestStatusValidator, assistantScopesValidator, assistantStoredModeValidator } from "./lib/assistantKeyValidators";
 
 const role = v.union(v.literal("coach"), v.literal("mentor"), v.literal("parent"), v.literal("student"));
 const category = v.union(v.literal("Boys"), v.literal("Girls"));
@@ -455,7 +455,7 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     /** Refresh rows: the access value issued with it, and (once used) the refresh value that replaced it, for the retry grace. */
     accessId: v.optional(v.id("assistantOAuthTokens")), replacedBy: v.optional(v.id("assistantOAuthTokens")),
   }).index("by_tokenHash", ["tokenHash"]).index("by_expiresAt", ["expiresAt"]).index("by_keyId_and_kind_and_usedAt", ["keyId", "kind", "usedAt"]),
-  /** assistantKeyId/assistantKeyName: set when the Coach acted through an assistant key. */
-  audit: defineTable({ actorId: v.id("appUsers"), entity: v.string(), entityId: v.string(), action: v.string(), beforeJson: v.optional(v.string()), afterJson: v.optional(v.string()), reason: v.optional(v.string()), at: v.number(), assistantKeyId: v.optional(v.id("assistantKeys")), assistantKeyName: v.optional(v.string()) })
+  /** assistantKeyId/assistantKeyName/assistantApproval: set when the Coach acted through an assistant key (the key's name at that moment; approval is "coach", "assistant" or "auto"). */
+  audit: defineTable({ actorId: v.id("appUsers"), entity: v.string(), entityId: v.string(), action: v.string(), beforeJson: v.optional(v.string()), afterJson: v.optional(v.string()), reason: v.optional(v.string()), at: v.number(), assistantKeyId: v.optional(v.id("assistantKeys")), assistantKeyName: v.optional(v.string()), assistantApproval: v.optional(assistantApprovalValidator) })
     .index("by_entity_and_entityId", ["entity", "entityId"]).index("by_actorId_and_at", ["actorId", "at"]),
 });

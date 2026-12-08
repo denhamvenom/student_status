@@ -287,7 +287,26 @@ describe("assistant operations: every change", { timeout: SLOW_FIXTURE_MS }, () 
     await c.effect(f);
     // The app's own audit rows for the change name the key; the request bookkeeping rows don't count.
     const marked = await f.t.run(ctx => ctx.db.query("audit").order("desc").take(300));
-    expect(marked.some(row => row.assistantKeyName === "Laptop" && row.actorId === f.ids.people.coach.app && row.entity !== "assistantKeys" && row.entity !== "assistantRequests")).toBe(true);
+    const changes = marked.filter(row => row.assistantKeyName === "Laptop" && row.actorId === f.ids.people.coach.app && row.entity !== "assistantKeys" && row.entity !== "assistantRequests");
+    expect(changes.length).toBeGreaterThan(0);
+    // Approved by the Coach in Venom Status.
+    expect(changes.every(row => row.assistantApproval === "coach")).toBe(true);
+  });
+
+  it.each(CASES.map(c => [c.operation, c] as const))("%s: under Approve in the assistant, runs right away, with no request to approve", async (_name, c) => {
+    const f = await fixture();
+    const token = await f.newKey(ALL_WRITE, "assistant");
+    const response = await f.runOp(token, c.operation, c.args(f));
+    expect(response.body.error ?? null).toBeNull();
+    expect(response.body).toMatchObject({ status: "done", operation: c.operation, summary: expect.stringMatching(/made right away.*approved in the assistant/) });
+    expect(response.body).not.toHaveProperty("requestId");
+    await c.effect(f);
+    // Nothing waits for the Coach, and every audit row the change wrote names the key and says it was approved in the assistant.
+    expect(await f.t.run(ctx => ctx.db.query("assistantRequests").withIndex("by_status_and_expiresAt", q => q.eq("status", "pending")).take(5))).toEqual([]);
+    const marked = await f.t.run(ctx => ctx.db.query("audit").order("desc").take(300));
+    const changes = marked.filter(row => row.assistantKeyName === "Laptop" && row.actorId === f.ids.people.coach.app && row.entity !== "assistantKeys" && row.entity !== "assistantRequests");
+    expect(changes.length).toBeGreaterThan(0);
+    expect(changes.every(row => row.assistantApproval === "assistant")).toBe(true);
   });
 
   it.each(CASES.map(c => [c.operation, c] as const))("%s: refuses approval when the records changed after the request", async (_name, c) => {
@@ -498,6 +517,47 @@ describe("assistant operations: confirmation, the server switch and Recent activ
     expect((await f.runOp(token, operation, args(f))).body.status).toBe(expected);
     const listed = (await f.call(token, "GET", "/operations")).body.operations as { name: string; approval: string; sensitive: boolean }[];
     expect(listed.find(op => op.name === operation)).toMatchObject({ approval: expected === "pending" ? "required" : "notRequired", sensitive: expected === "pending" });
+  });
+
+  it("sends the same money change to the Coach under Confirm every change, and runs it at once under Approve in the assistant", async () => {
+    const f = await fixture();
+    const args = { studentIds: [f.ids.ava], label: "Synthetic travel fee", amountCents: 7_500, requestKey: "same-money-0001" };
+    const strict = await f.newKey(ALL_WRITE, "all");
+    expect((await f.runOp(strict, "fees.addCharge", args)).body.status).toBe("pending");
+    const key = await f.newKeyFull(ALL_WRITE, "assistant");
+    expect((await f.call(key.token, "GET", "/whoami")).body.confirmationMode).toBe("assistant");
+    const listed = (await f.call(key.token, "GET", "/operations")).body.operations as { name: string; approval: string }[];
+    expect(listed.filter(op => op.name.startsWith("fees.") && op.name !== "fees.charges" && op.name !== "fees.owedSummary").every(op => op.approval === "notRequired")).toBe(true);
+    const preview = await f.runOp(key.token, "fees.addCharge", { ...args, requestKey: "same-money-0002" }, true);
+    expect(preview.body).toMatchObject({ status: "preview", needsApproval: false });
+    const made = await f.runOp(key.token, "fees.addCharge", { ...args, requestKey: "same-money-0002" });
+    expect(made.body.status).toBe("done");
+    // The same requestKey again returns the first answer and never charges twice.
+    const again = await f.runOp(key.token, "fees.addCharge", { ...args, requestKey: "same-money-0002" });
+    expect(again.body).toMatchObject({ status: "done", repeat: true });
+    const charges = await f.t.run(ctx => ctx.db.query("charges").take(50));
+    expect(charges.filter(charge => charge.label === "Synthetic travel fee")).toHaveLength(1);
+  });
+
+  it.each<[string, (f: Fixture, keyId: Id<"assistantKeys">) => Promise<unknown>, string, number, string]>([
+    ["a key with only See access to Fees and payments", async () => undefined, "fees", 403, "forbidden"],
+    ["a paused key", (f, keyId) => f.t.run(ctx => ctx.db.patch(keyId, { pausedAt: Date.now() })), "all", 403, "paused"],
+    ["a key whose Coach was demoted", (f, keyId) => f.t.run(async ctx => { const key = await ctx.db.get(keyId); await ctx.db.patch(key!.coachId, { role: "mentor" }); }), "all", 401, "unauthorized"],
+  ])("under Approve in the assistant, %s is still refused", async (_label, change, area, status, code) => {
+    const f = await fixture();
+    const key = await f.newKeyFull(area === "fees" ? { fees: "read" } : ALL_WRITE, "assistant");
+    await change(f, key.keyId);
+    const before = await f.footprint();
+    const response = await f.runOp(key.token, "fees.addCharge", { studentIds: [f.ids.ava], label: "Synthetic fee", amountCents: 1_000, requestKey: "refused-0001" });
+    expect(response.status).toBe(status);
+    expect(response.body.error?.code).toBe(code);
+    expect(await f.footprint()).toEqual(before);
+  });
+
+  it("never lets any key change an area that is see-only, even under Approve in the assistant", async () => {
+    const f = await fixture();
+    await expect(f.as("coach").mutation(createKey, { name: "Laptop", scopes: { ...emptyAssistantScopes(), health: "write" }, confirmationMode: "assistant", expiry: "30d" })).rejects.toThrow(/seen at most/);
+    await expect(f.as("coach").mutation(createKey, { name: "Laptop", scopes: { ...emptyAssistantScopes(), attendance: "write" }, confirmationMode: "assistant", expiry: "30d" })).rejects.toThrow(/seen at most/);
   });
 
   it("reads a key saved with the retired No confirmation choice as Confirm every change", async () => {

@@ -166,6 +166,37 @@ describe("assistant keys: confirmation modes and approval", () => {
     }
   });
 
+  it.each<[AssistantConfirmationMode, string, "assistant" | "auto"]>([
+    ["sensitive", "first.verify", "auto"],
+    ["assistant", "first.verify", "assistant"],
+    ["assistant", "announcements.create", "assistant"],
+  ])("mode %s makes %s right away and records it as approved by %s", async (mode, operation, approval) => {
+    const f = await fixture();
+    const key = await f.newKey({ first: "write", announcements: "write" }, mode);
+    const args = operation === "first.verify" ? f.verifyArgs : { body: "Synthetic message", pin: false };
+    const response = await f.runOp(key.token, operation, args);
+    expect(response.body.status).toBe("done");
+    expect(response.body).not.toHaveProperty("requestId");
+    // The audit row names the key as it is called now, however it is renamed later.
+    await f.t.run(ctx => ctx.db.patch(key.keyId, { name: "Renamed later" }));
+    const rows = await f.t.run(ctx => ctx.db.query("audit").take(50));
+    const changes = rows.filter(row => row.assistantKeyId === key.keyId && row.entity !== "assistantKeys");
+    expect(changes.length).toBeGreaterThan(0);
+    expect(changes.every(row => row.assistantKeyName === "Laptop" && row.assistantApproval === approval)).toBe(true);
+    expect(rows.find(row => row.action === "assistantWrite")).toMatchObject({ assistantApproval: approval });
+  });
+
+  it("lets a Coach switch a key to Approve in the assistant later, and back", async () => {
+    const f = await fixture();
+    const key = await f.newKey({ announcements: "write" }, "all");
+    const args = { body: "Synthetic message", pin: false };
+    expect((await f.runOp(key.token, "announcements.create", args)).body.status).toBe("pending");
+    await f.as("coach").mutation(updateKey, { keyId: key.keyId, confirmationMode: "assistant" });
+    expect((await f.runOp(key.token, "announcements.create", { ...args, body: "Another synthetic message" })).body.status).toBe("done");
+    await f.as("coach").mutation(updateKey, { keyId: key.keyId, confirmationMode: "all" });
+    expect((await f.runOp(key.token, "announcements.create", { ...args, body: "A third synthetic message" })).body.status).toBe("pending");
+  });
+
   it("runs an approved request as the Coach and marks every audit row with the key", async () => {
     const f = await fixture();
     const key = await f.newKey({ first: "write" }, "all");
@@ -181,7 +212,7 @@ describe("assistant keys: confirmation modes and approval", () => {
     const polled = await f.call(key.token, "GET", `/requests/${requestId}`);
     expect(polled.body).toMatchObject({ status: "approved", preview: summary, previewLines: [], result: { revision: 1 } });
     const audits = await f.t.run(ctx => ctx.db.query("audit").withIndex("by_entity_and_entityId", q => q.eq("entity", "students").eq("entityId", f.ids.student)).take(5));
-    expect(audits).toMatchObject([{ action: "verifyFirstRegistration", actorId: f.ids.people.coach.app, assistantKeyId: key.keyId, assistantKeyName: "Laptop" }]);
+    expect(audits).toMatchObject([{ action: "verifyFirstRegistration", actorId: f.ids.people.coach.app, assistantKeyId: key.keyId, assistantKeyName: "Laptop", assistantApproval: "coach" }]);
   });
 
   it.each<[string, (f: Awaited<ReturnType<typeof fixture>>, keyId: Id<"assistantKeys">) => Promise<unknown>, RegExp]>([

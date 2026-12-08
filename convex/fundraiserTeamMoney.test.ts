@@ -6,6 +6,7 @@ import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ensureFinancialAccount, financialAccount } from "./lib/financialSources";
 import { moneyTabs } from "./sheetKinds/money";
+import { emptyAssistantScopes } from "../shared/assistant-keys";
 
 const modules = import.meta.glob("./**/*.ts");
 const create = makeFunctionReference<"mutation">("fundraisers:create");
@@ -114,8 +115,30 @@ describe("team money on a fundraiser", () => {
     const f = await fixture();
     await f.add("coach", [LINES[1]]);
     const [line] = (await f.as("lead").query(teamLines, { fundraiserId: f.fundraiserId })).lines;
-    expect(Object.keys(line).sort()).toEqual(["_id", "amountCents", "label", "note", "reason", "recordedAt", "recordedByName", "removeReason", "removedAt", "removedByName", "viaAssistantKeyName"]);
-    expect(line).toMatchObject({ label: "Mentor", note: "Cash at the booth", recordedByName: "Synthetic coach", viaAssistantKeyName: null, removedAt: null });
+    expect(Object.keys(line).sort()).toEqual(["_id", "amountCents", "assistantApproval", "assistantKeyName", "label", "note", "reason", "recordedAt", "recordedByName", "removeReason", "removedAssistantApproval", "removedAssistantKeyName", "removedAt", "removedByName"]);
+    expect(line).toMatchObject({ label: "Mentor", note: "Cash at the booth", recordedByName: "Synthetic coach", assistantKeyName: null, assistantApproval: null, removedAt: null });
+  });
+
+  // History names the connection as it was called when the change was made. A line stores that name; how it was approved is on the audit row written with it.
+  it.each([
+    ["approved inside the assistant", "assistant"],
+    ["approved by the Coach in Venom Status", "coach"],
+    ["made right away (not sensitive)", "auto"],
+  ] as const)("a line added through a connection %s says so, and a Coach's own line says nothing", async (_label, approval) => {
+    const f = await fixture();
+    await f.add("coach", [LINES[1]], "team-add-human");
+    const [human] = (await f.as("coach").query(teamLines, { fundraiserId: f.fundraiserId })).lines;
+    const keyId = await f.t.run(ctx => ctx.db.insert("assistantKeys", { coachId: f.ids.people.coach.app, name: "Duet", prefix: "vsk_synthetic", scopes: emptyAssistantScopes(), confirmationMode: "assistant", createdAt: 1, expiresAt: Date.now() + 1e9 }));
+    const at = Date.now() + 5_000;
+    await f.t.run(async ctx => {
+      await ctx.db.insert("fundraiserTeamLines", { fundraiserId: f.fundraiserId, seasonId: f.ids.season, label: "Sponsor", amountCents: 2_000, reason: "Added: Sponsor", recordedBy: f.ids.people.coach.app, recordedAt: at, idempotencyKey: "team-add-duet", viaAssistantKeyName: "Duet" });
+      await ctx.db.insert("audit", { actorId: f.ids.people.coach.app, entity: "fundraisers", entityId: f.fundraiserId, action: "addTeamMoney", at, assistantKeyId: keyId, assistantKeyName: "Duet", assistantApproval: approval });
+    });
+    const { lines } = await f.as("coach").query(teamLines, { fundraiserId: f.fundraiserId });
+    const stamped = lines.find((line: { label: string }) => line.label === "Sponsor");
+    expect(stamped).toMatchObject({ recordedByName: "Synthetic coach", assistantKeyName: "Duet", assistantApproval: approval });
+    expect(JSON.stringify(lines)).not.toContain(keyId);
+    expect(lines.find((line: { _id: string }) => line._id === human._id)).toMatchObject({ assistantKeyName: null, assistantApproval: null });
   });
 
   it.each([

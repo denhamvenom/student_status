@@ -44,6 +44,7 @@ export function ConfirmStep({ mode, scopes, onChange }: { mode: AssistantConfirm
         </span>
       </label>)}
     </div>
-    <p className="m-0 text-sm font-semibold" role="status">{!canChange ? copy.wizard.confirm.noChanges : needing.length ? copy.wizard.confirm.affects(categoryLabels(needing)) : copy.wizard.confirm.affectsNone}</p>
+    {mode === 'assistant' && canChange && <p className="m-0 rounded-md border border-border bg-muted p-3 text-sm font-semibold" role="note">{copy.wizard.confirm.assistantCaution}</p>}
+    <p className="m-0 text-sm font-semibold" role="status">{!canChange ? copy.wizard.confirm.noChanges : mode === 'assistant' ? copy.wizard.confirm.affectsAssistant : needing.length ? copy.wizard.confirm.affects(categoryLabels(needing)) : copy.wizard.confirm.affectsNone}</p>
   </>
 }

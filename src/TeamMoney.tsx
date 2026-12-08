@@ -4,6 +4,7 @@ import type { FunctionReturnType } from 'convex/server'
 import { api } from '../convex/_generated/api'
 import type { Id } from '../convex/_generated/dataModel'
 import { userFacingError } from '@/lib/error-message'
+import { nameThrough } from '@/lib/assistant-history'
 import { Card, CardTitle } from './components/ui/card'
 import { Button } from './components/ui/button'
 import { Input } from './components/ui/input'
@@ -41,8 +42,8 @@ export function TeamMoney({ fundraiserId, fundraiserName, state, revision, canEd
       {data.lines.map(line => <div key={line._id} className={styles.historyRow}>
         <strong>{line.label} · {chargeCurrency(line.amountCents)}</strong>
         {line.note && <p className={styles.muted}>{line.note}</p>}
-        <p className={styles.muted}>Added by {line.recordedByName}{line.viaAssistantKeyName ? ` through assistant key “${line.viaAssistantKeyName}”` : ''}, {when(line.recordedAt)}. Reason: {line.reason}</p>
-        {line.removedAt !== null && <p className={styles.notice}>Removed by {line.removedByName ?? 'someone'}, {when(line.removedAt)}. Reason: {line.removeReason}</p>}
+        <p className={styles.muted}>Added by {nameThrough(line.recordedByName, line)}, {when(line.recordedAt)}. Reason: {line.reason}</p>
+        {line.removedAt !== null && <p className={styles.notice}>Removed by {nameThrough(line.removedByName ?? 'someone', { assistantKeyName: line.removedAssistantKeyName, assistantApproval: line.removedAssistantApproval })}, {when(line.removedAt)}. Reason: {line.removeReason}</p>}
       </div>)}
     </details>}
     {adding && <AddTeamMoney fundraiserId={fundraiserId} fundraiserName={fundraiserName} revision={revision} close={() => setAdding(false)} />}

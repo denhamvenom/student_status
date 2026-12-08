@@ -293,7 +293,7 @@ describe("listForStaff", () => {
     expect(list.pinned.map(row => row.id)).toEqual([secondPin, firstPin]);
     expect(list.notPinned.map(row => row.id)).toEqual(unpinned.slice(2).reverse());
     expect(list).toMatchObject({ moreNotPinned: true, pinLimit: 5 });
-    expect(list.notPinned[0]).toEqual({ id: unpinned[21], audience: "students", title: null, body: "Note 22", authorName: "Casey Coach", authorRole: "coach", pinned: false, pinnedAt: null, showUntil: null, urgent: false, createdAt: 22, updatedAt: 1 });
+    expect(list.notPinned[0]).toEqual({ id: unpinned[21], audience: "students", title: null, body: "Note 22", authorName: "Casey Coach", authorRole: "coach", pinned: false, pinnedAt: null, showUntil: null, urgent: false, createdAt: 22, updatedAt: 1, assistantKeyName: null, assistantApproval: null });
   });
 });
 
@@ -365,5 +365,25 @@ describe("staff and everyone audiences", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("history shows which connection wrote an announcement", () => {
+  it.each([
+    ["approved inside the assistant", "assistant"],
+    ["approved by the Coach in Venom Status", "coach"],
+    ["not given", undefined],
+  ] as const)("staff see the connection's name at the time (approval %s); a Coach's own announcement shows nothing; Students never see it", async (_label, approval) => {
+    const f = await fixture();
+    const human = await f.coach.mutation(api.announcements.create, { body: "Synthetic human notice", audience: "students", pin: true });
+    const viaAssistant = await f.insert({ body: "Synthetic assistant notice", audience: "students", pinned: true, pinnedAt: 5, createdAt: 5, updatedAt: 5 });
+    await f.t.run(ctx => ctx.db.insert("audit", { actorId: f.ids.coach.app, entity: "teamAnnouncements", entityId: viaAssistant, action: "createAnnouncement", at: 5, assistantKeyName: "Duet", ...(approval ? { assistantApproval: approval } : {}) }));
+    // Later edits and pins by the Coach in the app do not take the connection's name away from who wrote it.
+    await f.t.run(ctx => ctx.db.insert("audit", { actorId: f.ids.coach.app, entity: "teamAnnouncements", entityId: viaAssistant, action: "pinAnnouncement", at: 9 }));
+    const { pinned } = await f.coach.query(api.announcements.listForStaff, {});
+    expect(pinned.find(row => row.id === viaAssistant)).toMatchObject({ authorName: "Casey Coach", assistantKeyName: "Duet", assistantApproval: approval ?? null });
+    expect(pinned.find(row => row.id === human)).toMatchObject({ assistantKeyName: null, assistantApproval: null });
+    const forStudents = await f.student.query(api.announcements.pinnedForHome, {});
+    expect(JSON.stringify(forStudents)).not.toContain("Duet");
   });
 });

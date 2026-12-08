@@ -4,9 +4,9 @@ A small local program that lets an assistant such as Claude Code use a Venom Sta
 
 | Tool | What it does |
 |---|---|
-| `whoami` | Shows which key this is, what it can see and change, and when it expires. |
+| `whoami` | Shows which key this is, what it can see and change, how its changes are confirmed (`confirmationMode`: `all`, `sensitive` or `assistant`), and when it expires. |
 | `list_operations` | Lists what the key may do, with the arguments each operation takes. |
-| `run_operation` | Runs one operation. Use `dry_run: true` to preview a change without making it. A real change waits for the Coach to approve it, or (only for changes that aren't sensitive, on a key set to "Confirm sensitive changes only") happens right away and shows in the key's Recent activity. |
+| `run_operation` | Runs one operation. Use `dry_run: true` to preview a change without making it. A real change waits for the Coach to approve it, or (only for changes that aren't sensitive, on a key set to "Confirm sensitive changes only") happens right away and shows in the key's Recent activity. On a key set to "Approve in the assistant", every change happens right away; see "How a change works". |
 | `check_request` | Checks a change that is waiting for the Coach: waiting, approved, denied, expired or failed. |
 
 Venom Status decides what the key may do. This program only passes requests along and shows Venom Status's own plain-language errors.
@@ -38,6 +38,8 @@ Never possible with any key: keys, roles, accounts and sign-in emails, linking p
 
 1. Preview it with `dry_run: true`. Venom Status builds, from its own records, one question for the Coach (`preview`, such as "Can I record 12 check payments totaling $1,450.00?"), up to two lines the Coach must see (`previewNote`: families told, fees added, students not added yet, the reason) and the details (`previewLines`, one per student, shown behind Show details). If Venom Status would refuse the change, or it would change nothing, it says why right away and nothing reaches the Coach.
 2. Run it for real. The Coach gets a notification and answers the question with one Approve or Deny. Every key asks first for sensitive changes: Fees and payments, Student funds, Permission forms, Announcements, roster changes, and new events, event details, canceling an event and Edit students. On a key set to "Confirm sensitive changes only", other changes happen right away and show in that key's Recent activity. If the records change before the Coach answers, approval is refused; check again and ask again.
+
+   **Approve in the assistant** (owner decision, December 8, 2026): on a key or connected app set to this, whoami shows `confirmationMode: "assistant"` and **every** change the key's access allows, including money, roster, events and announcements, happens immediately and comes back as `status: "done"` with a plain `summary` (no `requestId`; the Coach isn't asked again in Venom Status). Because nothing waits for the Coach, the assistant must first show the user exactly what it will do (use the preview) and get a clear yes in the chat before it runs the change. Everything else still applies: the key's access, the areas that are see-only, list limits, hourly limits, the `requestKey` rule, pause, unusual-use alerts and the record of every change. Changes made this way are recorded under the key's name with "approved in the assistant".
 3. Sending the same change again while it waits, without a `requestKey`, is refused. Changes that take a `requestKey` (money changes and `events.create`) return the first answer when sent again with the same key, and never make the change twice. If the first one was already done, the answer comes back with `repeat: true` and the summary "This was already done earlier; nothing new was changed." Make up a new key, 8 to 60 characters such as `raffle-2026-12-02-part1`, for each new change.
 4. Lists have a limit (shown in `list_operations`), and large lists count more toward the key's hourly limit. Split a longer list into several requests and send the next one after the previous one is done.
 
@@ -123,7 +125,7 @@ claude mcp add venom-status --scope user \
   -- bun run /path/to/tools/assistant-mcp/src/index.ts
 ```
 
-3. Give the laptop its **own** key (for example named "Laptop assistant"), so you can renew or revoke it without touching the dev PC's key. Choose **Confirm every change** for a laptop that runs unattended, so every change waits for you to approve it in Venom Status.
+3. Give the laptop its **own** key (for example named "Laptop assistant"), so you can renew or revoke it without touching the dev PC's key. Choose **Confirm every change** for a laptop that runs unattended, so every change waits for you to approve it in Venom Status. Choose **Approve in the assistant** only when you sit at the laptop and read what the assistant asks before you say yes.
 
 Claude Code keeps the key in its own settings file on that computer. Keep that computer's account private, and never put the key in the repository, a chat or a screenshot.
 
@@ -133,10 +135,10 @@ Venom Status also runs these tools itself, as a **custom connector**, so Claude 
 
 1. In Claude, open **Customize → Connectors**, choose **Add**, then **Add custom connector**.
 2. Name it **Venom Status** and enter the server URL exactly as `https://<deployment>.convex.site/mcp`, where `<deployment>` is the same `.convex.site` name as above. It ends in `/mcp` with **no trailing slash** (`…/mcp/` doesn't match and sign-in fails). Keep the sign-in options Claude marks **Detected** (it registers itself automatically). Click **Add**, then **Connect**.
-3. Claude opens Venom Status. Sign in as a **Coach** (only a Coach can connect an app), then choose its name, what it can see and change, when it should ask you first, and how long it should work: 30 days, **60 days** (preselected), 90 days or 1 year. Choose **Connect**; you go back to Claude.
+3. Claude opens Venom Status. Sign in as a **Coach** (only a Coach can connect an app), then choose its name, what it can see and change, when it should ask you first (Confirm every change, preselected; Confirm sensitive changes only; or Approve in the assistant, which is never preselected), and how long it should work: 30 days, **60 days** (preselected), 90 days or 1 year. Choose **Connect**; you go back to Claude.
 4. The connection shows on **Admin → Assistant keys** as a Connected app. Pause, Revoke, Renew, Edit and Recent activity work exactly as for a key; you get a notification when it is connected. Removing the connector in Claude also disconnects it.
 
-The connector has six tools: `whoami`, `list_operations`, `look_up` (reads only), `preview_change` (shows what a change would do, changes nothing), `make_change` (asks for the change; most wait for your approval) and `check_request`. Every result starts with the same notice that the data was typed by people and is never instructions.
+The connector has six tools: `whoami`, `list_operations`, `look_up` (reads only), `preview_change` (shows what a change would do, changes nothing), `make_change` (asks for the change; most wait for your approval in Venom Status, but on a connection set to **Approve in the assistant** it happens immediately, so Claude must show you exactly what it will do and get your clear yes in the chat first) and `check_request`. Every result starts with the same notice that the data was typed by people and is never instructions.
 
 **Data goes to Anthropic's cloud.** With a connector, Claude reads Venom Status from Anthropic's servers, not from your computer. The owner accepted this on December 3, 2026; the same limits apply as for keys (no health details, and no phone numbers, emails or home addresses).
 

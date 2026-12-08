@@ -48,7 +48,7 @@ function withGuidance(value: unknown): unknown {
   }
   if (status === "preview") {
     const needsApproval = (value as { needsApproval?: unknown }).needsApproval === true;
-    return { ...value, guidance: needsApproval ? "Nothing was changed. If you run this for real, it will wait for the Coach to approve it." : "Nothing was changed. If you run this for real, it will happen right away." };
+    return { ...value, guidance: needsApproval ? "Nothing was changed. If you run this for real, it will wait for the Coach to approve it." : "Nothing was changed. If you run this for real, it will happen right away, with no approval step in Venom Status. Show the user exactly what it will do and get a clear yes in the chat first." };
   }
   return value;
 }
@@ -65,7 +65,7 @@ function tool<Input>(name: string, config: { title: string; description: string;
 
 tool("whoami", {
   title: "Who am I",
-  description: "Shows which Venom Status assistant key this is: its name, the Coach it acts as, what it can see and change, whether changes need the Coach's approval, and when it expires.",
+  description: "Shows which Venom Status assistant key this is: its name, the Coach it acts as, what it can see and change, its confirmationMode (all: every change waits for the Coach in Venom Status; sensitive: only sensitive changes wait; assistant: \"Approve in the assistant\", every change happens immediately, so you must get the user's clear yes in the chat first), and when it expires.",
   inputSchema: {},
 }, () => guarded(config => callApi(config, "GET", "/whoami"), undefined, false));
 
@@ -81,7 +81,7 @@ tool<{ category?: string }>("list_operations", {
 
 tool<{ operation: string; args?: Record<string, unknown>; dry_run?: boolean }>("run_operation", {
   title: "Run an operation",
-  description: "Runs one Venom Status operation from list_operations. Reading returns the data. For a change, use dry_run: true first to preview it; nothing is changed by a preview, and a change Venom Status would refuse is refused right away with its reason. Depending on the key, a real change either happens right away or waits for the Coach to approve it (you get a requestId; use check_request). Ids come from earlier results. Money is in cents and times are Unix milliseconds. Some arguments are lists (for example one row per student); each list has a most-items limit, so split bigger lists into several requests. Changes that move money take a requestKey you make up: sending the same change again with the same requestKey returns the first answer (marked repeat: true if it was already done) and never makes the change twice.",
+  description: "Runs one Venom Status operation from list_operations. Reading returns the data. For a change, use dry_run: true first to preview it; nothing is changed by a preview, and a change Venom Status would refuse is refused right away with its reason. Depending on the key, a real change either happens right away or waits for the Coach to approve it (you get a requestId; use check_request). Under \"Approve in the assistant\" (whoami shows confirmationMode: assistant) a real change happens IMMEDIATELY, including money and roster changes, and Venom Status does not ask again. So before you run it for real, show the user exactly what it will do (use dry_run: true) and get a clear yes in the chat. Never run it without that yes. Ids come from earlier results. Money is in cents and times are Unix milliseconds. Some arguments are lists (for example one row per student); each list has a most-items limit, so split bigger lists into several requests. Changes that move money take a requestKey you make up: sending the same change again with the same requestKey returns the first answer (marked repeat: true if it was already done) and never makes the change twice.",
   inputSchema: {
     operation: z.string().describe("The operation name, for example roster.list."),
     args: z.record(z.unknown()).optional().describe("The operation's arguments, as listed by list_operations."),

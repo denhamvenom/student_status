@@ -7,7 +7,7 @@ import {
   ASSISTANT_BACKGROUND_OPERATIONS, ASSISTANT_CATEGORIES, ASSISTANT_CONNECTOR_RECONNECT, ASSISTANT_EXPIRY_DAYS, ASSISTANT_LIFETIME_DAYS, ASSISTANT_EXPIRY_REMINDER_DAYS, ASSISTANT_KEY_NAME_MAX, ASSISTANT_KEYS_PATH, ASSISTANT_KEYS_PER_COACH,
   ASSISTANT_MAX_LEVEL, ASSISTANT_OPERATIONS, ASSISTANT_PREVIEW_MAX_LINES, ASSISTANT_PREVIEW_NOTE_MAX, ASSISTANT_REQUEST_TTL_MS, ASSISTANT_TOKEN_PREFIX, ASSISTANT_TOKEN_VISIBLE_LENGTH, ASSISTANT_CATEGORY_INFO, DAY_MS,
   effectiveConfirmationMode, isAssistantOperationName, isSensitiveOperation, levelAllows, levelWithinMax, operationNeedsApproval,
-  type AssistantArgsSpec, type AssistantOperationName, type AssistantPreview, type AssistantScopes,
+  type AssistantApprovalKind, type AssistantArgsSpec, type AssistantOperationName, type AssistantPreview, type AssistantScopes,
 } from "../shared/assistant-keys";
 import { audit, requireRole, viewer, type AppUser } from "./lib/access";
 import { markAssistantRun } from "./lib/assistantAudit";
@@ -99,8 +99,9 @@ async function buildPreview(ctx: Ctx, op: WriteOperation, coach: AppUser, args: 
   return preview;
 }
 
-async function auditKeyAction(ctx: MutationCtx, coach: AppUser, key: Key, action: string, after: unknown) {
-  markAssistantRun(ctx, { keyId: key._id, keyName: key.name });
+/** Audits an action taken through a key. The row names the key as it is called now and, for a change, how it was approved. */
+async function auditKeyAction(ctx: MutationCtx, coach: AppUser, key: Key, action: string, after: unknown, approval?: AssistantApprovalKind) {
+  markAssistantRun(ctx, { keyId: key._id, keyName: key.name, ...(approval ? { approval } : {}) });
   await audit(ctx, coach, "assistantKeys", key._id, action, null, after);
 }
 
@@ -134,6 +135,9 @@ function changeJson(args: Record<string, unknown>) {
 function boundedArgs(args: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(args).map(([name, value]) => [name, typeof value === "string" && value.length > 100 ? `${value.slice(0, 100)}…` : Array.isArray(value) ? `${value.length} items` : value]));
 }
+
+/** Said after a change made under "Approve in the assistant": it ran at once and Venom Status did not ask the Coach again. */
+export const ASSISTANT_APPROVED_IN_ASSISTANT_SUMMARY = "Done. The change was made right away, because it was approved in the assistant. Venom Status did not ask the Coach again.";
 
 /** Said when a request is sent again with the same requestKey and the first one was already done. */
 const REPEAT_SUMMARY = "This was already done earlier; nothing new was changed.";
@@ -250,7 +254,8 @@ export const runWrite = internalMutation({
     }
 
     const preview = await buildPreview(ctx, op, coach, parsed);
-    const needsApproval = operationNeedsApproval(effectiveConfirmationMode(key.confirmationMode), operation);
+    const mode = effectiveConfirmationMode(key.confirmationMode);
+    const needsApproval = operationNeedsApproval(mode, operation);
     const shown = { preview: preview.summary, previewNote: preview.note, previewLines: preview.lines };
     if (needsApproval && !args.dryRun) {
       const waiting = await ctx.db.query("assistantRequests").withIndex("by_keyId_and_status", q => q.eq("keyId", key._id).eq("status", "pending")).take(PENDING_PER_KEY);
@@ -272,12 +277,14 @@ export const runWrite = internalMutation({
       const stored = await ctx.db.get(requestId);
       return pendingResponse(stored!);
     }
-    // Not sensitive, under "Confirm sensitive changes only": made now, and kept for the Coach's Recent activity.
-    markAssistantRun(ctx, { keyId: key._id, keyName: key.name });
+    // Made now, and kept for the Coach's Recent activity: either not sensitive under "Confirm sensitive changes only" ("auto"),
+    // or any change under "Approve in the assistant", where the Coach already said yes in the assistant's chat ("assistant").
+    const approval: AssistantApprovalKind = mode === "assistant" ? "assistant" : "auto";
+    markAssistantRun(ctx, { keyId: key._id, keyName: key.name, approval });
     const result = await op.run(ctx, coach, parsed, { keyId: key._id });
     await ctx.db.insert("assistantRequests", { keyId: key._id, coachId: coach._id, operation, argsJson, ...shown, status: "done", createdAt: now, expiresAt: now, decidedAt: now, resultJson: JSON.stringify(result ?? null), ...(requestKey !== undefined ? { requestKey } : {}) });
-    await auditKeyAction(ctx, coach, key, "assistantWrite", { operation, args: parsed });
-    return { status: "done" as const, operation, result: result ?? null };
+    await auditKeyAction(ctx, coach, key, "assistantWrite", { operation, args: parsed }, approval);
+    return { status: "done" as const, operation, result: result ?? null, ...(approval === "assistant" ? { summary: ASSISTANT_APPROVED_IN_ASSISTANT_SUMMARY } : {}) };
   },
 });
 
@@ -654,10 +661,10 @@ export const executeApproved = internalMutation({
     const unchanged = await op.fingerprint(ctx, parsed) === request.revision && preview.summary === request.preview
       && JSON.stringify(preview.note) === JSON.stringify(request.previewNote ?? []) && JSON.stringify(preview.lines) === JSON.stringify(request.previewLines ?? null);
     if (!unchanged) throw new ConvexError(ASSISTANT_CHANGED_SINCE);
-    markAssistantRun(ctx, { keyId: key._id, keyName: key.name });
+    markAssistantRun(ctx, { keyId: key._id, keyName: key.name, approval: "coach" });
     const result = await op.run(ctx, coach, parsed, { keyId: key._id });
     await ctx.db.patch(request._id, { status: "approved", decidedAt: now, decidedBy: coach._id, resultJson: JSON.stringify(result ?? null) });
-    await auditKeyAction(ctx, coach, key, "assistantRequestApproved", { requestId: request._id, operation, args: parsed });
+    await auditKeyAction(ctx, coach, key, "assistantRequestApproved", { requestId: request._id, operation, args: parsed }, "coach");
     return null;
   },
 });

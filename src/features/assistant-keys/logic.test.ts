@@ -37,6 +37,8 @@ describe('assistant key confirmation', () => {
     ['all', ['roster', 'first', 'fees']],
     // Roster changes can add a student to required events with fees, so they always ask first; FIRST verification doesn't.
     ['sensitive', ['roster', 'fees']],
+    // Approve in the assistant: nothing waits in Venom Status, because the Coach says yes in the assistant's own chat.
+    ['assistant', []],
   ] as const)('%s: changes that wait for approval', (mode, expected) => {
     // Reading never waits for approval, even in a sensitive area.
     expect(categoriesNeedingApproval(mode, scopes({ roster: 'write', first: 'write', fees: 'write', funds: 'read' }))).toEqual(expected)
