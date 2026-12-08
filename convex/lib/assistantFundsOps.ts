@@ -1,9 +1,9 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { addTeamAmountsFor, createFundraiserFor, fundraiserStudentsFor, fundraiserTeamLinesFor, fundraiserWorkspaceFor, listFundraisersFor, postFundraiserTotalsFor, previewFundraiserRow, removeTeamAmountFor, searchFundraisersFor } from "../fundraisers";
+import { addTeamAmountsFor, createFundraiserFor, teamMoneyStateProblem, fundraiserStudentsFor, fundraiserTeamLinesFor, fundraiserWorkspaceFor, listFundraisersFor, postFundraiserTotalsFor, previewFundraiserRow, removeTeamAmountFor, searchFundraisersFor } from "../fundraisers";
 import { activeSeason } from "./access";
-import { appRequestKey, assistantError, dollars, moreOrLess, nothingToChange, pageOptions, oneLine, percent, plural, quoted, studentName, type Args } from "./assistantOpKit";
+import { appRequestKey, assistantError, dollars, moreOrLess, nothingToChange, pageOptions, oneLine, percent, plural, quoted, studentName, type Args, type RunMeta } from "./assistantOpKit";
 import { balanceDue } from "./assistantFeesOps";
 import { offsetOf, searchTerms } from "./assistantListOps";
 import type { RegistryPart } from "./assistantOperations";
@@ -37,7 +37,7 @@ async function previewRows(ctx: QueryCtx, fundraiser: Doc<"fundraisers">, rows: 
 
 async function fundraiserOrThrow(ctx: QueryCtx, args: Args) {
   const fundraiser = await ctx.db.get(fundraiserIdOf(args));
-  if (!fundraiser || fundraiser.seasonId !== (await activeSeason(ctx))._id) throw new ConvexError("This fundraiser isn't in the current season. Reload to see the latest.");
+  if (!fundraiser || fundraiser.seasonId !== (await activeSeason(ctx))._id) throw new ConvexError("This fundraiser isn't in the current season. Use fundraisers.list to see the current ones.");
   return fundraiser;
 }
 
@@ -61,16 +61,25 @@ function duplicateLines(fundraiser: Doc<"fundraisers">, existing: Doc<"fundraise
   return duplicates;
 }
 
-/** The line a removal names, with its fundraiser. Refused plainly when it isn't there. */
-async function teamLineOrThrow(ctx: QueryCtx, args: Args) {
+/** What an assistant is told when it tries to remove team money it didn't add (a person's line, another connection's, or one from before lines recorded their connection). */
+export const TEAM_LINE_NOT_YOURS = "This assistant can only remove team money it added itself. Ask the Coach to remove this line on Money → Fundraisers.";
+
+/**
+ * The line a removal names, with its fundraiser, after every check that decides whether the removal may happen: it is a current line,
+ * this same connection added it, it is still counted and the fundraiser is open for changes. Used by the question and by the change
+ * itself, so a line this connection may not remove is refused before anything waits for the Coach.
+ */
+async function removableLine(ctx: QueryCtx, args: Args, meta: RunMeta) {
   const line = await ctx.db.get(args.lineId as Id<"fundraiserTeamLines">);
   const fundraiser = line ? await ctx.db.get(line.fundraiserId) : null;
-  if (!line || !fundraiser) throw new ConvexError("This team money line isn't in the current season. Reload to see the latest.");
+  if (!line || !fundraiser || fundraiser.seasonId !== (await activeSeason(ctx))._id) throw new ConvexError("This team money line isn't in the current season. Use fundraisers.teamLines to see the current lines.");
+  // Only a line this same connection added. Lines from before they recorded their connection have no id, so they are refused too.
+  if (line.viaAssistantKeyId !== meta.keyId) throw assistantError("rejected", TEAM_LINE_NOT_YOURS, "Nothing was changed.");
+  if (line.removedAt !== undefined) throw new ConvexError("This line was already removed. Use fundraisers.teamLines to see the current lines.");
+  const problem = teamMoneyStateProblem(fundraiser.state);
+  if (problem) throw new ConvexError(problem);
   return { line, fundraiser };
 }
-
-/** What a connection is told when it tries to remove team money it didn't add (a person's line, another connection's, or one from before lines recorded their connection). */
-export const TEAM_LINE_NOT_YOURS = "Only a Coach can remove team money this assistant didn't add. Remove it on Money > Fundraisers.";
 
 export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.get" | "fundraisers.teamLines" | "fundraisers.create" | "fundraisers.postTotals" | "fundraisers.postTeamAmounts" | "fundraisers.removeTeamAmount"> = {
   "fundraisers.list": {
@@ -237,8 +246,8 @@ export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.ge
     },
   },
   "fundraisers.removeTeamAmount": {
-    preview: async (ctx, _actor, args) => {
-      const { line, fundraiser } = await teamLineOrThrow(ctx, args);
+    preview: async (ctx, _actor, args, meta) => {
+      const { line, fundraiser } = await removableLine(ctx, args, meta);
       return {
         summary: `Can I remove the team money line ${quoted(line.label)} (${dollars(line.amountCents)}) from the ${quoted(fundraiser.name)} fundraiser?`,
         note: [`The fundraiser's Raised and Team share go down by ${dollars(line.amountCents)}. No student's money changes.`, `Reason: ${String(args.reason).trim()}`],
@@ -252,9 +261,7 @@ export const FUNDS_OPERATIONS: RegistryPart<"fundraisers.list" | "fundraisers.ge
       return JSON.stringify(line && fundraiser ? [fundraiser.revision, fundraiser.state, fundraiser.teamOnlyCents ?? 0, line.removedAt ?? null] : null);
     },
     run: async (ctx, actor, args, meta) => {
-      const { line } = await teamLineOrThrow(ctx, args);
-      // Only a line this same connection added. Lines from before they recorded their connection have no id, so they are refused too.
-      if (line.viaAssistantKeyId !== meta.keyId) throw assistantError("rejected", TEAM_LINE_NOT_YOURS, "Nothing was changed. A Coach can remove it on Money → Fundraisers.");
+      const { line } = await removableLine(ctx, args, meta);
       await removeTeamAmountFor(ctx, actor, { lineId: line._id, reason: String(args.reason) });
       return { removed: true, label: line.label, amountCents: line.amountCents, note: "The line stays in the fundraiser's history. No student's money changed." };
     },

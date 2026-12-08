@@ -113,6 +113,19 @@ export async function fundraiserWorkspaceFor(ctx: QueryCtx, actor: AppUser, fund
 }
 
 const TEAM_LINE_CAP = 100;
+/**
+ * Whether an audit row is the one for this team money line: rows written now name their line(s) (lineId, lineIds); older rows name none
+ * and are matched by action and time alone.
+ */
+function auditNamesLine(lineId: Id<"fundraiserTeamLines">) {
+  return (row: { afterJson?: string }) => {
+    try {
+      const after = JSON.parse(row.afterJson ?? "null") as { lineId?: string; lineIds?: string[] } | null;
+      const named = after?.lineIds ?? (after?.lineId ? [after.lineId] : null);
+      return named === null || named.includes(lineId);
+    } catch { return true; }
+  };
+}
 const teamLine = v.object({ label: v.string(), amountCents: v.number(), note: v.optional(v.string()) });
 const teamLineRow = v.object({
   _id: v.id("fundraiserTeamLines"), label: v.string(), amountCents: v.number(), note: v.union(v.string(), v.null()), reason: v.string(), recordedAt: v.number(), recordedByName: v.string(),
@@ -122,7 +135,7 @@ const teamLineRow = v.object({
 });
 
 /** Plain next-step message when a fundraiser's state does not allow team money to change; null when it does. */
-function teamMoneyStateProblem(state: Doc<"fundraisers">["state"]) {
+export function teamMoneyStateProblem(state: Doc<"fundraisers">["state"]) {
   if (state === "closed") return "This fundraiser is closed, so team money can't change. Ask a Coach if something needs to be corrected.";
   if (state === "posting") return "Amounts are still posting for this fundraiser. Wait for posting to finish, then try again.";
   if (state === "failed" || state === "held") return "Posting for this fundraiser stopped and needs a Coach's review. Resolve that first, then try again.";
@@ -151,8 +164,8 @@ export async function fundraiserTeamLinesFor(ctx: QueryCtx, actor: AppUser, fund
   // The line stores the connection's name; how it was approved is on the audit row written with it (same run, so the same time).
   const picked = await auditStamps(ctx, "fundraisers", fundraiser._id);
   for (const row of rows) {
-    const added = picked({ actions: ["addTeamMoney"], at: row.recordedAt });
-    const removed = row.removedAt === undefined ? assistantStamp(null) : picked({ actions: ["removeTeamMoney"], at: row.removedAt });
+    const added = picked({ actions: ["addTeamMoney"], at: row.recordedAt, match: auditNamesLine(row._id) });
+    const removed = row.removedAt === undefined ? assistantStamp(null) : picked({ actions: ["removeTeamMoney"], at: row.removedAt, match: auditNamesLine(row._id) });
     lines.push({
       _id: row._id, label: row.label, amountCents: row.amountCents, note: row.note ?? null, reason: row.reason, recordedAt: row.recordedAt, recordedByName: await nameOf(row.recordedBy),
       assistantKeyName: row.viaAssistantKeyName ?? null, assistantApproval: row.viaAssistantKeyName && added.assistantKeyName === row.viaAssistantKeyName ? added.assistantApproval : null,
@@ -200,7 +213,7 @@ export async function addTeamAmountsFor(ctx: MutationCtx, actor: AppUser, args: 
   for (const line of effective) ids.push(await ctx.db.insert("fundraiserTeamLines", { fundraiserId: fundraiser._id, seasonId: fundraiser.seasonId, ...line, recordedBy: actor._id, recordedAt: now, idempotencyKey: args.idempotencyKey, ...via }));
   const total = lines.reduce((sum, line) => sum + line.amountCents, 0);
   await ctx.db.patch(fundraiser._id, { teamOnlyCents: (fundraiser.teamOnlyCents ?? 0) + total, revision: fundraiser.revision + 1, updatedAt: now });
-  await audit(ctx, actor, "fundraisers", fundraiser._id, "addTeamMoney", { teamOnlyCents: fundraiser.teamOnlyCents ?? 0 }, { teamOnlyCents: (fundraiser.teamOnlyCents ?? 0) + total, lines: lines.map(line => ({ label: line.label, amountCents: line.amountCents })) }, given || effective.map(line => line.reason).join("; ").slice(0, 1000));
+  await audit(ctx, actor, "fundraisers", fundraiser._id, "addTeamMoney", { teamOnlyCents: fundraiser.teamOnlyCents ?? 0 }, { teamOnlyCents: (fundraiser.teamOnlyCents ?? 0) + total, lines: lines.map(line => ({ label: line.label, amountCents: line.amountCents })), lineIds: ids }, given || effective.map(line => line.reason).join("; ").slice(0, 1000));
   return ids;
 }
 
@@ -224,7 +237,7 @@ export async function removeTeamAmountFor(ctx: MutationCtx, actor: AppUser, args
   const now = Date.now(); const before = fundraiser.teamOnlyCents ?? 0;
   await ctx.db.patch(line._id, { removedAt: now, removedBy: actor._id, removeReason: reason });
   await ctx.db.patch(fundraiser._id, { teamOnlyCents: before - line.amountCents, revision: fundraiser.revision + 1, updatedAt: now });
-  await audit(ctx, actor, "fundraisers", fundraiser._id, "removeTeamMoney", { teamOnlyCents: before, label: line.label, amountCents: line.amountCents }, { teamOnlyCents: before - line.amountCents }, reason);
+  await audit(ctx, actor, "fundraisers", fundraiser._id, "removeTeamMoney", { teamOnlyCents: before, label: line.label, amountCents: line.amountCents }, { teamOnlyCents: before - line.amountCents, lineId: line._id }, reason);
 }
 
 export const students = query({

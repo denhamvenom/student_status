@@ -15,12 +15,13 @@ import { finalizeWithdrawal } from "./withdrawals";
 import { requireEnrollmentComplete } from "./lib/eventEnrollmentState";
 import { chargeCorrectionStep } from "./lib/chargeCorrection";
 import { remarkAssistantJob } from "./lib/assistantAudit";
+import { withoutAssistantKeyId } from "./lib/assistantHistory";
 
 const runRef = makeFunctionReference<"mutation">("financialOperationsWorker:run");
 const pageRef = makeFunctionReference<"mutation">("financialOperationsWorker:processPage");
 
 export const status = query({
-  args: { studentId: v.id("students"), operationId: v.optional(v.id("financeOperations")) }, returns: v.object({ job: v.union(schema.doc("financialOperationJobs"), v.null()), operation: v.union(schema.doc("financeOperations"), v.null()), canRetry: v.boolean() }),
+  args: { studentId: v.id("students"), operationId: v.optional(v.id("financeOperations")) }, returns: v.object({ job: v.union(schema.doc("financialOperationJobs").omit("assistantKeyId"), v.null()), operation: v.union(schema.doc("financeOperations"), v.null()), canRetry: v.boolean() }),
   handler: async (ctx, args) => {
     const actor = await viewer(ctx); const season = await activeSeason(ctx); const student = await ctx.db.get(args.studentId);
     if (!isCoachOrTravelLead(actor)) throw new ConvexError("Only a Coach or Travel Lead can see team money.");
@@ -36,7 +37,7 @@ export const status = query({
       canRetry = !!event && !event.archived && event.seasonId === season._id;
     }
     if (canRetry && job) canRetry = await seasonFinancialRetryAvailable(ctx, season._id, job._id);
-    return publicErrorResult({ job, operation, canRetry });
+    return publicErrorResult({ job: job ? withoutAssistantKeyId(job) : null, operation, canRetry });
   },
 });
 

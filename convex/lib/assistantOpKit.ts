@@ -37,7 +37,8 @@ export type ReadOperation = { run: (input: ReadContext) => Promise<unknown> };
  */
 export type RunMeta = { keyId: Id<"assistantKeys"> };
 export type WriteOperation = {
-  preview: (ctx: QueryCtx, actor: AppUser, args: Args) => Promise<AssistantPreview>;
+  /** `meta` says which key is asking, for a preview that must refuse what only that key may do (the same checks as `run`). */
+  preview: (ctx: QueryCtx, actor: AppUser, args: Args, meta: RunMeta) => Promise<AssistantPreview>;
   fingerprint: (ctx: QueryCtx, args: Args) => Promise<string>;
   run: (ctx: MutationCtx, actor: AppUser, args: Args, meta: RunMeta) => Promise<unknown>;
 };

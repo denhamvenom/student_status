@@ -1,8 +1,8 @@
-import type { Doc } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { ASSISTANT_REQUEST_SUMMARY, type AssistantRequestStatusName } from "../../shared/assistant-keys";
 import { activeSeason, requireRole } from "./access";
-import { assistantError, type Args } from "./assistantOpKit";
+import { assistantError, plural, type Args } from "./assistantOpKit";
 import { enrollmentPending } from "./eventEnrollmentState";
 import { coverageFor, permissionAccepted } from "./permissionCoverage";
 import { owedSummaryFor } from "../financeDetails";
@@ -68,7 +68,11 @@ export function offsetOf(cursor: unknown) {
 
 const PERMISSION_EVENTS_CAP = 8;
 const PARTICIPANTS_CAP = 200;
-const UPCOMING_SCAN = 40;
+const UPCOMING_SCAN = 60;
+/** Events that started up to this long ago are looked at, so one in progress (started, not ended) counts as upcoming. */
+const IN_PROGRESS_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
+/** Students named in a note when some could not be checked. */
+const NAMED_IN_NOTE = 10;
 
 type MissingRow = { studentId: Doc<"students">["_id"]; name: string; eventId: Doc<"events">["_id"]; eventName: string; eventStartsAt: number; status: "notSigned" | "inReview" | "needsCorrection" };
 
@@ -89,10 +93,17 @@ export const LIST_OPERATIONS: RegistryPart<"fees.whoOwes" | "permissions.missing
     run: async ({ ctx, actor, args }) => {
       requireRole(actor, "coach");
       // The same Balance due summary the app shows for one student, so these numbers match it exactly.
-      return await scanActiveStudents(ctx, args, pageSize(args), async student => {
-        const owed = await owedSummaryFor(ctx, actor, { studentId: student._id });
-        return owed.owedCents > 0 ? { studentId: student._id, name: student.legalName || student.preferredName, owedCents: owed.owedCents, oldestDueAt: owed.soonestDueAt } : null;
+      // One student's summary that can't be worked out is skipped and named, so it doesn't fail the whole page.
+      const notChecked: { studentId: Doc<"students">["_id"]; name: string }[] = [];
+      const result = await scanActiveStudents(ctx, args, pageSize(args), async student => {
+        const name = student.legalName || student.preferredName;
+        let owed: Awaited<ReturnType<typeof owedSummaryFor>>;
+        try { owed = await owedSummaryFor(ctx, actor, { studentId: student._id }); } catch { notChecked.push({ studentId: student._id, name }); return null; }
+        return owed.owedCents > 0 ? { studentId: student._id, name, owedCents: owed.owedCents, oldestDueAt: owed.soonestDueAt } : null;
       });
+      if (!notChecked.length) return result;
+      const named = notChecked.slice(0, NAMED_IN_NOTE).map(student => student.name).join(", ");
+      return { ...result, notChecked, note: `Venom Status couldn't work out the Balance due for ${plural(notChecked.length, "student")} (${named}${notChecked.length > NAMED_IN_NOTE ? ", and others" : ""}), so ${notChecked.length === 1 ? "that student is" : "those students are"} not in the list. Check ${notChecked.length === 1 ? "that student" : "them"} in Venom Status on Money.` };
     },
   },
   "health.incomplete": {
@@ -109,24 +120,34 @@ export const LIST_OPERATIONS: RegistryPart<"fees.whoOwes" | "permissions.missing
       const season = await activeSeason(ctx);
       const limit = pageSize(args), offset = offsetOf(args.cursor);
       let events: Doc<"events">[];
-      let note: string | null = null;
+      let notListed = 0;
       if (args.eventId) {
-        const event = await ctx.db.get(args.eventId as Doc<"events">["_id"]);
+        const event = await ctx.db.get(args.eventId as Id<"events">);
         if (!event || event.seasonId !== season._id || event.archived) throw assistantError("not_found", "That event isn't a current event this season.", "Use events.list to find the event's id.");
+        // Two different reasons, two different messages.
+        if (event.cancelled) return { events: [], items: [], nextCursor: null, note: `${event.name} is canceled, so no one is missing a permission form for it.` };
+        if (!event.permissionRequired) return { events: [], items: [], nextCursor: null, note: `${event.name} doesn't need a permission form, so no one is missing one.` };
         events = [event];
-        if (!event.permissionRequired || event.cancelled) note = `${event.name} doesn't need a permission form${event.cancelled ? " (it is canceled)" : ""}, so no one is missing one.`;
       } else {
-        const upcoming = await ctx.db.query("events").withIndex("by_seasonId_and_startsAt", q => q.eq("seasonId", season._id).gte("startsAt", now)).take(UPCOMING_SCAN);
-        events = upcoming.filter(event => !event.archived && !event.cancelled && event.permissionRequired && !enrollmentPending(event)).slice(0, PERMISSION_EVENTS_CAP);
+        // Upcoming events and any in progress (started, not ended) that need a form, soonest first.
+        const nearby = await ctx.db.query("events").withIndex("by_seasonId_and_startsAt", q => q.eq("seasonId", season._id).gte("startsAt", now - IN_PROGRESS_LOOKBACK_MS)).take(UPCOMING_SCAN);
+        const needing = nearby.filter(event => !event.archived && !event.cancelled && event.permissionRequired && !enrollmentPending(event) && event.endsAt >= now);
+        events = needing.slice(0, PERMISSION_EVENTS_CAP);
+        notListed = needing.length - events.length;
       }
-      if (note) return { events: [], items: [], nextCursor: null, note };
       // Confirmed signups whose form is not accepted, as the app's readiness reads it; stops once this page and one more are found.
       const found: MissingRow[] = [];
+      const checked: { eventId: Doc<"events">["_id"]; name: string; startsAt: number; allSignupsChecked: boolean }[] = [];
+      let notCheckedYet: { eventId: Doc<"events">["_id"]; name: string }[] = [];
+      const overCap: string[] = [];
       let more = false;
-      for (const event of events) {
-        const participants = await ctx.db.query("participants").withIndex("by_eventId_and_status", q => q.eq("eventId", event._id).eq("status", "confirmed")).take(PARTICIPANTS_CAP);
+      for (const [index, event] of events.entries()) {
+        const participants = await ctx.db.query("participants").withIndex("by_eventId_and_status", q => q.eq("eventId", event._id).eq("status", "confirmed")).take(PARTICIPANTS_CAP + 1);
+        const hitCap = participants.length > PARTICIPANTS_CAP;
+        if (hitCap) overCap.push(event.name);
+        checked.push({ eventId: event._id, name: event.name, startsAt: event.startsAt, allSignupsChecked: !hitCap });
         const rows: MissingRow[] = [];
-        for (const participant of participants) {
+        for (const participant of participants.slice(0, PARTICIPANTS_CAP)) {
           const student = await ctx.db.get(participant.studentId);
           if (!student || !student.active || student.seasonId !== season._id) continue;
           if (await permissionAccepted(ctx, student._id, event._id)) continue;
@@ -135,12 +156,16 @@ export const LIST_OPERATIONS: RegistryPart<"fees.whoOwes" | "permissions.missing
         }
         rows.sort((a, b) => a.name.localeCompare(b.name));
         found.push(...rows);
-        if (found.length > offset + limit) { more = true; break; }
+        if (found.length > offset + limit) { more = true; notCheckedYet = events.slice(index + 1).map(next => ({ eventId: next._id, name: next.name })); break; }
       }
-      const items = found.slice(offset, offset + limit);
+      const notes = [
+        overCap.length ? `${overCap.join(", ")} ${overCap.length === 1 ? "has" : "have"} more than ${PARTICIPANTS_CAP} confirmed signups, so only the first ${PARTICIPANTS_CAP} were checked.` : "",
+        notListed > 0 ? `${plural(notListed, "more upcoming event")} that need${notListed === 1 ? "s" : ""} a permission form ${notListed === 1 ? "was" : "were"} not checked. Pass eventId to check another event.` : "",
+      ].filter(Boolean);
       return {
-        events: events.map(event => ({ eventId: event._id, name: event.name, startsAt: event.startsAt })),
-        items, nextCursor: more || found.length > offset + limit ? `o:${offset + limit}` : null,
+        events: checked, ...(notCheckedYet.length ? { eventsNotCheckedYet: notCheckedYet } : {}),
+        items: found.slice(offset, offset + limit), nextCursor: more ? `o:${offset + limit}` : null,
+        ...(notes.length ? { note: notes.join(" ") } : {}),
       };
     },
   },

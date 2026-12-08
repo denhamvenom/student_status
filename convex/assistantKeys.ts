@@ -75,8 +75,11 @@ async function keyByHash(ctx: Ctx, hash: string) {
 
 function requireScope(key: Key, operation: AssistantOperationName, needed: "read" | "write") {
   const { category } = ASSISTANT_OPERATIONS[operation];
-  // The connection's own requests are readable with any key or connection, whatever areas it was given.
-  if (category === "requests") return;
+  // The connection's own requests are readable with any key or connection, whatever areas it was given. Nothing there can be changed.
+  if (category === "requests") {
+    if (needed === "read") return;
+    throw assistantError("forbidden", "This can't be changed with an assistant key.", "Make this change in Venom Status yourself.");
+  }
   if (needed === "write" && !levelWithinMax(category, "write")) throw assistantError("forbidden", `${ASSISTANT_CATEGORY_INFO[category].label} can't be changed with an assistant key.`, "Make this change in Venom Status yourself.");
   if (!levelAllows(key.scopes[category], needed)) {
     throw assistantError("forbidden", `The assistant key "${key.name}" doesn't have ${needed} access to ${ASSISTANT_CATEGORY_INFO[category].label}.`, `The Coach who owns the key can give it ${needed} access to ${ASSISTANT_CATEGORY_INFO[category].label} in Venom Status.`);
@@ -92,8 +95,8 @@ function operationOrThrow(name: string): AssistantOperationName {
 export const ASSISTANT_CHANGED_SINCE = "Something changed after the assistant asked (for example a payment or a student record). Ask the assistant to look again and send a new request.";
 
 /** Builds the preview the Coach approves, refusing one too long to review. */
-async function buildPreview(ctx: Ctx, op: WriteOperation, coach: AppUser, args: Record<string, unknown>): Promise<AssistantPreview> {
-  const preview = await op.preview(ctx, coach, args);
+async function buildPreview(ctx: Ctx, op: WriteOperation, coach: AppUser, args: Record<string, unknown>, keyId: Id<"assistantKeys">): Promise<AssistantPreview> {
+  const preview = await op.preview(ctx, coach, args, { keyId });
   if (preview.lines.length > ASSISTANT_PREVIEW_MAX_LINES) {
     throw assistantError("bad_request", `This change affects ${preview.lines.length} items, more than the ${ASSISTANT_PREVIEW_MAX_LINES} one request can show.`, "Split it into smaller requests.");
   }
@@ -255,7 +258,7 @@ export const runWrite = internalMutation({
       }
     }
 
-    const preview = await buildPreview(ctx, op, coach, parsed);
+    const preview = await buildPreview(ctx, op, coach, parsed, key._id);
     const mode = effectiveConfirmationMode(key.confirmationMode);
     const needsApproval = operationNeedsApproval(mode, operation);
     const shown = { preview: preview.summary, previewNote: preview.note, previewLines: preview.lines };
@@ -660,7 +663,7 @@ export const executeApproved = internalMutation({
     const op = writeOperation(operation);
     const parsed = parseAssistantArgs(ctx, ASSISTANT_OPERATIONS[operation].args, JSON.parse(request.argsJson));
     // Approval runs exactly what the Coach saw: the question, note, details and the records behind them must be unchanged.
-    const preview = await op.preview(ctx, coach, parsed);
+    const preview = await op.preview(ctx, coach, parsed, { keyId: key._id });
     const unchanged = await op.fingerprint(ctx, parsed) === request.revision && preview.summary === request.preview
       && JSON.stringify(preview.note) === JSON.stringify(request.previewNote ?? []) && JSON.stringify(preview.lines) === JSON.stringify(request.previewLines ?? null);
     if (!unchanged) throw new ConvexError(ASSISTANT_CHANGED_SINCE);

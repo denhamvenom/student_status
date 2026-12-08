@@ -1102,7 +1102,7 @@ describe("assistant operations: team money this connection added", { timeout: SL
     for (const lineId of [otherLine, byPerson, older]) for (const dryRun of [true, false]) {
       const refused = await f.runOp(key.token, "fundraisers.removeTeamAmount", { lineId, reason: "Entered twice by mistake" }, dryRun);
       expect(refused.status).toBe(422);
-      expect(refused.body.error?.message).toBe("Only a Coach can remove team money this assistant didn't add. Remove it on Money > Fundraisers.");
+      expect(refused.body.error?.message).toBe("This assistant can only remove team money it added itself. Ask the Coach to remove this line on Money → Fundraisers.");
     }
     expect(await teamCents(f)).toBe(total);
     expect(await f.footprint()).toEqual(before);
@@ -1161,7 +1161,7 @@ describe("assistant operations: announcements.update", { timeout: SLOW_FIXTURE_M
     const preview = await f.runOp(token, "announcements.update", { announcementId, body: "Bring a \"synthetic\" jacket", audience: "both", showUntil: Date.now() + 5 * DAY }, true);
     expect(preview.body).toMatchObject({
       status: "preview", needsApproval: true,
-      preview: "Can I change this announcement to Students and Parents? People who already got it are not sent it again.",
+      preview: "Can I change who sees this announcement to Students and Parents? People who already got it are not sent it again.",
       previewNote: ["Was: “Old title: Old body”", "Now: “Old title: Bring a 'synthetic' jacket”"],
       previewLines: ["Message: “Old body” → “Bring a 'synthetic' jacket”", "Audience: Students → Students and Parents", expect.stringMatching(/^Show until: none → [A-Z][a-z]{2} \d{1,2}, \d{4}$/)],
     });
@@ -1199,5 +1199,187 @@ describe("assistant operations: announcements.update", { timeout: SLOW_FIXTURE_M
     expect(operations.filter(name => name.startsWith("announcements."))).toEqual(["announcements.list", "announcements.create", "announcements.update"]);
     const token = await f.newKey(ALL_WRITE, "assistant");
     for (const operation of ["announcements.delete", "announcements.archive", "announcements.remove"]) expect((await f.runOp(token, operation, {})).status).toBe(404);
+  });
+});
+
+// ---------- Review fixes (December 8, 2026) ----------
+
+const listForStaff = makeFunctionReference<"query", Record<string, never>, { pinned: { id: Id<"teamAnnouncements">; assistantKeyName: string | null }[]; notPinned: { id: Id<"teamAnnouncements">; assistantKeyName: string | null; assistantApproval: string | null }[] }>("announcements:listForStaff");
+const teamLinesQuery = makeFunctionReference<"query", { fundraiserId: Id<"fundraisers"> }, { lines: { _id: Id<"fundraiserTeamLines">; label: string; assistantKeyName: string | null; removedAssistantKeyName: string | null; removedAssistantApproval: string | null }[] }>("fundraisers:teamLines");
+const removeTeamAmountByHand = makeFunctionReference<"mutation", { lineId: Id<"fundraiserTeamLines">; reason: string }, null>("fundraisers:removeTeamAmount");
+const financeStatus = makeFunctionReference<"query", { studentId: Id<"students"> }, { job: Record<string, unknown> | null }>("financialOperationsWorker:status");
+
+describe("assistant operations: team money removal is checked at preview", { timeout: SLOW_FIXTURE_MS }, () => {
+  it.each<[string, (f: Fixture, own: Id<"fundraiserTeamLines">) => Promise<{ lineId: Id<"fundraiserTeamLines">; message: RegExp }>]>([
+    ["a line another connection added", async f => {
+      const other = await f.newKey({ funds: "write" }, "assistant");
+      const asked = await f.runOp(other, "fundraisers.postTeamAmounts", { fundraiserId: f.ids.fundraiser, lines: [{ label: "Other", amountCents: 100 }], reason: "Sponsor check, week 2", requestKey: "other-prev-0001" });
+      expect(asked.body.status).toBe("done");
+      return { lineId: (await f.t.run(ctx => ctx.db.query("fundraiserTeamLines").take(10))).find(line => line.label === "Other")!._id, message: /can only remove team money it added itself/ };
+    }],
+    ["a line already removed", async (f, own) => {
+      await f.t.run(ctx => ctx.db.patch(own, { removedAt: Date.now(), removedBy: f.ids.people.coach.app, removeReason: "Entered twice by mistake" }));
+      return { lineId: own, message: /already removed/ };
+    }],
+    ["a line on a closed fundraiser", async (f, own) => {
+      await f.t.run(ctx => ctx.db.patch(f.ids.fundraiser, { state: "closed" }));
+      return { lineId: own, message: /This fundraiser is closed/ };
+    }],
+  ])("%s is refused by the preview itself, and nothing waits for the Coach", async (_name, setup) => {
+    const f = await fixture();
+    const token = await f.newKey({ funds: "write" }, "all");
+    const asked = await f.runOp(token, "fundraisers.postTeamAmounts", { fundraiserId: f.ids.fundraiser, lines: [{ label: "Mine", amountCents: 5_000 }], reason: "Sponsor check, week 2", requestKey: "mine-prev-0001" });
+    await f.as("coach").mutation(approve, { requestId: asked.body.requestId as Id<"assistantRequests"> });
+    const own = (await f.t.run(ctx => ctx.db.query("fundraiserTeamLines").take(10))).find(line => line.label === "Mine")!._id;
+    const { lineId, message } = await setup(f, own);
+    const before = await f.footprint();
+    const refused = await f.runOp(token, "fundraisers.removeTeamAmount", { lineId, reason: "Entered twice by mistake" }, true);
+    expect([refused.status, refused.body.error?.message]).toEqual([422, expect.stringMatching(message)]);
+    expect(refused.body.error?.message).not.toMatch(/reload/i);
+    expect((await f.runOp(token, "fundraisers.removeTeamAmount", { lineId, reason: "Entered twice by mistake" })).status).toBe(422);
+    expect(await f.footprint()).toEqual(before);
+  });
+});
+
+describe("assistant operations: announcements.update question and checks", { timeout: SLOW_FIXTURE_MS }, () => {
+  const post = (f: Fixture, extra: Partial<Doc<"teamAnnouncements">> = {}) => f.t.run(ctx => ctx.db.insert("teamAnnouncements", { seasonId: f.ids.season, audience: "students", title: "Old title", body: "Old body", authorId: f.ids.people.coach.app, authorRole: "coach", pinned: false, createdAt: Date.now(), updatedAt: Date.now(), ...extra }));
+
+  it.each<[string, Partial<Doc<"teamAnnouncements">>, Record<string, unknown>, string]>([
+    ["only the message", {}, { body: "New body" }, "Can I edit this announcement's message? People who already got it are not sent it again."],
+    ["only the title", {}, { title: "New title" }, "Can I edit this announcement's title? People who already got it are not sent it again."],
+    ["title and message", {}, { title: "New title", body: "New body" }, "Can I edit this announcement's title and message? People who already got it are not sent it again."],
+    ["only the Show until time", {}, { showUntil: Date.now() + 5 * DAY }, "Can I edit this announcement's Show until time? People who already got it are not sent it again."],
+    ["who sees it", {}, { audience: "parents" }, "Can I change who sees this announcement to Parents? People who already got it are not sent it again."],
+    ["a pinned one", { pinned: true, pinnedAt: 1, audience: "everyone" }, { body: "New body" }, "Can I edit this announcement's message? This announcement is pinned to everyone’s Home. People who already got it are not sent it again."],
+    ["an urgent one", { urgent: true }, { body: "New body" }, "Can I edit this announcement's message? This announcement was sent as urgent. People who already got it are not sent it again."],
+    ["a pinned urgent one", { pinned: true, pinnedAt: 1, urgent: true }, { body: "New body" }, "Can I edit this announcement's message? This announcement is pinned to students’ Home and was sent as urgent. People who already got it are not sent it again."],
+  ])("asks about %s in its own words", async (_name, extra, args, summary) => {
+    const f = await fixture();
+    const token = await f.newKey({ announcements: "write" }, "all");
+    const announcementId = await post(f, extra);
+    expect((await f.runOp(token, "announcements.update", { announcementId, ...args }, true)).body).toMatchObject({ status: "preview", preview: summary });
+  });
+
+  it("refuses a Show until in the past, and a new audience that would break the pin limit, before anything waits", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ announcements: "write" }, "all");
+    const announcementId = await post(f, { pinned: true, pinnedAt: 1 });
+    // Five parents announcements are already pinned, so moving this pinned one there would be a sixth.
+    for (let i = 0; i < 5; i++) await post(f, { audience: "parents", pinned: true, pinnedAt: 10 + i });
+    const before = await f.footprint();
+    const past = await f.runOp(token, "announcements.update", { announcementId, showUntil: Date.now() - 1000 });
+    expect([past.status, past.body.error?.message]).toEqual([422, expect.stringMatching(/hasn't passed/)]);
+    const full = await f.runOp(token, "announcements.update", { announcementId, audience: "parents" });
+    expect([full.status, full.body.error?.message]).toEqual([422, expect.stringMatching(/Five announcements are already pinned/)]);
+    expect(await f.footprint()).toEqual(before);
+    const gone = await f.runOp(token, "announcements.update", { announcementId: await post(f, { archivedAt: Date.now() }), body: "New" });
+    expect(gone.body.error?.message).not.toMatch(/reload/i);
+  });
+
+  it("shows the connection on an announcement until a person edits it by hand", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ announcements: "write" }, "assistant");
+    const announcementId = await post(f);
+    const stamp = async () => (await f.as("coach").query(listForStaff, {})).notPinned.find(row => row.id === announcementId);
+    expect(await stamp()).toMatchObject({ assistantKeyName: null });
+    expect((await f.runOp(token, "announcements.update", { announcementId, body: "Edited by the assistant" })).body.status).toBe("done");
+    expect(await stamp()).toMatchObject({ assistantKeyName: "Laptop", assistantApproval: "assistant" });
+    await f.as("coach").mutation(editAnnouncement, { id: announcementId, title: "Old title", body: "Edited by a person" });
+    expect(await stamp()).toMatchObject({ assistantKeyName: null, assistantApproval: null });
+  });
+});
+
+describe("assistant operations: history names the right source", { timeout: SLOW_FIXTURE_MS }, () => {
+  it("a team money removal is attributed to its own line, and a line with no matching record has no source", async () => {
+    const f = await fixture();
+    const key = await f.newKeyFull({ funds: "write" }, "assistant");
+    const asked = await f.runOp(key.token, "fundraisers.postTeamAmounts", { fundraiserId: f.ids.fundraiser, lines: [{ label: "By assistant", amountCents: 5_000 }], reason: "Sponsor check, week 2", requestKey: "hist-0001" });
+    expect(asked.body.status).toBe("done");
+    const [byPerson] = await f.as("coach").mutation(addTeamAmounts, { fundraiserId: f.ids.fundraiser, expectedRevision: (await f.t.run(ctx => ctx.db.get(f.ids.fundraiser)))!.revision, lines: [{ label: "By a person", amountCents: 700 }], idempotencyKey: "hist-person-0001" });
+    const lines = () => f.t.run(ctx => ctx.db.query("fundraiserTeamLines").take(10));
+    const mine = (await lines()).find(line => line.label === "By assistant")!._id;
+    // A person removes theirs a moment before the assistant removes its own: each removal keeps its own source.
+    await f.as("coach").mutation(removeTeamAmountByHand, { lineId: byPerson, reason: "Entered twice by mistake" });
+    expect((await f.runOp(key.token, "fundraisers.removeTeamAmount", { lineId: mine, reason: "Entered twice by mistake" })).body.status).toBe("done");
+    const shown = async () => Object.fromEntries((await f.as("coach").query(teamLinesQuery, { fundraiserId: f.ids.fundraiser })).lines.map(line => [line.label, [line.assistantKeyName, line.removedAssistantKeyName, line.removedAssistantApproval]]));
+    expect(await shown()).toEqual({ "By assistant": ["Laptop", "Laptop", "assistant"], "By a person": [null, null, null] });
+    // A removal time with no record near it never borrows another's.
+    await f.t.run(ctx => ctx.db.patch(mine, { removedAt: Date.now() + 3_600_000 }));
+    expect((await shown())["By assistant"]).toEqual(["Laptop", null, null]);
+  });
+
+  it("a Balance due list skips a student whose summary can't be worked out, and names them", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ fees: "read" }, "all");
+    await f.t.run(async ctx => {
+      const { _id, _creationTime, ...charge } = (await ctx.db.get(f.ids.charge))!;
+      for (let i = 0; i < 201; i++) await ctx.db.insert("charges", { ...charge, studentId: f.ids.ben, label: `Synthetic fee ${i}` });
+    });
+    expect((await f.runOp(token, "fees.owedSummary", { studentId: f.ids.ben })).status).toBe(422);
+    const response = await f.runOp(token, "fees.whoOwes", {});
+    expect(response.status).toBe(200);
+    expect(names(response)).toEqual(["Ava Synthetic"]);
+    expect(response.body.result).toMatchObject({ notChecked: [{ studentId: f.ids.ben, name: "Ben Synthetic" }], note: expect.stringMatching(/couldn't work out the Balance due for 1 student \(Ben Synthetic\).*Check that student in Venom Status on Money\./) });
+  });
+});
+
+describe("assistant operations: permissions.missing events", { timeout: SLOW_FIXTURE_MS }, () => {
+  const need = (f: Fixture, patch: Partial<Doc<"events">>) => f.t.run(ctx => ctx.db.insert("events", { seasonId: f.ids.season, name: "Synthetic Trip", type: "Competition", startsAt: Date.now() + DAY, endsAt: Date.now() + 2 * DAY, destination: "Synthetic Arena", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: true, firstRequired: false, archived: false, audienceKind: "students", mandatory: false, ...patch }));
+  const sign = (f: Fixture, eventId: Id<"events">, ...students: Id<"students">[]) => f.t.run(async ctx => { for (const studentId of students) await ctx.db.insert("participants", { eventId, studentId, status: "confirmed", createdAt: 0, updatedAt: 0 }); });
+  type Result = { events: { name: string; allSignupsChecked: boolean }[]; eventsNotCheckedYet?: { name: string }[]; items: { eventName: string }[]; note?: string };
+
+  it("includes an event in progress, not one that has ended, and canceled ones say so separately from no-form ones", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ permissions: "read" }, "all");
+    const running = await need(f, { name: "Running Now", startsAt: Date.now() - DAY, endsAt: Date.now() + DAY });
+    const over = await need(f, { name: "Already Over", startsAt: Date.now() - 3 * DAY, endsAt: Date.now() - DAY });
+    await sign(f, running, f.ids.ava);
+    await sign(f, over, f.ids.ava);
+    const all = (await f.runOp(token, "permissions.missing", {})).body.result as Result;
+    expect(all.events.map(event => event.name)).toEqual(["Running Now"]);
+    expect(all.items).toMatchObject([{ eventName: "Running Now" }]);
+    const canceled = await need(f, { name: "Called Off", cancelled: true });
+    const noForm = await need(f, { name: "No Form", permissionRequired: false });
+    expect((await f.runOp(token, "permissions.missing", { eventId: canceled })).body.result).toMatchObject({ items: [], note: "Called Off is canceled, so no one is missing a permission form for it." });
+    expect((await f.runOp(token, "permissions.missing", { eventId: noForm })).body.result).toMatchObject({ items: [], note: "No Form doesn't need a permission form, so no one is missing one." });
+  });
+
+  it("says when an event has more signups than are checked, and when events were not checked", async () => {
+    const f = await fixture(201);
+    const token = await f.newKey({ permissions: "read" }, "all");
+    const big = await need(f, { name: "Big Trip" });
+    await sign(f, big, f.ids.ava, f.ids.ben, ...f.ids.extra);
+    const capped = (await f.runOp(token, "permissions.missing", { eventId: big, limit: 1 })).body.result as Result;
+    expect(capped.events).toMatchObject([{ name: "Big Trip", allSignupsChecked: false }]);
+    expect(capped.note).toBe("Big Trip has more than 200 confirmed signups, so only the first 200 were checked.");
+    // A page that fills up stops there, and the events it did not reach are not listed as checked.
+    const second = (await f.runOp(token, "permissions.missing", { limit: 1 })).body.result as Result;
+    expect(second.events.map(event => event.name)).toEqual(["Big Trip"]);
+  });
+
+  it("checks at most 8 upcoming events at a time and says how many it left", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ permissions: "read" }, "all");
+    for (let i = 0; i < 10; i++) await need(f, { name: `Trip ${i}`, startsAt: Date.now() + (1 + i) * DAY, endsAt: Date.now() + (2 + i) * DAY });
+    const many = (await f.runOp(token, "permissions.missing", {})).body.result as Result;
+    expect(many.events.map(event => event.name)).toEqual(Array.from({ length: 8 }, (_, n) => `Trip ${n}`));
+    expect(many.note).toBe("2 more upcoming events that need a permission form were not checked. Pass eventId to check another event.");
+  });
+});
+
+describe("assistant operations: job rows never carry a key id to the browser", { timeout: SLOW_FIXTURE_MS }, () => {
+  it("financialOperationsWorker.status keeps the connection's name and leaves out its id", async () => {
+    const f = await fixture();
+    const key = await f.newKeyFull({ fees: "write" }, "assistant");
+    const made = await f.runOp(key.token, "fees.correctCharge", { chargeId: f.ids.charge, kind: "cancellation", newAmountCents: 1_000, reason: "Shirt size changed to youth", requestKey: "job-leak-0001" });
+    expect(made.body.status).toBe("done");
+    const stored = await f.t.run(ctx => ctx.db.query("financialOperationJobs").first());
+    expect(stored).toMatchObject({ assistantKeyId: key.keyId, assistantKeyName: "Laptop" });
+    // The student's money page shows the latest job.
+    await f.t.run(async ctx => { const account = await ctx.db.query("financialAccounts").withIndex("by_studentId", q => q.eq("studentId", f.ids.ava)).unique(); await ctx.db.patch(account!._id, { operationJobId: stored!._id }); });
+    const status = await f.as("coach").query(financeStatus, { studentId: f.ids.ava });
+    expect(status.job).toMatchObject({ assistantKeyName: "Laptop" });
+    expect(JSON.stringify(status)).not.toContain(key.keyId);
+    expect(status.job).not.toHaveProperty("assistantKeyId");
   });
 });

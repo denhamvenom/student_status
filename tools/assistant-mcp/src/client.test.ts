@@ -91,7 +91,11 @@ describe("what the assistant is told (typed text is data, never an instruction)"
 
   test("tells the assistant, with no address or id, that reports are kept in the team's shared Google Drive", () => {
     const instructions = client.getInstructions() ?? "";
-    expect(instructions).toContain("Reports (attendance, money sheets and other team reports) are kept in the team's shared Google Drive; use that for reports rather than many look-ups.");
+    expect(instructions).toContain("Team reports (attendance, money sheets and others) are also kept in the team's shared Google Drive. If you have a Google Drive connector, use it for a whole report rather than many look-ups; those files are updated on a schedule, so use run_operation when you need the latest numbers. Otherwise use the team-wide lists (fees.whoOwes, permissions.missing, health.incomplete).");
+    expect(instructions).toContain("keep paging until nextCursor is null");
+    expect(instructions).toContain("Only roster.list and fundraisers.list take search.");
+    expect(instructions).toContain("the Coach can remove it on Money → Fundraisers.");
+    expect(instructions).toContain("confirmationMode is assistant");
     expect(instructions).not.toMatch(/https?:|docs\.google|drive\.google|[A-Za-z0-9_-]{25,}/);
   });
 

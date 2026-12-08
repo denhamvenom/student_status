@@ -14,7 +14,7 @@ import { permissionWorkspaceFor } from "../permissions";
 import { roomWorkspaceFor } from "../rooms";
 import { authorizeActor, chargesFor, owedSummaryFor } from "../financeDetails";
 import { healthStatusFor } from "../workflowSummaries";
-import { createAnnouncementFor, staffAnnouncementsFor, updateAnnouncementFor, type NewAnnouncement } from "../announcements";
+import { createAnnouncementFor, futureShowUntil, requirePinRoom, staffAnnouncementsFor, updateAnnouncementFor, type NewAnnouncement } from "../announcements";
 import { ConvexError } from "convex/values";
 import { assistantError, day, nothingToChange, page, pageOptions, plural, quoted, studentName, when, type Args, type ReadOperation, type WriteOperation } from "./assistantOpKit";
 import { FUNDS_OPERATIONS } from "./assistantFundsOps";
@@ -130,20 +130,26 @@ function settingChanges(event: Doc<"events">, args: Args) {
 /** The same audience words the Announcements page uses (src/features/announcements/copy.ts). */
 const AUDIENCE_LABELS: Record<string, string> = { students: "Students", parents: "Parents", both: "Students and Parents", staff: "Mentors and Travel Leads", everyone: "Everyone" };
 
+/** Whose Home a pinned announcement shows on, for the question. */
+const PINNED_WHERE: Record<string, string> = { students: "students’ Home", parents: "parents’ Home", both: "students’ and parents’ Home", staff: "staff Home", everyone: "everyone’s Home" };
+
 /**
  * An announcement as it is now and as the edit would leave it (the same cleaning the app applies: the message's line breaks and
  * the title's spaces trimmed). Refuses one that was removed or is from an earlier season, and an edit that changes nothing.
  */
 async function announcementChange(ctx: QueryCtx, args: Args) {
   const row = await ctx.db.get(args.announcementId as Id<"teamAnnouncements">);
-  if (!row || row.archivedAt !== undefined) throw new ConvexError("This announcement was removed. Reload to see current announcements.");
-  if (row.seasonId !== (await activeSeason(ctx))._id) throw new ConvexError("This announcement is from an earlier season. Reload to see this season's announcements.");
+  if (!row || row.archivedAt !== undefined) throw new ConvexError("This announcement was removed. Use announcements.list to see the current ones.");
+  if (row.seasonId !== (await activeSeason(ctx))._id) throw new ConvexError("This announcement is from an earlier season. Use announcements.list to see this season's announcements.");
   const title = args.title === undefined ? row.title ?? undefined : String(args.title).trim() || undefined;
   const body = args.body === undefined ? row.body : String(args.body).replace(/\r\n?/g, "\n").trim();
   const audience = (args.audience as string | undefined) ?? row.audience ?? "students";
   const showUntil = args.showUntil === undefined ? row.showUntil : args.showUntil === null ? undefined : args.showUntil as number;
   const change = { title, body, audience: audience as NonNullable<Doc<"teamAnnouncements">["audience"]>, showUntil };
   if (title === (row.title ?? undefined) && body === row.body && audience === (row.audience ?? "students") && showUntil === row.showUntil) throw nothingToChange("Nothing to change: the announcement already says that.");
+  // The app's own checks, so an edit it would refuse is refused now and never waits for the Coach.
+  if (showUntil !== undefined && showUntil !== row.showUntil) futureShowUntil(showUntil, Date.now());
+  if (row.pinned && audience !== (row.audience ?? "students")) await requirePinRoom(ctx, row.seasonId, change.audience, row._id);
   return { row, change };
 }
 
@@ -333,7 +339,7 @@ const OLDER_WRITES: Pick<Registry, "first.verify" | "events.updateSettings" | "a
   "events.updateSettings": {
     preview: async (ctx, _actor, args) => {
       const event = await ctx.db.get(args.eventId as Id<"events">);
-      if (!event || event.archived) throw new ConvexError("This event is no longer active. It may have moved to Past events. Reload to see current events.");
+      if (!event || event.archived) throw new ConvexError("This event is no longer active. It may have moved to Past events. Use events.list to see current events.");
       const changed = settingChanges(event, args);
       const title = `${quoted(event.name)} on ${day(event.startsAt)}`;
       if (!changed.length) throw nothingToChange(`Nothing to change: the settings for ${title} already match.`);
@@ -386,8 +392,13 @@ const OLDER_WRITES: Pick<Registry, "first.verify" | "events.updateSettings" | "a
         ...(change.audience !== (row.audience ?? "students") ? [`Audience: ${AUDIENCE_LABELS[row.audience ?? "students"]} → ${audience}`] : []),
         ...(change.showUntil !== (row.showUntil ?? undefined) ? [`Show until: ${row.showUntil === undefined ? "none" : day(row.showUntil)} → ${change.showUntil === undefined ? "none" : day(change.showUntil)}`] : []),
       ];
+      // What the edit changes, in the question's own words; a pinned or urgent announcement says so.
+      const parts = [change.title !== (row.title ?? undefined) ? "title" : "", change.body !== row.body ? "message" : "", change.showUntil !== (row.showUntil ?? undefined) ? "Show until time" : ""].filter(Boolean);
+      const what = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
+      const asked = change.audience !== (row.audience ?? "students") ? `Can I change who sees this announcement to ${audience}?` : `Can I edit this announcement's ${what}?`;
+      const standing = row.pinned ? `This announcement is pinned to ${PINNED_WHERE[change.audience]}${row.urgent ? " and was sent as urgent" : ""}.` : row.urgent ? "This announcement was sent as urgent." : "";
       return {
-        summary: `Can I change this announcement to ${audience}? People who already got it are not sent it again.`,
+        summary: [asked, standing, "People who already got it are not sent it again."].filter(Boolean).join(" "),
         note: [`Was: ${quoted(text(row.title ?? undefined, row.body))}`, `Now: ${quoted(text(change.title, change.body))}`],
         lines,
       };

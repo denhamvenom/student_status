@@ -65,7 +65,7 @@ function cleanContent(args: { title?: string; body: string }) {
   return { title: title || undefined, body };
 }
 
-function futureShowUntil(showUntil: number | undefined, now: number) {
+export function futureShowUntil(showUntil: number | undefined, now: number) {
   if (showUntil === undefined) return undefined;
   if (!Number.isSafeInteger(showUntil) || showUntil <= now) throw new ConvexError("Choose a Show until date that hasn't passed, or leave it blank.");
   return showUntil;
@@ -78,7 +78,7 @@ async function currentAnnouncement(ctx: MutationCtx, id: Id<"teamAnnouncements">
   return row;
 }
 
-async function requirePinRoom(ctx: MutationCtx, seasonId: Id<"seasons">, targetAudience: Audience, excludeId?: Id<"teamAnnouncements">) {
+export async function requirePinRoom(ctx: Ctx, seasonId: Id<"seasons">, targetAudience: Audience, excludeId?: Id<"teamAnnouncements">) {
   const pinned = await ctx.db.query("teamAnnouncements").withIndex("by_seasonId_and_pinned_and_pinnedAt", q => q.eq("seasonId", seasonId).eq("pinned", true)).take(PIN_WINDOW);
   for (const destination of DESTINATIONS) {
     if (!reaches(targetAudience, destination)) continue;
@@ -172,8 +172,8 @@ export async function staffAnnouncementsFor(ctx: QueryCtx, actor: AppUser) {
     const project = async (row: Announcement) => ({
       id: row._id, audience: row.audience ?? "students", title: row.title ?? null, body: row.body, authorName: await nameOf(row), authorRole: row.authorRole,
       pinned: row.pinned, pinnedAt: row.pinnedAt ?? null, showUntil: row.showUntil ?? null, urgent: row.urgent ?? false, createdAt: row.createdAt, updatedAt: row.updatedAt,
-      // Staff see when an assistant connection wrote the announcement (the author is still the Coach).
-      ...await assistantStampFromAudit(ctx, "teamAnnouncements", row._id, { actions: ["createAnnouncement"] }),
+      // Staff see when an assistant connection wrote or last edited the announcement (the author is still the Coach). A later edit by a person clears it.
+      ...await assistantStampFromAudit(ctx, "teamAnnouncements", row._id, { actions: ["createAnnouncement", "updateAnnouncement"] }),
     });
     return {
       pinned: await Promise.all(pinned.filter(row => row.archivedAt === undefined).map(project)),

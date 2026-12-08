@@ -31,29 +31,39 @@ export function assistantStamp(row: Stored | null | undefined): AssistantStamp {
 
 /**
  * The stamp of the audit row for one record. `actions` limits which audit actions count; `at` picks the row written closest to that
- * moment (a change and its audit row are written by the same function run, so they share a time). A matching human row means no stamp.
+ * moment, and only within `within` of it (a change and its audit row are written by the same function run, so they share a time): a
+ * change with no audit row that close has no stamp, never a neighbour's. `match` can require more (the row names this very change).
+ * With no `at`, the newest matching row counts, so the latest change decides. A matching human row means no stamp.
  */
 export async function assistantStampFromAudit(ctx: Pick<QueryCtx, "db">, entity: string, entityId: string, options: AuditPick = {}): Promise<AssistantStamp> {
   return (await auditStamps(ctx, entity, entityId))(options);
 }
 
-type AuditPick = { actions?: readonly string[]; at?: number };
+type AuditRow = { action: string; at: number; beforeJson?: string; afterJson?: string; assistantKeyName?: string; assistantApproval?: string };
+type AuditPick = { actions?: readonly string[]; at?: number; within?: number; match?: (row: AuditRow) => boolean };
+/** How near a change's own time its audit row must be to be its row. */
+const SAME_RUN_MS = 5000;
 
 /** Reads one record's audit rows once and returns a picker, for screens that list many changes to the same record. */
 export async function auditStamps(ctx: Pick<QueryCtx, "db">, entity: string, entityId: string): Promise<(options?: AuditPick) => AssistantStamp> {
-  const rows = await ctx.db.query("audit").withIndex("by_entity_and_entityId", q => q.eq("entity", entity).eq("entityId", entityId)).take(200);
+  // Newest first and bounded: a record with a very long history loses its oldest stamps, and never gets a wrong one.
+  const rows = await ctx.db.query("audit").withIndex("by_entity_and_entityId", q => q.eq("entity", entity).eq("entityId", entityId)).order("desc").take(200);
   return (options = {}) => {
+    const { at, within = SAME_RUN_MS } = options;
     let best: (typeof rows)[number] | null = null;
     for (const row of rows) {
       if (options.actions && !options.actions.includes(row.action)) continue;
-      if (!best || (options.at !== undefined && Math.abs(row.at - options.at) < Math.abs(best.at - options.at))) best = row;
+      if (options.match && !options.match(row)) continue;
+      if (at !== undefined && Math.abs(row.at - at) > within) continue;
+      if (!best || (at !== undefined && Math.abs(row.at - at) < Math.abs(best.at - at))) best = row;
     }
     return assistantStamp(best);
   };
 }
 
-/** A job row (fee correction, fundraiser posting, Edit students) already carries the stamp its worker copies onto its own audit rows: use `assistantStamp(job)`. For a client, the stamp fields stay and the key id never leaves the server. */
-export function withoutAssistantKeyId<T extends { assistantKeyId?: unknown }>(job: T): Omit<T, "assistantKeyId"> {
+/** A job row (fee correction, fundraiser posting, Edit students) already carries the stamp its worker copies onto its own audit rows: use `assistantStamp(job)`. For a client, the stamp fields stay and the key id never leaves the server (not as assistantKeyId, and not inside the retry key either). */
+export function withoutAssistantKeyId<T extends { assistantKeyId?: unknown; idempotencyKey?: unknown }>(job: T): Omit<T, "assistantKeyId"> {
   const { assistantKeyId: _keyId, ...rest } = job;
-  return rest;
+  // An assistant's retry key is "assistant:<key id>:<its requestKey>" (appRequestKey), so it carries the id too.
+  return typeof rest.idempotencyKey === "string" && rest.idempotencyKey.startsWith("assistant:") ? { ...rest, idempotencyKey: "assistant" } : rest;
 }

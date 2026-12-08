@@ -42,8 +42,8 @@ export function TeamMoney({ fundraiserId, fundraiserName, state, revision, canEd
       {data.lines.map(line => <div key={line._id} className={styles.historyRow}>
         <strong>{line.label} · {chargeCurrency(line.amountCents)}</strong>
         {line.note && <p className={styles.muted}>{line.note}</p>}
-        <p className={styles.muted}>Added by {nameThrough(line.recordedByName, line)}, {when(line.recordedAt)}. Reason: {line.reason}</p>
-        {line.removedAt !== null && <p className={styles.notice}>Removed by {nameThrough(line.removedByName ?? 'someone', { assistantKeyName: line.removedAssistantKeyName, assistantApproval: line.removedAssistantApproval })}, {when(line.removedAt)}. Reason: {line.removeReason}</p>}
+        <p className={styles.muted}>Added {when(line.recordedAt)} by {nameThrough(line.recordedByName, line)}. Reason: {line.reason}</p>
+        {line.removedAt !== null && <p className={styles.notice}>Removed {when(line.removedAt)} by {nameThrough(line.removedByName ?? 'someone', { assistantKeyName: line.removedAssistantKeyName, assistantApproval: line.removedAssistantApproval })}. Reason: {line.removeReason}</p>}
       </div>)}
     </details>}
     {adding && <AddTeamMoney fundraiserId={fundraiserId} fundraiserName={fundraiserName} revision={revision} close={() => setAdding(false)} />}
