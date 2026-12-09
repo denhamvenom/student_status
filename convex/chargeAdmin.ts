@@ -12,6 +12,7 @@ import { ensureFinancialAccount, financialAccount, saveFinancialAccount } from "
 import { tokenHash } from "./lib/invitationIdentity";
 import { requireEnrollmentComplete } from "./lib/eventEnrollmentState";
 import { assistantJobFields } from "./lib/assistantAudit";
+import { assistantStamp, assistantStampFields, withoutAssistantKeyId } from "./lib/assistantHistory";
 
 const kind = v.union(v.literal("adjustment"), v.literal("cancellation"));
 const financialState = v.union(v.literal("ready"), v.literal("updating"), v.literal("failed"), v.literal("uninitialized"));
@@ -113,19 +114,19 @@ export async function correctChargeFor(ctx: MutationCtx, actor: AppUser, args: C
 
 export const status = query({
   args: { chargeId: v.id("charges"), jobId: v.optional(v.id("financialOperationJobs")) },
-  returns: v.object({ job: v.union(schema.doc("financialOperationJobs"), v.null()), financialState, canRetry: v.boolean(), originalActorName: v.union(v.string(), v.null()), processingActorName: v.union(v.string(), v.null()) }),
+  returns: v.object({ job: v.union(schema.doc("financialOperationJobs"), v.null()), financialState, canRetry: v.boolean(), originalActorName: v.union(v.string(), v.null()), processingActorName: v.union(v.string(), v.null()), ...assistantStampFields }),
   handler: async (ctx, args) => {
     const { actor, charge, student, event } = await accessibleCharge(ctx, args.chargeId);
     const account = await financialAccount(ctx, charge.studentId);
     const job = args.jobId ? await ctx.db.get(args.jobId) : await ctx.db.query("financialOperationJobs").withIndex("by_chargeId_and_updatedAt", q => q.eq("chargeId", charge._id)).order("desc").first();
     if (job && (job.kind !== "chargeCorrection" || job.chargeId !== charge._id || job.studentId !== charge.studentId)) throw new ConvexError("This correction isn't for this fee. Reload to see the latest.");
     const original = job?.originalActorId ? await ctx.db.get(job.originalActorId) : null; const processor = job ? await ctx.db.get(job.actorId) : null;
-    return publicErrorResult({ job, financialState: !account || account.state === "uninitialized" ? "uninitialized" as const : account.state === "ready" && account.allocationSourceVersion === 1 ? "ready" as const : account.state === "failed" ? "failed" as const : "updating" as const, canRetry: actor.role === "coach" && job?.state === "failed" && !event?.archived && await seasonFinancialRetryAvailable(ctx, student.seasonId, job._id), originalActorName: original?.name ?? null, processingActorName: processor?.name ?? null });
+    return publicErrorResult({ job: job ? withoutAssistantKeyId(job) : null, ...assistantStamp(job), financialState: !account || account.state === "uninitialized" ? "uninitialized" as const : account.state === "ready" && account.allocationSourceVersion === 1 ? "ready" as const : account.state === "failed" ? "failed" as const : "updating" as const, canRetry: actor.role === "coach" && job?.state === "failed" && !event?.archived && await seasonFinancialRetryAvailable(ctx, student.seasonId, job._id), originalActorName: original?.name ?? null, processingActorName: processor?.name ?? null });
   },
 });
 
 export const history = query({
-  args: { chargeId: v.id("charges"), paginationOpts: paginationOptsValidator }, returns: paginationResultValidator(schema.doc("chargeRevisions").extend({ originalActorName: v.string(), processingActorName: v.string() })),
+  args: { chargeId: v.id("charges"), paginationOpts: paginationOptsValidator }, returns: paginationResultValidator(schema.doc("chargeRevisions").extend({ originalActorName: v.string(), processingActorName: v.string(), ...assistantStampFields })),
   handler: async (ctx, args) => {
     await accessibleCharge(ctx, args.chargeId);
     if (!Number.isSafeInteger(args.paginationOpts.numItems) || args.paginationOpts.numItems < 1 || args.paginationOpts.numItems > 20) throw new ConvexError("Request at most 20 correction receipts per page.");
@@ -135,7 +136,7 @@ export const history = query({
     const named = [];
     for (const revision of page.page) {
       const original = await ctx.db.get(revision.createdBy); const processor = await ctx.db.get(revision.processedBy);
-      named.push({ ...revision, originalActorName: original?.name ?? "Unavailable Coach", processingActorName: processor?.name ?? "Unavailable Coach" });
+      named.push({ ...revision, originalActorName: original?.name ?? "Unavailable Coach", processingActorName: processor?.name ?? "Unavailable Coach", ...assistantStamp(revision.jobId ? await ctx.db.get(revision.jobId) : null) });
     }
     return { ...page, page: named };
   },

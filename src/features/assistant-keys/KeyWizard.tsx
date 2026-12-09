@@ -5,19 +5,17 @@ import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { ReviewRow, StepWizard, stepWizardCopy } from '../../components/StepWizard'
 import {
-  ASSISTANT_CATEGORIES, ASSISTANT_CATEGORY_INFO, ASSISTANT_CONFIRMATION_MODES, ASSISTANT_EXPIRY_CHOICES, ASSISTANT_KEY_NAME_MAX,
+  ASSISTANT_EXPIRY_CHOICES, ASSISTANT_KEY_NAME_MAX,
   type AssistantConfirmationMode, type AssistantExpiryChoice, type AssistantKeySummary, type AssistantScopes,
 } from '../../../shared/assistant-keys'
 import { assistantKeysCopy as copy } from './copy'
+import { AccessStep, ConfirmStep, choiceCard, radio } from './StepBodies'
 import {
-  CREATE_STEPS, EDIT_STEPS, canLeaveReveal, categoriesNeedingApproval, categoryLabels, emptyAssistantScopes, levelChoices, levelLabel, scopeSummaryLines,
-  sensitiveAreaLabels, stepIssue, withLevel, type KeyStep,
+  CREATE_STEPS, EDIT_STEPS, canLeaveReveal, emptyAssistantScopes, scopeSummaryLines, stepIssue, type KeyStep,
 } from './logic'
 import { assistantKeyRefs } from './refs'
 import { formatDate } from './time'
 
-const choiceCard = 'flex min-h-11 cursor-pointer items-start gap-3 rounded-md border border-border bg-card px-4 py-3 has-[:checked]:border-primary has-[:checked]:bg-accent has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring'
-const radio = 'mt-1 size-5 shrink-0 accent-[var(--accent-text)]'
 
 type Created = { token: string; expiresAt: number }
 
@@ -73,8 +71,6 @@ export function KeyWizard({ editing, onClose, onSaved }: { editing?: AssistantKe
   const headings: Record<Exclude<KeyStep, 'reveal'>, string> = {
     name: copy.wizard.name.heading, access: copy.wizard.access.heading, confirm: copy.wizard.confirm.heading, expiry: copy.wizard.expiry.heading, review: copy.wizard.review.heading,
   }
-  const needing = categoriesNeedingApproval(mode, scopes)
-  const canChange = ASSISTANT_CATEGORIES.some(category => scopes[category] === 'write')
 
   return <StepWizard
     title={title} step={stepIndex + 1} total={numbered} heading={headings[step as Exclude<KeyStep, 'reveal'>]}
@@ -90,37 +86,9 @@ export function KeyWizard({ editing, onClose, onSaved }: { editing?: AssistantKe
       <p id={`${id}-name`} className="-mt-2 text-sm text-muted-foreground">{copy.wizard.name.hint}</p>
     </>}
 
-    {step === 'access' && <>
-      <p className="m-0 text-sm text-muted-foreground">{copy.wizard.access.hint}</p>
-      <div className="grid gap-3">
-        {ASSISTANT_CATEGORIES.map(category => <fieldset key={category} className="m-0 grid min-w-0 gap-2 rounded-md border border-border p-3">
-          <legend className="px-1 font-bold">{ASSISTANT_CATEGORY_INFO[category].label}</legend>
-          <p className="m-0 text-sm text-muted-foreground">{ASSISTANT_CATEGORY_INFO[category].description}</p>
-          <div className="flex flex-wrap gap-2">
-            {levelChoices(category).map(level => <label key={level} className={`${choiceCard} flex-1 basis-[7rem] items-center`}>
-              <input type="radio" className={`${radio} mt-0`} name={`${id}-${category}`} checked={scopes[category] === level} onChange={() => { setScopes(current => withLevel(current, category, level)); setProblem('') }} />
-              <span className="font-semibold">{levelLabel(category, level)}</span>
-            </label>)}
-          </div>
-          {category === 'health' && <p className="m-0 text-sm text-muted-foreground">{copy.wizard.access.healthNote}</p>}
-        </fieldset>)}
-      </div>
-    </>}
+    {step === 'access' && <AccessStep scopes={scopes} onChange={next => { setScopes(next); setProblem('') }} />}
 
-    {step === 'confirm' && <>
-      <p className="m-0 text-sm text-muted-foreground">{copy.wizard.confirm.hint}</p>
-      <div className="grid gap-2" role="radiogroup" aria-label={copy.wizard.confirm.heading}>
-        {ASSISTANT_CONFIRMATION_MODES.map(option => <label key={option} className={choiceCard}>
-          <input type="radio" className={radio} name={`${id}-confirm`} checked={mode === option} onChange={() => setMode(option)} />
-          <span className="grid min-w-0 gap-1">
-            <span className="font-bold">{copy.wizard.confirm.options[option].label}</span>
-            <span className="text-sm text-muted-foreground">{copy.wizard.confirm.options[option].help}</span>
-            {option === 'sensitive' && <ul className="m-0 grid list-disc gap-0.5 pl-5 text-sm text-muted-foreground">{sensitiveAreaLabels().map(areaLabel => <li key={areaLabel}>{areaLabel}</li>)}</ul>}
-          </span>
-        </label>)}
-      </div>
-      <p className="m-0 text-sm font-semibold" role="status">{!canChange ? copy.wizard.confirm.noChanges : needing.length ? copy.wizard.confirm.affects(categoryLabels(needing)) : copy.wizard.confirm.affectsNone}</p>
-    </>}
+    {step === 'confirm' && <ConfirmStep mode={mode} scopes={scopes} onChange={setMode} />}
 
     {step === 'expiry' && <>
       <p className="m-0 text-sm text-muted-foreground">{copy.wizard.expiry.hint}</p>

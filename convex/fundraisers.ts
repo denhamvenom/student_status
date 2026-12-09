@@ -14,6 +14,7 @@ import { tokenHash } from "./lib/invitationIdentity";
 import { financialAccount } from "./lib/financialSources";
 import { availableOriginalFundraiserCredit, readFundraiserAggregates } from "./lib/reportAggregates";
 import { assistantJobFields, assistantRunMarker } from "./lib/assistantAudit";
+import { assistantStamp, assistantStampFields, auditStamps, withoutAssistantKeyId } from "./lib/assistantHistory";
 
 const capabilities = v.object({ canCreate: v.boolean(), canChangePolicy: v.boolean(), canPost: v.boolean() });
 const totals = v.object({ grossCents: v.number(), teamCents: v.number(), travelCreditCents: v.number(), memberCount: v.number(), teamMoneyCents: v.number() });
@@ -48,6 +49,17 @@ export async function listFundraisersFor(ctx: QueryCtx, actor: AppUser, paginati
   const page = await ctx.db.query("fundraisers").withIndex("by_seasonId_and_updatedAt", q => q.eq("seasonId", season._id)).order("desc").paginate({ ...paginationOpts, maximumRowsRead: 31 });
   if (page.page.length > 30) throw new ConvexError("This list couldn't load. Reload the page to try again.");
   return { page: page.page, isDone: page.isDone, continueCursor: page.continueCursor, capabilities: fundraisingCapabilities(actor) };
+}
+
+/**
+ * Fundraisers whose name contains every word of `terms` (lower case), newest change first, for this actor. A bounded read of the
+ * season's fundraisers (at most 100), paged by position: `offset` is how many matches to skip.
+ */
+export async function searchFundraisersFor(ctx: QueryCtx, actor: AppUser, terms: string[], offset: number, limit: number) {
+  authorizedActor(actor); const season = await activeSeason(ctx);
+  const rows = await ctx.db.query("fundraisers").withIndex("by_seasonId_and_updatedAt", q => q.eq("seasonId", season._id)).order("desc").take(100);
+  const matches = rows.filter(row => terms.every(term => row.nameKey.includes(term)));
+  return { page: matches.slice(offset, offset + limit), hasMore: matches.length > offset + limit };
 }
 
 export const create = mutation({
@@ -97,18 +109,33 @@ export async function fundraiserWorkspaceFor(ctx: QueryCtx, actor: AppUser, fund
   if (maintenance && maintenance.state !== "ready") { currentCapabilities.canCreate = false; currentCapabilities.canPost = false; currentCapabilities.canChangePolicy = false; }
   // Team money counts in Raised and Team share; teamMoneyCents says how much of both it is.
   const aggregates = await readFundraiserAggregates(ctx, fundraiser._id); const teamMoneyCents = fundraiser.teamOnlyCents ?? 0;
-  return { fundraiser, capabilities: currentCapabilities, totals: { ...aggregates, grossCents: aggregates.grossCents + teamMoneyCents, teamCents: aggregates.teamCents + teamMoneyCents, teamMoneyCents }, job };
+  return { fundraiser, capabilities: currentCapabilities, totals: { ...aggregates, grossCents: aggregates.grossCents + teamMoneyCents, teamCents: aggregates.teamCents + teamMoneyCents, teamMoneyCents }, job: job ? withoutAssistantKeyId(job) : null };
 }
 
 const TEAM_LINE_CAP = 100;
+/**
+ * Whether an audit row is the one for this team money line: rows written now name their line(s) (lineId, lineIds); older rows name none
+ * and are matched by action and time alone.
+ */
+function auditNamesLine(lineId: Id<"fundraiserTeamLines">) {
+  return (row: { afterJson?: string }) => {
+    try {
+      const after = JSON.parse(row.afterJson ?? "null") as { lineId?: string; lineIds?: string[] } | null;
+      const named = after?.lineIds ?? (after?.lineId ? [after.lineId] : null);
+      return named === null || named.includes(lineId);
+    } catch { return true; }
+  };
+}
 const teamLine = v.object({ label: v.string(), amountCents: v.number(), note: v.optional(v.string()) });
 const teamLineRow = v.object({
   _id: v.id("fundraiserTeamLines"), label: v.string(), amountCents: v.number(), note: v.union(v.string(), v.null()), reason: v.string(), recordedAt: v.number(), recordedByName: v.string(),
-  viaAssistantKeyName: v.union(v.string(), v.null()), removedAt: v.union(v.number(), v.null()), removedByName: v.union(v.string(), v.null()), removeReason: v.union(v.string(), v.null()),
+  ...assistantStampFields, removedAt: v.union(v.number(), v.null()), removedByName: v.union(v.string(), v.null()), removeReason: v.union(v.string(), v.null()),
+  // Set when the line was removed through an assistant connection: its name then, and how that removal was approved.
+  removedAssistantKeyName: assistantStampFields.assistantKeyName, removedAssistantApproval: assistantStampFields.assistantApproval,
 });
 
 /** Plain next-step message when a fundraiser's state does not allow team money to change; null when it does. */
-function teamMoneyStateProblem(state: Doc<"fundraisers">["state"]) {
+export function teamMoneyStateProblem(state: Doc<"fundraisers">["state"]) {
   if (state === "closed") return "This fundraiser is closed, so team money can't change. Ask a Coach if something needs to be corrected.";
   if (state === "posting") return "Amounts are still posting for this fundraiser. Wait for posting to finish, then try again.";
   if (state === "failed" || state === "held") return "Posting for this fundraiser stopped and needs a Coach's review. Resolve that first, then try again.";
@@ -134,10 +161,18 @@ export async function fundraiserTeamLinesFor(ctx: QueryCtx, actor: AppUser, fund
   const names = new Map<Id<"appUsers">, string>();
   const nameOf = async (id: Id<"appUsers">) => { if (!names.has(id)) names.set(id, (await ctx.db.get(id))?.name ?? "Unavailable person"); return names.get(id)!; };
   const lines = [];
-  for (const row of rows) lines.push({
-    _id: row._id, label: row.label, amountCents: row.amountCents, note: row.note ?? null, reason: row.reason, recordedAt: row.recordedAt, recordedByName: await nameOf(row.recordedBy), viaAssistantKeyName: row.viaAssistantKeyName ?? null,
-    removedAt: row.removedAt ?? null, removedByName: row.removedBy ? await nameOf(row.removedBy) : null, removeReason: row.removeReason ?? null,
-  });
+  // The line stores the connection's name; how it was approved is on the audit row written with it (same run, so the same time).
+  const picked = await auditStamps(ctx, "fundraisers", fundraiser._id);
+  for (const row of rows) {
+    const added = picked({ actions: ["addTeamMoney"], at: row.recordedAt, match: auditNamesLine(row._id) });
+    const removed = row.removedAt === undefined ? assistantStamp(null) : picked({ actions: ["removeTeamMoney"], at: row.removedAt, match: auditNamesLine(row._id) });
+    lines.push({
+      _id: row._id, label: row.label, amountCents: row.amountCents, note: row.note ?? null, reason: row.reason, recordedAt: row.recordedAt, recordedByName: await nameOf(row.recordedBy),
+      assistantKeyName: row.viaAssistantKeyName ?? null, assistantApproval: row.viaAssistantKeyName && added.assistantKeyName === row.viaAssistantKeyName ? added.assistantApproval : null,
+      removedAt: row.removedAt ?? null, removedByName: row.removedBy ? await nameOf(row.removedBy) : null, removeReason: row.removeReason ?? null,
+      removedAssistantKeyName: removed.assistantKeyName, removedAssistantApproval: removed.assistantApproval,
+    });
+  }
   return { lines, totalCents: fundraiser.teamOnlyCents ?? 0 };
 }
 
@@ -173,11 +208,12 @@ export async function addTeamAmountsFor(ctx: MutationCtx, actor: AppUser, args: 
   if (fundraiser.revision !== args.expectedRevision) throw new ConvexError("This fundraiser changed since you opened it. Reload to see the latest, then try again.");
   if (existing.length + lines.length > TEAM_LINE_CAP) throw new ConvexError(`A fundraiser can hold ${TEAM_LINE_CAP} team money lines, including removed ones. Ask a Coach how to record more.`);
   const now = Date.now(); const ids: Id<"fundraiserTeamLines">[] = [];
-  const via = assistantRunMarker(ctx)?.keyName;
-  for (const line of effective) ids.push(await ctx.db.insert("fundraiserTeamLines", { fundraiserId: fundraiser._id, seasonId: fundraiser.seasonId, ...line, recordedBy: actor._id, recordedAt: now, idempotencyKey: args.idempotencyKey, ...(via ? { viaAssistantKeyName: via } : {}) }));
+  const marker = assistantRunMarker(ctx);
+  const via = marker ? { viaAssistantKeyName: marker.keyName, viaAssistantKeyId: marker.keyId } : {};
+  for (const line of effective) ids.push(await ctx.db.insert("fundraiserTeamLines", { fundraiserId: fundraiser._id, seasonId: fundraiser.seasonId, ...line, recordedBy: actor._id, recordedAt: now, idempotencyKey: args.idempotencyKey, ...via }));
   const total = lines.reduce((sum, line) => sum + line.amountCents, 0);
   await ctx.db.patch(fundraiser._id, { teamOnlyCents: (fundraiser.teamOnlyCents ?? 0) + total, revision: fundraiser.revision + 1, updatedAt: now });
-  await audit(ctx, actor, "fundraisers", fundraiser._id, "addTeamMoney", { teamOnlyCents: fundraiser.teamOnlyCents ?? 0 }, { teamOnlyCents: (fundraiser.teamOnlyCents ?? 0) + total, lines: lines.map(line => ({ label: line.label, amountCents: line.amountCents })) }, given || effective.map(line => line.reason).join("; ").slice(0, 1000));
+  await audit(ctx, actor, "fundraisers", fundraiser._id, "addTeamMoney", { teamOnlyCents: fundraiser.teamOnlyCents ?? 0 }, { teamOnlyCents: (fundraiser.teamOnlyCents ?? 0) + total, lines: lines.map(line => ({ label: line.label, amountCents: line.amountCents })), lineIds: ids }, given || effective.map(line => line.reason).join("; ").slice(0, 1000));
   return ids;
 }
 
@@ -201,7 +237,7 @@ export async function removeTeamAmountFor(ctx: MutationCtx, actor: AppUser, args
   const now = Date.now(); const before = fundraiser.teamOnlyCents ?? 0;
   await ctx.db.patch(line._id, { removedAt: now, removedBy: actor._id, removeReason: reason });
   await ctx.db.patch(fundraiser._id, { teamOnlyCents: before - line.amountCents, revision: fundraiser.revision + 1, updatedAt: now });
-  await audit(ctx, actor, "fundraisers", fundraiser._id, "removeTeamMoney", { teamOnlyCents: before, label: line.label, amountCents: line.amountCents }, { teamOnlyCents: before - line.amountCents }, reason);
+  await audit(ctx, actor, "fundraisers", fundraiser._id, "removeTeamMoney", { teamOnlyCents: before, label: line.label, amountCents: line.amountCents }, { teamOnlyCents: before - line.amountCents, lineId: line._id }, reason);
 }
 
 export const students = query({
@@ -346,14 +382,14 @@ export const history = query({
 
 export const jobs = query({
   args: { fundraiserId: v.id("fundraisers"), paginationOpts: paginationOptsValidator },
-  returns: v.object({ page: v.array(schema.doc("fundraiserPostingJobs").extend({ actorName: v.string() })), isDone: v.boolean(), continueCursor: v.string() }),
+  returns: v.object({ page: v.array(schema.doc("fundraiserPostingJobs").omit("assistantKeyId", "assistantKeyName", "assistantApproval").extend({ actorName: v.string(), ...assistantStampFields })), isDone: v.boolean(), continueCursor: v.string() }),
   handler: async (ctx, args) => {
     await authorized(ctx); const fundraiser = await currentFundraiser(ctx, args.fundraiserId);
     if (!Number.isSafeInteger(args.paginationOpts.numItems) || args.paginationOpts.numItems < 1 || args.paginationOpts.numItems > 30) throw new ConvexError("Request at most 30 posting jobs per page.");
     const page = await ctx.db.query("fundraiserPostingJobs").withIndex("by_fundraiserId", q => q.eq("fundraiserId", fundraiser._id)).order("desc").paginate({ ...args.paginationOpts, maximumRowsRead: 31 });
     if (page.page.length > 30) throw new ConvexError("This list couldn't load. Reload the page to try again.");
     const named = [];
-    for (const job of page.page) { const actor = await ctx.db.get(job.actorId); named.push({ ...job, actorName: actor?.name ?? "Unavailable operator" }); }
+    for (const job of page.page) { const actor = await ctx.db.get(job.actorId); named.push({ ...withoutAssistantKeyId(job), actorName: actor?.name ?? "Unavailable operator", ...assistantStamp(job) }); }
     return publicErrorResult({ page: named, isDone: page.isDone, continueCursor: page.continueCursor });
   },
 });

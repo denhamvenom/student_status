@@ -197,5 +197,5 @@ export function privateStudent(student: Doc<"students">) {
 /** Records who changed what. When the Coach acts through an assistant key, the row also names the key. */
 export async function audit(ctx: MutationCtx, actor: AppUser, entity: string, entityId: string, action: string, before: unknown, after: unknown, reason?: string) {
   const assistant = assistantRunMarker(ctx);
-  await ctx.db.insert("audit", { actorId: actor._id, entity, entityId, action, beforeJson: before === null ? undefined : JSON.stringify(before), afterJson: after === null ? undefined : JSON.stringify(after), reason, at: Date.now(), ...(assistant ? { assistantKeyId: assistant.keyId, assistantKeyName: assistant.keyName } : {}) });
+  await ctx.db.insert("audit", { actorId: actor._id, entity, entityId, action, beforeJson: before === null ? undefined : JSON.stringify(before), afterJson: after === null ? undefined : JSON.stringify(after), reason, at: Date.now(), ...(assistant ? { assistantKeyId: assistant.keyId, assistantKeyName: assistant.keyName, ...(assistant.approval ? { assistantApproval: assistant.approval } : {}) } : {}) });
 }

@@ -4,14 +4,14 @@ import { components } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import {
-  ASSISTANT_BACKGROUND_OPERATIONS, ASSISTANT_CATEGORIES, ASSISTANT_EXPIRY_DAYS, ASSISTANT_EXPIRY_REMINDER_DAYS, ASSISTANT_KEY_NAME_MAX, ASSISTANT_KEYS_PATH, ASSISTANT_KEYS_PER_COACH,
+  ASSISTANT_BACKGROUND_OPERATIONS, ASSISTANT_CATEGORIES, ASSISTANT_CONNECTOR_RECONNECT, ASSISTANT_EXPIRY_DAYS, ASSISTANT_LIFETIME_DAYS, ASSISTANT_EXPIRY_REMINDER_DAYS, ASSISTANT_KEY_NAME_MAX, ASSISTANT_KEYS_PATH, ASSISTANT_KEYS_PER_COACH,
   ASSISTANT_MAX_LEVEL, ASSISTANT_OPERATIONS, ASSISTANT_PREVIEW_MAX_LINES, ASSISTANT_PREVIEW_NOTE_MAX, ASSISTANT_REQUEST_TTL_MS, ASSISTANT_TOKEN_PREFIX, ASSISTANT_TOKEN_VISIBLE_LENGTH, ASSISTANT_CATEGORY_INFO, DAY_MS,
   effectiveConfirmationMode, isAssistantOperationName, isSensitiveOperation, levelAllows, levelWithinMax, operationNeedsApproval,
-  type AssistantArgsSpec, type AssistantOperationName, type AssistantPreview, type AssistantScopes,
+  type AssistantApprovalKind, type AssistantArgsSpec, type AssistantOperationName, type AssistantPreview, type AssistantScopes,
 } from "../shared/assistant-keys";
 import { audit, requireRole, viewer, type AppUser } from "./lib/access";
 import { markAssistantRun } from "./lib/assistantAudit";
-import { assistantCategoryValidator, assistantExpiryValidator, assistantModeValidator, assistantRequestStatusValidator, assistantScopesValidator } from "./lib/assistantKeyValidators";
+import { assistantCategoryValidator, assistantExpiryValidator, assistantLifetimeValidator, assistantModeValidator, assistantRequestStatusValidator, assistantScopesValidator } from "./lib/assistantKeyValidators";
 import { assistantError, isReadOperation, parseAssistantArgs, readOperation, writeOperation, type WriteOperation } from "./lib/assistantOperations";
 import { ASSISTANT_KEYS_OFF, assistantKeysEnabled } from "./lib/assistantOpKit";
 import { newToken, tokenHash } from "./lib/invitationIdentity";
@@ -52,7 +52,7 @@ function requireAssistantKeysOn() {
 }
 
 /** The key's Coach, if the key still works at `now`; otherwise a plain-language 401 (or 503 while keys are turned off). */
-async function liveKey(ctx: Ctx, key: Key | null, now: number): Promise<{ key: Key; coach: AppUser }> {
+export async function liveKey(ctx: Ctx, key: Key | null, now: number): Promise<{ key: Key; coach: AppUser }> {
   requireAssistantKeysOn();
   if (!key) throw assistantError("unauthorized", "This assistant key isn't recognized on this Venom Status deployment.", "Check that the key was copied in full and belongs to this deployment (a development key works only on development). A Coach can create a new key in Venom Status.");
   if (key.revokedAt !== undefined) throw assistantError("unauthorized", `The assistant key "${key.name}" was revoked.`, "Ask the Coach who owns it for a new key.");
@@ -75,6 +75,11 @@ async function keyByHash(ctx: Ctx, hash: string) {
 
 function requireScope(key: Key, operation: AssistantOperationName, needed: "read" | "write") {
   const { category } = ASSISTANT_OPERATIONS[operation];
+  // The connection's own requests are readable with any key or connection, whatever areas it was given. Nothing there can be changed.
+  if (category === "requests") {
+    if (needed === "read") return;
+    throw assistantError("forbidden", "This can't be changed with an assistant key.", "Make this change in Venom Status yourself.");
+  }
   if (needed === "write" && !levelWithinMax(category, "write")) throw assistantError("forbidden", `${ASSISTANT_CATEGORY_INFO[category].label} can't be changed with an assistant key.`, "Make this change in Venom Status yourself.");
   if (!levelAllows(key.scopes[category], needed)) {
     throw assistantError("forbidden", `The assistant key "${key.name}" doesn't have ${needed} access to ${ASSISTANT_CATEGORY_INFO[category].label}.`, `The Coach who owns the key can give it ${needed} access to ${ASSISTANT_CATEGORY_INFO[category].label} in Venom Status.`);
@@ -90,8 +95,8 @@ function operationOrThrow(name: string): AssistantOperationName {
 export const ASSISTANT_CHANGED_SINCE = "Something changed after the assistant asked (for example a payment or a student record). Ask the assistant to look again and send a new request.";
 
 /** Builds the preview the Coach approves, refusing one too long to review. */
-async function buildPreview(ctx: Ctx, op: WriteOperation, coach: AppUser, args: Record<string, unknown>): Promise<AssistantPreview> {
-  const preview = await op.preview(ctx, coach, args);
+async function buildPreview(ctx: Ctx, op: WriteOperation, coach: AppUser, args: Record<string, unknown>, keyId: Id<"assistantKeys">): Promise<AssistantPreview> {
+  const preview = await op.preview(ctx, coach, args, { keyId });
   if (preview.lines.length > ASSISTANT_PREVIEW_MAX_LINES) {
     throw assistantError("bad_request", `This change affects ${preview.lines.length} items, more than the ${ASSISTANT_PREVIEW_MAX_LINES} one request can show.`, "Split it into smaller requests.");
   }
@@ -99,8 +104,9 @@ async function buildPreview(ctx: Ctx, op: WriteOperation, coach: AppUser, args: 
   return preview;
 }
 
-async function auditKeyAction(ctx: MutationCtx, coach: AppUser, key: Key, action: string, after: unknown) {
-  markAssistantRun(ctx, { keyId: key._id, keyName: key.name });
+/** Audits an action taken through a key. The row names the key as it is called now and, for a change, how it was approved. */
+async function auditKeyAction(ctx: MutationCtx, coach: AppUser, key: Key, action: string, after: unknown, approval?: AssistantApprovalKind) {
+  markAssistantRun(ctx, { keyId: key._id, keyName: key.name, ...(approval ? { approval } : {}) });
   await audit(ctx, coach, "assistantKeys", key._id, action, null, after);
 }
 
@@ -135,6 +141,9 @@ function boundedArgs(args: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(args).map(([name, value]) => [name, typeof value === "string" && value.length > 100 ? `${value.slice(0, 100)}…` : Array.isArray(value) ? `${value.length} items` : value]));
 }
 
+/** Said after a change made under "Approve in the assistant": it ran at once and Venom Status did not ask the Coach again. */
+export const ASSISTANT_APPROVED_IN_ASSISTANT_SUMMARY = "Done. The change was made right away, because it was approved in the assistant. Venom Status did not ask the Coach again.";
+
 /** Said when a request is sent again with the same requestKey and the first one was already done. */
 const REPEAT_SUMMARY = "This was already done earlier; nothing new was changed.";
 
@@ -142,24 +151,31 @@ const pendingResponse = (request: Request) => ({ status: "pending" as const, ope
 
 // ---------- HTTP support (internal; called by convex/assistantHttp.ts) ----------
 
+export const authorizedKeyValidator = v.object({
+  keyId: v.id("assistantKeys"), keyName: v.string(), keyPrefix: v.string(), coachName: v.string(), scopes: assistantScopesValidator, confirmationMode: assistantModeValidator,
+  createdAt: v.number(), expiresAt: v.number(), lastUsedAt: v.union(v.number(), v.null()),
+});
+
+/** Admits one call for a working key: applies the per-minute limit and records use. Shared by assistant keys and connected apps. */
+export async function admitKey(ctx: MutationCtx, key: Key, coach: AppUser, now: number) {
+  const limit = await limiter.limit(ctx, "assistantRequest", { key: key._id });
+  if (!limit.ok) throw assistantError("rate_limited", "This assistant key sent too many requests in the last minute.", "Wait a moment, then try again.", limit.retryAfter);
+  if (key.lastUsedAt === undefined || now - key.lastUsedAt >= LAST_USED_GRANULARITY_MS) {
+    // The first use after a long quiet period tells the owner (once a day). Check before lastUsedAt moves.
+    await noteUseAfterQuiet(ctx, key, coach, now);
+    await ctx.db.patch(key._id, { lastUsedAt: now });
+  }
+  return { keyId: key._id, keyName: key.name, keyPrefix: key.prefix, coachName: coach.name, scopes: key.scopes, confirmationMode: effectiveConfirmationMode(key.confirmationMode), createdAt: key.createdAt, expiresAt: key.expiresAt, lastUsedAt: key.lastUsedAt ?? null };
+}
+
 /** Step 1 of every HTTP request: finds the key by hash, applies the rate limit and records use. Commits even if the operation later fails. */
 export const authorizeRequest = internalMutation({
   args: { tokenHash: v.string() },
-  returns: v.object({
-    keyId: v.id("assistantKeys"), keyName: v.string(), keyPrefix: v.string(), coachName: v.string(), scopes: assistantScopesValidator, confirmationMode: assistantModeValidator,
-    createdAt: v.number(), expiresAt: v.number(), lastUsedAt: v.union(v.number(), v.null()),
-  }),
+  returns: authorizedKeyValidator,
   handler: async (ctx, args) => {
     const now = Date.now();
     const { key, coach } = await liveKey(ctx, await keyByHash(ctx, args.tokenHash), now);
-    const limit = await limiter.limit(ctx, "assistantRequest", { key: key._id });
-    if (!limit.ok) throw assistantError("rate_limited", "This assistant key sent too many requests in the last minute.", "Wait a moment, then try again.", limit.retryAfter);
-    if (key.lastUsedAt === undefined || now - key.lastUsedAt >= LAST_USED_GRANULARITY_MS) {
-      // The first use after a long quiet period tells the owner (once a day). Check before lastUsedAt moves.
-      await noteUseAfterQuiet(ctx, key, coach, now);
-      await ctx.db.patch(key._id, { lastUsedAt: now });
-    }
-    return { keyId: key._id, keyName: key.name, keyPrefix: key.prefix, coachName: coach.name, scopes: key.scopes, confirmationMode: effectiveConfirmationMode(key.confirmationMode), createdAt: key.createdAt, expiresAt: key.expiresAt, lastUsedAt: key.lastUsedAt ?? null };
+    return await admitKey(ctx, key, coach, now);
   },
 });
 
@@ -173,7 +189,7 @@ export const runRead = internalQuery({
     if (!isReadOperation(operation)) throw assistantError("bad_request", `"${operation}" changes data, so it isn't a read.`, "Send it to POST /assistant/v1/run as a write.");
     requireScope(key, operation, "read");
     const parsed = parseAssistantArgs(ctx, ASSISTANT_OPERATIONS[operation].args, args.args);
-    const result = await readOperation(operation).run({ ctx, actor: coach, args: parsed, scopes: key.scopes, now: args.now });
+    const result = await readOperation(operation).run({ ctx, actor: coach, args: parsed, scopes: key.scopes, now: args.now, keyId: key._id });
     return { result, auditArgs: boundedArgs(parsed) };
   },
 });
@@ -242,8 +258,9 @@ export const runWrite = internalMutation({
       }
     }
 
-    const preview = await buildPreview(ctx, op, coach, parsed);
-    const needsApproval = operationNeedsApproval(effectiveConfirmationMode(key.confirmationMode), operation);
+    const preview = await buildPreview(ctx, op, coach, parsed, key._id);
+    const mode = effectiveConfirmationMode(key.confirmationMode);
+    const needsApproval = operationNeedsApproval(mode, operation);
     const shown = { preview: preview.summary, previewNote: preview.note, previewLines: preview.lines };
     if (needsApproval && !args.dryRun) {
       const waiting = await ctx.db.query("assistantRequests").withIndex("by_keyId_and_status", q => q.eq("keyId", key._id).eq("status", "pending")).take(PENDING_PER_KEY);
@@ -265,12 +282,14 @@ export const runWrite = internalMutation({
       const stored = await ctx.db.get(requestId);
       return pendingResponse(stored!);
     }
-    // Not sensitive, under "Confirm sensitive changes only": made now, and kept for the Coach's Recent activity.
-    markAssistantRun(ctx, { keyId: key._id, keyName: key.name });
+    // Made now, and kept for the Coach's Recent activity: either not sensitive under "Confirm sensitive changes only" ("auto"),
+    // or any change under "Approve in the assistant", where the Coach already said yes in the assistant's chat ("assistant").
+    const approval: AssistantApprovalKind = mode === "assistant" ? "assistant" : "auto";
+    markAssistantRun(ctx, { keyId: key._id, keyName: key.name, approval });
     const result = await op.run(ctx, coach, parsed, { keyId: key._id });
     await ctx.db.insert("assistantRequests", { keyId: key._id, coachId: coach._id, operation, argsJson, ...shown, status: "done", createdAt: now, expiresAt: now, decidedAt: now, resultJson: JSON.stringify(result ?? null), ...(requestKey !== undefined ? { requestKey } : {}) });
-    await auditKeyAction(ctx, coach, key, "assistantWrite", { operation, args: parsed });
-    return { status: "done" as const, operation, result: result ?? null };
+    await auditKeyAction(ctx, coach, key, "assistantWrite", { operation, args: parsed }, approval);
+    return { status: "done" as const, operation, result: result ?? null, ...(approval === "assistant" ? { summary: ASSISTANT_APPROVED_IN_ASSISTANT_SUMMARY } : {}) };
   },
 });
 
@@ -337,7 +356,7 @@ export const requestStatus = internalQuery({
 
 // ---------- Coach app: keys ----------
 
-async function requireCoach(ctx: Ctx) {
+export async function requireCoach(ctx: Ctx) {
   const coach = await viewer(ctx);
   requireRole(coach, "coach");
   return coach;
@@ -349,14 +368,14 @@ async function ownKey(ctx: Ctx, coach: AppUser, keyId: Id<"assistantKeys">) {
   return key;
 }
 
-function cleanName(name: string) {
+export function cleanName(name: string) {
   const trimmed = name.trim();
   if (!trimmed || trimmed.length > ASSISTANT_KEY_NAME_MAX) throw new ConvexError(`Give the key a name of 1 to ${ASSISTANT_KEY_NAME_MAX} characters, like the device it's for.`);
   return trimmed;
 }
 
 /** Owner rules for scopes: every category set, and none above its maximum (health and areas with no changes are read only). */
-function cleanScopes(scopes: AssistantScopes): AssistantScopes {
+export function cleanScopes(scopes: AssistantScopes): AssistantScopes {
   for (const category of ASSISTANT_CATEGORIES) {
     if (!levelWithinMax(category, scopes[category])) throw new ConvexError(`${ASSISTANT_CATEGORY_INFO[category].label} can be ${ASSISTANT_MAX_LEVEL[category] === "read" ? "seen" : "changed"} at most. Choose a lower access level.`);
   }
@@ -377,6 +396,7 @@ const keySummary = v.object({
   createdAt: v.number(), lastUsedAt: v.union(v.number(), v.null()), expiresAt: v.number(), revokedAt: v.union(v.number(), v.null()),
   state: v.union(v.literal("active"), v.literal("expired"), v.literal("revoked")),
   pausedAt: v.union(v.number(), v.null()), pausedBy: v.union(v.string(), v.null()), pausedReason: v.union(v.string(), v.null()),
+  source: v.union(v.literal("key"), v.literal("connector")), needsReconnect: v.boolean(),
 });
 
 /** This Coach's keys, newest first. `now` is the browser's clock and only decides the "expired" label. */
@@ -388,10 +408,12 @@ export const listKeys = query({
     const out = [];
     for (const key of keys) {
       const pausedBy = key.pausedBy ? (await ctx.db.get(key.pausedBy))?.name ?? "A Coach" : null;
+      const working = key.revokedAt === undefined && key.expiresAt > args.now;
+      const needsReconnect = key.source === "connector" && working && args.now - key.createdAt > CONNECTOR_SIGN_IN_WINDOW_MS && (await liveRefreshRows(ctx, key._id, args.now)).length === 0;
       out.push({
         keyId: key._id, name: key.name, prefix: key.prefix, scopes: key.scopes, confirmationMode: effectiveConfirmationMode(key.confirmationMode), createdAt: key.createdAt, lastUsedAt: key.lastUsedAt ?? null,
         expiresAt: key.expiresAt, revokedAt: key.revokedAt ?? null, state: key.revokedAt !== undefined ? "revoked" as const : key.expiresAt <= args.now ? "expired" as const : "active" as const,
-        pausedAt: key.pausedAt ?? null, pausedBy, pausedReason: key.pausedReason ?? null,
+        pausedAt: key.pausedAt ?? null, pausedBy, pausedReason: key.pausedReason ?? null, source: key.source ?? "key" as const, needsReconnect,
       });
     }
     return out;
@@ -415,6 +437,20 @@ export const otherCoachesKeys = query({
   },
 });
 
+/** A connected app's current (unused, unexpired) sign-in renewals. None means Claude is no longer signed in. */
+async function liveRefreshRows(ctx: Ctx, keyId: Id<"assistantKeys">, now: number) {
+  const rows = await ctx.db.query("assistantOAuthTokens").withIndex("by_keyId_and_kind_and_usedAt", q => q.eq("keyId", keyId).eq("kind", "refresh").eq("usedAt", undefined)).take(10);
+  return rows.filter(row => row.expiresAt > now);
+}
+/** How long a just-approved connection may have no sign-in renewal yet (its one-time code is still being exchanged). */
+const CONNECTOR_SIGN_IN_WINDOW_MS = 2 * MINUTE;
+
+/** Refuses an 11th working key or connected app for one Coach. */
+export async function requireRoomForKey(ctx: MutationCtx, coach: AppUser, now: number) {
+  const existing = await ctx.db.query("assistantKeys").withIndex("by_coachId_and_createdAt", q => q.eq("coachId", coach._id)).take(200);
+  if (existing.filter(key => key.revokedAt === undefined && key.expiresAt > now).length >= ASSISTANT_KEYS_PER_COACH) throw new ConvexError(`You already have ${ASSISTANT_KEYS_PER_COACH} working assistant keys and connected apps. Revoke one you no longer use, then try again.`);
+}
+
 /** Creates a key. The full token is returned only here, once; the server keeps its SHA-256 and a short prefix. */
 export const createKey = mutation({
   args: { name: v.string(), scopes: assistantScopesValidator, confirmationMode: assistantModeValidator, expiry: assistantExpiryValidator },
@@ -425,8 +461,7 @@ export const createKey = mutation({
     const name = cleanName(args.name);
     const scopes = cleanScopes(args.scopes);
     const now = Date.now();
-    const existing = await ctx.db.query("assistantKeys").withIndex("by_coachId_and_createdAt", q => q.eq("coachId", coach._id)).take(200);
-    if (existing.filter(key => key.revokedAt === undefined && key.expiresAt > now).length >= ASSISTANT_KEYS_PER_COACH) throw new ConvexError(`You already have ${ASSISTANT_KEYS_PER_COACH} working assistant keys. Revoke one you no longer use, then try again.`);
+    await requireRoomForKey(ctx, coach, now);
     const token = `${ASSISTANT_TOKEN_PREFIX}${newToken()}`;
     const prefix = token.slice(0, ASSISTANT_TOKEN_VISIBLE_LENGTH);
     const expiresAt = now + ASSISTANT_EXPIRY_DAYS[args.expiry] * DAY_MS;
@@ -454,14 +489,24 @@ export const updateKey = mutation({
   },
 });
 
-/** Extends a key by the chosen period, from its current expiry (or from now, if it already expired). */
+/**
+ * Extends a key or connected app by the chosen period, from its current expiry (or from now, if it already expired).
+ * A connected app's current sign-in renewal is moved to the new expiry, so it keeps working without signing in again.
+ */
 export const renewKey = mutation({
-  args: { keyId: v.id("assistantKeys"), expiry: assistantExpiryValidator }, returns: v.object({ expiresAt: v.number() }),
+  args: { keyId: v.id("assistantKeys"), expiry: assistantLifetimeValidator }, returns: v.object({ expiresAt: v.number() }),
   handler: async (ctx, args) => {
     const coach = await requireCoach(ctx);
     const key = await ownKey(ctx, coach, args.keyId);
     if (key.revokedAt !== undefined) throw new ConvexError("This assistant key was revoked, so it can't be renewed. Create a new key instead.");
-    const expiresAt = Math.max(Date.now(), key.expiresAt) + ASSISTANT_EXPIRY_DAYS[args.expiry] * DAY_MS;
+    const now = Date.now();
+    const expiresAt = Math.max(now, key.expiresAt) + ASSISTANT_LIFETIME_DAYS[args.expiry] * DAY_MS;
+    if (key.source === "connector") {
+      // Renewing helps only while Claude is still signed in; otherwise it must connect again.
+      const current = await liveRefreshRows(ctx, key._id, now);
+      if (current.length === 0) throw new ConvexError(ASSISTANT_CONNECTOR_RECONNECT);
+      for (const row of current) await ctx.db.patch(row._id, { expiresAt });
+    }
     await ctx.db.patch(key._id, { expiresAt });
     await audit(ctx, coach, "assistantKeys", key._id, "renewAssistantKey", { expiresAt: key.expiresAt }, { expiresAt });
     return { expiresAt };
@@ -470,6 +515,13 @@ export const renewKey = mutation({
 
 /** Shown on requests denied because their key was revoked. */
 export const ASSISTANT_REVOKED_DENIAL = "Denied because the assistant key was revoked. Nothing was changed.";
+
+/** Denies a revoked key's waiting requests. */
+export async function denyWaitingRequests(ctx: MutationCtx, keyId: Id<"assistantKeys">, decidedBy: Id<"appUsers">, now: number) {
+  const waiting = await ctx.db.query("assistantRequests").withIndex("by_keyId_and_status", q => q.eq("keyId", keyId).eq("status", "pending")).take(PENDING_PER_KEY);
+  for (const request of waiting) await ctx.db.patch(request._id, { status: "denied", decidedAt: now, decidedBy, failureMessage: ASSISTANT_REVOKED_DENIAL });
+  return waiting;
+}
 
 /** Revokes a key at once. Any Coach may revoke any key; its waiting requests are denied and the owner is told. */
 export const revokeKey = mutation({
@@ -481,8 +533,7 @@ export const revokeKey = mutation({
     if (key.revokedAt !== undefined) return null;
     const now = Date.now();
     await ctx.db.patch(key._id, { revokedAt: now });
-    const waiting = await ctx.db.query("assistantRequests").withIndex("by_keyId_and_status", q => q.eq("keyId", key._id).eq("status", "pending")).take(PENDING_PER_KEY);
-    for (const request of waiting) await ctx.db.patch(request._id, { status: "denied", decidedAt: now, decidedBy: coach._id, failureMessage: ASSISTANT_REVOKED_DENIAL });
+    const waiting = await denyWaitingRequests(ctx, key._id, coach._id, now);
     await audit(ctx, coach, "assistantKeys", key._id, "revokeAssistantKey", null, { revokedAt: now, deniedRequests: waiting.length, ownerId: key.coachId, revokedByOwner: key.coachId === coach._id });
     if (key.coachId !== coach._id) {
       await notifyUsers(ctx, { userIds: [key.coachId], title: "Assistant key revoked", body: `${coach.name} revoked your assistant key "${key.name}". It no longer works.`, url: ASSISTANT_KEYS_PATH, category: "staff" });
@@ -550,6 +601,7 @@ export const listPendingRequests = query({
       if (row.expiresAt <= args.now || !isAssistantOperationName(row.operation)) continue;
       const key = await ctx.db.get(row.keyId);
       const info = ASSISTANT_OPERATIONS[row.operation];
+      if (info.category === "requests") continue;
       out.push({ requestId: row._id, keyId: row.keyId, keyName: key?.name ?? "Deleted key", operation: row.operation, operationLabel: info.label, category: info.category, sensitive: isSensitiveOperation(row.operation), preview: row.preview, previewNote: row.previewNote ?? [], previewLines: row.previewLines ?? [], createdAt: row.createdAt, expiresAt: row.expiresAt, background: ASSISTANT_BACKGROUND_OPERATIONS.includes(row.operation), keyPaused: key?.pausedAt !== undefined });
     }
     return out;
@@ -611,14 +663,14 @@ export const executeApproved = internalMutation({
     const op = writeOperation(operation);
     const parsed = parseAssistantArgs(ctx, ASSISTANT_OPERATIONS[operation].args, JSON.parse(request.argsJson));
     // Approval runs exactly what the Coach saw: the question, note, details and the records behind them must be unchanged.
-    const preview = await op.preview(ctx, coach, parsed);
+    const preview = await op.preview(ctx, coach, parsed, { keyId: key._id });
     const unchanged = await op.fingerprint(ctx, parsed) === request.revision && preview.summary === request.preview
       && JSON.stringify(preview.note) === JSON.stringify(request.previewNote ?? []) && JSON.stringify(preview.lines) === JSON.stringify(request.previewLines ?? null);
     if (!unchanged) throw new ConvexError(ASSISTANT_CHANGED_SINCE);
-    markAssistantRun(ctx, { keyId: key._id, keyName: key.name });
+    markAssistantRun(ctx, { keyId: key._id, keyName: key.name, approval: "coach" });
     const result = await op.run(ctx, coach, parsed, { keyId: key._id });
     await ctx.db.patch(request._id, { status: "approved", decidedAt: now, decidedBy: coach._id, resultJson: JSON.stringify(result ?? null) });
-    await auditKeyAction(ctx, coach, key, "assistantRequestApproved", { requestId: request._id, operation, args: parsed });
+    await auditKeyAction(ctx, coach, key, "assistantRequestApproved", { requestId: request._id, operation, args: parsed }, "coach");
     return null;
   },
 });

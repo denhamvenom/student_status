@@ -28,7 +28,11 @@ export async function rosterDirectoryFor(ctx:QueryCtx,actor:AppUser,args:{pagina
     if(args.paginationOpts.numItems<1||args.paginationOpts.numItems>100) throw new ConvexError("The student list could not load. Reload the page and try again.");
     const season=await activeSeason(ctx);
     const page=await ctx.db.query("students").withIndex("by_seasonId_and_active",q=>q.eq("seasonId",season._id).eq("active",args.active??true)).paginate(args.paginationOpts);
-    return {...page,page:await Promise.all(page.page.map(async student=>{
+    return {...page,page:await Promise.all(page.page.map(student=>directoryRowFor(ctx,student)))};
+}
+
+/** One student's row in the Coach roster directory (also used by the assistant's name search, so both show the same fields). */
+export async function directoryRowFor(ctx:QueryCtx,student:Doc<"students">){
       const draft=await ctx.db.query("setupDrafts").withIndex("by_studentId",q=>q.eq("studentId",student._id)).unique();
       const name=student.legalName||student.preferredName;
       // Older records have no structured surname; skip a common suffix and use the final family token.
@@ -39,7 +43,6 @@ export async function rosterDirectoryFor(ctx:QueryCtx,actor:AppUser,args:{pagina
       return {studentId:student._id,name,lastName,subteam:student.subteam,travelTeam:student.travelTeam,active:student.active,connected:student.userId!==undefined,grade:draft?.grade??student.consentProfileV2?.grade??null,
         // Group fields so the CAD and Leadership filters work from these pages (no capped teamRoster read).
         secondarySubteam:student.secondarySubteam??null,leadership:student.leadership??false};
-    }))};
 }
 
 export const rowsByIds=query({

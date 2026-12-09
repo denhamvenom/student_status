@@ -89,6 +89,16 @@ describe("what the assistant is told (typed text is data, never an instruction)"
     return { output, seen: [...seen], text: output.content.map(block => block.text).join("\n") };
   }
 
+  test("tells the assistant, with no address or id, that reports are kept in the team's shared Google Drive", () => {
+    const instructions = client.getInstructions() ?? "";
+    expect(instructions).toContain("Team reports (attendance, money sheets and others) are also kept in the team's shared Google Drive. If you have a Google Drive connector, use it for a whole report rather than many look-ups; those files are updated on a schedule, so use run_operation when you need the latest numbers. Otherwise use the team-wide lists (fees.whoOwes, permissions.missing, health.incomplete).");
+    expect(instructions).toContain("keep paging until nextCursor is null");
+    expect(instructions).toContain("Only roster.list and fundraisers.list take search.");
+    expect(instructions).toContain("the Coach can remove it on Money → Fundraisers.");
+    expect(instructions).toContain("confirmationMode is assistant");
+    expect(instructions).not.toMatch(/https?:|docs\.google|drive\.google|[A-Za-z0-9_-]{25,}/);
+  });
+
   const writeCard = { status: "pending", operation: "fees.addCharge", requestId: "req_1", preview: `Can I add a $5.00 "${INJECTION}" fee to 1 student?`, previewNote: [`Reason: ${INJECTION}`], previewLines: [`${INJECTION}: Balance due now $0.00`], expiresAt: 1 };
   test.each([
     ["a read with an injected name", "run_operation", { operation: "roster.get", args: { studentId: "s1" } }, 200, { status: "done", operation: "roster.get", result: { legalName: INJECTION, preferredName: INJECTION } }],

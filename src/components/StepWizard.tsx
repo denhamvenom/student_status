@@ -14,7 +14,7 @@ export const stepWizardCopy = {
  * The caller owns the step number and checks it: Continue stays disabled until `nextDisabled` is false.
  * Pressing Enter in a field does the same as Continue.
  */
-export function StepWizard({ title, step, total, heading, onNext, nextLabel, nextDisabled = false, onBack, onCancel, busy = false, error, className, children }: {
+export function StepWizard({ title, step, total, heading, onNext, nextLabel, nextDisabled = false, onBack, onCancel, cancelLabel = stepWizardCopy.cancel, busy = false, error, className, children }: {
   /** The card's name, for screen readers (for example "Add a fee"). */
   title: string
   step: number
@@ -27,6 +27,8 @@ export function StepWizard({ title, step, total, heading, onNext, nextLabel, nex
   /** Omit on the first step. */
   onBack?: () => void
   onCancel: () => void
+  /** Replaces "Cancel" when the button means something more specific. */
+  cancelLabel?: string
   busy?: boolean
   error?: string | null
   className?: string
@@ -47,7 +49,7 @@ export function StepWizard({ title, step, total, heading, onNext, nextLabel, nex
       <div className="flex flex-wrap gap-2">
         {onBack && <Button type="button" variant="outline" disabled={busy} onClick={onBack}>{stepWizardCopy.back}</Button>}
         <Button type="submit" disabled={busy || nextDisabled}>{nextLabel}</Button>
-        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>{stepWizardCopy.cancel}</Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>{cancelLabel}</Button>
       </div>
     </form>
   </section>
