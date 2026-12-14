@@ -9,6 +9,7 @@ import { activeSeason, audit, viewer, isCoachOrTravelLead } from "./lib/access";
 import { assignWholeTeamMember } from "./lib/wholeTeam";
 import { assignSubteamMember, isSubteamMandatory } from "./lib/subteamEnrollment";
 import { notifyEventAssigned } from "./lib/notificationTriggers";
+import { remarkAssistantJob } from "./lib/assistantAudit";
 
 export const status = query({
   args: { eventId: v.id("events") },
@@ -43,6 +44,7 @@ export const processPage = internalMutation({
   args: { jobId: v.id("eventEnrollmentJobs"), expectedCursor: v.union(v.string(), v.null()) }, returns: v.null(),
   handler: async (ctx, args) => {
     const job = await ctx.db.get(args.jobId);
+    remarkAssistantJob(ctx, job);
     if (!job || job.state !== "running" || job.cursor !== args.expectedCursor) return null;
     const event = await ctx.db.get(job.eventId); const actor = await ctx.db.get(job.actorId); const season = await activeSeason(ctx);
     if (event?.cancelled) return stopCancelled(ctx, event);
@@ -69,6 +71,7 @@ export const run = internalMutation({
   args: { jobId: v.id("eventEnrollmentJobs") }, returns: v.null(),
   handler: async (ctx, args) => {
     const job = await ctx.db.get(args.jobId);
+    remarkAssistantJob(ctx, job);
     if (!job || job.state !== "running") return null;
     try {
       await ctx.runMutation(internal.eventEnrollment.processPage, { jobId: job._id, expectedCursor: job.cursor });

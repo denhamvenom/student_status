@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Id } from "../_generated/dataModel";
-import { eventFileName, eventKindApplies, eventNeedsTravelEmergency, eventQualifies, eventWindowEnds, type SheetEventFields, type SheetTravelFields } from "./sheetEvents";
+import { eventFileName, eventKindApplies, eventNeedsTravelEmergency, eventQualifies, eventRefreshable, eventWindowEnds, type SheetEventFields, type SheetTravelFields } from "./sheetEvents";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-11-12T18:00:00Z");
 const event = (startDays: number, endDays: number, over: Partial<SheetEventFields> = {}): SheetEventFields =>
-  ({ startsAt: NOW + startDays * DAY, endsAt: NOW + endDays * DAY, archived: false, cancelled: undefined, type: "Competition", seriesId: undefined, ...over });
+  ({ startsAt: NOW + startDays * DAY, endsAt: NOW + endDays * DAY, cancelled: undefined, type: "Competition", seriesId: undefined, ...over });
 
 describe("which events get their own spreadsheets", () => {
   it.each([
@@ -15,12 +15,25 @@ describe("which events get their own spreadsheets", () => {
     ["ended 7 days ago", event(-8, -7), true],
     ["ended 8 days ago (frozen)", event(-9, -8), false],
     ["is canceled", event(5, 6, { cancelled: true }), false],
-    ["is archived", event(5, 6, { archived: true }), false],
     ["is a regular Team meeting", event(5, 6, { type: "Team" }), false],
     ["is an occurrence of a repeating meeting", event(5, 6, { type: "Outreach", seriesId: "series1" as Id<"eventSeries"> }), false],
     ["is an Outreach event", event(5, 6, { type: "Outreach" }), true],
     ["is a Fundraiser with cancelled: false", event(5, 6, { type: "Fundraiser", cancelled: false }), true],
   ])("an event that %s: %s", (_name, fields, expected) => expect(eventQualifies(fields, NOW)).toBe(expected));
+
+  // The end-of-event sweep archives every event the minute it ends, so an ended event is always archived: only the end time decides.
+  it.each([
+    ["ended an hour ago", -1 / 24, true],
+    ["ended 7 days ago", -7, true],
+    ["ended 8 days ago", -8, false],
+  ])("an archived event that %s: %s", (_name, endDays, expected) => {
+    expect(eventQualifies({ ...event(endDays - 1, endDays), archived: true } as SheetEventFields, NOW)).toBe(expected);
+  });
+
+  it("lets the one-time refresh reach events past the window, but never canceled, Team, repeating or far-off ones", () => {
+    expect(eventRefreshable(event(-40, -39), NOW)).toBe(true);
+    expect([event(-40, -39, { cancelled: true }), event(-40, -39, { type: "Team" }), event(-40, -39, { seriesId: "series1" as Id<"eventSeries"> }), event(61, 62)].map(fields => eventRefreshable(fields, NOW))).toEqual([false, false, false, false]);
+  });
 
   it("searches end times wide enough to hold every qualifying event", () => {
     const { from, to } = eventWindowEnds(NOW);

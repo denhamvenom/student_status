@@ -7,7 +7,8 @@ export function allowedAuthRedirect(redirectTo: string, studentSite: string, tim
   if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.hash) {
     throw new Error("Invalid authentication redirect");
   }
-  const studentPath = target.pathname === '/' || target.pathname === '/invite-parent' || target.pathname === '/invite-adult';
+  // /connect: the consent screen for connecting an app (Claude) after sign-in.
+  const studentPath = target.pathname === '/' || target.pathname === '/invite-parent' || target.pathname === '/invite-adult' || target.pathname === '/connect';
   const timeclockPath = target.pathname === '/';
   if ((target.origin === student.origin && studentPath) || (timeclock && target.origin === timeclock.origin && timeclockPath)) {
     return target.href;

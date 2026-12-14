@@ -1,4 +1,4 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -6,6 +6,7 @@ import { makeFunctionReference } from "convex/server";
 import { activeSeason, audit, isCoachOrTravelLead, viewer, type AppUser } from "./lib/access";
 import { coachOnly, reaches, type Audience } from "../shared/announcement-audience";
 import { notifyUsers, parentUserIdsForStudents, studentUserIds } from "./lib/notify";
+import { assistantStampFields, assistantStampFromAudit } from "./lib/assistantHistory";
 
 /** Student Home shows at most this many pinned messages; pinning one more is refused. */
 const PIN_LIMIT = 5;
@@ -33,6 +34,7 @@ const pinnedAnnouncement = v.object({
 const staffAnnouncement = v.object({
   id: v.id("teamAnnouncements"), audience, title: v.union(v.string(), v.null()), body: v.string(), authorName: v.string(), authorRole,
   pinned: v.boolean(), pinnedAt: v.union(v.number(), v.null()), showUntil: v.union(v.number(), v.null()), urgent: v.boolean(), createdAt: v.number(), updatedAt: v.number(),
+  ...assistantStampFields,
 });
 
 /** A Coach, or a Mentor with Travel Lead access (including a Parent who selected Travel Lead for this session). */
@@ -45,7 +47,10 @@ function managerRole(user: AppUser): AuthorRole | null {
 const URGENT_COACH_ONLY = "Only a Coach can change an urgent announcement.";
 
 async function requireManager(ctx: Ctx) {
-  const actor = await viewer(ctx);
+  return await managerFor(ctx, await viewer(ctx));
+}
+
+async function managerFor(ctx: Ctx, actor: AppUser) {
   const role = managerRole(actor);
   if (!role) throw new ConvexError("Only a Coach or Travel Lead can manage announcements.");
   return { actor, role, season: await activeSeason(ctx) };
@@ -60,7 +65,7 @@ function cleanContent(args: { title?: string; body: string }) {
   return { title: title || undefined, body };
 }
 
-function futureShowUntil(showUntil: number | undefined, now: number) {
+export function futureShowUntil(showUntil: number | undefined, now: number) {
   if (showUntil === undefined) return undefined;
   if (!Number.isSafeInteger(showUntil) || showUntil <= now) throw new ConvexError("Choose a Show until date that hasn't passed, or leave it blank.");
   return showUntil;
@@ -73,7 +78,7 @@ async function currentAnnouncement(ctx: MutationCtx, id: Id<"teamAnnouncements">
   return row;
 }
 
-async function requirePinRoom(ctx: MutationCtx, seasonId: Id<"seasons">, targetAudience: Audience, excludeId?: Id<"teamAnnouncements">) {
+export async function requirePinRoom(ctx: Ctx, seasonId: Id<"seasons">, targetAudience: Audience, excludeId?: Id<"teamAnnouncements">) {
   const pinned = await ctx.db.query("teamAnnouncements").withIndex("by_seasonId_and_pinned_and_pinnedAt", q => q.eq("seasonId", seasonId).eq("pinned", true)).take(PIN_WINDOW);
   for (const destination of DESTINATIONS) {
     if (!reaches(targetAudience, destination)) continue;
@@ -153,8 +158,12 @@ export const pinnedForParentHome = query({
 export const listForStaff = query({
   args: {},
   returns: v.object({ pinned: v.array(staffAnnouncement), notPinned: v.array(staffAnnouncement), moreNotPinned: v.boolean(), pinLimit: v.number() }),
-  handler: async ctx => {
-    const { season } = await requireManager(ctx);
+  handler: async ctx => staffAnnouncementsFor(ctx, await viewer(ctx)),
+});
+
+/** The management list for this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function staffAnnouncementsFor(ctx: QueryCtx, actor: AppUser) {
+    const { season } = await managerFor(ctx, actor);
     const pinned = await ctx.db.query("teamAnnouncements").withIndex("by_seasonId_and_pinned_and_pinnedAt", q => q.eq("seasonId", season._id).eq("pinned", true)).order("desc").take(PIN_WINDOW);
     // Up to ten distinct rows may be pinned across the two destinations; include those plus twenty unpinned rows and a more-results sentinel.
     const recent = await ctx.db.query("teamAnnouncements").withIndex("by_seasonId_and_archivedAt_and_createdAt", q => q.eq("seasonId", season._id).eq("archivedAt", undefined)).order("desc").take(NOT_PINNED_LIMIT + PIN_WINDOW);
@@ -163,6 +172,8 @@ export const listForStaff = query({
     const project = async (row: Announcement) => ({
       id: row._id, audience: row.audience ?? "students", title: row.title ?? null, body: row.body, authorName: await nameOf(row), authorRole: row.authorRole,
       pinned: row.pinned, pinnedAt: row.pinnedAt ?? null, showUntil: row.showUntil ?? null, urgent: row.urgent ?? false, createdAt: row.createdAt, updatedAt: row.updatedAt,
+      // Staff see when an assistant connection wrote or last edited the announcement (the author is still the Coach). A later edit by a person clears it.
+      ...await assistantStampFromAudit(ctx, "teamAnnouncements", row._id, { actions: ["createAnnouncement", "updateAnnouncement"] }),
     });
     return {
       pinned: await Promise.all(pinned.filter(row => row.archivedAt === undefined).map(project)),
@@ -170,14 +181,19 @@ export const listForStaff = query({
       moreNotPinned: unpinned.length > NOT_PINNED_LIMIT,
       pinLimit: PIN_LIMIT,
     };
-  },
+}
+
+const createArgs = v.object({ title: v.optional(v.string()), body: v.string(), showUntil: v.optional(v.number()), pin: v.boolean(), audience: v.optional(audience), urgent: v.optional(v.boolean()) });
+export type NewAnnouncement = Infer<typeof createArgs>;
+export const create = mutation({
+  args: createArgs.fields,
+  returns: v.id("teamAnnouncements"),
+  handler: async (ctx, args) => createAnnouncementFor(ctx, await viewer(ctx), args),
 });
 
-export const create = mutation({
-  args: { title: v.optional(v.string()), body: v.string(), showUntil: v.optional(v.number()), pin: v.boolean(), audience: v.optional(audience), urgent: v.optional(v.boolean()) },
-  returns: v.id("teamAnnouncements"),
-  handler: async (ctx, args) => {
-    const { actor, role, season } = await requireManager(ctx);
+/** Post an announcement as this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function createAnnouncementFor(ctx: MutationCtx, author: AppUser, args: NewAnnouncement) {
+    const { actor, role, season } = await managerFor(ctx, author);
     if (coachOnly(args.audience ?? "students") && role !== "coach") throw new ConvexError("Only a Coach can manage parent announcements.");
     if (args.urgent && role !== "coach") throw new ConvexError("Only a Coach can send an urgent announcement.");
     const now = Date.now();
@@ -191,15 +207,21 @@ export const create = mutation({
     await audit(ctx, actor, "teamAnnouncements", id, "createAnnouncement", null, auditView(row));
     await ctx.scheduler.runAfter(0, notifyAudienceRef, { announcementId: id, urgent: urgent ?? false });
     return id;
-  },
-});
+}
 
 /** Replaces the title, message and Show until date. The author and pin order stay the same. */
+const updateArgs = v.object({ id: v.id("teamAnnouncements"), title: v.optional(v.string()), body: v.string(), showUntil: v.optional(v.number()), audience: v.optional(audience) });
+export type AnnouncementUpdate = Infer<typeof updateArgs>;
 export const update = mutation({
-  args: { id: v.id("teamAnnouncements"), title: v.optional(v.string()), body: v.string(), showUntil: v.optional(v.number()), audience: v.optional(audience) },
+  args: updateArgs.fields,
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const { actor, season } = await requireManager(ctx);
+  handler: async (ctx, args) => updateAnnouncementFor(ctx, await viewer(ctx), args),
+});
+
+/** Edit an announcement as this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function updateAnnouncementFor(ctx: MutationCtx, user: AppUser, args: AnnouncementUpdate): Promise<null> {
+  {
+    const { actor, season } = await managerFor(ctx, user);
     const row = await currentAnnouncement(ctx, args.id, season._id);
     if (row.urgent && actor.role !== "coach") throw new ConvexError(URGENT_COACH_ONLY);
     const targetAudience = args.audience ?? destinationOf(row);
@@ -213,8 +235,8 @@ export const update = mutation({
     await ctx.db.patch("teamAnnouncements", row._id, { title: content.title, body: content.body, showUntil, audience: targetAudience, updatedAt: now });
     await audit(ctx, actor, "teamAnnouncements", row._id, "updateAnnouncement", auditView(row), auditView({ ...row, ...content, showUntil, audience: targetAudience }));
     return null;
-  },
-});
+  }
+}
 
 export const pin = mutation({
   args: { id: v.id("teamAnnouncements") },

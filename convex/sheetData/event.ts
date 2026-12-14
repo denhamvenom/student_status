@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalQuery } from "../_generated/server";
-import { effectiveIntervals } from "../lib/effectiveIntervals";
+import { effectiveIntervalRows } from "../lib/effectiveIntervals";
 import { activeShifts, answerValue } from "../lib/eventSignupExtras";
 import { studentReadiness } from "../lib/readModels";
 import { feeMaintenanceProjection } from "../lib/seasonFinance";
@@ -180,7 +180,7 @@ export const clockedStudentPage = internalQuery({
 /** Clock times (corrections applied) for a few students of one session. */
 export const clockBatch = internalQuery({
   args: { sessionId: v.id("timeclockSessions"), studentIds: v.array(v.id("students")), asOf: v.number() },
-  returns: v.array(v.object({ studentId: v.id("students"), name: v.string(), subteam: v.string(), intervals: v.array(v.object({ inAt: v.number(), outAt: v.number() })), corrections: v.number() })),
+  returns: v.array(v.object({ studentId: v.id("students"), name: v.string(), subteam: v.string(), intervals: v.array(v.object({ inAt: v.number(), outAt: v.number() })), corrections: v.number(), stillIn: v.boolean() })),
   handler: async (ctx, args) => {
     if (args.studentIds.length > 10) throw new ConvexError("Too many students in one batch.");
     const session = await ctx.db.get(args.sessionId);
@@ -190,9 +190,10 @@ export const clockBatch = internalQuery({
       const student = await ctx.db.get(studentId);
       // Inactive students stay off the Attendance tab, as they stay off the signup list.
       if (!student || !student.active || student.seasonId !== session.seasonId) continue;
-      const intervals = await effectiveIntervals(ctx, session, studentId, args.asOf);
+      const rows = await effectiveIntervalRows(ctx, session, studentId, args.asOf);
+      const intervals = rows.map(({ inAt, outAt }) => ({ inAt, outAt }));
       const corrections = await ctx.db.query("timeclockCorrections").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", studentId)).take(501);
-      out.push({ studentId, name: personName(student), subteam: subteamDisplay(student.subteam), intervals, corrections: corrections.length });
+      out.push({ studentId, name: personName(student), subteam: subteamDisplay(student.subteam), intervals, corrections: corrections.length, stillIn: rows.some(row => row.open) });
     }
     return out;
   },
@@ -211,7 +212,7 @@ async function allPages<Row>(read: (cursor: string | null) => Promise<{ rows: Ro
 }
 
 type CoreResult = Omit<Data["event"], never> & { questions: Data["questions"]; shiftIds: Id<"eventShifts">[]; sessions: { id: Id<"timeclockSessions">; state: "open" | "closed" }[]; transport: Data["transport"] };
-type ClockRow = { studentId: Id<"students">; name: string; subteam: string; intervals: { inAt: number; outAt: number }[]; corrections: number };
+type ClockRow = { studentId: Id<"students">; name: string; subteam: string; intervals: { inAt: number; outAt: number }[]; corrections: number; stillIn: boolean };
 
 export const load: SheetLoader<Data> = async (ctx, args) => {
   if (!args.eventId) throw new Error("An event spreadsheet needs its event");
@@ -235,7 +236,7 @@ export const load: SheetLoader<Data> = async (ctx, args) => {
 
   let attendance: Data["attendance"] = null;
   if (core.sessions.length) {
-    const times = new Map<string, { name: string; subteam: string; intervals: { inAt: number; outAt: number }[]; corrections: number }>();
+    const times = new Map<string, { name: string; subteam: string; intervals: { inAt: number; outAt: number }[]; corrections: number; stillIn: boolean }>();
     const asOf = Date.now();
     for (const { id: sessionId } of core.sessions) {
       const clocked = new Set<Id<"students">>();
@@ -254,7 +255,7 @@ export const load: SheetLoader<Data> = async (ctx, args) => {
         const batch: ClockRow[] = await ctx.runQuery(internal.sheetData.event.clockBatch, { sessionId, studentIds: ids.slice(i, i + 10), asOf });
         for (const row of batch) {
           const before = times.get(row.studentId);
-          times.set(row.studentId, before ? { ...before, intervals: [...before.intervals, ...row.intervals], corrections: before.corrections + row.corrections } : row);
+          times.set(row.studentId, before ? { ...before, intervals: [...before.intervals, ...row.intervals], corrections: before.corrections + row.corrections, stillIn: before.stillIn || row.stillIn } : row);
         }
       }
     }
@@ -265,9 +266,9 @@ export const load: SheetLoader<Data> = async (ctx, args) => {
       const t = times.get(p.studentId);
       seen.add(p.studentId);
       if (!confirmed && !t) continue;
-      people.push({ studentId: p.studentId, name: p.name, subteam: p.subteam, signedUp: p.status !== "withdrawn", confirmed, intervals: t?.intervals ?? [], corrections: t?.corrections ?? 0 });
+      people.push({ studentId: p.studentId, name: p.name, subteam: p.subteam, signedUp: p.status !== "withdrawn", confirmed, intervals: t?.intervals ?? [], corrections: t?.corrections ?? 0, stillIn: t?.stillIn ?? false });
     }
-    for (const [studentId, t] of times) if (!seen.has(studentId)) people.push({ studentId, name: t.name, subteam: t.subteam, signedUp: false, confirmed: false, intervals: t.intervals, corrections: t.corrections });
+    for (const [studentId, t] of times) if (!seen.has(studentId)) people.push({ studentId, name: t.name, subteam: t.subteam, signedUp: false, confirmed: false, intervals: t.intervals, corrections: t.corrections, stillIn: t.stillIn });
     attendance = { sessionState: core.sessions.some(session => session.state === "open") ? "open" : "closed", people };
   }
 

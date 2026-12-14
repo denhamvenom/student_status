@@ -49,6 +49,8 @@ const monthValidator = v.object({
   startsAt: v.number(),
   endsAt: v.number(),
   seasonStartsAt: v.number(),
+  /** Scheduled start of the season's earliest Timeclock session, or null when it has none. The month switcher reaches back this far even if the season's start date was set later. */
+  firstActivityAt: v.union(v.number(), v.null()),
   /** Season attendance totals are still being rebuilt; Home withholds its counts meanwhile. */
   reportsUpdating: v.boolean(),
   summary: v.object({
@@ -78,8 +80,11 @@ export function chicagoMonthStart(year: number, month: number) {
 export const month = query({
   args: { studentId: v.optional(v.id("students")), year: v.number(), month: v.number() },
   returns: monthValidator,
-  handler: async (ctx, args): Promise<AttendanceMonth> => {
-    const user = await viewer(ctx);
+  handler: async (ctx, args): Promise<AttendanceMonth> => attendanceMonthFor(ctx, await viewer(ctx), args),
+});
+
+/** One student's attendance month for this viewer (the signed-in viewer, or an assistant key's Coach). */
+export async function attendanceMonthFor(ctx: QueryCtx, user: AppUser, args: { studentId?: Id<"students">; year: number; month: number }): Promise<AttendanceMonth> {
     requireRole(user, "student", "parent", "coach");
     if (!validMonth(args.year, args.month)) throw new ConvexError("That month is not available. Reload the page and try again.");
     const studentId: Id<"students"> | null = args.studentId ?? (user.role === "student" ? (await ownStudent(ctx, user))._id : null);
@@ -98,6 +103,8 @@ export const month = query({
     const sessions = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id).gte("scheduledStart", startsAt).lt("scheduledStart", endsAt)).take(MAX_SESSIONS + 1);
     const occurrences = await ctx.db.query("timeclockOccurrences").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id).gte("scheduledStart", startsAt).lt("scheduledStart", endsAt)).take(MAX_OCCURRENCES + 1);
     if (sessions.length > MAX_SESSIONS || occurrences.length > MAX_OCCURRENCES) throw new ConvexError("This month has too many events to show at once. Contact a Coach to review this attendance.");
+
+    const firstSession = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id)).first();
 
     const events: ReportEvent[] = [];
     const sessionOccurrences = new Set<Id<"timeclockOccurrences">>();
@@ -127,6 +134,7 @@ export const month = query({
       startsAt,
       endsAt,
       seasonStartsAt: season.startsAt,
+      firstActivityAt: firstSession?.scheduledStart ?? null,
       reportsUpdating: gate.state === "updating" || gate.state === "failed",
       summary: {
         requiredAttended: required.filter(event => event.countsAsAttended).length,
@@ -137,8 +145,7 @@ export const month = query({
       },
       events,
     };
-  },
-});
+}
 
 /**
  * Whether an unheld calendar occurrence may be listed for this Student. It must be claimed by a team event (events table)

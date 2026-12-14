@@ -218,3 +218,27 @@ describe("payment edit detail", () => {
     expect(paymentEditDetail(side, { ...side, ...change }, () => "Synthetic Two")).toBe(expected)
   })
 })
+
+describe("Recent changes names the assistant connection", () => {
+  it.each([
+    ["approved inside the assistant", "assistant", "Duet", "Duet"],
+    ["approved by the Coach in Venom Status", "coach", "Duet", "Duet"],
+  ] as const)("a payment recorded through a connection (%s) shows its name at the time, and a Coach's own payment shows nothing", async (_label, approval, name, expected) => {
+    const f = await fixture();
+    const [human, viaAssistant] = await f.t.run(async ctx => {
+      const account = await ensureFinancialAccount(ctx, f.ids.student);
+      const ids = [];
+      for (const [index, amount] of [10_000, 2_500].entries()) {
+        const id = await ctx.db.insert("ledgerEntries", { studentId: f.ids.student, kind: "payment", amountCents: amount, previousCents: 0, newCents: amount, recordedBy: f.ids.actor, recordedAt: 1_000 + index * 1_000, idempotencyKey: `history-payment-${index}`, reason: "Synthetic payment" });
+        await recordProjectedEntry(ctx, id, account);
+        await recordLedgerChange(ctx, (await ctx.db.get(id))!, f.ids.season);
+        await ctx.db.insert("audit", { actorId: f.ids.actor, entity: "ledgerEntries", entityId: id, action: "recordPayment", at: 1_000 + index * 1_000, ...(index === 1 ? { assistantKeyName: name, assistantApproval: approval } : {}) });
+        ids.push(id as string);
+      }
+      return ids;
+    });
+    const page = (await f.coach.query(feed, { paginationOpts: { numItems: 20, cursor: null } })).page as { sourceId: string; actorName: string; assistantKeyName: string | null; assistantApproval: string | null }[];
+    expect(page.find(row => row.sourceId === viaAssistant)).toMatchObject({ actorName: "Coach", assistantKeyName: expected, assistantApproval: approval });
+    expect(page.find(row => row.sourceId === human)).toMatchObject({ actorName: "Coach", assistantKeyName: null, assistantApproval: null });
+  });
+});

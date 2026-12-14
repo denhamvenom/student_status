@@ -1,12 +1,14 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery } from "./_generated/server";
+import { remarkAssistantJob } from "./lib/assistantAudit";
+import { assistantJobFields } from "./lib/assistantKeyValidators";
 import { syncSubteamMembership } from "./lib/subteamEnrollment";
 import { syncWholeTeamMembership } from "./lib/wholeTeam";
 
 const RETRY_DELAY_MS = 60_000;
 const MAX_ATTEMPTS = 30;
-const pageArgs = { kind: v.union(v.literal("wholeTeam"), v.literal("subteams")), studentId: v.id("students"), actorId: v.id("appUsers"), after: v.object({ startsAt: v.number(), creationTime: v.number() }), notifiedSeriesIds: v.array(v.id("eventSeries")) };
+const pageArgs = { kind: v.union(v.literal("wholeTeam"), v.literal("subteams")), studentId: v.id("students"), actorId: v.id("appUsers"), after: v.object({ startsAt: v.number(), creationTime: v.number() }), notifiedSeriesIds: v.array(v.id("eventSeries")), ...assistantJobFields };
 
 /**
  * One background page of a Whole Team or subteam membership sync (lib/wholeTeam.ts, lib/subteamEnrollment.ts). The student
@@ -18,6 +20,8 @@ export const runPage = internalMutation({
     const student = await ctx.db.get(args.studentId);
     const actor = await ctx.db.get(args.actorId);
     if (!student || !student.active || !actor) return null;
+    // A sync an assistant key started keeps naming that key on the audit rows of its later pages.
+    remarkAssistantJob(ctx, args);
     const options = { after: args.after, notifiedSeriesIds: args.notifiedSeriesIds };
     if (args.kind === "wholeTeam") await syncWholeTeamMembership(ctx, actor, student, options);
     else await syncSubteamMembership(ctx, actor, student, options);
@@ -56,7 +60,9 @@ export const continueSync = internalMutation({
         return null;
       }
       console.error(`Membership sync stopped: kind=${page.kind} studentId=${page.studentId} attempts=${attempt + 1}`, error);
-      const row = { ...page, attempts: attempt + 1, reason: plainReason(error), technicalDetail: safeDetail(error), state: "stopped" as const, stoppedAt: Date.now(), resumedAt: undefined };
+      // The stop table keeps no assistant-key fields (its schema has none); a Coach-triggered resume runs under the Coach.
+      const { assistantKeyId: _key, assistantKeyName: _name, assistantApproval: _approval, ...place } = page;
+      const row = { ...place, attempts: attempt + 1, reason: plainReason(error), technicalDetail: safeDetail(error), state: "stopped" as const, stoppedAt: Date.now(), resumedAt: undefined };
       // One record per student and kind: a later stop replaces the saved place instead of piling up rows.
       const prior = await ctx.db.query("membershipSyncStops").withIndex("by_studentId_and_kind", q => q.eq("studentId", page.studentId).eq("kind", page.kind)).order("desc").first();
       if (prior) await ctx.db.replace(prior._id, row);

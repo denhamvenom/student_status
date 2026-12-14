@@ -1,14 +1,15 @@
 import { Link } from 'react-router'
 import styles from './PublicPages.module.css'
 import { PublicFooter } from './PublicFooter'
+import { Wordmark, brandLogo, brandName } from './components/Wordmark'
 
 function PublicLayout({ children }: { children: React.ReactNode }) {
   return <div className={styles.page}>
     <header className={styles.header}>
       <div className={styles.headerInner}>
-        <Link to="/" className={styles.brand} aria-label="Denham Venom home">
-          <img src="/assets/logos/logo-mark-white-text.png" alt="Denham Venom" />
-          <span>VENOM STATUS</span>
+        <Link to="/" className={styles.brand} aria-label={`${brandName} home`}>
+          <img src={brandLogo} alt="" />
+          <Wordmark />
         </Link>
         <nav className={styles.navigation} aria-label="Public pages">
           <Link to="/">Sign in</Link>
@@ -32,8 +33,8 @@ export function AboutPage() {
       <Link className="button button-primary" to="/">Go to sign in</Link>
     </section>
     <section className={styles.section} aria-labelledby="timeclock-heading">
-      <h2 id="timeclock-heading">Timeclock</h2>
-      <p>The companion Timeclock app helps the team view approved meeting times and record attendance. Access to either app depends on your approved role.</p>
+      <h2 id="timeclock-heading">VenomTime</h2>
+      <p>The companion VenomTime app helps the team view approved meeting times and record attendance. Access to either app depends on your approved role.</p>
     </section>
     <p className={styles.contact}>Questions? Contact <a href="mailto:admin@team8044.org">admin@team8044.org</a>.</p>
   </PublicLayout>
@@ -46,7 +47,7 @@ export function PrivacyPage() {
     <p className="muted">Updated October 17, 2026</p>
     <section className={styles.section} aria-labelledby="purpose-heading">
       <h2 id="purpose-heading">How the apps are used</h2>
-      <p>DS Robotics Foundation operates Venom Status and Timeclock for Denham Venom Team 8044 to coordinate team enrollment, student and parent setup, attendance, event readiness, permission forms and team financial participation.</p>
+      <p>DS Robotics Foundation operates Venom Status and VenomTime for Denham Venom Team 8044 to coordinate team enrollment, student and parent setup, attendance, event readiness, permission forms and team financial participation.</p>
     </section>
     <section className={styles.section} aria-labelledby="information-heading">
       <h2 id="information-heading">Information in the apps</h2>
@@ -58,7 +59,7 @@ export function PrivacyPage() {
     </section>
     <section className={styles.section} aria-labelledby="services-heading">
       <h2 id="services-heading">Services used</h2>
-      <p>Google provides Google sign-in and the team calendar. Account information identifies your account and connects it to your approved team access. Resend delivers parent invitations and sign-in emails, receiving the destination address and the private link or code needed for that email. Convex processes and stores application records, and Cloudflare hosts the websites. Timeclock reads the team calendar separately; signing in does not give the apps access to your personal Google calendar.</p>
+      <p>Google provides Google sign-in and the team calendar. Account information identifies your account and connects it to your approved team access. Resend delivers parent invitations and sign-in emails, receiving the destination address and the private link or code needed for that email. Convex processes and stores application records, and Cloudflare hosts the websites. VenomTime reads the team calendar separately; signing in does not give the apps access to your personal Google calendar.</p>
     </section>
     <section className={styles.section} aria-labelledby="retention-heading">
       <h2 id="retention-heading">Retention and review</h2>
@@ -66,7 +67,7 @@ export function PrivacyPage() {
     </section>
     <section className={styles.section} aria-labelledby="exports-heading">
       <h2 id="exports-heading">Information on your device</h2>
-      <p>The apps use browser storage to support sign-in, remember display preferences and complete invitation flows. Timeclock also remembers the device’s console identity.</p>
+      <p>The apps use browser storage to support sign-in, remember display preferences and complete invitation flows. VenomTime also remembers the device’s console identity.</p>
     </section>
     <section className={styles.section} aria-labelledby="contact-heading">
       <h2 id="contact-heading">Questions and corrections</h2>

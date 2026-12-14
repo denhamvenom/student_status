@@ -14,8 +14,8 @@ import { toast } from 'sonner'
 import { applyServiceWorkerUpdate, registerServiceWorker } from './pwa/register'
 import { captureInstallPrompt } from './pwa/useInstallPrompt'
 import { isInstalledApp, keepSignInStorage } from './lib/authReturn'
+import { prepareTypography } from './lib/prepare-typography'
 import './shadcn.css'
-import '@fontsource/anton/latin-400.css'
 import './styles.css'
 
 const convexUrl = import.meta.env.VITE_CONVEX_URL
@@ -47,6 +47,7 @@ captureInstallPrompt()
 // Installed app only: ask the browser not to clear the storage that holds the sign-in, so Parents stay signed in.
 void keepSignInStorage({ standalone: isInstalledApp(), storage: typeof navigator === 'undefined' ? undefined : navigator.storage })
 registerServiceWorker(to => void router.navigate(to), () => toast('A new version is ready', { id: 'sw-update', duration: Infinity, action: { label: 'Refresh', onClick: () => void applyServiceWorkerUpdate() } }))
+await prepareTypography()
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode><ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange scriptProps={themeScriptProps}><RouterProvider router={router}/><Toaster richColors position="top-right" /></ThemeProvider></React.StrictMode>,
 )

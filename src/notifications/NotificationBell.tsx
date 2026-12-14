@@ -8,7 +8,7 @@ import { unreadBadge } from './format'
 import { NotificationsBoundary } from './NotificationsBoundary'
 
 const copy = notificationsCopy.bell
-const defaultCount = 'absolute -top-1.5 -right-1.5 min-w-5 rounded-full bg-[#fdd023] px-1 text-center text-[11px] font-bold leading-5 text-[#222]'
+const defaultCount = 'absolute -top-1.5 -right-1.5 min-w-5 rounded-full bg-[var(--venom-gold)] px-1 text-center text-[11px] font-bold leading-5 text-[var(--venom-bg)]'
 
 function BellLink({ unread = 0, className, countClassName, showLabel = false }: { unread?: number; className?: string; countClassName?: string; showLabel?: boolean }) {
   const { pathname } = useLocation()

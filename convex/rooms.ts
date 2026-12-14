@@ -2,8 +2,8 @@ import { requireEnrollmentComplete } from "./lib/eventEnrollmentState";
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
-import { activeSeason, audit, ownStudent, viewer, isCoachOrTravelLead, studentAccess } from "./lib/access";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { activeSeason, audit, ownStudent, viewer, isCoachOrTravelLead, studentAccess, type AppUser } from "./lib/access";
 import { notifyRoomUpdate } from "./lib/notificationTriggers";
 
 const INVITE_PUSHES_PER_HOUR = 10;
@@ -106,8 +106,11 @@ export const eligiblePeers = query({
 
 export const workspace = query({
   args: { eventId: v.id("events") }, returns: v.any(),
-  handler: async (ctx, args) => {
-    const user = await viewer(ctx);
+  handler: async (ctx, args) => roomWorkspaceFor(ctx, await viewer(ctx), args),
+});
+
+/** One overnight event's rooming for this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function roomWorkspaceFor(ctx: QueryCtx, user: AppUser, args: { eventId: Id<"events"> }) {
     if (!isCoachOrTravelLead(user)) throw new ConvexError("Only a Coach or Travel Lead can manage rooms.");
     const season = await activeSeason(ctx); const event = await ctx.db.get(args.eventId);
     if (!event || event.archived || event.seasonId !== season._id || !event.overnight || !event.roomingEnabled) throw new ConvexError("This event doesn't use rooms. Rooms apply only to current overnight events set up with room choice.");
@@ -124,8 +127,7 @@ export const workspace = query({
       students.push({ studentId: student._id, name: student.legalName || student.preferredName, category: student.roomCategory ?? null, groupId: membership?.groupId ?? null, requestedAssignment: !!request });
     }
     return { event: { _id: event._id, name: event.name, roomDeadline: event.roomDeadline ?? null }, groups: groups.map(g => ({ _id: g._id, name: g.name, category: g.category, finalized: g.finalized, needsReview: g.needsReview, adultFifthException: g.adultFifthException, members: students.filter(s => s.groupId === g._id) })), students: students.sort((a, b) => a.name.localeCompare(b.name)) };
-  },
-});
+}
 
 export const requestAssignment = mutation({
   args: { eventId: v.id("events") }, returns: v.null(),

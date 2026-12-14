@@ -60,8 +60,12 @@ async function summary(ctx: Ctx, submission: Doc<"permissionSubmissions">): Prom
 
 export const workspace = query({
   args: {studentId: v.id("students")}, returns: workspaceValidator,
-  handler: async (ctx, args) => {
-    const actor = await viewer(ctx); formAccess(actor); const student = await studentAccess(ctx, actor, args.studentId);
+  handler: async (ctx, args) => permissionWorkspaceFor(ctx, await viewer(ctx), args),
+});
+
+/** A student's permission form workspace for this viewer (the signed-in viewer, or an assistant key's Coach, who can never sign). */
+export async function permissionWorkspaceFor(ctx: QueryCtx, actor: Doc<"appUsers">, args: {studentId: Id<"students">}): Promise<Infer<typeof workspaceValidator>> {
+    formAccess(actor); const student = await studentAccess(ctx, actor, args.studentId);
     const version = await ctx.db.get(student.seasonId).then(season => season?.activePermissionVersionId ? ctx.db.get(season.activePermissionVersionId) : null);
     const participation = await ctx.db.query("participants").withIndex("by_studentId", q => q.eq("studentId", student._id)).take(501);
     if (participation.length > 500) throw new ConvexError("Permission event list requires pagination.");
@@ -87,8 +91,7 @@ export const workspace = query({
     const canRecordPaper = (v2 ? actor.role === "coach" || actor.role === "mentor" && actor.travelLead && actor.healthExport === true : canReview) && (v2 ? await v2SigningAllowed(ctx, student._id) : await syntheticAllowed(ctx, student._id));
     const projected = privateStudent(student);
     return {student: {studentId: student._id, legalName: student.legalName, preferredName: student.preferredName, profileRevision: student.profileRevision ?? 0, emergencyName: projected.emergencyName, emergencyRelationship: projected.emergencyRelationship, emergencyPhone: projected.emergencyPhone, allergies: projected.allergies, medications: projected.medications}, actor: {name: who?.name ?? actor.name, email: who?.email ?? actor.email, role: actor.role, travelLead: actor.travelLead, healthExport: actor.healthExport ?? false}, version: version ? {...publicVersion(version), formFormat: version.formFormat === 2 ? 2 as const : 1 as const} : null, events, coverage, receipts: await Promise.all((await familyVisibleSubmissions(ctx, actor, submissions)).map(submission => summary(ctx, submission))), signingMode, signingPaused: paused, canSign, canRecordPaper, canReview, canHealthExport: actor.role === "coach" || actor.role === "mentor" && actor.travelLead && (actor.healthExport ?? false), gateReason: actor.role === "parent" && paused ? PERMISSION_SIGNING_PAUSED : canSign || canRecordPaper ? null : signingMode === "synthetic" ? "Only registered fictional development subjects may use consent." : PERMISSION_SIGNING_CLOSED};
-  },
-});
+}
 
 export const receipt = query({
   args: {submissionId: v.id("permissionSubmissions")}, returns: receiptValidator,

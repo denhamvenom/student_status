@@ -1,5 +1,6 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query, type MutationCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
 import { activeSeason, audit, requireSeasonProfileWritable, viewer, isCoachOrTravelLead } from "./lib/access";
 import { AUDIENCE_GROUPS, LEADERSHIP_GROUP } from "./lib/eventAudienceRules";
 import { isMentorCapable } from "./lib/mentorMeetings";
@@ -15,9 +16,16 @@ export const MENTOR_LIST_TOO_LONG_MESSAGE = "There are more than 500 Mentor acco
 export const setStudentSecondaryAndLeadership = mutation({
   args: { studentId: v.id("students"), secondarySubteam: v.union(v.literal("CAD"), v.null()), leadership: v.boolean(), expectedRevision: v.number() }, returns: v.null(),
   handler: async (ctx, args) => {
+    await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
+    return await setSecondaryAndLeadershipFor(ctx, await viewer(ctx), args);
+  },
+});
+
+/** CAD and Leadership membership as this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function setSecondaryAndLeadershipFor(ctx: MutationCtx, user: Doc<"appUsers">, args: { studentId: Id<"students">; secondarySubteam: "CAD" | null; leadership: boolean; expectedRevision: number }): Promise<null> {
+  {
     const season = await activeSeason(ctx);
     await requireSeasonFinanceReady(ctx, season._id);
-    const user = await viewer(ctx);
     if (!isCoachOrTravelLead(user)) throw new ConvexError("Only a Coach or Travel Lead can change a student's secondary subteam or Leadership.");
     const student = await ctx.db.get(args.studentId);
     if (!student || student.seasonId !== season._id) throw new ConvexError("This student is not on the current season's roster. Reload to see the current roster.");
@@ -28,8 +36,8 @@ export const setStudentSecondaryAndLeadership = mutation({
     await audit(ctx, user, "students", student._id, "setSecondaryAndLeadership", { secondarySubteam: student.secondarySubteam ?? null, leadership: student.leadership ?? false, profileRevision: student.profileRevision ?? 0 }, { secondarySubteam: args.secondarySubteam, leadership: args.leadership, profileRevision: changes.profileRevision });
     await syncSubteamMembership(ctx, user, { ...student, ...changes });
     return null;
-  },
-});
+  }
+}
 
 /**
  * Which subteams a Mentor belongs to (used to invite Mentors by subteam and to decide which subteam events a Mentor may sign

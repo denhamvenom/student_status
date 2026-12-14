@@ -10,7 +10,9 @@ export type EventParticipantRow = {
   ready: boolean | null; missing: string[]; answers: { questionId: string; value: AnswerValue }[];
 };
 export type EventRoomRow = { student: string; room: string; finalized: boolean; needsReview: boolean; requested: boolean };
-export type EventAttendancePerson = { studentId: string; name: string; subteam: string; signedUp: boolean; confirmed: boolean; intervals: { inAt: number; outAt: number }[]; corrections: number };
+export type EventAttendancePerson = { studentId: string; name: string; subteam: string; signedUp: boolean; confirmed: boolean; intervals: { inAt: number; outAt: number }[]; corrections: number;
+  /** True while a clock-in is still open (the session is open and the student has not clocked out). Left out when false. */
+  stillIn?: boolean };
 export type EventShiftRow = { label: string; startsAt: number; endsAt: number; capacity: number | null; students: { studentId: string; name: string }[] };
 
 /** One event's file. Optional parts are null or empty when they do not apply, and their tabs are left out. */
@@ -30,13 +32,24 @@ const dateTime = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago",
 const when = (at: number) => dateTime.format(at).replace(/\s+/g, " ");
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, "en", { sensitivity: "base", numeric: true });
 const STATUS_ORDER: Record<string, number> = { confirmed: 0, pending: 1, waitlist: 2, withdrawn: 3 };
-const clockedMs = (intervals: { inAt: number; outAt: number }[]) => intervals.reduce((sum, i) => sum + Math.max(0, i.outAt - i.inAt), 0);
+/** A student counts as having shown up at an event after clocking at least this much time in all of its sessions together. */
+const SHOWED_UP_MS = 3_600_000;
+/** Clocked time with overlapping clock-ins counted once, so the same minutes are never added twice. */
+const clockedMs = (intervals: { inAt: number; outAt: number }[]) => {
+  let total = 0, end = -Infinity;
+  for (const { inAt, outAt } of [...intervals].filter(i => i.outAt > i.inAt).sort((a, b) => a.inAt - b.inAt)) {
+    if (outAt <= end) continue;
+    total += outAt - Math.max(inAt, end);
+    end = outAt;
+  }
+  return total;
+};
 
 function attendanceRows(attendance: NonNullable<Data["attendance"]>) {
   return attendance.people.map(person => {
     const clockedIn = person.intervals.length > 0;
     const flag = person.confirmed && !clockedIn && attendance.sessionState === "closed" ? "No-show" : clockedIn && !person.confirmed ? "Walk-in" : "";
-    return { person, clockedIn, flag };
+    return { person, clockedIn, flag, showedUp: clockedMs(person.intervals) >= SHOWED_UP_MS };
   });
 }
 
@@ -57,13 +70,27 @@ export function eventTabs(data: Data): SheetTab[] {
     ["Waitlisted", count("waitlist")], ["Waiting for approval", count("pending")], ["Withdrew", count("withdrawn")],
     ["Mentors accepted", data.mentors.filter(m => m.response === "accepted").length],
   ];
-  if (attendance) summary.push(["Showed up", attendance.filter(r => r.clockedIn).length], ["No-shows", attendance.filter(r => r.flag === "No-show").length], ["Walk-ins", attendance.filter(r => r.flag === "Walk-in").length]);
+  if (attendance) summary.push(["Clocked in (any time)", attendance.filter(r => r.clockedIn).length], ["Showed up (1 hour or more)", attendance.filter(r => r.showedUp).length], ["No-shows", attendance.filter(r => r.flag === "No-show").length], ["Walk-ins", attendance.filter(r => r.flag === "Walk-in").length]);
   tabs.push({ title: "Summary", rows: summary });
 
   const sorted = [...participants].sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || byName(a, b));
+  // Once the event has clock-ins, each student also shows whether they showed up (an hour or more in all) and their first and last times.
+  // A student still clocked in shows "Still clocked in" instead of a last time, and stays blank (not "No") until they reach an hour.
+  const clockTimes = data.attendance ? new Map(data.attendance.people.map(person => [person.studentId, person])) : null;
+  const clockCells = (studentId: string): SheetCell[] => {
+    const person = clockTimes?.get(studentId);
+    const intervals = person?.intervals ?? [];
+    const showedUp = clockedMs(intervals) >= SHOWED_UP_MS;
+    return [
+      !showedUp && person?.stillIn ? "" : yesNo(showedUp),
+      intervals.length ? when(Math.min(...intervals.map(i => i.inAt))) : "",
+      person?.stillIn ? "Still clocked in" : intervals.length ? when(Math.max(...intervals.map(i => i.outAt))) : "",
+    ];
+  };
   tabs.push({
     title: "Who's going", note: "Fees and payments are not shown here. See the Money folder.",
-    rows: [["Student", "Subteam", "Status", "Ready (not counting fees)", "What's missing"], ...sorted.map(p => [p.name, p.subteam, statusLabel(p.status), p.ready === null ? "" : yesNo(p.ready), p.missing.join("; ")])],
+    rows: [["Student", "Subteam", "Status", "Ready (not counting fees)", "What's missing", ...(clockTimes ? ["Showed up (1 hour or more)", "First clock-in", "Last clock-out"] : [])],
+      ...sorted.map((p): SheetCell[] => [p.name, p.subteam, statusLabel(p.status), p.ready === null ? "" : yesNo(p.ready), p.missing.join("; "), ...(clockTimes ? clockCells(p.studentId) : [])])],
   });
 
   if (data.questions.length) {

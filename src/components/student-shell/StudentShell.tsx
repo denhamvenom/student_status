@@ -4,13 +4,14 @@ import { ArrowLeftRight, Calendar, CalendarCheck, DollarSign, Ellipsis, House, L
 import { RoleSwitchButton, RoleSwitchContext } from '@/RoleChoice'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { observeStickyHeader } from '@/lib/sticky-header'
+import { Wordmark, brandLogo } from '@/components/Wordmark'
 import { NotificationBell } from '@/notifications'
 import { initials, studentBarPaths, studentNavItems, studentNavPath, studentShellCopy as copy } from './student-nav'
 import styles from './StudentShell.module.css'
 import './student-pages.css'
 
 const icons: Record<string, LucideIcon> = { '/': House, '/events': Calendar, '/finances': DollarSign, '/attendance': CalendarCheck, '/profile': UserRound, '/parents': Users, '/settings': Settings }
-const logo = '/assets/logos/logo-mark-white-text.png' // Same file as the design's logos/logo-mark-gold.png: gold mark, transparent.
+const logo = brandLogo // The hornet mark, transparent; it sits on the dark bar and sidebar only.
 
 export type StudentShellProps = {
   children: ReactNode
@@ -23,7 +24,7 @@ export type StudentShellProps = {
   signOutError?: string
 }
 
-/** Student navigation in the Student Home design: dark sidebar from 1024px, purple header and bottom bar below. */
+/** Student navigation: dark sidebar from 1024px, the shared dark header and the bottom bar below. */
 export function StudentShell({ children, userName, familyContext, dark, onToggleTheme, onSignOut, themeError, signOutError }: StudentShellProps) {
   const shellRef = useRef<HTMLDivElement>(null), headerRef = useRef<HTMLElement>(null)
   useLayoutEffect(() => { if (shellRef.current && headerRef.current) return observeStickyHeader(headerRef.current, shellRef.current) }, [])
@@ -45,7 +46,7 @@ export function StudentShell({ children, userName, familyContext, dark, onToggle
     {/* A plain wrapper: the nav and the account section inside carry their own labels (an <aside> here would be an unlabeled complementary landmark around the main menu). */}
     <div className={styles.sidebar}>
       <div className={styles.sidebarInner}>
-        <div className={styles.sidebarBrand}><Link to="/" className={styles.brand}><img src={logo} alt="" className={styles.sidebarLogo}/><span className={styles.sidebarWords}>{copy.product}</span></Link></div>
+        <div className={styles.sidebarBrand}><Link to="/" className={styles.brand}><img src={logo} alt="" className={styles.sidebarLogo}/><Wordmark className={styles.sidebarWords}/></Link></div>
         <nav className={styles.sidebarNav} aria-label={copy.main}>
           {studentNavItems.map(item => <Link key={item.path} to={item.path} className={styles.sideLink} aria-current={item.path === active ? 'page' : undefined}>{icon(item.path)}<span>{item.label}</span></Link>)}
           <NotificationBell className={styles.sideLink} countClassName={styles.sideCount} showLabel/>
@@ -61,7 +62,7 @@ export function StudentShell({ children, userName, familyContext, dark, onToggle
     </div>
 
     <header ref={headerRef} className={styles.header}>
-      <Link to="/" className={`${styles.brand} ${styles.headerBrand}`}><img src={logo} alt="" className={styles.headerLogo}/><span className={styles.headerWords}>{copy.product}</span></Link>
+      <Link to="/" className={`${styles.brand} ${styles.headerBrand}`}><img src={logo} alt="" className={styles.headerLogo}/><Wordmark className={styles.headerWords}/></Link>
       <NotificationBell className={styles.headerBell} countClassName={styles.bellCount}/>
       <Link to="/profile" className={styles.headerAvatar} aria-label={copy.profile} aria-current={active === '/profile' ? 'page' : undefined}>{avatar}</Link>
     </header>

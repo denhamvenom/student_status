@@ -27,7 +27,7 @@ describe("Money file", () => {
     const rows = [fee("c1", 10_000, 6_000, 4_000, 2_000), fee("c2", 2_550, 2_550, 2_550, 0, 50, 50), fee("c3", 3_000, 0, 0, 0)];
     const totals = (pick: (row: (typeof rows)[number]) => number) => rows.reduce((sum, row) => sum + pick(row), 0);
     const balance: MoneyBalance = { name: "Ann Student", chargedCents: totals(r => r.effectiveCents), paidCents: totals(r => r.personalAppliedCents + r.fundraisingAppliedCents), personalAppliedCents: totals(r => r.personalAppliedCents), fundraisingAppliedCents: totals(r => r.fundraisingAppliedCents), dueCents: totals(r => r.dueCents), personalAvailableCents: rows[0].personalAvailableCents, fundraisingAvailableCents: rows[0].fundraisingAvailableCents };
-    const [balances, fees] = moneyTabs({ balances: [balance], fees: rows.map(r => ({ student: r.studentName, fee: r.label, event: r.eventName ?? "", amountCents: r.effectiveCents, paidCents: r.effectiveCents - r.dueCents, dueCents: r.dueCents, status: "x" })), fundraising: [] });
+    const [balances, fees] = moneyTabs({ balances: [balance], fees: rows.map(r => ({ student: r.studentName, fee: r.label, event: r.eventName ?? "", amountCents: r.effectiveCents, paidCents: r.effectiveCents - r.dueCents, dueCents: r.dueCents, status: "x" })), fundraising: [], teamMoney: [] });
     expect(balances.rows[0]).toEqual(["Student", "Total fees", "Paid so far", "Paid with payments", "Paid from fundraising credit", "Balance due", "Unused payments", "Fundraising credit", "Available funds"]);
     expect(balances.rows[1]).toEqual(["Ann Student", 155.5, 85.5, 65.5, 20, 70, 7, 2.5, 9.5]);
     expect(balances.rows[2]).toEqual(["Total", 155.5, 85.5, 65.5, 20, 70, 7, 2.5, 9.5]);
@@ -40,10 +40,11 @@ describe("Money file", () => {
       balances: [],
       fees: [{ student: "Zed", fee: "Shirt", event: "", amountCents: 1_500, paidCents: 0, dueCents: 1_500, status: "Unpaid" }, { student: "Amy", fee: "Dues", event: "", amountCents: 100, paidCents: 100, dueCents: 0, status: "Paid" }],
       fundraising: [{ student: "Amy", fundraiser: "Auction", raisedCents: 5_000, teamCents: 3_000, creditCents: 2_000 }],
+      teamMoney: [],
     });
     expect(fees.rows.map(r => r[0])).toEqual(["Student", "Amy", "Zed", "Total"]);
     expect(fundraising.rows[1]).toEqual(["Amy", "Auction", 50, 30, 20]);
-    expect(moneyTabs({ balances: [], fees: [], fundraising: [] })[0].rows[1]).toEqual(["Total", 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(moneyTabs({ balances: [], fees: [], fundraising: [], teamMoney: [] })[0].rows[1]).toEqual(["Total", 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
   it("rounds cents to dollars and names fee statuses", () => {

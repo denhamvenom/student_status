@@ -103,7 +103,7 @@ export function HeroStack({ slides, labels, className }: { slides: HeroSlide[]; 
       <button type="button" className={control} aria-label={labels.previous} aria-disabled={atStart || undefined} onClick={() => { if (!atStart) go(current - 1) }}><ChevronLeft size={20} aria-hidden="true" /></button>
       <div ref={dotsRef} onKeyDown={onDotKeyDown} className="flex min-w-0 flex-1 flex-wrap items-center justify-center">
         {slides.map((slide, position) => <button key={slide.key} type="button" aria-label={labels.showCard(position + 1, count)} aria-current={position === current ? 'true' : undefined} onClick={() => go(position)} style={{ width: `min(44px, ${100 / Math.max(1, columns)}%)` }} className={cn('group inline-flex h-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0', focusRing)}>
-          <span aria-hidden="true" className={cn('block h-2 rounded-full transition-[width,background-color] motion-reduce:transition-none', position === current ? 'w-5 bg-vs-accent-text dark:bg-vs-gold' : 'w-2 bg-vs-muted/60 group-hover:bg-vs-muted')} />
+          <span aria-hidden="true" className={cn('block h-2 rounded-full transition-[width,background-color] motion-reduce:transition-none', position === current ? 'w-5 bg-vs-accent-text' : 'w-2 bg-vs-muted/60 group-hover:bg-vs-muted')} />
         </button>)}
       </div>
       <button type="button" className={control} aria-label={labels.next} aria-disabled={atEnd || undefined} onClick={() => { if (!atEnd) go(current + 1) }}><ChevronRight size={20} aria-hidden="true" /></button>
