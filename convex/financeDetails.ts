@@ -1,9 +1,9 @@
-import { paginationOptsValidator, paginationResultValidator } from "convex/server";
+import { paginationOptsValidator, paginationResultValidator, type PaginationOptions } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { query } from "./_generated/server";
 import type { QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { activeSeason, studentAccess, viewer, isCoachOrTravelLead } from "./lib/access";
+import { activeSeason, studentAccess, viewer, isCoachOrTravelLead, type AppUser } from "./lib/access";
 import schema from "./schema";
 import { effectiveChargeDueAt } from "./lib/feeDefinitions";
 import { financeRow } from "./lib/financeRow";
@@ -35,8 +35,12 @@ function boundRead(options: { maximumRowsRead?: number }) {
 }
 
 async function authorize(ctx: QueryCtx, studentId: Id<"students">, size: number) {
+  return await authorizeActor(ctx, await viewer(ctx), studentId, size);
+}
+
+/** Money reads for one student: Coaches, Travel Leads, the student and linked Parents (never a Mentor without Travel Lead). */
+export async function authorizeActor(ctx: QueryCtx, actor: AppUser, studentId: Id<"students">, size: number) {
   if (!Number.isSafeInteger(size) || size < 1 || size > 25) throw new ConvexError("Finance pages support 1 to 25 records.");
-  const actor = await viewer(ctx);
   if (actor.role === "mentor" && !actor.travelLead) throw new ConvexError("Mentors can't see student money. Ask a Coach or Travel Lead.");
   const student = await studentAccess(ctx, actor, studentId);
   if (student.seasonId !== (await activeSeason(ctx))._id) throw new ConvexError("This student is from a past season, so their money can't be shown here.");
@@ -46,8 +50,12 @@ async function authorize(ctx: QueryCtx, studentId: Id<"students">, size: number)
 export const charges = query({
   args: { studentId: v.id("students"), paginationOpts: paginationOptsValidator },
   returns: paginationResultValidator(v.union(schema.doc("charges"), familyCharge)),
-  handler: async (ctx, args) => {
-    const actor = await authorize(ctx, args.studentId, args.paginationOpts.numItems);
+  handler: async (ctx, args) => chargesFor(ctx, await viewer(ctx), args),
+});
+
+/** A page of one student's fees for this viewer (the signed-in viewer, or an assistant key's Coach). */
+export async function chargesFor(ctx: QueryCtx, viewerUser: AppUser, args: { studentId: Id<"students">; paginationOpts: PaginationOptions }) {
+    const actor = await authorizeActor(ctx, viewerUser, args.studentId, args.paginationOpts.numItems);
     boundRead(args.paginationOpts);
     const result = await ctx.db.query("charges").withIndex("by_studentId_and_priority", q => q.eq("studentId", args.studentId)).paginate(args.paginationOpts);
     if (result.page.length > 25) throw new ConvexError("This list couldn't load. Reload the page to try again.");
@@ -55,8 +63,7 @@ export const charges = query({
     const page = await Promise.all(result.page.map(async charge => ({charge, dueAt: await effectiveChargeDueAt(ctx, charge)})));
     if (isCoachOrTravelLead(actor)) return {...result, page: page.map(({charge, dueAt}) => ({...charge, dueAt}))};
     return {...result, page: page.map(({charge, dueAt}) => ({_id: charge._id, eventId: charge.eventId, label: charge.label, category: charge.category, cancelledCents: charge.cancelledCents, outstanding: charge.outstanding, adjustedCents: charge.adjustedCents, amountCents: charge.amountCents, appliedCents: charge.appliedCents, priority: charge.priority, createdAt: charge.createdAt, dueAt}))};
-  },
-});
+}
 
 export const history = query({
   args: { studentId: v.id("students"), paginationOpts: paginationOptsValidator },
@@ -88,8 +95,12 @@ const UNFLAGGED_READ_LIMIT = 2000;
 export const owedSummary = query({
   args: { studentId: v.id("students") },
   returns: v.object({ owedCents: v.number(), soonestDueAt: v.union(v.number(), v.null()), soonestDueCents: v.number() }),
-  handler: async (ctx, args) => {
-    await authorize(ctx, args.studentId, 1);
+  handler: async (ctx, args) => owedSummaryFor(ctx, await viewer(ctx), args),
+});
+
+/** The Balance due summary for one student, for this viewer (the signed-in viewer, or an assistant key's Coach). */
+export async function owedSummaryFor(ctx: QueryCtx, viewerUser: AppUser, args: { studentId: Id<"students"> }) {
+    await authorizeActor(ctx, viewerUser, args.studentId, 1);
     const owed = (charge: Doc<"charges">) => charge.amountCents + (charge.adjustedCents ?? 0) - (charge.cancelledCents ?? 0) - charge.appliedCents;
     const unpaid = await ctx.db.query("charges").withIndex("by_studentId_and_outstanding_and_priority", q => q.eq("studentId", args.studentId).eq("outstanding", true)).take(OWED_SUMMARY_LIMIT + 1);
     // A charge written before the outstanding flag existed has no flag until its account is rebuilt; treat it as possibly unpaid so
@@ -123,5 +134,4 @@ export const owedSummary = query({
       owedCents = Math.max(owedCents, accountDue);
     }
     return { owedCents, soonestDueAt, soonestDueCents: Math.min(soonestDueCents, owedCents) };
-  },
-});
+}

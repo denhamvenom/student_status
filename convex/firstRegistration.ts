@@ -46,8 +46,11 @@ export const report=mutation({args:{studentId:v.id("students"),expectedRevision:
   else await ctx.db.insert("firstRegistrationStates",{studentId:student._id,seasonId:student.seasonId,status:"awaitingVerification",revision,reportedBy:actor._id,reportedAt:now,teamAccepted:false,consentRelease:false});
   await audit(ctx,actor,"students",student._id,"reportFirstCompletion",null,{revision});return revision;
 }});
-export const verify=mutation({args:{studentId:v.id("students"),expectedRevision:v.number(),teamAccepted:v.literal(true),consentRelease:v.literal(true)},returns:v.number(),handler:async(ctx,args)=>{
-  const actor=await viewer(ctx);if(actor.role!=="coach")throw new ConvexError("Only a Coach can verify FIRST registration and Consent & Release.");
+const verifyArgs={studentId:v.id("students"),expectedRevision:v.number(),teamAccepted:v.literal(true),consentRelease:v.literal(true)};
+export const verify=mutation({args:verifyArgs,returns:v.number(),handler:async(ctx,args)=>verifyFirstForActor(ctx,await viewer(ctx),args)});
+/** Verify FIRST registration as this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function verifyFirstForActor(ctx:MutationCtx,actor:Doc<"appUsers">,args:{studentId:Id<"students">,expectedRevision:number,teamAccepted:true,consentRelease:true}){
+  if(actor.role!=="coach")throw new ConvexError("Only a Coach can verify FIRST registration and Consent & Release.");
   const student=await studentAccess(ctx,actor,args.studentId),state=await firstState(ctx,student._id);
   if((state?.revision??0)!==args.expectedRevision)throw new ConvexError("FIRST registration changed since you opened it. Reload to see the latest, then try again.");
   if(state?.status==="verified")throw new ConvexError("FIRST registration is already verified. Reload to see its status.");
@@ -55,7 +58,7 @@ export const verify=mutation({args:{studentId:v.id("students"),expectedRevision:
   if(state)await ctx.db.patch(state._id,{status:"verified",revision,teamAccepted:true,consentRelease:true,verifiedBy:actor._id,verifiedAt:now});
   else await ctx.db.insert("firstRegistrationStates",{studentId:student._id,seasonId:student.seasonId,status:"verified",revision,teamAccepted:true,consentRelease:true,verifiedBy:actor._id,verifiedAt:now});
   await audit(ctx,actor,"students",student._id,"verifyFirstRegistration",{status:state?.status??"needsCompletion"},{status:"verified",revision,teamAccepted:true,consentRelease:true});return revision;
-}});
+}
 export const reopen=mutation({args:{studentId:v.id("students"),expectedRevision:v.number(),reason:v.string()},returns:v.number(),handler:async(ctx,args)=>{
   const actor=await viewer(ctx);if(actor.role!=="coach")throw new ConvexError("Only a Coach can reopen FIRST verification.");
   const student=await studentAccess(ctx,actor,args.studentId),state=await firstState(ctx,student._id),reason=args.reason.trim();

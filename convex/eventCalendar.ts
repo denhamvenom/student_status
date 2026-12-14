@@ -114,7 +114,10 @@ export async function boundCalendar(ctx: { runQuery: (reference: typeof internal
   return configured() && await ctx.runQuery(internal.eventCalendar.sourceBound, { calendarIdHash: await hashId(env.TIMECLOCK_CALENDAR_ID!) });
 }
 async function activeEvent(ctx: MutationCtx, eventId: Id<"events">) {
-  const actor = await viewer(ctx); requireStaff(actor);
+  return await activeEventFor(ctx, await viewer(ctx), eventId);
+}
+async function activeEventFor(ctx: MutationCtx, actor: Doc<"appUsers">, eventId: Id<"events">) {
+  requireStaff(actor);
   const event = await ctx.db.get(eventId), season = await activeSeason(ctx);
   if (!event || event.seasonId !== season._id || event.archived) throw new ConvexError("This event is no longer active. It may have moved to Past events. Reload to see current events.");
   return { actor, event };
@@ -280,8 +283,13 @@ export const update = mutation({
  * `seriesDetached` so later series edits keep its override.
  */
 export async function updateEventDetails(ctx: MutationCtx, args: UpdateEventDetailsArgs): Promise<null> {
+  return await updateEventDetailsFor(ctx, await viewer(ctx), args);
+}
+
+/** The single-event edit (and cancel) as this actor: the signed-in viewer, or an assistant key's Coach. */
+export async function updateEventDetailsFor(ctx: MutationCtx, actor: Doc<"appUsers">, args: UpdateEventDetailsArgs): Promise<null> {
   {
-    const { actor, event } = await activeEvent(ctx, args.eventId);
+    const { event } = await activeEventFor(ctx, actor, args.eventId);
     await requireEventEditor(ctx, actor, event);
     // Optimistic concurrency: the edit form sends the revision it opened with, so two staff editing at once can't silently
     // overwrite each other. A Team Calendar event always needs it; any other event is checked whenever the client sends it

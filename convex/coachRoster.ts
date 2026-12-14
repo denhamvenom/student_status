@@ -1,8 +1,8 @@
-import { paginationOptsValidator, paginationResultValidator } from "convex/server";
+import { paginationOptsValidator, paginationResultValidator, type PaginationOptions } from "convex/server";
 import { ConvexError, v } from "convex/values";
-import { query } from "./_generated/server";
-import type { Doc } from "./_generated/dataModel";
-import { activeSeason, privateStudent, requireRole, viewer } from "./lib/access";
+import { query, type QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { activeSeason, privateStudent, requireRole, viewer, type AppUser } from "./lib/access";
 import { boundedFinancePage } from "./financeAdmin";
 import { rosterRow, upcomingEvents } from "./lib/rosterReadiness";
 
@@ -19,12 +19,20 @@ const directoryRowValidator = v.object({studentId:v.id("students"), name:v.strin
 export const directory = query({
   args:{paginationOpts:paginationOptsValidator,active:v.optional(v.boolean())},
   returns:paginationResultValidator(directoryRowValidator),
-  handler:async(ctx,args)=>{
-    requireRole(await viewer(ctx),"coach");
+  handler:async(ctx,args)=>rosterDirectoryFor(ctx,await viewer(ctx),args),
+});
+
+/** A page of the Coach roster directory for this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function rosterDirectoryFor(ctx:QueryCtx,actor:AppUser,args:{paginationOpts:PaginationOptions,active?:boolean}){
+    requireRole(actor,"coach");
     if(args.paginationOpts.numItems<1||args.paginationOpts.numItems>100) throw new ConvexError("The student list could not load. Reload the page and try again.");
     const season=await activeSeason(ctx);
     const page=await ctx.db.query("students").withIndex("by_seasonId_and_active",q=>q.eq("seasonId",season._id).eq("active",args.active??true)).paginate(args.paginationOpts);
-    return {...page,page:await Promise.all(page.page.map(async student=>{
+    return {...page,page:await Promise.all(page.page.map(student=>directoryRowFor(ctx,student)))};
+}
+
+/** One student's row in the Coach roster directory (also used by the assistant's name search, so both show the same fields). */
+export async function directoryRowFor(ctx:QueryCtx,student:Doc<"students">){
       const draft=await ctx.db.query("setupDrafts").withIndex("by_studentId",q=>q.eq("studentId",student._id)).unique();
       const name=student.legalName||student.preferredName;
       // Older records have no structured surname; skip a common suffix and use the final family token.
@@ -35,9 +43,7 @@ export const directory = query({
       return {studentId:student._id,name,lastName,subteam:student.subteam,travelTeam:student.travelTeam,active:student.active,connected:student.userId!==undefined,grade:draft?.grade??student.consentProfileV2?.grade??null,
         // Group fields so the CAD and Leadership filters work from these pages (no capped teamRoster read).
         secondarySubteam:student.secondarySubteam??null,leadership:student.leadership??false};
-    }))};
-  },
-});
+}
 
 export const rowsByIds=query({
   args:{studentIds:v.array(v.id("students")),asOf:v.number()},returns:v.array(rowValidator),
@@ -86,8 +92,12 @@ export const list = query({
 const detailValidator = v.object({ ...rowValidator.fields, legalName: v.string(), preferredName: v.string(), email: v.string(), shirtSize: v.union(v.string(), v.null()), roomCategory: v.union(v.string(), v.null()), guardianName: v.union(v.string(), v.null()), guardianRelationship: v.union(v.string(), v.null()), guardianPhone: v.union(v.string(), v.null()), emergencyName: v.union(v.string(), v.null()), emergencyRelationship: v.union(v.string(), v.null()), emergencyPhone: v.union(v.string(), v.null()), allergies: v.object({ state: v.string(), text: v.optional(v.string()) }), medications: v.object({ state: v.string(), text: v.optional(v.string()) }), otcAuthorization: v.union(v.string(), v.null()), structuredConsentProfileComplete: v.boolean(), profileSetupRequired: v.boolean(), secondarySubteam: v.union(v.string(), v.null()), leadership: v.boolean(), parents: v.array(v.object({name:v.string(),linked:v.boolean(),access:v.union(v.literal("active"),v.literal("inactive"),v.literal("unknown"))})), parentCoverage:v.union(v.literal("complete"),v.literal("unknown")) });
 export const detail = query({
   args: { studentId: v.id("students"), asOf: v.number() }, returns: detailValidator,
-  handler: async (ctx, args) => {
-    requireRole(await viewer(ctx), "coach");
+  handler: async (ctx, args) => rosterDetailFor(ctx, await viewer(ctx), args),
+});
+
+/** One student's Coach roster record for this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function rosterDetailFor(ctx: QueryCtx, actor: AppUser, args: { studentId: Id<"students">; asOf: number }) {
+    requireRole(actor, "coach");
     if (!Number.isFinite(args.asOf)) throw new ConvexError("The roster could not load. Reload the page and try again.");
     const season = await activeSeason(ctx);
     const student = await ctx.db.get(args.studentId);
@@ -101,5 +111,4 @@ export const detail = query({
     const projected = privateStudent(student);
     const confirmedProfile = projected.structuredConsentProfileComplete ? student.consentProfileV2 : null;
     return { ...row, legalName: student.legalName, preferredName: student.preferredName, email: student.email, shirtSize: student.shirtSize ?? null, roomCategory: student.roomCategory ?? null, guardianName: confirmedProfile?.guardian.name ?? student.guardianName ?? null, guardianRelationship: confirmedProfile?.guardian.relationship ?? student.guardianRelationship ?? null, guardianPhone: confirmedProfile?.guardian.phone ?? student.guardianPhone ?? null, emergencyName: projected.emergencyName, emergencyRelationship: projected.emergencyRelationship, emergencyPhone: projected.emergencyPhone, allergies: projected.allergies, medications: projected.medications, otcAuthorization: projected.otcAuthorization, structuredConsentProfileComplete: projected.structuredConsentProfileComplete, profileSetupRequired: student.profileCompletedAt === undefined, secondarySubteam: projected.secondarySubteam, leadership: projected.leadership, parents, parentCoverage:links.length>20?"unknown" as const:"complete" as const };
-  },
-});
+}

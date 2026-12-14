@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../..
 import { announcementsCopy as copy } from './copy'
 import { AnnouncementWizard } from './AnnouncementWizard'
 import { anyHomeFull, coachOnly, hasPinRoom } from './audience'
+import { nameThrough } from '@/lib/assistant-history'
 
 type StaffAnnouncement = FunctionReturnType<typeof api.announcements.listForStaff>['pinned'][number]
 type AnnouncementId = Id<'teamAnnouncements'>
@@ -68,7 +69,7 @@ function AnnouncementItem({ row, list, pinned, pinLimit, coach, editing, setEdit
     </div>
     <p className="mb-0 whitespace-pre-line">{row.body}</p>
     <p className="mb-0 text-sm text-muted-foreground">
-      {copy.by(row.authorName, copy.roles[row.authorRole])} · {row.pinnedAt !== null ? copy.pinnedOn(formatDate(row.pinnedAt)) : copy.posted(formatDate(row.createdAt))}
+      {copy.by(nameThrough(row.authorName, row), copy.roles[row.authorRole])} · {row.pinnedAt !== null ? copy.pinnedOn(formatDate(row.pinnedAt)) : copy.posted(formatDate(row.createdAt))}
       {row.showUntil !== null && !expired && <> · {copy.showsUntil(formatDate(row.showUntil))}</>}
     </p>
     {expired && row.showUntil !== null && <p className="mb-0 text-sm open-text">{copy.hiddenSince(formatDate(row.showUntil))}</p>}

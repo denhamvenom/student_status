@@ -13,6 +13,7 @@ describe("OAuth redirect allowlist", () => {
     expect(allowedAuthRedirect(`${student}/invite-parent`, student, clock)).toBe(`${student}/invite-parent`);
     expect(allowedAuthRedirect("/invite-adult", student, clock)).toBe(`${student}/invite-adult`);
     expect(allowedAuthRedirect(`${student}/invite-adult`, student, clock)).toBe(`${student}/invite-adult`);
+    expect(allowedAuthRedirect(`/connect?request=${"a".repeat(64)}`, student, clock)).toBe(`${student}/connect?request=${"a".repeat(64)}`);
     expect(allowedAuthRedirect(`${clock}/`, student, clock)).toBe(`${clock}/`);
   });
   it.each(["//evil.example/", "https://evil.example/", "https://clock.example.test.evil.example/", "javascript:alert(1)", "https://clock.example.test/admin", "https://clock.example.test/invite-adult", "https://clock.example.test@evil.example/", "https://clock.example.test/#fragment", "https://students.example.test/invite-adult#token=secret", "/invite-adult/", "/invite-adult-extra"])("rejects %s", value => {

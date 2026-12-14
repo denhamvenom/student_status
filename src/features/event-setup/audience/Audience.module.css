@@ -25,6 +25,7 @@
 .field input,.field select{width:100%;min-height:44px;font-size:16px}
 .field :global([data-slot=native-select-wrapper]){width:100%}
 .checklist{display:flex;flex-direction:column;max-height:320px;margin:0;padding:0;overflow-y:auto;list-style:none;border:1px solid var(--border-default);border-radius:8px;background:var(--surface-card)}
+@media(max-width:599px){.growOnPhone{max-height:none;overflow-y:visible}}
 .checklist li+li{border-top:1px solid var(--border-default)}
 .check{display:flex;flex-direction:row;align-items:center;gap:10px;min-height:44px;padding:4px 12px;font-size:15px;font-weight:400;cursor:pointer}
 .check>button{flex:none}

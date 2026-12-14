@@ -5,6 +5,7 @@ import { query, mutation, internalMutation, type MutationCtx, type QueryCtx } fr
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { audit, requireRole, viewer } from "./lib/access";
+import { withoutAssistantKeyId } from "./lib/assistantHistory";
 import { requireHistoricalCorrection } from "./historicalCorrections";
 import { correctionSnapshot, chargeCorrectionStep } from "./lib/chargeCorrection";
 import { allocateUnapplied } from "./lib/money";
@@ -102,14 +103,14 @@ export const run = internalMutation({ args: { jobId: v.id("financialOperationJob
 } });
 export const status = query({
   args: { seasonId: v.id("seasons"), chargeId: v.id("charges"), jobId: v.optional(v.id("financialOperationJobs")) },
-  returns: v.object({ job: v.union(schema.doc("financialOperationJobs"), v.null()), financialState: v.union(v.string(), v.null()), canRetry: v.boolean() }),
+  returns: v.object({ job: v.union(schema.doc("financialOperationJobs").omit("assistantKeyId"), v.null()), financialState: v.union(v.string(), v.null()), canRetry: v.boolean() }),
   handler: async (ctx, args) => {
     const charge = await ctx.db.get(args.chargeId); if (!charge) throw new ConvexError("This fee no longer exists. Reload to see the latest."); await historicalStudent(ctx, args.seasonId, charge.studentId);
     const candidate = args.jobId ? await ctx.db.get(args.jobId) : await ctx.db.query("financialOperationJobs").withIndex("by_chargeId_and_updatedAt", q => q.eq("chargeId", args.chargeId)).order("desc").first();
     if (candidate && (candidate.chargeId !== args.chargeId || candidate.kind !== "chargeCorrection")) throw new ConvexError("This correction is for a different fee. Reload to see the latest.");
     const job = candidate?.historicalCorrectionSessionId ? candidate : null; const account = await financialAccount(ctx, charge.studentId);
     const allocation = account?.allocationJobId ? await ctx.db.get(account.allocationJobId) : null;
-    return publicErrorResult({ job, financialState: account?.state ?? null, canRetry: job?.state === "failed" || !!job && job.state === "complete" && account?.state === "failed" && allocation?.maintenanceOriginId === job._id });
+    return publicErrorResult({ job: job ? withoutAssistantKeyId(job) : null, financialState: account?.state ?? null, canRetry: job?.state === "failed" || !!job && job.state === "complete" && account?.state === "failed" && allocation?.maintenanceOriginId === job._id });
   },
 });
 export const retry = mutation({

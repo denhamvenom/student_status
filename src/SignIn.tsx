@@ -4,6 +4,8 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useAuthActions } from '@convex-dev/auth/react'
 import { Button } from './components/ui/button'
 import { ParentEmailSignIn } from './ParentInvites'
+import { signInReturnPath } from './features/assistant-keys/logic'
+import { assistantKeysCopy } from './features/assistant-keys/copy'
 import { liveCopy } from './lib/live-copy'
 import { uiCopy } from './lib/ui-copy'
 import { useSignOutResult } from './notifications/useSignOut'
@@ -35,13 +37,14 @@ export default function SignIn({ oauthReturn, onDismissReturn }: { oauthReturn?:
     setBusy(true); setError('')
     const storage = intentStorage()
     if (storage && intent) writeSignInIntent(storage, intent, Date.now())
-    try { await signIn('google', {redirectTo: `${window.location.origin}/`}) }
+    try { await signIn('google', {redirectTo: `${window.location.origin}${signInReturnPath(window.location.pathname, window.location.search)}`}) }
     catch (cause) { if (storage) clearSignInIntent(storage); setError(userFacingError(cause, uiCopy.errors.signIn)); setBusy(false) }
   }
   const intentFor = (value: typeof screen): GoogleSignInIntent | null => value === 'student' || value === 'adult' ? value : null
   const finishing = oauthReturn !== undefined
+  const connecting = signInReturnPath(window.location.pathname, window.location.search) !== '/'
   const title = oauthReturn === 'pending' ? 'Finishing sign-in…' : oauthReturn === 'finish' ? 'Almost there' : screen==='choose'?'How are you signing in?':screen==='student'?'Student sign-in':screen==='adult'?'Parent or team staff sign-in':'Sign in by email'
-  return <main className="signin"><BrandBand/><div className="signin-content"><p className="eyebrow">{liveCopy.brand.team}</p><h1>{liveCopy.signIn.title}</h1><p>{liveCopy.signIn.description}</p><section className="signin-card" aria-labelledby="signin-heading" aria-busy={oauthReturn === 'pending'}>
+  return <main className="signin"><BrandBand/><div className="signin-content"><p className="eyebrow">{liveCopy.brand.team}</p><h1>{liveCopy.signIn.title}</h1><p>{liveCopy.signIn.description}</p>{connecting&&screen==='choose'&&!finishing&&<p role="note" className="font-semibold">{assistantKeysCopy.connect.signInHeading}. {assistantKeysCopy.connect.signInBody}</p>}<section className="signin-card" aria-labelledby="signin-heading" aria-busy={oauthReturn === 'pending'}>
     <h2 id="signin-heading" ref={heading} tabIndex={-1}>{title}</h2>
     {oauthReturn === 'pending' ? <p role="status">{liveCopy.states.connecting}</p> : oauthReturn === 'finish' ? <>
       <p>Tap below to finish signing in with Google.</p>

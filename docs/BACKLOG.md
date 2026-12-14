@@ -16,6 +16,7 @@ Read this only when the owner requests backlog work or the current task relates 
 
 Accepted deferrals are listed in [KNOWN_GAPS.md](KNOWN_GAPS.md); consult them only when asked.
 
+- Assistant keys: hide student names from the assistant (codes instead of names; local spreadsheet matching in the connector; approval cards keep real names). Owner pinned 2026-12-03.
 - Fee due dates (owner, October 27): let a Coach set a due date on a fee so Highlights can flag a payment as past due before the event starts. Until then "past due" means unpaid after the event start. This is a money change; read DECISIONS.md first.
 - Student Home release prerequisites: before kickoff (January 9, 2027), and with owner approval, run Recalculate attendance on production so the new build-hours totals fill in, and set each season's build-hours target on the Season page.
 - Mentor Home follow-ups (November 7, 2026). The Mentor home page itself is built on `feat/mentor-home` and awaits release ([pre-release receipt](releases/RELEASE_2026-11-07_MENTOR_HOME.md)). Remaining:

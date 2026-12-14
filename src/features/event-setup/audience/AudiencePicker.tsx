@@ -30,9 +30,7 @@ export function AudiencePicker({ value, onChange, students, canAutoAssign, issue
   const copy = audienceCopy.audience
   const autoId = useId()
   const id = givenId ?? autoId
-  const [search, setSearch] = useState('')
   const locked = requiredLocked(value.kind, canAutoAssign)
-  const shown = filterStudents(students, search)
   const errorId = `${id}-error`
   const invalid = (field: string) => issue?.field === field
   const set = (change: Partial<AudienceValue>) => onChange({ ...value, ...change })
@@ -57,19 +55,7 @@ export function AudiencePicker({ value, onChange, students, canAutoAssign, issue
 
     {group && value.kind === 'students' && <fieldset className={styles.sub} aria-invalid={invalid('students') || undefined}>
       <legend>{copy.studentsLegend}</legend>
-      <label className={styles.field} htmlFor={`${id}-students`}>{copy.search}</label>
-      <Input id={`${id}-students`} type="search" value={search} autoComplete="off" aria-describedby={`${id}-search-hint ${id}-students-count${invalid('students') ? ` ${errorId}` : ''}`} aria-controls={`${id}-student-list`} onChange={e => setSearch(e.target.value)} />
-      <p id={`${id}-search-hint`} className={styles.hint}>{copy.searchHint}</p>
-      <div className={styles.row}>
-        <p id={`${id}-students-count`} className={styles.count} aria-live="polite">{copy.studentsChosen(value.studentIds.length)}</p>
-        {value.studentIds.length > 0 && <Button type="button" variant="outline" size="sm" onClick={() => set({ studentIds: [] })}>{copy.clearStudents}</Button>}
-      </div>
-      {!students.length ? <p className={styles.hint}>{copy.noStudents}</p> : !shown.length ? <p className={styles.hint} role="status">{copy.noMatches(search.trim())}</p> : <ul id={`${id}-student-list`} className={styles.checklist}>
-        {shown.map(student => <li key={student.id}><label className={styles.check}>
-          <Checkbox checked={value.studentIds.includes(student.id)} onCheckedChange={() => set({ studentIds: toggleItem(value.studentIds, student.id) })} />
-          <span>{student.name}</span><span className={styles.checkMeta}>{subteamDisplay(student.subteam)}</span>
-        </label></li>)}
-      </ul>}
+      <StudentChecklist id={id} studentIds={value.studentIds} onChange={studentIds => set({ studentIds })} students={students} describedBy={invalid('students') ? errorId : undefined} />
     </fieldset>}
 
     {/* A Travel Lead can't make a group required, so the question would only show a disabled Yes: say what happens instead. */}
@@ -85,4 +71,38 @@ export function AudiencePicker({ value, onChange, students, canAutoAssign, issue
 
     {issue && <p id={errorId} role="alert" className={styles.error}>{issue.message}</p>}
   </div>
+}
+
+type ChecklistProps = {
+  /** Id prefix: the search box is `${id}-students`, the list `${id}-student-list`. */
+  id: string
+  studentIds: readonly string[]
+  onChange: (studentIds: string[]) => void
+  students: readonly StudentOption[]
+  /** Extra ids for the search box's aria-describedby (an error message). */
+  describedBy?: string
+  /** Inside a scrolling dialog: on phones the list grows with the dialog instead of scrolling on its own. */
+  growOnPhone?: boolean
+}
+
+/** Find a student, the chosen count with Clear, and the checklist. New event and Edit students on the event page share it. */
+export function StudentChecklist({ id, studentIds, onChange, students, describedBy, growOnPhone }: ChecklistProps) {
+  const copy = audienceCopy.audience
+  const [search, setSearch] = useState('')
+  const shown = filterStudents(students, search)
+  return <>
+    <label className={styles.field} htmlFor={`${id}-students`}>{copy.search}</label>
+    <Input id={`${id}-students`} type="search" value={search} autoComplete="off" aria-describedby={`${id}-search-hint ${id}-students-count${describedBy ? ` ${describedBy}` : ''}`} aria-controls={`${id}-student-list`} onChange={e => setSearch(e.target.value)} />
+    <p id={`${id}-search-hint`} className={styles.hint}>{copy.searchHint}</p>
+    <div className={styles.row}>
+      <p id={`${id}-students-count`} className={styles.count} aria-live="polite">{copy.studentsChosen(studentIds.length)}</p>
+      {studentIds.length > 0 && <Button type="button" variant="outline" size="sm" onClick={() => onChange([])}>{copy.clearStudents}</Button>}
+    </div>
+    {!students.length ? <p className={styles.hint}>{copy.noStudents}</p> : !shown.length ? <p className={styles.hint} role="status">{copy.noMatches(search.trim())}</p> : <ul id={`${id}-student-list`} className={growOnPhone ? `${styles.checklist} ${styles.growOnPhone}` : styles.checklist}>
+      {shown.map(student => <li key={student.id}><label className={styles.check}>
+        <Checkbox checked={studentIds.includes(student.id)} onCheckedChange={() => onChange(toggleItem(studentIds, student.id))} />
+        <span>{student.name}</span><span className={styles.checkMeta}>{subteamDisplay(student.subteam)}</span>
+      </label></li>)}
+    </ul>}
+  </>
 }
