@@ -1,6 +1,6 @@
 # Release 2026-12-01: Bulk adult invitations (CSV)
 
-**Status: merged as PR #104 (main `ea962df`; branch commits `4eeb3c1`, `b2f7995`, `d0ce150`, `6a25e30`) and deployed to production Convex on 2026-12-01.** Frontend: Cloudflare Workers build for main; the Timeclock build succeeded and the Student Status build was in progress at the time of writing (VERIFY).
+**Status: merged as PR #104 (main `ea962df`; branch commits `4eeb3c1`, `b2f7995`, `d0ce150`, `6a25e30`) and deployed to production Convex on 2026-12-01.** Frontend: Cloudflare Workers build for main; the Timeclock build succeeded and the Student Status build was not confirmed at the time of writing.
 
 | Item | Value |
 | --- | --- |
