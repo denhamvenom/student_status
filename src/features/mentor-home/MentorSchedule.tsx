@@ -95,7 +95,7 @@ export function MentorSchedule({ createHint }: { createHint: string }) {
   else if (tab === 'created') panel = <Created data={data} now={now} createHint={createHint} />
   else panel = <Going data={data} now={now} handlers={handlers} />
   return <div className="flex min-w-0 flex-col gap-3 pb-24 font-sans text-vs-text md:mx-auto md:w-full md:max-w-[720px] lg:pb-6">
-    <h1 className="m-0! font-heading! text-[28px]! font-normal! text-vs-heading">{copy.schedule.title}</h1>
+    <h1 className="m-0! font-heading! text-[1.55rem]! leading-[1.15]! font-normal! text-vs-heading lg:text-[2rem]!">{copy.schedule.title}</h1>
     <ScheduleTabs tab={tab} onChange={choose} idPrefix={idPrefix} />
     <div id={`${idPrefix}-panel`} role="tabpanel" aria-labelledby={`${idPrefix}-tab-${tab}`} className="flex flex-col gap-3">
       {data !== undefined && !(data instanceof Error) && data.truncated && <p className="m-0 text-[13px] text-vs-muted">{copy.states.listTruncated}</p>}

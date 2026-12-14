@@ -1,8 +1,9 @@
 import { onsiteLocation, teamTransportEnabled } from "./lib/transportation";
 import { requireSeasonFinanceReady } from "./lib/seasonFinance";
-import { ConvexError, v } from "convex/values";
-import { mutation, query } from "./_generated/server";
-import { activeSeason, audit, requireRole, viewer, isCoachOrTravelLead } from "./lib/access";
+import { ConvexError, v, type ObjectType } from "convex/values";
+import { mutation, query, type MutationCtx } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
+import { activeSeason, audit, requireRole, viewer, isCoachOrTravelLead, type AppUser } from "./lib/access";
 import { refreshStudentFinance } from "./lib/financeSummaries";
 import { markRoomCategoryReview } from "./lib/profileCorrections";
 import { syncWholeTeamMembership } from "./lib/wholeTeam";
@@ -103,9 +104,17 @@ export const approveJoin = mutation({
   },
 });
 
+const createEventArgs = { isOutreach: v.optional(v.boolean()), onsite: v.optional(v.boolean()), name: v.string(), type: v.union(v.literal("Competition"), v.literal("Outreach"), v.literal("Team"), v.literal("Fundraiser")), startsAt: v.number(), endsAt: v.number(), destination: v.string(), travel: v.string(), overnight: v.boolean(), roomingEnabled: v.boolean(), roomDeadline: v.optional(v.number()), feeCents: v.number(), signupMode: v.union(v.literal("assigned"), v.literal("open"), v.literal("approval")), assignmentScope: v.optional(v.union(v.literal("selected"), v.literal("travelTeam"), v.literal("wholeTeam"))), assignedStudentIds: v.optional(v.array(v.id("students"))), capacity: v.optional(v.number()), signupClosesAt: v.optional(v.number()), allowWithdrawal: v.boolean(), permissionRequired: v.boolean(), firstRequired: v.boolean(), mediaSupportRequested: v.optional(v.boolean()), shiftsEnabled: v.optional(v.boolean()), maxShiftsPerStudent: v.optional(v.number()), minShiftsPerStudent: v.optional(v.number()), calendarChoice: v.optional(v.union(v.object({ kind: v.literal("create") }), v.object({ kind: v.literal("link"), eventId: v.string() }), v.object({ kind: v.literal("none") }))), requirements: v.array(v.object({ key: v.string(), label: v.string(), instructions: v.optional(v.string()), url: v.optional(v.string()), dueAt: v.optional(v.number()), kind: v.optional(v.union(v.literal("info"), v.literal("checkoff"))) })), shifts: v.optional(v.array(shiftInput)), questions: v.optional(v.array(questionInput)), audienceKind: v.optional(v.union(v.literal("everyone"), v.literal("subteams"), v.literal("students"), v.literal("mentorsOnly"))), audienceSubteams: v.optional(v.array(v.string())), mandatory: v.optional(v.boolean()), audienceStudentIds: v.optional(v.array(v.id("students"))), mentorInviteUserIds: v.optional(v.array(v.id("appUsers"))), inviteSubteamMentors: v.optional(v.boolean()), locationType: v.optional(v.union(v.literal("inPerson"), v.literal("virtual"))) };
+export type NewEvent = ObjectType<typeof createEventArgs>;
+
 export const createEvent = mutation({
-  args: { isOutreach: v.optional(v.boolean()), onsite: v.optional(v.boolean()), name: v.string(), type: v.union(v.literal("Competition"), v.literal("Outreach"), v.literal("Team"), v.literal("Fundraiser")), startsAt: v.number(), endsAt: v.number(), destination: v.string(), travel: v.string(), overnight: v.boolean(), roomingEnabled: v.boolean(), roomDeadline: v.optional(v.number()), feeCents: v.number(), signupMode: v.union(v.literal("assigned"), v.literal("open"), v.literal("approval")), assignmentScope: v.optional(v.union(v.literal("selected"), v.literal("travelTeam"), v.literal("wholeTeam"))), assignedStudentIds: v.optional(v.array(v.id("students"))), capacity: v.optional(v.number()), signupClosesAt: v.optional(v.number()), allowWithdrawal: v.boolean(), permissionRequired: v.boolean(), firstRequired: v.boolean(), mediaSupportRequested: v.optional(v.boolean()), shiftsEnabled: v.optional(v.boolean()), maxShiftsPerStudent: v.optional(v.number()), minShiftsPerStudent: v.optional(v.number()), calendarChoice: v.optional(v.union(v.object({ kind: v.literal("create") }), v.object({ kind: v.literal("link"), eventId: v.string() }), v.object({ kind: v.literal("none") }))), requirements: v.array(v.object({ key: v.string(), label: v.string(), instructions: v.optional(v.string()), url: v.optional(v.string()), dueAt: v.optional(v.number()), kind: v.optional(v.union(v.literal("info"), v.literal("checkoff"))) })), shifts: v.optional(v.array(shiftInput)), questions: v.optional(v.array(questionInput)), audienceKind: v.optional(v.union(v.literal("everyone"), v.literal("subteams"), v.literal("students"), v.literal("mentorsOnly"))), audienceSubteams: v.optional(v.array(v.string())), mandatory: v.optional(v.boolean()), audienceStudentIds: v.optional(v.array(v.id("students"))), mentorInviteUserIds: v.optional(v.array(v.id("appUsers"))), inviteSubteamMentors: v.optional(v.boolean()), locationType: v.optional(v.union(v.literal("inPerson"), v.literal("virtual"))) }, returns: v.id("events"),
-  handler: async (ctx, raw) => {
+  args: createEventArgs, returns: v.id("events"),
+  handler: async (ctx, raw) => await createEventFor(ctx, await viewer(ctx), raw),
+});
+
+/** New event as this actor (the signed-in viewer, or an assistant key's Coach): every check runs before anything is written. */
+export async function createEventFor(ctx: MutationCtx, user: AppUser, raw: NewEvent): Promise<Id<"events">> {
+  {
     // Oversized lists are rejected before any database read.
     if ((raw.shifts?.length ?? 0) > MAX_SHIFTS) throw new ConvexError("An event can have up to 100 shifts. Remove some shifts.");
     if ((raw.questions?.length ?? 0) > MAX_QUESTIONS) throw new ConvexError("An event can have up to 25 questions. Remove some questions.");
@@ -113,7 +122,6 @@ export const createEvent = mutation({
     if ((raw.mentorInviteUserIds?.length ?? 0) > MAX_MENTOR_INVITES || (raw.audienceStudentIds?.length ?? 0) > MAX_AUDIENCE_STUDENTS) throw new ConvexError("Choose up to 200 Mentors and up to 200 students.");
     for (const question of raw.questions ?? []) checkListSizes({ options: question.options });
     await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
-    const user = await viewer(ctx);
     if (!isCoachOrTravelLead(user)) throw new ConvexError("Only a Coach or Travel Lead can create events.");
     const season = await activeSeason(ctx);
     const prepared = await prepareEventAudience(ctx, user, season, raw);
@@ -156,14 +164,23 @@ export const createEvent = mutation({
     for (const studentId of assigned) { const student = await ctx.db.get(studentId); if (!student || !student.active || student.seasonId !== season._id) throw new ConvexError("A chosen student is no longer on the current roster. Reload and choose again."); }
     const calendarChoice = rawCalendarChoice?.kind === "none" ? undefined : rawCalendarChoice;
     return await createEventCore(ctx, user, season, { eventFields, requirements: requirements.map(({ dueAt, ...requirement }) => requirement.kind === "info" || dueAt === undefined ? requirement : { ...requirement, dueAt }), shifts: cleanShifts, questions: cleanQuestions, calendarChoice, assigned, audienceStudentIds: prepared.audienceStudentIds, mentorInvites: prepared.mentorInvites });
-  },
-});
+  }
+}
 
 export const updateRoster = mutation({
   args: { studentId: v.id("students"), expectedRevision: v.optional(v.number()), reason: v.optional(v.string()), legalName: v.optional(v.string()), preferredName: v.optional(v.string()), subteam: v.optional(v.string()), travelTeam: v.optional(v.boolean()), active: v.optional(v.boolean()), roomCategory: v.optional(v.union(v.literal("Boys"), v.literal("Girls"))) }, returns: v.null(),
   handler: async (ctx, args) => {
     await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
-    const user = await viewer(ctx); requireRole(user, "coach");
+    return await updateRosterFor(ctx, await viewer(ctx), args);
+  },
+});
+
+export type RosterChange = { studentId: Id<"students">; expectedRevision?: number; reason?: string; legalName?: string; preferredName?: string; subteam?: string; travelTeam?: boolean; active?: boolean; roomCategory?: "Boys" | "Girls" };
+/** Coach roster correction as this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function updateRosterFor(ctx: MutationCtx, user: AppUser, args: RosterChange): Promise<null> {
+  {
+    await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
+    requireRole(user, "coach");
     const student = await ctx.db.get(args.studentId); const season = await activeSeason(ctx);
     if (!student || student.seasonId !== season._id) throw new ConvexError("This student is not on the current season's roster. Reload to see the current roster.");
     const { studentId: _studentId, expectedRevision, reason, ...fields } = args;
@@ -181,5 +198,5 @@ export const updateRoster = mutation({
     if ((args.active === true && !student.active) || (proposedSubteam !== undefined && proposedSubteam !== student.subteam)) await syncSubteamMembership(ctx, user, { ...student, ...changes });
     await audit(ctx, user, "students", student._id, "updateRoster", { profileRevision: student.profileRevision ?? 0, active: student.active, roomCategory: student.roomCategory, legalName: student.legalName, archivedAt: student.archivedAt ?? null }, { ...changes, archivedAt: changes.archivedAt ?? student.archivedAt ?? null }, reason?.trim());
     return null;
-  },
-});
+  }
+}

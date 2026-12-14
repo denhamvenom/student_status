@@ -17,7 +17,7 @@
 .optionRow input{flex:1 1 auto;min-width:0}
 .optionRow button{flex:none}
 .formActions{display:flex;flex-wrap:wrap;gap:8px}
-.locked{margin:0;padding:10px 12px;border-left:3px solid var(--gold-500);background:var(--surface-card);font-size:14px}
+.locked{margin:0;padding:10px 12px;border-left:4px solid var(--chip-warning);background:var(--surface-card);font-size:14px}
 .rosterGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px}
 .rosterCard{min-width:0;padding:12px 14px;border:1px solid var(--border-default);border-radius:8px;background:var(--surface-card)}
 .rosterCard h4{margin:0;font-size:15px;overflow-wrap:anywhere}

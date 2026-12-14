@@ -1,7 +1,7 @@
 import { requireSeasonFinanceReady } from "./lib/seasonFinance";
 import { ConvexError, v, type Infer } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import type { SignupAvailability } from "../src/features/student-home/contract";
 import { activeSeason, audit, ownStudent, viewer, isCoachOrTravelLead } from "./lib/access";
@@ -167,8 +167,12 @@ export const notifyWholeTeamAssigned = internalMutation({
 
 export const recordRequirement = mutation({
   args: { eventId: v.id("events"), studentId: v.id("students"), key: v.string(), complete: v.boolean() }, returns: v.null(),
-  handler: async (ctx, args) => {
-    const user = await viewer(ctx);
+  handler: async (ctx, args) => await recordRequirementFor(ctx, await viewer(ctx), args),
+});
+
+/** Checks a requirement off (or back on) for one student as this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function recordRequirementFor(ctx: MutationCtx, user: Doc<"appUsers">, args: { eventId: Id<"events">; studentId: Id<"students">; key: string; complete: boolean }): Promise<null> {
+  {
     if (!isCoachOrTravelLead(user)) throw new ConvexError("Only a Coach or Travel Lead can update requirements.");
     const event = await ctx.db.get(args.eventId); const student = await ctx.db.get(args.studentId);
     const season = await activeSeason(ctx);
@@ -185,5 +189,5 @@ export const recordRequirement = mutation({
     if (!args.complete && prior) await ctx.db.delete(prior._id);
     await audit(ctx, user, "requirements", `${event._id}:${student._id}:${args.key}`, "setCompletion", !!prior, args.complete);
     return null;
-  },
-});
+  }
+}

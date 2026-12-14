@@ -1,5 +1,5 @@
 .page { display: grid; gap: 1.25rem; padding-bottom: 6rem; }
-.heading h1 { margin: 0; font-family: Anton, Impact, sans-serif; font-size: clamp(2rem, 4vw, 2.7rem); font-weight: 400; }
+.heading h1 { margin: 0; }
 .heading p { margin: .45rem 0 0; color: var(--text-muted); }
 .steps { display: flex; flex-wrap: wrap; gap: .4rem; }
 .step { border: 1px solid var(--border-default); border-radius: .3rem; padding: .45rem .65rem; background: var(--surface-card); font-size: .85rem; font-weight: 600; }
@@ -13,7 +13,7 @@
 .wizardNav { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; }
 .notice { margin: 0; padding: .8rem 1rem; border-radius: .35rem; background: var(--gold-100); border: 1px solid var(--gold-600); }
 .section { display: grid; gap: 1rem; border: 1px solid var(--border-default); border-radius: .5rem; background: var(--surface-card); padding: 1.25rem; }
-.section h2 { margin: 0; font-family: Anton, Impact, sans-serif; font-size: 1.45rem; font-weight: 400; }
+.section h2 { margin: 0; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; }
 .field { display: grid; gap: .4rem; font-weight: 600; font-size: .9rem; }
 .field input { min-width: 0; }

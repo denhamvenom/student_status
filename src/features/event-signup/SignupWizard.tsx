@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { Link } from 'react-router'
 import { ChevronRight, CircleAlert, CircleCheck, X } from 'lucide-react'
 import { cn } from 'cn'
+import { userTitleFont } from '@/lib/title-font'
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { desktopQuery, useMediaQuery } from '@/components/dashboard/useMediaQuery'
 import { dashboardButtonVariants, eyebrow, focusRing, inset } from '@/components/dashboard/styles'
@@ -447,7 +448,7 @@ export function SignupWizard({ eventId, eventName, open, onOpenChange, mode, sou
       'data-[side=right]:w-full data-[side=right]:sm:max-w-[440px]',
     )}>
       <SheetHeader className="flex-row items-start gap-2 px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-2">
-        <SheetTitle className="m-0! min-w-0 flex-1 pt-2 font-heading! text-[24px]! leading-[1.2]! font-normal! tracking-normal! text-vs-heading">{eventName}</SheetTitle>
+        <SheetTitle className={cn('m-0! min-w-0 flex-1 pt-2 text-[1.25rem]! leading-[1.2]! tracking-[0.02em]! text-vs-heading', userTitleFont(eventName))}>{eventName}</SheetTitle>
         <SheetClose aria-label={copy.close} disabled={busy} className={cn(dashboardButtonVariants({ tone: 'ghost', size: 'md' }), '-mr-2 size-12 px-0')}><X size={22} aria-hidden="true" /></SheetClose>
       </SheetHeader>
       {mode.kind === 'signup'

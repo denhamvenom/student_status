@@ -28,17 +28,17 @@ export function RoomChoiceCard({ room, now }: { room: RoomChoice; now: number })
   const deadline = room.roomDeadline
   // Urgent: the weekday it closes ("CLOSES FRI"); calm: the date ("Closes Feb 19").
   const pill = view === null ? null : view.closes.kind === 'today' ? copy.closesToday : copy.closesOn(view.closes.kind === 'weekday' ? formatWeekday(view.closes.at) : formatMonthDay(view.closes.at))
-  return <DashboardTile surface="hero" tone={urgent ? 'hero' : 'quiet'} aria-labelledby={titleId} className={cn(urgent && 'border-2 border-vs-gold lg:border lg:border-[color-mix(in_srgb,var(--vs-gold)_32%,transparent)]')}>
+  return <DashboardTile surface="hero" tone={urgent ? 'overdue' : 'quiet'} aria-labelledby={titleId} >
     <div className="flex items-start justify-between gap-4">
       <div className="min-w-0">
         {view !== null && deadline !== null && <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <StatusBadge tone={urgent ? 'urgentStrong' : 'calm'} className={cn(urgent && 'tracking-[0.03em] uppercase')}>{pill}</StatusBadge>
           <span className="text-[12px] text-vs-muted lg:text-[11px] lg:tracking-[0.02em]">{urgent ? copy.dateLine(formatMonthDay(deadline), copy.daysLeft(view.daysLeft)) : copy.daysLeft(view.daysLeft)}</span>
         </div>}
-        <h2 id={titleId} className="mt-2.5! mb-0! font-heading! text-[28px]! leading-[1.05]! font-normal! tracking-normal! text-vs-heading lg:mt-2! lg:text-[30px]! lg:tracking-[0.01em]!">{copy.title}</h2>
+        <h2 id={titleId} className="mt-2.5! mb-0! font-heading! text-[1.25rem]! leading-[1.2]! font-normal! tracking-[0.02em]! text-vs-heading lg:mt-2! lg:text-[1.5rem]!">{copy.title}</h2>
         <p className="mt-1 text-[13px] text-vs-muted">{copy.eventLine(room.eventName, formatDateRange(room.startsAt, room.endsAt))}</p>
       </div>
-      <span aria-hidden="true" className="hidden size-[54px] shrink-0 items-center justify-center rounded-[14px] border border-vs-border bg-vs-inset-raised text-vs-purple lg:inline-flex dark:border-[color-mix(in_srgb,var(--vs-gold)_25%,transparent)] dark:bg-[color-mix(in_srgb,var(--vs-gold)_10%,transparent)] dark:text-vs-gold"><House size={28} strokeWidth={2} /></span>
+      <span aria-hidden="true" className="hidden size-[54px] shrink-0 items-center justify-center rounded-[14px] border border-vs-border bg-vs-inset-raised text-vs-purple lg:inline-flex dark:border-[color-mix(in_srgb,var(--venom-purple)_35%,transparent)] dark:bg-[var(--venom-purple-soft)] dark:text-vs-accent-text"><House size={28} strokeWidth={2} /></span>
     </div>
 
     {/* Group and invitations side by side from 1280px (as drawn); stacked below that, where the hero is narrow. */}
@@ -55,7 +55,7 @@ export function RoomChoiceCard({ room, now }: { room: RoomChoice; now: number })
               <Avatar initials={invite.initials} />
               <div className="min-w-0">
                 <p className="truncate text-[13px] font-medium text-vs-text-2">{copy.invitedYou(invite.fromName)}</p>
-                <p className="text-[11px] font-semibold text-vs-purple dark:text-vs-gold">{copy.waitingForReply}</p>
+                <p className="text-[11px] font-semibold text-vs-bar-active">{copy.waitingForReply}</p>
               </div>
             </li>)}</ul>
           : <p className="mt-2 text-[13px] text-vs-muted">{copy.noInvitations}</p>}

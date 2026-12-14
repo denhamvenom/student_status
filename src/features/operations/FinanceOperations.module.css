@@ -1,5 +1,5 @@
 .panel { margin-top: 1.5rem; padding: 1.25rem; border: 1px solid var(--border-default); border-radius: 8px; background: var(--surface-card); box-shadow: var(--shadow-sm); }
-.panel h2 { margin: 0 0 .5rem; font: 400 24px/1.1 Anton, Impact, sans-serif; }
+.panel h2 { margin: 0 0 .5rem; }
 .note { color: var(--muted-foreground); margin: 0 0 1rem; }
 .balances { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; margin-bottom: 1.25rem; padding: .75rem 0; border-block: 1px solid var(--border-default); }
 .balances span { display: flex; flex-wrap: wrap; gap: .4rem; }

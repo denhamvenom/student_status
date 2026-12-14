@@ -1,0 +1,21 @@
+{
+  "name": "venom-status-assistant-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local MCP tool server that lets an assistant use a Venom Status assistant key.",
+  "type": "module",
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.0",
+    "@types/bun": "^1.2.0"
+  }
+}

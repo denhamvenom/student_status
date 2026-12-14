@@ -45,7 +45,7 @@ const paymentSources = ['summary', 'finance'] as const
 function Greeting({ summary, now }: { summary: StudentHomeViewProps['summary']; now: number }) {
   const date = formatLongDate(now)
   if (summary === undefined) return <div aria-hidden="true" className="flex flex-col gap-1.5"><span className="block h-4 w-48 rounded-md bg-vs-inset-raised motion-safe:animate-pulse lg:h-7 lg:w-40" /><span className="hidden h-4 w-72 rounded-md bg-vs-inset-raised motion-safe:animate-pulse lg:block" /></div>
-  const headingClass = 'm-0! font-sans! text-[12px]! leading-[1.35]! font-normal! tracking-normal! text-vs-muted lg:font-heading! lg:text-[26px]! lg:leading-none! lg:tracking-[0.01em]! lg:text-vs-heading'
+  const headingClass = 'm-0! font-sans! text-[12px]! leading-[1.35]! font-normal! tracking-normal! text-vs-muted lg:font-heading! lg:text-[1.55rem]! lg:leading-[1.15]! lg:tracking-[0.02em]! lg:text-vs-heading'
   // Without the summary there is no name; the date still anchors the page.
   if (summary instanceof Error) return <header><h1 className={headingClass}>{date}</h1></header>
   return <header className="flex min-w-0 flex-col gap-1">

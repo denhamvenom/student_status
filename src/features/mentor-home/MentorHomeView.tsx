@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { ArrowRight, Pin, X } from 'lucide-react'
 import { cn } from 'cn'
+import { userTitleFont } from '@/lib/title-font'
 import { AskCoachButton } from '@/AskCoachButton'
 import { DashboardTile } from '@/components/dashboard/DashboardTile'
 import { StatusBadge } from '@/components/dashboard/StatusBadge'
@@ -49,7 +50,7 @@ function NextEvent({ next }: { next: MentorMeeting | null }) {
     <Link to={`/events/${next.eventId}`} className={cn('flex min-h-11 flex-col gap-1 rounded-tile p-4 text-vs-text! no-underline! hover:bg-vs-inset/40', focusRing)}>
       <span className={eyebrow}>{copy.next.label}</span>
       <span className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-heading text-[24px] leading-tight text-vs-heading">{next.title}</span>
+        <span className={cn('text-[1.25rem] leading-tight text-vs-heading', userTitleFont(next.title))}>{next.title}</span>
         <StatusBadge tone="success">✓ {copy.next.going}</StatusBadge>
       </span>
       <span className="text-[15px] text-vs-text">{formatWhen(next.startsAt, next.endsAt)}</span>
