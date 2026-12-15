@@ -7,6 +7,7 @@ const IPHONE_CHROME = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Ap
 const ANDROID_CHROME = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
 const WINDOWS_EDGE = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Edg/130.0";
 const MAC_SAFARI = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const ANDROID_FIREFOX = "Mozilla/5.0 (Android 14; Mobile; rv:130.0) Gecko/130.0 Firefox/130.0";
 const FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:130.0) Gecko/20100101 Firefox/130.0";
 
 describe("chooseInstallView", () => {
@@ -14,6 +15,7 @@ describe("chooseInstallView", () => {
     ["Chrome with an install prompt", { userAgent: WINDOWS_EDGE }, false, true, null, "prompt"],
     ["Chrome with no prompt yet", { userAgent: ANDROID_CHROME }, false, false, null, "manual"],
     ["the prompt was cancelled", { userAgent: WINDOWS_EDGE }, false, false, "dismissed", "dismissed"],
+    ["cancelled, then the browser offers a new prompt", { userAgent: WINDOWS_EDGE }, false, true, "dismissed", "prompt"],
     ["the prompt failed", { userAgent: WINDOWS_EDGE }, false, false, "unavailable", "manual"],
     ["the prompt was accepted", { userAgent: WINDOWS_EDGE }, true, false, "accepted", "accepted"],
     ["already installed", { userAgent: WINDOWS_EDGE }, true, false, null, "none"],
@@ -39,6 +41,7 @@ describe("device detection", () => {
 
   it.each([
     [FIREFOX, "firefox"],
+    [ANDROID_FIREFOX, "android"],
     [ANDROID_CHROME, "android"],
     [MAC_SAFARI, "safariMac"],
     [WINDOWS_EDGE, "chromium"],

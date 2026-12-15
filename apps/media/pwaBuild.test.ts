@@ -9,9 +9,9 @@ const workerSource = readFileSync(new URL("public/sw.js", import.meta.url), "utf
 const killSwitchSource = readFileSync(new URL("killSwitchSw.js", import.meta.url), "utf8");
 
 describe("precacheEntries", () => {
-  it("lists the build's files as addresses, with the page as /, and leaves out the worker, the headers and source maps", () => {
-    expect(precacheEntries(["index.html", "sw.js", "_headers", "assets/index-1a2b.js", "assets/index-1a2b.js.map", "icons\\icon-192.png", "manifest.webmanifest"])).toEqual([
-      "/", "/assets/index-1a2b.js", "/icons/icon-192.png", "/manifest.webmanifest",
+  it("lists the build's files as addresses, with the page as / and other pages without .html, and leaves out the worker, the headers and source maps", () => {
+    expect(precacheEntries(["index.html", "offline.html", "sw.js", "_headers", "assets/index-1a2b.js", "assets/index-1a2b.js.map", "icons\\icon-192.png", "manifest.webmanifest"])).toEqual([
+      "/", "/assets/index-1a2b.js", "/icons/icon-192.png", "/manifest.webmanifest", "/offline",
     ]);
   });
 });
@@ -45,16 +45,20 @@ describe("writeServiceWorker", () => {
   }
 
   it("writes the real file list, and a build id that changes when any saved file changes", () => {
-    const files = { "index.html": "<html>1</html>", "assets/app-1.js": "one", "icons/icon-192.png": "png", "sw.js": workerSource, "_headers": "/*\n" };
+    const files = { "index.html": "<html>1</html>", "offline.html": "<p>offline</p>", "assets/app-1.js": "one", "icons/icon-192.png": "png", "sw.js": workerSource, "_headers": "/*\n" };
     const first = distWith(files);
     writeServiceWorker({ distDir: first, workerSource, killSwitchSource, killSwitch: false });
     const text = readFileSync(join(first, "sw.js"), "utf8");
-    expect(text).toContain('const PRECACHE = ["/","/assets/app-1.js","/icons/icon-192.png"];');
+    expect(text).toContain('const PRECACHE = ["/","/assets/app-1.js","/icons/icon-192.png","/offline"];');
     expect(text).not.toContain("_headers");
 
     const same = distWith(files);
     writeServiceWorker({ distDir: same, workerSource, killSwitchSource, killSwitch: false });
     expect(readFileSync(join(same, "sw.js"), "utf8")).toBe(text);
+
+    const changedPage = distWith({ ...files, "offline.html": "<p>different</p>" });
+    writeServiceWorker({ distDir: changedPage, workerSource, killSwitchSource, killSwitch: false });
+    expect(readFileSync(join(changedPage, "sw.js"), "utf8")).not.toBe(text);
 
     const changed = distWith({ ...files, "assets/app-1.js": "two" });
     writeServiceWorker({ distDir: changed, workerSource, killSwitchSource, killSwitch: false });

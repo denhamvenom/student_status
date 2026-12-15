@@ -30,7 +30,7 @@ export function InstallHelp() {
     <section className="install" aria-labelledby="install-heading">
       <h2 id="install-heading">{copy.heading}</h2>
       <p className="muted">{copy.intro}</p>
-      {view === "prompt" || view === "dismissed" ? (
+      {view === "prompt" ? (
         <button type="button" className="btn" aria-disabled={busy} onClick={() => void run()}>
           <Download aria-hidden="true" strokeWidth={1.75} />
           {busy ? copy.installing : copy.button}
@@ -45,7 +45,7 @@ export function InstallHelp() {
         </>
       ) : null}
       {view === "iosOtherBrowser" ? <p>{copy.iosOtherBrowser}</p> : null}
-      {view === "manual" ? <p>{copy.menu[manualInstallKind()]}</p> : null}
+      {view === "manual" || view === "dismissed" ? <p>{copy.menu[manualInstallKind()]}</p> : null}
     </section>
   );
 }

@@ -1,8 +1,8 @@
 /* global self, caches, fetch, Request, Response */
 // Venom Media service worker (IMPLEMENTATION.md section 2.1). Hand-written; registered by src/pwa/register.ts in production builds only.
 //
-// It keeps the app shell and nothing else: the page, its scripts, styles, fonts, logos, icons and the manifest, all listed at build
-// time by pwaBuild.ts. It never touches a request it does not own: every non-GET request, every request with a Range header and every
+// It keeps the app shell and nothing else: the page, its scripts, styles, fonts, logos, icons, the manifest and the offline page,
+// all listed at build time by pwaBuild.ts. It never touches a request it does not own: every non-GET request, every request with a Range header and every
 // request to another origin (Convex data, Convex storage and the R2 bucket are all other origins) goes straight to the network and
 // is never stored. There are no push handlers (notifications are the in-app bell only).
 //
@@ -13,7 +13,8 @@ const BUILD = "development"; // build
 const PRECACHE = ["/"]; // build
 const CACHE_PREFIX = "venom-media-";
 const SHELL_CACHE = `${CACHE_PREFIX}shell-${BUILD}`;
-const OFFLINE_PAGE = "/offline.html";
+// Cloudflare answers /offline.html with a redirect to /offline, and a browser refuses a redirected answer for a page, so the saved offline page is /offline.
+const OFFLINE_PAGE = "/offline";
 
 /**
  * Decides what this worker does with a request. Pure: the request is described by plain values, so it is tested without a browser.
@@ -24,7 +25,13 @@ function route(request, origin, precache) {
   const url = new URL(request.url);
   if (url.origin !== origin) return "ignore";
   if (request.mode === "navigate") return "navigate";
-  return url.search === "" && precache.includes(url.pathname) ? "shell" : "ignore";
+  if (url.search !== "" || !precache.includes(url.pathname)) return "ignore";
+  return /\.m?js$/.test(url.pathname) && !isVersioned(url.pathname) ? "script" : "shell";
+}
+
+/** Build output names its scripts and styles with a hash of their contents (/assets/Name-AbC12345.js). Nothing else has a version in its name. */
+function isVersioned(pathname) {
+  return /^\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.(js|css)$/.test(pathname);
 }
 
 self.addEventListener("install", event => {
@@ -49,6 +56,7 @@ self.addEventListener("fetch", event => {
   const request = event.request;
   const action = route({ method: request.method, url: request.url, mode: request.mode, hasRange: request.headers.has("range") }, self.location.origin, PRECACHE);
   if (action === "navigate") event.respondWith(navigation(request));
+  else if (action === "script") event.respondWith(scriptFile(request));
   else if (action === "shell") event.respondWith(shellFile(request));
 });
 
@@ -62,8 +70,24 @@ async function navigation(request) {
   }
 }
 
-/** Shell files are named by build, so the saved copy is always the right one. Anything missing is fetched and not stored. */
+/**
+ * Only hashed /assets/* files are always right from the cache: a changed file has a new name. Other saved files (fonts, logos, icons,
+ * the manifest, the offline page's style) change rarely and are saved by the same build, so they come from the cache too.
+ * Anything missing is fetched and not stored.
+ */
 async function shellFile(request) {
   const cache = await caches.open(SHELL_CACHE);
   return (await cache.match(request)) || fetch(request);
+}
+
+/** A script with no hash in its name (theme-init.js) could change without a new name, so the network answers first and the saved copy only covers being offline. */
+async function scriptFile(request) {
+  try {
+    return await fetch(request);
+  } catch (error) {
+    const cache = await caches.open(SHELL_CACHE);
+    const saved = await cache.match(request);
+    if (saved) return saved;
+    throw error;
+  }
 }

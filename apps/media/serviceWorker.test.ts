@@ -58,27 +58,31 @@ function fetchEvent(url: string, { method = "GET", mode = "cors", range = false 
 describe("public/sw.js request rules", () => {
   const { context } = load("public/sw.js");
   const route = context.route as (request: { method: string; url: string; mode: string; hasRange: boolean }, origin: string, precache: string[]) => string;
-  const precache = ["/", "/assets/index-1a2b3c.js", "/manifest.webmanifest", "/icons/icon-192.png"];
+  const precache = ["/", "/assets/index-1a2b3c4d.js", "/assets/index-9z8y7x6w.css", "/assets/fonts/inter-latin-wght-normal.woff2", "/theme-init.js", "/offline.css", "/manifest.webmanifest", "/icons/icon-192.png"];
 
   it.each([
-    ["a saved shell file", "GET", `${ORIGIN}/assets/index-1a2b3c.js`, "cors", false, "shell"],
+    ["a saved shell file", "GET", `${ORIGIN}/assets/index-1a2b3c4d.js`, "cors", false, "shell"],
+    ["a hashed style file", "GET", `${ORIGIN}/assets/index-9z8y7x6w.css`, "cors", false, "shell"],
+    ["a font with no hash in its name", "GET", `${ORIGIN}/assets/fonts/inter-latin-wght-normal.woff2`, "cors", false, "shell"],
+    ["the unhashed offline style", "GET", `${ORIGIN}/offline.css`, "cors", false, "shell"],
+    ["a script with no hash in its name", "GET", `${ORIGIN}/theme-init.js`, "no-cors", false, "script"],
     ["an icon", "GET", `${ORIGIN}/icons/icon-192.png`, "no-cors", false, "shell"],
     ["a page the person opens", "GET", `${ORIGIN}/review`, "navigate", false, "navigate"],
     ["the entry page", "GET", `${ORIGIN}/`, "navigate", false, "navigate"],
     ["a same-origin file the build did not list", "GET", `${ORIGIN}/assets/other.js`, "cors", false, "ignore"],
-    ["a listed file with a query string", "GET", `${ORIGIN}/assets/index-1a2b3c.js?x=1`, "cors", false, "ignore"],
+    ["a listed file with a query string", "GET", `${ORIGIN}/assets/index-1a2b3c4d.js?x=1`, "cors", false, "ignore"],
     ["the worker script itself", "GET", `${ORIGIN}/sw.js`, "cors", false, "ignore"],
     ["a POST to /share (the share target is M6a)", "POST", `${ORIGIN}/share`, "navigate", false, "ignore"],
     ["a POST to any page", "POST", `${ORIGIN}/`, "cors", false, "ignore"],
-    ["a PUT", "PUT", `${ORIGIN}/assets/index-1a2b3c.js`, "cors", false, "ignore"],
+    ["a PUT", "PUT", `${ORIGIN}/assets/index-1a2b3c4d.js`, "cors", false, "ignore"],
     ["a DELETE", "DELETE", `${ORIGIN}/`, "cors", false, "ignore"],
-    ["a Range request for a listed file", "GET", `${ORIGIN}/assets/index-1a2b3c.js`, "cors", true, "ignore"],
+    ["a Range request for a listed file", "GET", `${ORIGIN}/assets/index-1a2b3c4d.js`, "cors", true, "ignore"],
     ["a Range request for a page", "GET", `${ORIGIN}/`, "navigate", true, "ignore"],
     ["Convex data", "GET", "https://sample-animal-123.convex.cloud/api/query", "cors", false, "ignore"],
     ["Convex storage", "GET", "https://sample-animal-123.convex.cloud/api/storage/abc", "cors", false, "ignore"],
     ["the Convex HTTP site", "GET", "https://sample-animal-123.convex.site/auth/callback", "cors", false, "ignore"],
     ["the R2 bucket", "GET", "https://0123abcd.r2.cloudflarestorage.com/media/photo.jpg?X-Amz-Signature=x", "cors", false, "ignore"],
-    ["a look-alike host", "GET", `${ORIGIN}.evil.example/assets/index-1a2b3c.js`, "cors", false, "ignore"],
+    ["a look-alike host", "GET", `${ORIGIN}.evil.example/assets/index-1a2b3c4d.js`, "cors", false, "ignore"],
   ])("%s -> %s", (_name, method, url, mode, hasRange, expected) => {
     expect(route({ method, url, mode, hasRange }, ORIGIN, precache)).toBe(expected);
   });
@@ -103,6 +107,34 @@ describe("public/sw.js behavior", () => {
     expect(sw.caches.puts).toEqual([]);
   });
 
+  it("asks the network first for a script with no hash, and uses the saved copy only when offline", async () => {
+    // The sandbox's PRECACHE is the development placeholder ["/"]; the build writes the real list, so the test adds the script to it.
+    const withScript = (sw: ReturnType<typeof load>) => { vm.runInContext('PRECACHE.push("/theme-init.js")', sw.context); return sw; };
+    const online = withScript(load("public/sw.js", fakeCaches({ "venom-media-shell-development": ["/theme-init.js"] })));
+    const a = fetchEvent(`${ORIGIN}/theme-init.js`, { mode: "no-cors" });
+    online.listeners.get("fetch")!(a.event);
+    expect(await (await a.respondWith.mock.calls[0][0]).text()).toBe(`network ${ORIGIN}/theme-init.js`);
+
+    const offline = withScript(load("public/sw.js", fakeCaches({ "venom-media-shell-development": ["/theme-init.js"] }), true));
+    const b = fetchEvent(`${ORIGIN}/theme-init.js`, { mode: "no-cors" });
+    offline.listeners.get("fetch")!(b.event);
+    expect(await b.respondWith.mock.calls[0][0]).toBe("saved /theme-init.js");
+
+    const empty = withScript(load("public/sw.js", fakeCaches(), true));
+    const c = fetchEvent(`${ORIGIN}/theme-init.js`, { mode: "no-cors" });
+    empty.listeners.get("fetch")!(c.event);
+    await expect(c.respondWith.mock.calls[0][0]).rejects.toThrow("Failed to fetch");
+  });
+
+  it("serves a hashed file from the saved copy without asking the network", async () => {
+    const sw = load("public/sw.js", fakeCaches({ "venom-media-shell-development": ["/assets/index-1a2b3c4d.js"] }));
+    vm.runInContext('PRECACHE.push("/assets/index-1a2b3c4d.js")', sw.context);
+    const { event, respondWith } = fetchEvent(`${ORIGIN}/assets/index-1a2b3c4d.js`);
+    sw.listeners.get("fetch")!(event);
+    expect(await respondWith.mock.calls[0][0]).toBe("saved /assets/index-1a2b3c4d.js");
+    expect(sw.fetchMock).not.toHaveBeenCalled();
+  });
+
   it("opens the saved page when the network is gone, and never writes a page it fetched", async () => {
     const caches = fakeCaches({ "venom-media-shell-development": ["/"] });
     const offline = load("public/sw.js", caches, true);
@@ -118,10 +150,10 @@ describe("public/sw.js behavior", () => {
   });
 
   it("falls back to the offline page, then to plain text, when no saved page exists", async () => {
-    const withPage = load("public/sw.js", fakeCaches({ "venom-media-shell-development": ["/offline.html"] }), true);
+    const withPage = load("public/sw.js", fakeCaches({ "venom-media-shell-development": ["/offline"] }), true);
     const a = fetchEvent(`${ORIGIN}/`, { mode: "navigate" });
     withPage.listeners.get("fetch")!(a.event);
-    expect(await a.respondWith.mock.calls[0][0]).toBe("saved /offline.html");
+    expect(await a.respondWith.mock.calls[0][0]).toBe("saved /offline");
 
     const empty = load("public/sw.js", fakeCaches(), true);
     const b = fetchEvent(`${ORIGIN}/`, { mode: "navigate" });

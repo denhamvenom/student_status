@@ -6,15 +6,19 @@ import { applyUpdate, useUpdateState } from "./register";
 export function UpdatePrompt() {
   const state = useUpdateState();
   const [hidden, setHidden] = useState(false);
-  if (state.status === "none" || hidden) return null;
   const applying = state.status === "applying";
+  // The status region is always on the page, so a screen reader announces the bar when it appears inside it.
   return (
-    <div className="update-bar" role="status">
-      <p>{copy.message}</p>
-      <div className="actions">
-        <button type="button" className="btn" aria-disabled={applying} onClick={() => { if (!applying) applyUpdate(); }}>{applying ? copy.applying : copy.button}</button>
-        <button type="button" className="link" onClick={() => setHidden(true)}>{copy.later}</button>
-      </div>
+    <div role="status">
+      {state.status === "none" || hidden ? null : (
+        <div className="update-bar">
+          <p>{copy.message}</p>
+          <div className="actions">
+            <button type="button" className="btn" aria-disabled={applying} onClick={() => { if (!applying) applyUpdate(); }}>{applying ? copy.applying : copy.button}</button>
+            <button type="button" className="link" onClick={() => setHidden(true)}>{copy.later}</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

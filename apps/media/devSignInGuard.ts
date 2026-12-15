@@ -1,4 +1,6 @@
 /** Keeps the development-only developer sign-in out of every production build (docs/DEVELOPMENT.md "Developer sign-in"). */
+import { readFileSync, readdirSync } from "node:fs";
+import { extname, join, relative, sep } from "node:path";
 import type { Plugin } from "vite";
 
 /**
@@ -21,6 +23,25 @@ export function findDeveloperSignIn(files: readonly BuiltFile[]): string[] {
     const text = file.text.toLowerCase();
     return DEVELOPER_SIGN_IN_MARKERS.filter(marker => text.includes(marker)).map(marker => `${file.fileName}: ${marker}`);
   });
+}
+
+/** Files that can hold words. Images and fonts cannot, so they are not read. */
+const TEXT_FILES = new Set([".html", ".js", ".mjs", ".css", ".json", ".webmanifest", ".txt", ".svg", ".map"]);
+
+/**
+ * Reads the written build output (the page, copied `public/` files, the worker and the headers file, which the bundle check cannot
+ * see) and returns each marker found, as "file: marker". Called after the worker is written, so the finished output is what is checked.
+ */
+export function findDeveloperSignInInOutput(distDir: string): string[] {
+  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(entry => (entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]));
+  const files = walk(distDir).filter(file => TEXT_FILES.has(extname(file).toLowerCase()) || file.endsWith("_headers"));
+  return findDeveloperSignIn(files.map(file => ({ fileName: relative(distDir, file).split(sep).join("/"), text: readFileSync(file, "utf8") })));
+}
+
+/** Throws when the written build output holds developer sign-in code or wording. */
+export function assertNoDeveloperSignInInOutput(distDir: string): void {
+  const found = findDeveloperSignInInOutput(distDir);
+  if (found.length) throw new Error(`The production build output contains development-only developer sign-in code:\n${found.join("\n")}`);
 }
 
 /** Fails the build when any built script, style or page holds developer sign-in code or wording, whatever the mode or NODE_ENV. */

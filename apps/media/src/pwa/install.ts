@@ -29,15 +29,16 @@ export type InstallView = "none" | "ios" | "iosOtherBrowser" | "prompt" | "accep
 
 /**
  * Which install help to show. iPhone and iPad outside the Home Screen app get the Add to Home Screen steps (or a note to open Safari);
- * browsers that offered an install prompt get a button; after the prompt the result stays on screen; with no prompt the page says
- * where the browser menu has it instead of showing nothing.
+ * browsers that offered an install prompt get a button; with no prompt (or after a cancel) the page says where the browser menu
+ * has it instead of showing a button that does nothing.
  */
 export function chooseInstallView(input: { device: DeviceEnv; installed: boolean; canInstall: boolean; outcome: InstallOutcome | null }): InstallView {
   if (input.outcome === "accepted") return "accepted";
   if (input.installed) return "none";
   if (isIOS(input.device)) return isIOSSafari(input.device) ? "ios" : "iosOtherBrowser";
   if (input.outcome === "unavailable") return "manual";
-  if (input.outcome === "dismissed") return "dismissed";
+  // The Install button shows only while the browser has a prompt to run. After a cancel it comes back only if the browser offers a new one.
+  if (input.outcome === "dismissed") return input.canInstall ? "prompt" : "dismissed";
   return input.canInstall ? "prompt" : "manual";
 }
 
@@ -46,8 +47,8 @@ export type ManualInstallKind = "chromium" | "android" | "safariMac" | "firefox"
 /** Which "install from the browser menu" words fit this browser. */
 export function manualInstallKind(env: DeviceEnv = browserDeviceEnv()): ManualInstallKind {
   const ua = env.userAgent;
+  if (/Android/.test(ua)) return "android"; // Firefox on Android can add to the home screen, so it gets the Android words
   if (/Firefox\//.test(ua)) return "firefox";
-  if (/Android/.test(ua)) return "android";
   if (/Macintosh/.test(ua) && /Safari\//.test(ua) && !/Chrome\/|Chromium\/|Edg\//.test(ua)) return "safariMac";
   return "chromium";
 }

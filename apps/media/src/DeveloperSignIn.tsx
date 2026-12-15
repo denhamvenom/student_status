@@ -4,6 +4,7 @@ import { useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { developerSignIn as copy } from "./copy";
 import { DEV_KEY_STORAGE } from "./session";
+import { userFacingMessage } from "./userFacingMessage";
 import "./DeveloperSignIn.css";
 
 // Development only. SignIn.tsx loads this behind `import.meta.env.DEV`, and devSignInGuard.ts fails any production build that
@@ -77,7 +78,7 @@ function Panel() {
       watchdog.current = setTimeout(() => fail(copy.stuck), OPEN_APP_TIMEOUT_MS);
     } catch (cause) {
       console.error("Developer sign-in failed.", cause instanceof Error ? cause.name : "unknown");
-      fail(copy.failed);
+      fail(userFacingMessage(cause, copy.failed));
     } finally {
       clearTimeout(timer);
     }
