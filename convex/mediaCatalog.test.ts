@@ -1,0 +1,350 @@
+/// <reference types="vite/client" />
+import { describe, expect, it } from "vitest";
+import { convexTest } from "convex-test";
+import { ConvexError } from "convex/values";
+import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import schema from "./schema";
+import { verifiedTagTarget } from "./lib/mediaFields";
+
+// Directory and caption templates (M4): bounds, validation, the verified-only tag source, audit rows and role refusals.
+// Role refusals for every public function are also in convex/mediaMatrix.test.ts. Synthetic data only.
+
+const modules = import.meta.glob("./**/*.ts");
+const NOT_ALLOWED = "You do not have access to this. Ask a Coach.";
+
+async function seed() {
+  const t = convexTest(schema, modules);
+  const make = async (key: string, role: "coach" | "mentor") => {
+    const authUserId = await t.run(ctx => ctx.db.insert("users", { email: `${key}@example.invalid` }));
+    const userId = await t.run(ctx => ctx.db.insert("appUsers", { authUserId, email: `${key}@example.invalid`, name: key, role, travelLead: false, financialEdit: false, active: true }));
+    return { userId, client: t.withIdentity({ subject: `${authUserId}|session` }) };
+  };
+  const grant = (userId: Id<"appUsers">, role: "editor" | "reviewer" | "admin", by: Id<"appUsers">) => t.run(ctx => ctx.db.insert("mediaAccess", { userId, role, grantedAtAccessRevision: 0, revision: 1, grantedBy: by, updatedAt: Date.now() }));
+  const coach = await make("coach", "coach");
+  const editor = await make("editor", "mentor"); await grant(editor.userId, "editor", coach.userId);
+  const otherEditor = await make("othereditor", "mentor"); await grant(otherEditor.userId, "editor", coach.userId);
+  const reviewer = await make("reviewer", "mentor"); await grant(reviewer.userId, "reviewer", coach.userId);
+  const admin = await make("admin", "mentor"); await grant(admin.userId, "admin", coach.userId);
+  const none = await make("none", "mentor");
+  const audits = (entity: string) => t.run(ctx => ctx.db.query("audit").take(200).then(rows => rows.filter(row => row.entity === entity)));
+  const fail = async (call: Promise<unknown>) => { const error = await call.then(() => null, (thrown: unknown) => thrown); expect(error).toBeInstanceOf(ConvexError); return (error as ConvexError<string>).data; };
+  return { t, coach, editor, otherEditor, reviewer, admin, none, audits, fail };
+}
+
+const page = (numItems = 50) => ({ paginationOpts: { numItems, cursor: null } });
+const addOrg = (reviewer: Awaited<ReturnType<typeof seed>>["reviewer"], name: string, extra: Record<string, string> = {}) => reviewer.client.mutation(api.media.directory.upsert, { category: "sponsors", name, ...extra });
+
+describe("directory", () => {
+  it("lets a Reviewer, an Admin and the Coach add entries, and keeps a trail", async () => {
+    const { reviewer, admin, coach, audits } = await seed();
+    await addOrg(reviewer, "Gulf Coast Machining", { instagramHandle: "@GulfCoastMachining", facebookPageName: "Gulf Coast Machining" });
+    await admin.client.mutation(api.media.directory.upsert, { category: "teams", name: "Team 118 Robonauts", frcTeamNumber: "118" });
+    await coach.client.mutation(api.media.directory.upsert, { category: "media", name: "Robotics Today" });
+    const rows = await audits("directoryOrgs");
+    expect(rows.map(row => row.action)).toEqual(["create", "create", "create"]);
+    expect(JSON.parse(rows[0].afterJson ?? "{}")).toMatchObject({ name: "Gulf Coast Machining", instagramHandle: "gulfcoastmachining", verified: false });
+  });
+
+  it("refuses to change the directory for an Editor and for someone with no access, and writes nothing", async () => {
+    const { editor, none, reviewer, t, audits, fail } = await seed();
+    const orgId = await addOrg(reviewer, "Texas Instruments");
+    const before = await audits("directoryOrgs");
+    for (const who of [editor, none]) {
+      expect(await fail(who.client.mutation(api.media.directory.upsert, { category: "sponsors", name: "Nope" }))).toBe(NOT_ALLOWED);
+      expect(await fail(who.client.mutation(api.media.directory.archive, { orgId, expectedRevision: 1 }))).toBe(NOT_ALLOWED);
+      expect(await fail(who.client.mutation(api.media.directory.verify, { orgId, expectedRevision: 1, verified: true }))).toBe(NOT_ALLOWED);
+    }
+    expect(await audits("directoryOrgs")).toEqual(before);
+    expect(await t.run(ctx => ctx.db.query("directoryOrgs").take(10))).toHaveLength(1);
+  });
+
+  it.each([
+    ["a missing name", { name: "  " }, "Add a name."],
+    ["a name of 101 characters", { name: "x".repeat(101) }, "Use a name of up to 100 characters on one line."],
+    ["a name with a new line", { name: "Two\nLines" }, "Use a name of up to 100 characters on one line."],
+    ["a handle with a space", { name: "A", instagramHandle: "not a handle" }, "That Instagram handle does not look right."],
+    ["a handle ending in a period", { name: "A", instagramHandle: "team." }, "That Instagram handle does not look right."],
+    ["a handle of 31 characters", { name: "A", instagramHandle: "a".repeat(31) }, "That Instagram handle does not look right."],
+    ["an account ID with letters", { name: "A", instagramUserId: "12ab5" }, "The Instagram account ID is a number"],
+    ["a Page ID of 4 digits", { name: "A", facebookPageId: "1234" }, "The Facebook Page ID is a number"],
+    ["a team number of 6 digits", { name: "A", frcTeamNumber: "123456" }, "Use a team number of up to 5 digits."],
+    ["a Page name of 101 characters", { name: "A", facebookPageName: "p".repeat(101) }, "Use a Facebook Page name of up to 100 characters"],
+  ])("refuses %s with a sentence that says what to change", async (_label, args, message) => {
+    const { reviewer, fail, t } = await seed();
+    const refusal = await fail(reviewer.client.mutation(api.media.directory.upsert, { category: "sponsors", ...args }));
+    expect(refusal).toContain(message);
+    expect(await t.run(ctx => ctx.db.query("directoryOrgs").take(5))).toEqual([]);
+  });
+
+  it("refuses an argument that is not a known category before it reaches the handler", async () => {
+    const { reviewer } = await seed();
+    await expect(reviewer.client.mutation(api.media.directory.upsert, { category: "people" as never, name: "A student" })).rejects.toThrow();
+  });
+
+  it("refuses a second entry with the same name or the same Instagram handle, and allows an archived one to be re-added", async () => {
+    const { reviewer, fail } = await seed();
+    const first = await addOrg(reviewer, "Boeing", { instagramHandle: "boeing" });
+    expect(await fail(addOrg(reviewer, "Boeing"))).toBe("An entry named “Boeing” is already in the directory.");
+    expect(await fail(addOrg(reviewer, "The Boeing Company", { instagramHandle: "@Boeing" }))).toBe("Another entry already uses @boeing.");
+    await reviewer.client.mutation(api.media.directory.archive, { orgId: first, expectedRevision: 1 });
+    await expect(addOrg(reviewer, "Boeing", { instagramHandle: "boeing" })).resolves.toBeTruthy();
+  });
+
+  it("updates with the revision shown, refuses a stale one, and clears verification only when a handle or Page changes", async () => {
+    const { reviewer, fail, t } = await seed();
+    const orgId = await addOrg(reviewer, "NASA Johnson Space Center", { instagramHandle: "nasa_johnson" });
+    await reviewer.client.mutation(api.media.directory.verify, { orgId, expectedRevision: 1, verified: true });
+    const read = () => t.run(ctx => ctx.db.get(orgId));
+    expect((await read())?.verifiedAt).toBeTypeOf("number");
+    // A new name keeps the verification.
+    await reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 2, category: "companies", name: "NASA Johnson", instagramHandle: "nasa_johnson" });
+    expect(await read()).toMatchObject({ name: "NASA Johnson", category: "companies", revision: 3 });
+    expect((await read())?.verifiedAt).toBeTypeOf("number");
+    // The same screen saving again with the old revision is refused.
+    expect(await fail(reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 2, category: "companies", name: "NASA Johnson", instagramHandle: "nasa_johnson" }))).toContain("changed since you opened it");
+    expect(await fail(reviewer.client.mutation(api.media.directory.upsert, { orgId, category: "companies", name: "NASA Johnson" }))).toContain("changed since you opened it");
+    // A different handle is a different account: it is no longer verified, and a cleared field is removed.
+    await reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 3, category: "companies", name: "NASA Johnson", instagramHandle: "nasajsc" });
+    const changed = await read();
+    expect(changed?.verifiedAt).toBeUndefined();
+    expect(changed?.verifiedBy).toBeUndefined();
+    await reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 4, category: "companies", name: "NASA Johnson" });
+    expect((await read())?.instagramHandle).toBeUndefined();
+  });
+
+  it("verifies only an entry that has a handle or a Page name, and a verified entry is the only tag source", async () => {
+    const { reviewer, fail, t } = await seed();
+    const bare = await addOrg(reviewer, "Denham Community Center");
+    expect(await fail(reviewer.client.mutation(api.media.directory.verify, { orgId: bare, expectedRevision: 1, verified: true }))).toContain("Add an Instagram handle or a Facebook Page name");
+    const orgId = await addOrg(reviewer, "Denham ISD", { instagramHandle: "denhamisd", instagramUserId: "17841400000000001", facebookPageName: "Denham ISD", facebookPageId: "100000000000001" });
+    const row = () => t.run(async ctx => (await ctx.db.get(orgId))!);
+    expect(verifiedTagTarget(await row())).toBeNull();
+    await reviewer.client.mutation(api.media.directory.verify, { orgId, expectedRevision: 1, verified: true });
+    expect(verifiedTagTarget(await row())).toEqual({ instagramHandle: "denhamisd", instagramUserId: "17841400000000001", facebookPageName: "Denham ISD", facebookPageId: "100000000000001" });
+    expect((await row()).verifiedBy).toBeDefined();
+    await reviewer.client.mutation(api.media.directory.verify, { orgId, expectedRevision: 2, verified: false });
+    expect(verifiedTagTarget(await row())).toBeNull();
+    await reviewer.client.mutation(api.media.directory.verify, { orgId, expectedRevision: 3, verified: true });
+    await reviewer.client.mutation(api.media.directory.archive, { orgId, expectedRevision: 4 });
+    expect(verifiedTagTarget(await row())).toBeNull();
+  });
+
+  it("writes an audit row for create, update, verify, unverify and archive", async () => {
+    const { reviewer, audits } = await seed();
+    const orgId = await addOrg(reviewer, "Robotics Today");
+    await reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 1, category: "media", name: "Robotics Today", instagramHandle: "roboticstoday" });
+    await reviewer.client.mutation(api.media.directory.verify, { orgId, expectedRevision: 2, verified: true });
+    await reviewer.client.mutation(api.media.directory.verify, { orgId, expectedRevision: 3, verified: false });
+    await reviewer.client.mutation(api.media.directory.archive, { orgId, expectedRevision: 4 });
+    const rows = await audits("directoryOrgs");
+    expect(rows.map(row => row.action)).toEqual(["create", "update", "verify", "unverify", "archive"]);
+    expect(rows.every(row => row.entityId === orgId)).toBe(true);
+    expect(JSON.parse(rows[4].beforeJson ?? "{}")).toMatchObject({ archived: false });
+    expect(JSON.parse(rows[4].afterJson ?? "{}")).toMatchObject({ archived: true });
+  });
+
+  it("lists entries by name, by group, one bounded page at a time, and hides archived ones", async () => {
+    const { reviewer, editor, fail } = await seed();
+    for (const name of ["Charlie", "Alpha", "Bravo"]) await addOrg(reviewer, name);
+    await reviewer.client.mutation(api.media.directory.upsert, { category: "media", name: "Delta" });
+    const gone = await addOrg(reviewer, "Echo");
+    await reviewer.client.mutation(api.media.directory.archive, { orgId: gone, expectedRevision: 1 });
+    const all = await editor.client.query(api.media.directory.list, page());
+    expect(all.page.map(row => row.name)).toEqual(["Alpha", "Bravo", "Charlie", "Delta"]);
+    const first = await editor.client.query(api.media.directory.list, page(2));
+    expect(first.page.map(row => row.name)).toEqual(["Alpha", "Bravo"]);
+    expect(first.isDone).toBe(false);
+    const second = await editor.client.query(api.media.directory.list, { paginationOpts: { numItems: 2, cursor: first.continueCursor } });
+    expect(second.page.map(row => row.name)).toEqual(["Charlie", "Delta"]);
+    const media = await editor.client.query(api.media.directory.list, { category: "media", ...page() });
+    expect(media.page.map(row => row.name)).toEqual(["Delta"]);
+    // Page sizes are bounded at 50, and 0 or a fraction is not a page size.
+    for (const numItems of [0, 51, 2.5]) expect(await fail(editor.client.query(api.media.directory.list, page(numItems)))).toBe("The directory could not load. Reload the page and try again.");
+  });
+
+  it("shows account and Page IDs to Reviewers and Admins but not to Editors", async () => {
+    const { reviewer, editor, admin } = await seed();
+    await addOrg(reviewer, "Denham ISD", { instagramUserId: "17841400000000001", facebookPageId: "100000000000001", instagramHandle: "denhamisd" });
+    const seenBy = async (who: typeof editor) => (await who.client.query(api.media.directory.list, page())).page[0];
+    expect(await seenBy(editor)).toMatchObject({ instagramHandle: "denhamisd", instagramUserId: null, facebookPageId: null });
+    expect(await seenBy(reviewer)).toMatchObject({ instagramUserId: "17841400000000001", facebookPageId: "100000000000001" });
+    expect(await seenBy(admin)).toMatchObject({ instagramUserId: "17841400000000001" });
+    const found = await editor.client.query(api.media.directory.search, { text: "denhamisd" });
+    expect(found[0]).toMatchObject({ instagramUserId: null, facebookPageId: null });
+  });
+
+  it("searches name, handle, Facebook Page and team number, with or without the @, within a group", async () => {
+    const { reviewer, editor } = await seed();
+    await reviewer.client.mutation(api.media.directory.upsert, { category: "teams", name: "Team 118 Robonauts", instagramHandle: "frc118", facebookPageName: "Robonauts Houston", frcTeamNumber: "118" });
+    await addOrg(reviewer, "Gulf Coast Machining", { instagramHandle: "gulfcoastmachining" });
+    const names = async (text: string, category?: "teams" | "sponsors") => (await editor.client.query(api.media.directory.search, { text, ...(category ? { category } : {}) })).map(row => row.name);
+    expect(await names("robonauts")).toEqual(["Team 118 Robonauts"]);
+    expect(await names("@FRC118")).toEqual(["Team 118 Robonauts"]);
+    expect(await names("houston")).toEqual(["Team 118 Robonauts"]);
+    expect(await names("118")).toEqual(["Team 118 Robonauts"]);
+    expect(await names("machin")).toEqual(["Gulf Coast Machining"]);
+    expect(await names("robonauts", "sponsors")).toEqual([]);
+    expect(await names("robonauts", "teams")).toEqual(["Team 118 Robonauts"]);
+  });
+
+  it("returns at most 25 search results, never an archived entry, and refuses empty or long search text", async () => {
+    const { reviewer, editor, fail } = await seed();
+    for (let index = 0; index < 30; index++) await addOrg(reviewer, `Booster ${String(index).padStart(2, "0")}`);
+    const hidden = await addOrg(reviewer, "Booster hidden");
+    await reviewer.client.mutation(api.media.directory.archive, { orgId: hidden, expectedRevision: 1 });
+    const found = await editor.client.query(api.media.directory.search, { text: "booster" });
+    expect(found).toHaveLength(25);
+    expect(found.map(row => row.name)).not.toContain("Booster hidden");
+    for (const text of ["", "   ", "@", "x".repeat(101)]) expect(await fail(editor.client.query(api.media.directory.search, { text }))).toBe("Type a name, handle or team number to search.");
+  });
+
+  it("stars and unstars for the caller only, lists the caller's stars by name, and drops archived entries", async () => {
+    const { reviewer, editor, otherEditor } = await seed();
+    const b = await addOrg(reviewer, "Bravo");
+    const a = await addOrg(reviewer, "Alpha");
+    const c = await addOrg(reviewer, "Charlie");
+    expect(await editor.client.mutation(api.media.directory.toggleFavorite, { orgId: b })).toBe(true);
+    expect(await editor.client.mutation(api.media.directory.toggleFavorite, { orgId: a })).toBe(true);
+    expect(await editor.client.mutation(api.media.directory.toggleFavorite, { orgId: c })).toBe(true);
+    expect(await editor.client.mutation(api.media.directory.toggleFavorite, { orgId: c })).toBe(false);
+    expect((await editor.client.query(api.media.directory.favorites, {})).map(row => row.name)).toEqual(["Alpha", "Bravo"]);
+    expect(await otherEditor.client.query(api.media.directory.favorites, {})).toEqual([]);
+    const listed = await editor.client.query(api.media.directory.list, page());
+    expect(listed.page.map(row => [row.name, row.favorite])).toEqual([["Alpha", true], ["Bravo", true], ["Charlie", false]]);
+    expect((await otherEditor.client.query(api.media.directory.list, page())).page.every(row => !row.favorite)).toBe(true);
+    await reviewer.client.mutation(api.media.directory.archive, { orgId: a, expectedRevision: 1 });
+    expect((await editor.client.query(api.media.directory.favorites, {})).map(row => row.name)).toEqual(["Bravo"]);
+  });
+
+  it("refuses a 101st star and a star on an archived or missing entry", async () => {
+    const { reviewer, editor, t, fail } = await seed();
+    const orgId = await addOrg(reviewer, "Extra");
+    const userId = await t.run(async ctx => (await ctx.db.query("appUsers").take(20)).find(user => user.name === "editor")!._id);
+    await t.run(async ctx => {
+      for (let index = 0; index < 100; index++) {
+        const id = await ctx.db.insert("directoryOrgs", { category: "media", name: `Filler ${index}`, searchText: `filler ${index}`, archived: false, revision: 1, updatedBy: userId, updatedAt: 1 });
+        await ctx.db.insert("directoryFavorites", { userId, orgId: id });
+      }
+    });
+    expect(await fail(editor.client.mutation(api.media.directory.toggleFavorite, { orgId }))).toBe("You can star up to 100 entries. Remove a star first.");
+    await reviewer.client.mutation(api.media.directory.archive, { orgId, expectedRevision: 1 });
+    expect(await fail(editor.client.mutation(api.media.directory.toggleFavorite, { orgId }))).toContain("was not found");
+  });
+});
+
+describe("caption templates", () => {
+  const save = (who: Awaited<ReturnType<typeof seed>>["reviewer"], args: Partial<{ templateId: Id<"captionTemplates">; expectedRevision: number; name: string; body: string; facebook: string; hashtags: string[] }> = {}) =>
+    who.client.mutation(api.media.templates.save, { name: "Event announcement", body: "We’re heading to {{event.name}}! Team {{team.number}} on {{event.date}}.", hashtags: ["FRC8044", "DenhamVenom"], ...args });
+
+  it("lets a Reviewer, an Admin and the Coach save, and an Editor and the Coach read, with a trail", async () => {
+    const { reviewer, admin, coach, editor, audits } = await seed();
+    await save(reviewer);
+    await save(admin, { name: "Meet the team", body: "Meet {{student.name}}, a {{student.subteam}} student." });
+    await save(coach, { name: "Sponsor thank-you", body: "Thank you {{sponsor.name}}.", facebook: "Thank you to {{sponsor.name}} from Team {{team.number}}." });
+    const rows = await editor.client.query(api.media.templates.list, {});
+    expect(rows.map(row => row.name)).toEqual(["Event announcement", "Meet the team", "Sponsor thank-you"]);
+    expect(rows[0]).toMatchObject({ hashtags: ["FRC8044", "DenhamVenom"], facebook: null, archived: false, revision: 1 });
+    expect(rows[2].facebook).toBe("Thank you to {{sponsor.name}} from Team {{team.number}}.");
+    expect((await audits("captionTemplates")).map(row => row.action)).toEqual(["create", "create", "create"]);
+  });
+
+  it("refuses to save or archive for an Editor and for someone with no access, and writes nothing", async () => {
+    const { reviewer, editor, none, t, audits, fail } = await seed();
+    const templateId = await save(reviewer);
+    const before = await audits("captionTemplates");
+    for (const who of [editor, none]) {
+      expect(await fail(save(who, { name: "Nope" }))).toBe(NOT_ALLOWED);
+      expect(await fail(who.client.mutation(api.media.templates.archive, { templateId, expectedRevision: 1 }))).toBe(NOT_ALLOWED);
+    }
+    expect(await audits("captionTemplates")).toEqual(before);
+    expect(await t.run(ctx => ctx.db.query("captionTemplates").take(5))).toHaveLength(1);
+  });
+
+  it("refuses reading for someone with no access", async () => {
+    const { none, reviewer, fail } = await seed();
+    const templateId = await save(reviewer);
+    expect(await fail(none.client.query(api.media.templates.list, {}))).toContain("You do not have access");
+    expect(await fail(none.client.query(api.media.templates.get, { templateId }))).toContain("You do not have access");
+  });
+
+  it.each([
+    ["no name", { name: "  " }, "Give the template a name."],
+    ["a name of 61 characters", { name: "n".repeat(61) }, "Use a name of up to 60 characters on one line."],
+    ["no text", { body: "   " }, "Write the Instagram text."],
+    ["text of 2,201 characters", { body: "a".repeat(2201) }, "That text is too long."],
+    ["a field that does not exist", { body: "Hello {{student.email}}" }, "Use Insert field to add event details."],
+    ["a half-written field", { body: "Hello {{event.name" }, "Use Insert field to add event details."],
+    ["a field with spaces inside", { body: "Hello {{ event.name }}" }, "Use Insert field to add event details."],
+    ["a control character", { body: "Hello\u0007" }, "characters that can’t be posted"],
+    ["a Facebook text with an unknown field", { facebook: "Hi {{x.y}}" }, "Use Insert field to add event details."],
+    ["a Facebook text of 2,201 characters", { facebook: "b".repeat(2201) }, "That text is too long."],
+    ["a hashtag with a space", { hashtags: ["two words"] }, "Hashtags use letters, numbers and underscores"],
+    ["a hashtag with the #", { hashtags: ["#FRC"] }, "Hashtags use letters, numbers and underscores"],
+    ["31 hashtags", { hashtags: Array.from({ length: 31 }, (_, index) => `tag${index}`) }, "Use up to 30 hashtags."],
+  ])("refuses %s with a sentence that says what to change", async (_label, args, message) => {
+    const { reviewer, fail, t } = await seed();
+    expect(await fail(save(reviewer, args))).toContain(message);
+    expect(await t.run(ctx => ctx.db.query("captionTemplates").take(5))).toEqual([]);
+  });
+
+  it("keeps the text as written, removes a repeated hashtag, and drops a blank Facebook text", async () => {
+    const { reviewer, editor } = await seed();
+    await save(reviewer, { name: "Plain", body: "  Two lines\nwith <b>no</b> markup & a {{event.when}} until we go.  ", facebook: "   ", hashtags: ["FRC8044", "frc8044", "Venom"] });
+    const [row] = await editor.client.query(api.media.templates.list, {});
+    expect(row.body).toBe("Two lines\nwith <b>no</b> markup & a {{event.when}} until we go.");
+    expect(row.facebook).toBeNull();
+    expect(row.hashtags).toEqual(["FRC8044", "Venom"]);
+  });
+
+  it("refuses a second template with the same name, but allows it after the first is archived", async () => {
+    const { reviewer, fail } = await seed();
+    const first = await save(reviewer);
+    expect(await fail(save(reviewer))).toBe("A template named “Event announcement” already exists.");
+    await reviewer.client.mutation(api.media.templates.archive, { templateId: first, expectedRevision: 1 });
+    await expect(save(reviewer)).resolves.toBeTruthy();
+  });
+
+  it("updates with the revision shown, refuses a stale one, and removes a Facebook text that was cleared", async () => {
+    const { reviewer, editor, fail, audits } = await seed();
+    const templateId = await save(reviewer, { facebook: "For Facebook" });
+    await save(reviewer, { templateId, expectedRevision: 1, name: "Renamed", body: "New text" });
+    const [row] = await editor.client.query(api.media.templates.list, {});
+    expect(row).toMatchObject({ name: "Renamed", body: "New text", facebook: null, revision: 2 });
+    expect(await fail(save(reviewer, { templateId, expectedRevision: 1, name: "Stale" }))).toContain("changed since you opened it");
+    expect(await fail(save(reviewer, { templateId, name: "No revision" }))).toContain("changed since you opened it");
+    const rows = await audits("captionTemplates");
+    expect(rows.map(r => r.action)).toEqual(["create", "update"]);
+    expect(JSON.parse(rows[1].beforeJson ?? "{}")).toMatchObject({ name: "Event announcement", facebook: "For Facebook" });
+    expect(JSON.parse(rows[1].afterJson ?? "{}")).toMatchObject({ name: "Renamed", facebook: null, revision: 2 });
+  });
+
+  it("archives with the revision shown, hides the template from the list, and keeps it readable by id", async () => {
+    const { reviewer, editor, fail, audits } = await seed();
+    const templateId = await save(reviewer);
+    expect(await fail(reviewer.client.mutation(api.media.templates.archive, { templateId, expectedRevision: 5 }))).toContain("changed since you opened it");
+    await reviewer.client.mutation(api.media.templates.archive, { templateId, expectedRevision: 1 });
+    expect(await editor.client.query(api.media.templates.list, {})).toEqual([]);
+    expect(await editor.client.query(api.media.templates.get, { templateId })).toMatchObject({ archived: true, revision: 2 });
+    expect(await fail(reviewer.client.mutation(api.media.templates.archive, { templateId, expectedRevision: 2 }))).toContain("was not found");
+    expect(await fail(save(reviewer, { templateId, expectedRevision: 2, name: "Back" }))).toContain("was not found");
+    expect((await audits("captionTemplates")).map(row => row.action)).toEqual(["create", "archive"]);
+  });
+
+  it("returns null for a template that does not exist", async () => {
+    const { reviewer, editor, t } = await seed();
+    const templateId = await save(reviewer);
+    await t.run(ctx => ctx.db.delete(templateId));
+    expect(await editor.client.query(api.media.templates.get, { templateId })).toBeNull();
+  });
+
+  it("stops at 100 active templates, so the list stays one bounded read", async () => {
+    const { reviewer, t, fail, editor } = await seed();
+    const userId = await t.run(async ctx => (await ctx.db.query("appUsers").take(20)).find(user => user.name === "reviewer")!._id);
+    await t.run(async ctx => {
+      for (let index = 0; index < 100; index++) await ctx.db.insert("captionTemplates", { name: `Template ${String(index).padStart(3, "0")}`, body: "Go Venom", hashtags: [], archived: false, revision: 1, updatedBy: userId, updatedAt: 1 });
+    });
+    expect(await fail(save(reviewer))).toBe("There are already 100 templates. Archive one before adding another.");
+    expect(await editor.client.query(api.media.templates.list, {})).toHaveLength(100);
+  });
+});

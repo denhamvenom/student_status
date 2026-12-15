@@ -66,8 +66,6 @@ export const empty = {
   review: "Nothing to review",
   reviewPost: "Post not found",
   media: "No media",
-  directory: "None",
-  templates: "None",
 } as const;
 
 export const settings = {
@@ -78,3 +76,107 @@ export const settings = {
 } as const;
 
 export const backToReview = "Back to Review queue";
+
+/** What each placeholder in a caption template is called on screen. The stored text is never shown (DESIGN.md section 5, "Chip field"). Indexing it by CaptionField fails to compile when a field has no name. */
+export const fieldNames = {
+  "event.name": "Event name",
+  "event.date": "Event date",
+  "event.time": "Start time",
+  "event.location": "Location",
+  "event.when": "Time until",
+  "team.number": "Team number",
+  "sponsor.name": "Sponsor name",
+  "student.name": "Student name",
+  "student.subteam": "Subteam",
+} as const;
+
+/** Shared by the dialogs on the Directory and Templates screens. */
+export const dialogs = {
+  close: "Close",
+  cancel: "Cancel",
+  save: "Save",
+  saving: "Saving…",
+} as const;
+
+export const directory = {
+  searchLabel: "Search directory",
+  searchPlaceholder: "Search",
+  addEntry: "Add entry",
+  typeGroup: "Directory type",
+  all: "All",
+  categories: {
+    first: "FIRST & programs",
+    teams: "Teams",
+    sponsors: "Sponsors",
+    companies: "Companies",
+    schools: "Schools & community",
+    media: "Media",
+  },
+  empty: "No entries",
+  noMatches: "No matches",
+  showMore: "Show more entries",
+  verified: "Verified",
+  notVerified: "Not verified",
+  notSet: "Not set",
+  loadFailed: "The directory could not load. Try again. If it keeps happening, contact a Coach.",
+  addFavorite: (name: string) => `Add favorite: ${name}`,
+  removeFavorite: (name: string) => `Remove favorite: ${name}`,
+  favoriteFailed: "Your favorites did not change. Try again.",
+  copy: "Copy",
+  copyValue: (value: string) => `Copy ${value}`,
+  copied: (value: string) => `Copied ${value}`,
+  copyFailed: "Couldn’t copy. Select the text and copy it.",
+  instagram: "Instagram",
+  facebook: "Facebook",
+  teamNumber: "Team number",
+  addTitle: "Add entry",
+  editTitle: "Edit entry",
+  fields: {
+    name: "Name",
+    category: "Type",
+    instagramHandle: "Instagram handle",
+    facebookPageName: "Facebook page",
+    frcTeamNumber: "Team number",
+    instagramUserId: "Instagram account ID",
+    facebookPageId: "Facebook Page ID",
+  },
+  handlePlaceholder: "denhamvenom",
+  saved: "Entry saved",
+  archive: "Archive entry",
+  archived: (name: string) => `Archived “${name}”`,
+  verify: "Mark verified",
+  unverify: "Remove verified mark",
+  verifiedToast: (name: string) => `Verified “${name}”`,
+  unverifiedToast: (name: string) => `Removed the verified mark from “${name}”`,
+  nameMissing: "Add a name.",
+  saveFailed: "That didn’t save. Try again. If it keeps happening, contact a Coach.",
+} as const;
+
+export const templates = {
+  listLabel: "Caption templates",
+  newTemplate: "New template",
+  empty: "No templates",
+  loadFailed: "Templates could not load. Try again. If it keeps happening, contact a Coach.",
+  useInPost: "Use in post",
+  edit: "Edit",
+  facebookLabel: "Facebook:",
+  newTitle: "New caption template",
+  editTitle: "Edit caption template",
+  name: "Name",
+  instagramText: "Instagram text",
+  facebookText: "Facebook text",
+  facebookPlaceholder: "Same as Instagram",
+  captionPlaceholder: "Caption…",
+  hashtags: "Hashtags",
+  hashtagsPlaceholder: "#FRC8044 #DenhamVenom",
+  nameMissing: "Give the template a name.",
+  bodyMissing: "Write the Instagram text.",
+  hashtagsInvalid: "Hashtags use letters, numbers and underscores, with no spaces.",
+  insertField: "Insert field",
+  fieldGroup: "Insert field",
+  saveTemplate: "Save template",
+  saved: "Template saved",
+  archive: "Archive template",
+  archived: (name: string) => `Archived “${name}”`,
+  saveFailed: "That didn’t save. Try again. If it keeps happening, contact a Coach.",
+} as const;
