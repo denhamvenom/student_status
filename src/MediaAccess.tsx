@@ -1,4 +1,4 @@
-import { Component, useState, type FormEvent, type ReactNode } from 'react'
+import { Component, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery } from 'convex/react'
 import { api } from '../convex/_generated/api'
 import type { Id } from '../convex/_generated/dataModel'
@@ -8,7 +8,7 @@ import { NativeSelect, NativeSelectOption } from './components/ui/native-select'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './components/ui/dialog'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './components/ui/card'
 import { userFacingError } from './lib/error-message'
-import { canSaveChoice, describeChange, mediaCopy, savingEndsAccessWarning, studentMediaView, type AppRole, type MediaLevel, type MediaLookupState, type MediaStatus, type MediaView, type StudentFacts } from './lib/media-access'
+import { adultMediaView, canSaveChoice, describeChange, mediaCopy, savingEndsAccessWarning, studentMediaView, type AdultFacts, type AppRole, type MediaLevel, type MediaLookupState, type MediaStatus, type MediaView, type StudentFacts } from './lib/media-access'
 import styles from './Adults.module.css'
 
 export type MediaResult = MediaLookupState
@@ -47,11 +47,39 @@ export function inGroupsOf50<T>(items: T[]): T[][] {
   return groups
 }
 
-/** The warning on an edit form that ends Venom Media access when saved. It sits in a live region so a late answer is announced. */
-export function EditAccessWarning({ userId, name, storedRole, newRole }: { userId: Id<'appUsers'>; name: string; storedRole: AppRole; newRole: AppRole }) {
+/** Tells the edit form whether saving will end access, so the form can show the notice after the save. */
+function ReportEnds({ ends, onEnds }: { ends: boolean; onEnds?: (ends: boolean) => void }) {
+  useEffect(() => { onEnds?.(ends) }, [ends, onEnds])
+  return null
+}
+
+/**
+ * The warning on an edit form that ends Venom Media access when saved. Put it directly above the Save button.
+ * It names the level the person has now. It sits in a live region so a late answer is announced.
+ */
+export function EditAccessWarning({ userId, name, storedRole, newRole, onEnds }: { userId: Id<'appUsers'>; name: string; storedRole: AppRole; newRole: AppRole; onEnds?: (ends: boolean) => void }) {
   return <MediaStatusGate userIds={[userId]}>{lookup => {
     const warning = savingEndsAccessWarning({ name, storedRole, newRole, status: lookup.user(userId) })
-    return <div role="status">{warning && <p className={warning.tone === 'warning' ? 'open-text' : 'muted'}>{warning.text}</p>}</div>
+    return <div role="status" className={styles.liveSlot}>
+      <ReportEnds ends={warning?.ends ?? false} onEnds={onEnds}/>
+      {warning && <div className={warning.tone === 'warning' ? `${styles.callout} ${styles.strong}` : styles.callout}><p>{warning.text}</p></div>}
+    </div>
+  }}</MediaStatusGate>
+}
+
+/**
+ * Shown on the list after a save that ended someone's Venom Media access: it says so and offers the way back (the same dialog as Change).
+ * `facts` are the person's current account facts from the list; when they are not on the page, the notice still says access ended.
+ */
+export function AccessEndedNotice({ userId, name, facts, onGiveAgain }: { userId: Id<'appUsers'>; name: string; facts: AdultFacts | null; onGiveAgain: (target: MediaTarget) => void }) {
+  return <MediaStatusGate userIds={[userId]}>{lookup => {
+    const status = lookup.user(userId)
+    const view = facts && typeof status === 'object' ? adultMediaView(facts, status) : null
+    const canGive = view !== null && typeof status === 'object' && view.options.some(level => level !== 'none')
+    return <div role="status" className={`${styles.callout} ${styles.strong}`}>
+      <p><strong>{mediaCopy.endedNotice(name)}</strong> {canGive ? mediaCopy.endedNext : view?.message ?? mediaCopy.endedCheck}</p>
+      {canGive && view && typeof status === 'object' && <Button type="button" variant="outline" onClick={() => onGiveAgain({ kind: 'adult', userId, name, status, view })}>{mediaCopy.giveAccessAgain}</Button>}
+    </div>
   }}</MediaStatusGate>
 }
 

@@ -1,6 +1,7 @@
 export const accountCopy = {
   adults: {
     list: 'Team staff', mentorLead: 'Travel Lead', chooseRole: 'Show role',
+    coachRowsHint: 'Coaches are listed separately. They always have full Venom Media access.', mentorRowsHint: 'Showing Coaches. Mentors and Travel Leads are listed separately.', showCoaches: 'Show Coaches', showMentors: 'Show Mentors',
     inactive: 'Access removed', activeStatus: 'Access active', coachAccess: 'Coach access includes team management, finance and health exports.',
     grantNotice: 'Travel Leads can also be given two kinds of access. Money editing access lets them record and edit payments and fees. Health export access lets them download health records and signed form copies.',
     noInvitations: 'No invitations yet.', pendingStatus: 'Pending', acceptedStatus: 'Accepted', revokedStatus: 'Revoked', replacedStatus: 'Replaced', expiredStatus: 'Expired',

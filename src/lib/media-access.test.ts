@@ -43,8 +43,17 @@ describe('adultMediaView', () => {
   })
 
   it('says when the access ends by itself, differently for a Mentor and a Parent', () => {
-    expect(adultMediaView({ kind: 'mentor', active: true }, none).endsNote).toMatch(/with Edit access, their Venom Media access ends/)
-    expect(adultMediaView({ kind: 'parent', active: true, staffAccess: true }, none).endsNote).toMatch(/change their staff access.*new season starts/)
+    expect(adultMediaView({ kind: 'mentor', active: true }, none).endsNote).toMatch(/ends if you change their account or access with Edit access/)
+    expect(adultMediaView({ kind: 'parent', active: true, staffAccess: true }, none).endsNote).toMatch(/new season starts.*change their staff access/)
+  })
+
+  it('the three ends-by-itself notes (Mentor, Parent, Student) share one form: "Their access ends …. Come back here to give it again."', () => {
+    const notes = [
+      adultMediaView({ kind: 'mentor', active: true }, none).endsNote,
+      adultMediaView({ kind: 'parent', active: true, staffAccess: true }, none).endsNote,
+      studentMediaView({ rosterActive: true, signIn: 'linked', signInAccess: 'active' }, none).endsNote,
+    ]
+    for (const note of notes) expect(note).toMatch(/^Their access ends (if|when) .+\. Come back here to give it again\.$/)
   })
 
   it('names the season as a reason an access ended only for a Parent', () => {
@@ -91,22 +100,23 @@ describe('canSaveChoice', () => {
 })
 
 describe('savingEndsAccessWarning', () => {
-  const warns = 'Saving ends Sam Rivera’s Venom Media access, even if you don’t change anything about Venom Media. After saving, choose a level again on this page.'
-  const coachEnds = 'Saving ends Sam Rivera’s full Venom Media access. After saving, choose a level for them on this page.'
+  const warnsAs = (level: string) => `Saving ends Sam Rivera’s Venom Media access as ${level}, even if you don’t change anything about Venom Media. After saving, choose a level again on this page.`
+  const coachEnds = 'Saving ends Sam Rivera’s full Venom Media access as a Coach. After saving, choose a level for them on this page.'
   const cautious = 'Saving may end Sam Rivera’s Venom Media access. It could not be checked. After saving, check it on this page.'
-  type Case = { name: string; stored: 'coach' | 'mentor' | 'parent'; next: 'coach' | 'mentor' | 'parent'; status: MediaLookupState; expect: { tone: 'checking' | 'warning'; text: string } | null }
+  type Case = { name: string; stored: 'coach' | 'mentor' | 'parent'; next: 'coach' | 'mentor' | 'parent'; status: MediaLookupState; expect: { tone: 'checking' | 'warning'; text: string; ends: boolean } | null }
   it.each<Case>([
-    { name: 'a Mentor with access, saved as a Mentor', stored: 'mentor', next: 'mentor', status: holds('editor'), expect: { tone: 'warning', text: warns } },
-    { name: 'a Parent with access', stored: 'parent', next: 'parent', status: holds('reviewer'), expect: { tone: 'warning', text: warns } },
+    { name: 'a Mentor with access, saved as a Mentor', stored: 'mentor', next: 'mentor', status: holds('editor'), expect: { tone: 'warning', ends: true, text: warnsAs('an Editor') } },
+    { name: 'a Parent with access names their level', stored: 'parent', next: 'parent', status: holds('reviewer'), expect: { tone: 'warning', ends: true, text: warnsAs('a Reviewer') } },
+    { name: 'a Mentor Admin names Admin', stored: 'mentor', next: 'mentor', status: holds('admin'), expect: { tone: 'warning', ends: true, text: warnsAs('an Admin') } },
     { name: 'a Mentor with no access', stored: 'mentor', next: 'mentor', status: none, expect: null },
     { name: 'a Mentor whose grant already ended', stored: 'mentor', next: 'mentor', status: ended('editor'), expect: null },
     { name: 'a Mentor with access, saved as a Coach (a Coach has full access anyway)', stored: 'mentor', next: 'coach', status: holds('editor'), expect: null },
     { name: 'a Coach saved as a Coach', stored: 'coach', next: 'coach', status: none, expect: null },
-    { name: 'a Coach saved as a Mentor loses full access, whatever the lookup says', stored: 'coach', next: 'mentor', status: 'error', expect: { tone: 'warning', text: coachEnds } },
-    { name: 'a Coach saved as a Mentor while the lookup loads', stored: 'coach', next: 'mentor', status: 'loading', expect: { tone: 'warning', text: coachEnds } },
-    { name: 'a lookup still loading says it is checking', stored: 'mentor', next: 'mentor', status: 'loading', expect: { tone: 'checking', text: 'Checking Venom Media access…' } },
-    { name: 'a lookup that failed warns cautiously instead of saying nothing', stored: 'mentor', next: 'mentor', status: 'error', expect: { tone: 'warning', text: cautious } },
-    { name: 'a Parent whose lookup failed', stored: 'parent', next: 'parent', status: 'error', expect: { tone: 'warning', text: cautious } },
+    { name: 'a Coach saved as a Mentor loses full access, whatever the lookup says', stored: 'coach', next: 'mentor', status: 'error', expect: { tone: 'warning', ends: true, text: coachEnds } },
+    { name: 'a Coach saved as a Mentor while the lookup loads', stored: 'coach', next: 'mentor', status: 'loading', expect: { tone: 'warning', ends: true, text: coachEnds } },
+    { name: 'a lookup still loading says it is checking', stored: 'mentor', next: 'mentor', status: 'loading', expect: { tone: 'checking', ends: false, text: 'Checking Venom Media access…' } },
+    { name: 'a lookup that failed warns cautiously instead of saying nothing (and promises no notice)', stored: 'mentor', next: 'mentor', status: 'error', expect: { tone: 'warning', ends: false, text: cautious } },
+    { name: 'a Parent whose lookup failed', stored: 'parent', next: 'parent', status: 'error', expect: { tone: 'warning', ends: false, text: cautious } },
   ])('$name', ({ stored, next, status, expect: expected }) => {
     expect(savingEndsAccessWarning({ name: 'Sam Rivera', storedRole: stored, newRole: next, status })).toEqual(expected)
   })

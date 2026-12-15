@@ -38,9 +38,14 @@ export const mediaCopy = {
   failed: 'Venom Media access could not be saved. Reload the page, then try again.',
   studentNotAdmin: 'Students can be an Editor or Reviewer, not an Admin. Choose another level.',
   coachMessage: 'Coaches always have full access to Venom Media. It cannot be changed here.',
-  mentorEnds: 'If you change this person’s account or access with Edit access, their Venom Media access ends. Come back here to give it again.',
-  parentEnds: 'Their access ends if you change their staff access, and when a new season starts.',
-  studentEnds: 'Their access ends when a new season starts, or if they leave the current roster.',
+  // The three "ends by itself" notes share one form: "Their access ends …. Come back here to give it again."
+  mentorEnds: 'Their access ends if you change their account or access with Edit access. Come back here to give it again.',
+  parentEnds: 'Their access ends when a new season starts, and if you change their staff access. Come back here to give it again.',
+  studentEnds: 'Their access ends when a new season starts, and if they leave the current roster. Come back here to give it again.',
+  endedNotice: (name: string) => `Venom Media access ended for ${name}.`,
+  endedNext: 'Choose a level to give it again.',
+  endedCheck: 'Check their Venom Media access on this page.',
+  giveAccessAgain: 'Give Venom Media access again',
 } as const
 
 const article = (level: Exclude<MediaLevel, 'none'>) => level === 'reviewer' ? 'a' : 'an'
@@ -54,7 +59,8 @@ export function describeChange(name: string, level: MediaLevel): string {
 export type AppRole = 'coach' | 'mentor' | 'parent'
 /** A person's Venom Media status as a screen holds it: still loading, could not load, or the answer. */
 export type MediaLookupState = MediaStatus | 'loading' | 'error'
-export type EditWarning = { tone: 'checking' | 'warning'; text: string } | null
+/** `ends` is true when saving will certainly end the access (so a notice with a way back follows the save). */
+export type EditWarning = { tone: 'checking' | 'warning'; text: string; ends: boolean } | null
 
 /**
  * Shown on an edit form whose save ends Venom Media access (accounts.updateAdult and updateParentStaffAccess move the access settings, and every
@@ -63,12 +69,12 @@ export type EditWarning = { tone: 'checking' | 'warning'; text: string } | null
  */
 export function savingEndsAccessWarning(input: { name: string; storedRole: AppRole; newRole: AppRole; status: MediaLookupState }): EditWarning {
   const { name, storedRole, newRole, status } = input
-  if (storedRole === 'coach') return newRole === 'coach' ? null : { tone: 'warning', text: `Saving ends ${name}’s full Venom Media access. After saving, choose a level for them on this page.` }
+  if (storedRole === 'coach') return newRole === 'coach' ? null : { tone: 'warning', ends: true, text: `Saving ends ${name}’s full Venom Media access as a Coach. After saving, choose a level for them on this page.` }
   if (newRole === 'coach') return null
-  if (status === 'loading') return { tone: 'checking', text: mediaCopy.checking }
-  if (status === 'error') return { tone: 'warning', text: `Saving may end ${name}’s Venom Media access. It could not be checked. After saving, check it on this page.` }
+  if (status === 'loading') return { tone: 'checking', ends: false, text: mediaCopy.checking }
+  if (status === 'error') return { tone: 'warning', ends: false, text: `Saving may end ${name}’s Venom Media access. It could not be checked. After saving, check it on this page.` }
   if (status.effectiveRole === 'none') return null
-  return { tone: 'warning', text: `Saving ends ${name}’s Venom Media access, even if you don’t change anything about Venom Media. After saving, choose a level again on this page.` }
+  return { tone: 'warning', ends: true, text: `Saving ends ${name}’s Venom Media access as ${article(status.effectiveRole)} ${levelLabel(status.effectiveRole)}, even if you don’t change anything about Venom Media. After saving, choose a level again on this page.` }
 }
 
 export type MediaView = {
