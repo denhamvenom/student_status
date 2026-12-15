@@ -21,6 +21,8 @@ const app = defineApp({ env: {
   GOOGLE_SHEETS_EXPORT_ENABLED: v.optional(v.string()),
   TIMECLOCK_OPERATOR_PIN: v.optional(v.string()),
   TIMECLOCK_SITE_URL: v.optional(v.string()),
+  /** Venom Media site origin. Unset means Venom Media is disabled and its origin is rejected as a sign-in redirect. */
+  MEDIA_SITE_URL: v.optional(v.string()),
   PARENT_INVITE_EMAIL_ENABLED: v.optional(v.string()),
   RESEND_API_KEY: v.optional(v.string()),
   PARENT_INVITE_EMAIL_FROM: v.optional(v.string()),

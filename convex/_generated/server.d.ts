@@ -36,6 +36,7 @@ type Env = {
   readonly GOOGLE_SHEETS_EXPORT_ENABLED: string | undefined;
   readonly GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL: string | undefined;
   readonly GOOGLE_SHEETS_SERVICE_ACCOUNT_PRIVATE_KEY: string | undefined;
+  readonly MEDIA_SITE_URL: string | undefined;
   readonly PARENT_INVITE_APP_ORIGIN: string | undefined;
   readonly PARENT_INVITE_EMAIL_ENABLED: string | undefined;
   readonly PARENT_INVITE_EMAIL_FROM: string | undefined;
