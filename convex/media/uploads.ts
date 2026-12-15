@@ -89,6 +89,8 @@ export const start = action({
   args: { name: v.string(), mimeType: v.string(), bytes: v.number(), uploadedVia: v.optional(v.union(v.literal("share_target"), v.literal("picker"))) },
   returns: v.object({ sessionId: v.id("uploadSessions"), assetId: v.id("mediaAssets"), partSize: v.number(), partCount: v.number(), expiresAt: v.number() }),
   handler: async (ctx, args): Promise<StartResult> => {
+    // With R2 unset nothing can be started, so refuse before the start is charged to the person's hourly limit.
+    if (!r2EnvConfigured()) throw uploadError("storage");
     // Access, the declared file, the open-session limit and the start limit are all decided before R2 is touched.
     const check: StartGate = await ctx.runMutation(internal.media.uploads.startGate, { name: args.name, mimeType: args.mimeType, bytes: args.bytes });
     const r2 = r2OrRefuse();
@@ -187,10 +189,17 @@ export const abort = action({
   handler: async (ctx, args): Promise<null> => {
     const session: OwnSession = await ctx.runQuery(internal.media.uploads.ownSession, { sessionId: args.sessionId, now: Date.now() });
     const r2 = r2OrRefuse();
-    await viaR2(() => r2.abortMultipartUpload(session.r2Key, session.r2UploadId));
+    // Claim the session first, the way `complete` does: from here a `complete` is refused, so the object this deletes cannot be one it just finished.
+    await ctx.runMutation(internal.media.uploads.claimAbort, { sessionId: args.sessionId });
+    try {
+      await viaR2(() => r2.abortMultipartUpload(session.r2Key, session.r2UploadId));
+    } catch (error) {
+      await ctx.runMutation(internal.media.uploads.releaseAbort, { sessionId: args.sessionId }); // R2 did not abort: the owner can try again
+      throw error;
+    }
     // A completion whose answer was lost leaves a finished object behind an upload R2 no longer knows: delete it too.
     const objectDeleted = await deleteQuietly(r2, session.r2Key);
-    await ctx.runMutation(internal.media.uploads.closeByOwner, { sessionId: args.sessionId, objectDeleted });
+    await ctx.runMutation(internal.media.uploads.finishAbort, { sessionId: args.sessionId, objectDeleted });
     return null;
   },
 });
@@ -336,17 +345,41 @@ export const finishComplete = internalMutation({
   },
 });
 
-/**
- * The owner stopped an upload: the unfinished upload is gone from R2 and the session ends. The never-visible asset row is removed when R2 confirmed
- * its object is gone too; otherwise it is kept as `failed` with its key for the sweeper.
- */
-export const closeByOwner = internalMutation({
-  args: { sessionId: v.id("uploadSessions"), objectDeleted: v.boolean() },
+/** The owner is stopping an upload: the session moves to `aborted` before R2 is asked anything. Refused unless it is the caller's own `uploading` session. */
+export const claimAbort = internalMutation({
+  args: { sessionId: v.id("uploadSessions") },
   returns: v.null(),
   handler: async (ctx, args) => {
     const { user } = await requireMediaRole(ctx, "editor");
     const session = await ownLiveSession(ctx, user._id, args.sessionId, Date.now(), ["uploading"]);
     await ctx.db.patch(session._id, { state: "aborted" });
+    return null;
+  },
+});
+
+/** R2 would not abort the upload: the claim is undone, so the session is as it was and the owner can stop it again. */
+export const releaseAbort = internalMutation({
+  args: { sessionId: v.id("uploadSessions") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { user } = await requireMediaRole(ctx, "editor");
+    const session = await ctx.db.get(args.sessionId);
+    if (session && session.userId === user._id && session.state === "aborted") await ctx.db.patch(session._id, { state: "uploading" });
+    return null;
+  },
+});
+
+/**
+ * The owner's abort reached R2: the unfinished upload is gone and the session is already `aborted`. The never-visible asset row is removed when R2
+ * confirmed its object is gone too; otherwise it is kept as `failed` with its key for the sweeper.
+ */
+export const finishAbort = internalMutation({
+  args: { sessionId: v.id("uploadSessions"), objectDeleted: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { user } = await requireMediaRole(ctx, "editor");
+    const session = await ctx.db.get(args.sessionId);
+    if (!session || session.userId !== user._id || session.state !== "aborted") throw uploadError("session_not_found");
     const asset = await ctx.db.get(session.assetId);
     if (asset && asset.state === "uploading") {
       if (args.objectDeleted) await ctx.db.delete(asset._id);

@@ -202,6 +202,22 @@ describe("uploads.start rate limit (L2)", () => {
   });
 });
 
+describe("uploads.start with R2 unset", () => {
+  it("refuses with `storage` and charges nothing to the hourly limit, so the person can start as soon as R2 is set", async () => {
+    const f = await fixture();
+    vi.stubEnv("MEDIA_R2_ACCOUNT_ID", "");
+    for (let i = 0; i < START_LIMIT_PER_HOUR + 5; i++) expect(await errorData(f.clients.editor.action(api.media.uploads.start, video()))).toMatchObject({ code: "storage" });
+    expect(fake.log).toHaveLength(0);
+    vi.stubEnv("MEDIA_R2_ACCOUNT_ID", FAKE_R2_ENV.MEDIA_R2_ACCOUNT_ID);
+    // None of the 25 refusals was charged: all 20 starts of the hour are still there, and the 21st is the one refused.
+    for (let i = 0; i < START_LIMIT_PER_HOUR; i++) {
+      const opened = await f.clients.editor.action(api.media.uploads.start, video());
+      await f.clients.editor.action(api.media.uploads.abort, { sessionId: opened.sessionId });
+    }
+    expect(await errorData(f.clients.editor.action(api.media.uploads.start, video()))).toMatchObject({ code: "too_many_starts" });
+  });
+});
+
 describe("R2 settings unset or mismatched", () => {
   it("every entry point refuses with the mapped storage error, and R2 is never called", async () => {
     const f = await fixture();
@@ -479,6 +495,83 @@ describe("uploads.complete: a finished object is never orphaned (F1)", () => {
     later(1000);
     await f.t.action(internal.media.uploads.sweep, {});
     objectGone(await assetRow(f, session.assetId));
+  });
+});
+
+describe("uploads.abort racing uploads.complete", () => {
+  const clip = good();
+  const completeRequest = (request: { method: string; query: Record<string, string> }) => request.method === "POST" && Boolean(request.query.uploadId);
+  const abortRequest = (request: { method: string; query: Record<string, string> }) => request.method === "DELETE" && Boolean(request.query.uploadId);
+
+  it("abort claims the session first: a complete that arrives during the abort is refused, and the finished object is deleted", async () => {
+    const f = await fixture();
+    const session = await begin(f, "editor", video("clip.mp4", clip.length));
+    await session.upload([clip]);
+    // R2 finishes the object but the answer is lost, so the session is open again with an object behind it.
+    fake.injectAfter(completeRequest, () => new Response("busy", { status: 503 }));
+    await errorData(f.clients.editor.action(api.media.uploads.complete, { sessionId: session.sessionId }));
+    expect(fake.objects.size).toBe(1);
+    let duringAbort: ErrorData | null = null;
+    let requestsDuringComplete = -1;
+    fake.injectAfter(abortRequest, async original => {
+      // The abort is at R2 now, so its claim is already made.
+      const before = fake.log.length;
+      duringAbort = await errorData(f.clients.editor.action(api.media.uploads.complete, { sessionId: session.sessionId }));
+      requestsDuringComplete = fake.log.length - before;
+      return original;
+    });
+    await f.clients.editor.action(api.media.uploads.abort, { sessionId: session.sessionId });
+    expect(duringAbort).toMatchObject({ code: "session_closed" });
+    expect(requestsDuringComplete).toBe(0); // the refused complete made no R2 call
+    expect(fake.objects.size).toBe(0);
+    expect(await assetRow(f, session.assetId)).toBeNull();
+    expect((await sessionRow(f, session.sessionId))!.state).toBe("aborted");
+  });
+
+  it("complete claims the session first: an abort that arrives during the completion is refused with no R2 call, and the object is kept and checked", async () => {
+    const f = await fixture();
+    const session = await begin(f, "editor", video("clip.mp4", clip.length));
+    await session.upload([clip]);
+    let duringComplete: ErrorData | null = null;
+    let requestsDuringAbort = -1;
+    fake.injectAfter(completeRequest, async original => {
+      const before = fake.log.length;
+      duringComplete = await errorData(f.clients.editor.action(api.media.uploads.abort, { sessionId: session.sessionId }));
+      requestsDuringAbort = fake.log.length - before;
+      return original;
+    });
+    expect(await f.clients.editor.action(api.media.uploads.complete, { sessionId: session.sessionId })).toEqual({ assetId: session.assetId, state: "checking" });
+    expect(duringComplete).toMatchObject({ code: "session_closed" });
+    expect(requestsDuringAbort).toBe(0);
+    expect(fake.objects.size).toBe(1);
+    await finishScheduled(f);
+    expect(await assetRow(f, session.assetId)).toMatchObject({ state: "ready", sha256: sha(clip) });
+    expect(fake.objects.size).toBe(1);
+  });
+
+  it("an abort that finds the session already done, checking or ready is refused and touches nothing", async () => {
+    const f = await fixture();
+    const session = await begin(f, "editor", video("clip.mp4", clip.length));
+    await session.upload([clip]);
+    await f.clients.editor.action(api.media.uploads.complete, { sessionId: session.sessionId });
+    fake.log.length = 0;
+    expect(await errorData(f.clients.editor.action(api.media.uploads.abort, { sessionId: session.sessionId }))).toMatchObject({ code: "session_closed" });
+    await finishScheduled(f);
+    fake.log.length = 0;
+    expect(await errorData(f.clients.editor.action(api.media.uploads.abort, { sessionId: session.sessionId }))).toMatchObject({ code: "session_closed" });
+    expect(fake.log).toHaveLength(0);
+    expect(fake.objects.size).toBe(1);
+  });
+
+  it("when R2 will not abort, the claim is undone: the session is open again and the owner can stop it later", async () => {
+    const f = await fixture();
+    const session = await begin(f);
+    fake.inject(abortRequest, () => new Response("busy", { status: 503 }));
+    expect(await errorData(f.clients.editor.action(api.media.uploads.abort, { sessionId: session.sessionId }))).toMatchObject({ code: "network" });
+    expect((await sessionRow(f, session.sessionId))!.state).toBe("uploading");
+    expect((await assetRow(f, session.assetId))!.state).toBe("uploading");
+    expect(await f.clients.editor.action(api.media.uploads.abort, { sessionId: session.sessionId })).toBeNull();
+    expect(await assetRow(f, session.assetId)).toBeNull();
   });
 });
 
