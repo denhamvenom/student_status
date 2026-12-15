@@ -137,7 +137,7 @@ function OrgForm({ org, category, handle, onSaved, onArchived, onVerified }: { o
       </label>
       {input("df-ig", copy.fields.instagramHandle, "instagramHandle", { placeholder: copy.handlePlaceholder })}
       {input("df-fb", copy.fields.facebookPageName, "facebookPageName", { maxLength: 100 })}
-      {input("df-team", copy.fields.frcTeamNumber, "frcTeamNumber", { maxLength: 5 })}
+      {draft.category === "teams" ? input("df-team", copy.fields.frcTeamNumber, "frcTeamNumber", { maxLength: 5 }) : null}
       <details className="more-fields" open={hasId}>
         <summary>{copy.more}</summary>
         {input("df-igid", copy.fields.instagramUserId, "instagramUserId")}
@@ -155,12 +155,12 @@ function OrgForm({ org, category, handle, onSaved, onArchived, onVerified }: { o
       <div className="row actions">
         <button type="submit" className="btn primary" disabled={busy}>{busy ? dialogs.saving : dialogs.save}</button>
         <button type="button" className="btn" onClick={attemptClose}>{dialogs.cancel}</button>
+        {org ? (
+          <div className="danger-slot">
+            <button type="button" className="btn quiet-danger" disabled={busy} onClick={() => { void run(async () => { onArchived(org, await archive({ orgId: org._id, expectedRevision: org.revision })); }); }}>{copy.archive}</button>
+          </div>
+        ) : null}
       </div>
-      {org ? (
-        <div className="danger-row">
-          <button type="button" className="btn quiet-danger" disabled={busy} onClick={() => { void run(async () => { onArchived(org, await archive({ orgId: org._id, expectedRevision: org.revision })); }); }}>{copy.archive}</button>
-        </div>
-      ) : null}
     </form>
   );
 }
@@ -213,7 +213,7 @@ function DirectoryScreen() {
 
   let list;
   if (rows === undefined) list = <RowsSkeleton />;
-  else if (rows.length === 0) list = searching || category !== "all" ? <div className="qempty"><p><strong>{copy.noMatches}</strong></p></div> : <EmptyState title={copy.empty} />;
+  else if (rows.length === 0) list = <div aria-hidden="true">{searching || category !== "all" ? <div className="qempty"><p><strong>{copy.noMatches}</strong></p></div> : <EmptyState title={copy.empty} />}</div>;
   else list = rows.map(org => <OrgRow key={org._id} org={org} pending={starring.has(org._id)} onStar={() => { void star(org); }} onCopy={value => { void copyText(value); }} onOpen={() => open(org)} />);
 
   return (

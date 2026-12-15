@@ -26,6 +26,14 @@ describe("orgArgs", () => {
   it("drops blanks and the @, and trims the rest", () => {
     expect(orgArgs(draft)).toEqual({ ok: true, args: { category: "teams", name: "Team 118 Robonauts", instagramHandle: "frc118", frcTeamNumber: "118", facebookPageId: "100000000000001" } });
   });
+  it("keeps the team number for a Team and drops it for every other type, even if one was typed before the type changed", () => {
+    expect(orgArgs(draft)).toMatchObject({ ok: true, args: { frcTeamNumber: "118" } });
+    for (const category of ["first", "sponsors", "companies", "schools", "media"] as const) {
+      const result = orgArgs({ ...draft, category });
+      expect(result).toMatchObject({ ok: true });
+      expect(result).not.toHaveProperty("args.frcTeamNumber");
+    }
+  });
   it("needs a name", () => {
     expect(orgArgs({ ...draft, name: " " })).toEqual({ ok: false, problem: "name" });
   });

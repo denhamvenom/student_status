@@ -238,7 +238,8 @@ dialog.modal[open] { animation: fade .15s ease-out; }
 .more-fields[open] > summary { margin-bottom: 8px; }
 .more-fields > summary::after { content: ""; width: 6px; height: 6px; margin: -3px 0 0 8px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); }
 .more-fields[open] > summary::after { margin-top: 3px; transform: rotate(-135deg); }
-.danger-row { display: flex; justify-content: flex-start; padding-top: 12px; border-top: 1px solid var(--line); }
+/* Archive sits in the footer bar. On a wide screen it is on its own line under Save and Cancel; on a phone it is in the same row. */
+.actions .danger-slot { flex: 1 0 100%; padding-top: 12px; margin-top: 4px; border-top: 1px solid var(--line); }
 dialog.modal.ask { width: min(360px, calc(100% - 32px)); }
 .verify-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .vmark { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; font-weight: 500; }
@@ -326,8 +327,13 @@ dialog.modal.ask { width: min(360px, calc(100% - 32px)); }
   body:has(.update-bar) .toasts { bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 84px + 112px); }
   dialog.modal.sheet { width: 100%; max-width: 100%; max-height: 85vh; margin: auto 0 0; border-radius: 16px 16px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
   .modal .mb { padding: 16px; }
-  .tform .actions { position: sticky; bottom: 0; z-index: 2; margin: 0 -16px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); background: var(--surface); border-top: 1px solid var(--line); flex-wrap: nowrap; }
-  .tform .actions .btn { flex: 1 1 0; }
+  /* A form dialog stays above the tab bar (the bar and the phone safe area), and its footer bar stays at the bottom while the fields scroll. */
+  dialog.modal.form { bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px)); max-height: calc(100vh - var(--tab) - env(safe-area-inset-bottom, 0px) - 24px); max-height: calc(100dvh - var(--tab) - env(safe-area-inset-bottom, 0px) - 24px); }
+  .tform .actions { position: sticky; bottom: 0; z-index: 2; margin: 0 -16px; padding: 12px 16px; background: var(--surface); border-top: 1px solid var(--line); flex-wrap: nowrap; gap: 8px; }
+  .tform .actions .btn { flex: 1 1 0; padding: 0 12px; }
+  .tform .actions .btn.primary { flex: 1 1 0; }
+  .tform .actions .btn:not(.primary) { flex: 0 0 auto; }
+  .actions .danger-slot { flex: 0 0 auto; padding: 0; margin: 0; border: 0; }
   .dir-row { grid-template-columns: 44px minmax(0, 1fr) 44px; }
 }
 

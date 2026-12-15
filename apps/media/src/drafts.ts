@@ -29,7 +29,8 @@ export function orgArgs(draft: OrgDraft): { ok: true; args: OrgArgs } | { ok: fa
   if (!name) return { ok: false, problem: "name" };
   const handle = optional(draft.instagramHandle.replace(/^\s*@+/, ""));
   const pageName = optional(draft.facebookPageName);
-  const team = optional(draft.frcTeamNumber);
+  // Only a Team has a team number. A number left in the form after the Type changed away from Teams is not saved.
+  const team = draft.category === "teams" ? optional(draft.frcTeamNumber) : undefined;
   const instagramUserId = optional(draft.instagramUserId);
   const facebookPageId = optional(draft.facebookPageId);
   return {

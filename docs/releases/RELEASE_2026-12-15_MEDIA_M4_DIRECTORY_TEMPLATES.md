@@ -31,9 +31,9 @@ Commits since M3a (merge commits left out): `87d2cd0`, `11c02c2`, `29faa00`, `84
 - No Cloudflare deployment, no DNS, no real New post screen (M6).
 
 ## Validation
-Results are from the work on the branch (round 3); they were not re-run for this note.
-- Targeted vitest: 21 files, 744 tests.
-- `bun run check:media`: 224 tests.
+Results are from the work on the branch (round 4); they were not re-run for this note.
+- Targeted vitest: 21 files, 745 tests.
+- `bun run check:media`: 225 tests.
 - Convex codegen: no change.
 - Development deployment synced at `84c90a3` (697 functions).
 - Reviews:
@@ -41,7 +41,15 @@ Results are from the work on the branch (round 3); they were not re-run for this
   - Security gate (full, Opus Reviewer): closed at `11c02c2`. It stayed closed at `29faa00`, and its Low findings were fixed in round 3.
   - Design score: Modern 9, Avoids AI-generic 8, Judge-ready 7. It passed after two required changes.
   - Coach persona re-run on `84c90a3`: passed all nine tasks.
-  - Student persona re-run: in progress. Result to be added here.
+  - Student persona re-run (Haiku): its own report was unreliable, so its claims were checked by hand as Dev Student (Editor) at 390×844 against the development deployment. None reproduced:
+    - Copying the Gulf Supply handle, from the row and from the opened sheet, shows “Copied …” and stays signed in. With the clipboard write refused, only the “Couldn’t copy” message appears.
+    - The gold “+” on Directory opens New post, which shows the placeholder.
+    - “Use in post” on Templates opens `/compose?tpl=…`, which shows the placeholder (that is why it can look like nothing happened).
+    - Switching to light mode, signing out and signing in again keeps light mode. The sign-in screen itself always uses the brand colors, in either mode.
+  - Round 4 fixes, from the Coach re-run:
+    - On a phone, the Directory form’s Save, Cancel and Archive entry stay in a bar at the bottom of the dialog while the fields scroll, so Archive no longer needs a scroll. The Templates form works the same way. Form dialogs now stop above the bottom bar.
+    - Team number shows only for the Teams type, and is not saved for other types.
+    - “No matches” is read once by a screen reader and shown once on screen.
 
 ## Known limitations
 - New post is a placeholder until M6.

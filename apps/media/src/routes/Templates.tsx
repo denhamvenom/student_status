@@ -108,8 +108,8 @@ function TemplateForm({ template, handle, onSaved, onArchived }: { template: Tem
       <div className="row actions">
         <button type="submit" className="btn primary" disabled={busy}>{busy ? dialogs.saving : copy.saveTemplate}</button>
         <button type="button" className="btn" onClick={attemptClose}>{dialogs.cancel}</button>
+        {template ? <div className="danger-slot"><button type="button" className="btn quiet-danger" onClick={() => { void remove(); }} disabled={busy}>{copy.archive}</button></div> : null}
       </div>
-      {template ? <div className="danger-row"><button type="button" className="btn quiet-danger" onClick={() => { void remove(); }} disabled={busy}>{copy.archive}</button></div> : null}
     </form>
   );
 }
