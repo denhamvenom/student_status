@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { brand, signIn as copy } from "./copy";
 import { Logo } from "./components";
 import { useBrandBar } from "./theme";
+
+// The developer sign-in panel exists in development builds only. The build fails if it reaches a production bundle (devSignInGuard.ts).
+const DeveloperSignIn = import.meta.env.DEV ? lazy(() => import("./DeveloperSignIn")) : null;
 
 type Attempt = { status: "idle" } | { status: "starting" } | { status: "failed" };
 
@@ -33,6 +36,7 @@ export function SignIn() {
         </button>
         <p className="sr" role="status">{attempt.status === "starting" ? copy.starting : ""}</p>
         {attempt.status === "failed" ? <p className="error" role="alert">{copy.failed}</p> : null}
+        {DeveloperSignIn ? <Suspense fallback={null}><DeveloperSignIn /></Suspense> : null}
       </main>
     </div>
   );

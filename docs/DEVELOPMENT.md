@@ -96,6 +96,8 @@ bunx convex run --deployment dev developerSignIn:ensurePersonas
 
 Keep the key outside Git (for example in the ignored `private-data/` folder) and paste it into the panel; the panel remembers it only for the current browser tab. Rerunning `ensurePersonas` restores the fictional accounts' grants, the Dev Student profile link, both family links and the two Parents' verified-parent records (needed for Profile and Permission forms) after testing changes them; it never touches other accounts. The fictional accounts use the reserved `developer.example.invalid` domain, cannot accept invitations, and stop working as soon as either setting is removed. Never set either value on production.
 
+Venom Media (`bun run dev:media`, port 5175) shows the same panel on its sign-in screen under the same server checks, and keeps the key in its own tab-only storage, cleared on sign-out. `bun run build:media` has its own guard: it fails if any developer sign-in code or wording reaches the bundle or the written output.
+
 This does not test Google or parent-email sign-in. Before releasing authentication changes, still sign in once for real.
 
 ## Student Home scenarios

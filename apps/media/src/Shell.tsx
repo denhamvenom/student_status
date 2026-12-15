@@ -1,6 +1,5 @@
 import { useEffect, useMemo } from "react";
 import { Link, NavLink, Navigate, Outlet, matchPath, useLocation } from "react-router";
-import { useAuthActions } from "@convex-dev/auth/react";
 import { Moon, Plus, Sun } from "lucide-react";
 import type { Member } from "./accessRefusal";
 import { homePath } from "./access";
@@ -8,6 +7,7 @@ import { brand, roles, shell } from "./copy";
 import { Logo } from "./components";
 import { navFor } from "./nav";
 import { ROUTES, preloadRoute } from "./routes";
+import { useSignOut } from "./session";
 import { useTheme } from "./theme";
 
 const avatarTone = (name: string) => `av${name.length % 6}`;
@@ -27,7 +27,7 @@ function ThemeButton() {
 }
 
 export function Shell({ member }: { member: Member }) {
-  const { signOut } = useAuthActions();
+  const signOut = useSignOut();
   const { pathname } = useLocation();
   const route = currentRoute(pathname);
   const items = useMemo(() => navFor(member.role), [member.role]);
@@ -76,7 +76,7 @@ export function Shell({ member }: { member: Member }) {
               <div>
                 <strong>{member.name}</strong>
                 <small>{roles[member.role]}</small>
-                <button type="button" className="link" onClick={() => { void signOut(); }}>{shell.signOut}</button>
+                <button type="button" className="link" onClick={signOut}>{shell.signOut}</button>
               </div>
             </div>
           </div>

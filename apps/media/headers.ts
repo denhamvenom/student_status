@@ -48,6 +48,12 @@ export function contentSecurityPolicy({ convexUrl, r2Host }: HeaderHosts): strin
   return directives.join("; ");
 }
 
+/**
+ * The browser must ask the server for /sw.js every time. A cached copy would hide a new version, and with it the kill switch
+ * (IMPLEMENTATION.md section 2.1, A-L1). `no-cache` still allows the cached copy to be reused after the server confirms it is current.
+ */
+export const SERVICE_WORKER_CACHE_CONTROL = "no-cache";
+
 export function headersFile(hosts: HeaderHosts): string {
   return [
     "/*",
@@ -57,6 +63,8 @@ export function headersFile(hosts: HeaderHosts): string {
     "  X-Frame-Options: DENY",
     "  Cross-Origin-Opener-Policy: same-origin",
     `  Content-Security-Policy: ${contentSecurityPolicy(hosts)}`,
+    "/sw.js",
+    `  Cache-Control: ${SERVICE_WORKER_CACHE_CONTROL}`,
     "",
   ].join("\n");
 }

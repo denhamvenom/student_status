@@ -85,4 +85,11 @@ describe("pinned Content Security Policy", () => {
     expect(file).toContain("Cross-Origin-Opener-Policy: same-origin");
     expect(file).toContain(`Content-Security-Policy: ${policy}`);
   });
+
+  it("serves /sw.js with no-cache, and nothing else with a cache rule", () => {
+    const file = headersFile({ convexUrl: sample });
+    const blocks = file.split(/\n(?=\/)/).map(block => block.trim().split("\n").map(line => line.trim()));
+    expect(blocks.find(block => block[0] === "/sw.js")).toEqual(["/sw.js", "Cache-Control: no-cache"]);
+    expect(blocks.filter(block => block.some(line => line.startsWith("Cache-Control"))).map(block => block[0])).toEqual(["/sw.js"]);
+  });
 });
