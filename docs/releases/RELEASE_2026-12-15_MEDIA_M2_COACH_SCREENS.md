@@ -1,6 +1,6 @@
 # Release 2026-12-15: Venom Media M2 Coach access screens
 
-**Status: prepared on branch `feat/media-m2-grant-ui` at head `b0c4ff8` ([PR #112](https://github.com/denhamvenom/student_status/pull/112)); not merged and not deployed.** The owner approved the merge and the production Convex deploy for this release on 2026-12-15. The merge commit, deploy time and checks are added after release. This PR is stacked on M1 (#111); it is retargeted to main after #111 merges.
+**Status: merged and deployed to production on 2026-12-15 ([PR #112](https://github.com/denhamvenom/student_status/pull/112), merge commit `e194e0985c61bd32d7560704640d04542d1fc0c3`).** The owner approved the merge and the production Convex deploy. The deploy to `amicable-eel-413` ran from the clean release worktree on main, 15:41:49 to 15:42:33 UTC. The PR was retargeted to main after #111 merged.
 
 | Item | Value |
 | --- | --- |
@@ -39,7 +39,7 @@ Results are from the PR body, run on the branch; they were not re-run for this n
 - Dry run first from a clean `wt-release` equal to origin/main, per `docs/REPOSITORY.md` "Production releases".
 - The function spec lists `mediaAccess:statusForPeople`.
 - https://students.team8044.org returns 200 and Users & Roles shows the Venom Media access column.
-- Record the deploy time and the dry-run result here.
+- **Receipt, 2026-12-15:** merged as `e194e09`. Deploy to `amicable-eel-413` ran 15:41:49 to 15:42:33 UTC. The function list went from 683 to 684 (added `mediaAccess.js:statusForPeople`). The dry run showed only that change plus a blank "Change the server's version for Node.js actions" line. The live Venom Status site served the "Venom Media access" screen by about 15:43:28 UTC.
 
 ## Rollback
 Revert the merge commit on main and redeploy main from `wt-release`. The column disappears with the frontend revert. The new query is unused by older code.

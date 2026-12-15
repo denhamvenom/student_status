@@ -1,6 +1,6 @@
 # Release 2026-12-15: Venom Media M3 sign-in rule and app shell
 
-**Status: prepared on branch `feat/media-m3-shell` at head `3bc7f69` ([PR #113](https://github.com/denhamvenom/student_status/pull/113)); not merged and not deployed.** The owner approved the merge and the production Convex deploy for this release on 2026-12-15. The merge commit, deploy time and checks are added after release. This PR is stacked on M1 (#111); it does not depend on M2 (#112) and is retargeted to main after #111 merges.
+**Status: merged and deployed to production on 2026-12-15 ([PR #113](https://github.com/denhamvenom/student_status/pull/113), merge commit `262bd309fbb69b3d757adf20e2e087a4bfdaba76`).** The owner approved the merge and the production Convex deploy. The deploy to `amicable-eel-413` ran from the clean release worktree on main, 15:49:27 to 15:50:10 UTC. The PR was retargeted to main after #111 merged. `MEDIA_SITE_URL` is not set on production, so Venom Media sign-in stays off there until the production Media site (M11).
 
 | Item | Value |
 | --- | --- |
@@ -35,7 +35,7 @@ Results are from the PR body, run on the branch; they were not re-run for this n
 - Dry run first from a clean `wt-release` equal to origin/main, per `docs/REPOSITORY.md` "Production releases".
 - Student Status and VenomTime Google sign-in still work.
 - https://students.team8044.org and https://timeclock.team8044.org return 200.
-- Record the deploy time and the dry-run result here.
+- **Receipt, 2026-12-15:** merged as `262bd30`. Deploy to `amicable-eel-413` ran 15:49:27 to 15:50:10 UTC. The function list stayed at 684 and nothing was removed. The dry run showed only the expected change plus a blank "Change the server's version for Node.js actions" line. `MEDIA_SITE_URL` is not set on production. https://students.team8044.org and https://timeclock.team8044.org both returned 200 with working entry files.
 
 ## Rollback
 Revert the merge commit on main and redeploy main from `wt-release`. Reverting is safe because Media sign-in is off in production.
