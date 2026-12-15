@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { adultMediaView, canSaveChoice, describeChange, savingEndsAccessWarning, studentMediaView, type AdultFacts, type MediaLevel, type MediaLookupState, type MediaStatus, type StudentFacts } from './media-access'
+import { accessNotice, adultMediaView, canSaveChoice, describeChange, saveOutcomeOf, savingEndsAccessWarning, studentMediaView, type AdultFacts, type MediaLevel, type MediaLookupState, type MediaStatus, type StudentFacts } from './media-access'
 
 // What the Coach sees on Adults, Parent staff access and the student record, for every state the server can report.
 const none: MediaStatus = { role: 'none', effectiveRole: 'none', revision: 0 }
@@ -129,4 +129,49 @@ describe('describeChange', () => {
     ['reviewer', 'You are giving Sam Venom Media access as a Reviewer.'],
     ['admin', 'You are giving Sam Venom Media access as an Admin.'],
   ])('%s', (level, sentence) => { expect(describeChange('Sam', level)).toBe(sentence) })
+})
+
+describe('saveOutcomeOf', () => {
+  it.each<{ name: string; stored: 'coach' | 'mentor' | 'parent'; next: 'coach' | 'mentor' | 'parent'; status: MediaLookupState; outcome: 'ended' | 'unknown' | 'unchanged' }>([
+    { name: 'a Mentor with access: it ends', stored: 'mentor', next: 'mentor', status: holds('editor'), outcome: 'ended' },
+    { name: 'a Coach saved as a Mentor: it ends', stored: 'coach', next: 'mentor', status: 'loading', outcome: 'ended' },
+    { name: 'saved while still checking: nobody knows yet', stored: 'mentor', next: 'mentor', status: 'loading', outcome: 'unknown' },
+    { name: 'saved after the check failed: nobody knows', stored: 'parent', next: 'parent', status: 'error', outcome: 'unknown' },
+    { name: 'a Mentor with no access: nothing to end', stored: 'mentor', next: 'mentor', status: none, outcome: 'unchanged' },
+  ])('$name', ({ stored, next, status, outcome }) => {
+    expect(saveOutcomeOf(savingEndsAccessWarning({ name: 'Sam Rivera', storedRole: stored, newRole: next, status }))).toBe(outcome)
+  })
+})
+
+describe('accessNotice (after an Edit access save)', () => {
+  const sam = 'Venom Media access ended for Sam Rivera.'
+  const mayHave = 'Venom Media access may have ended for Sam Rivera.'
+  const check = 'Check their Venom Media access on this page.'
+  type Case = { name: string; outcome: 'ended' | 'unknown'; facts: AdultFacts; status: MediaLookupState; headline: string; next: string | RegExp | null; button: boolean }
+  it.each<Case>([
+    // The saved facts decide, not a list the person may have left: a Coach saved as a Mentor is no longer on the Coaches list.
+    { name: 'a Coach saved as a Mentor, active: gets the way back', outcome: 'ended', facts: { kind: 'mentor', active: true }, status: none, headline: sam, next: 'Choose a level to give it again.', button: true },
+    { name: 'a Coach saved as a Mentor, inactive: turn on Active account first, no button', outcome: 'ended', facts: { kind: 'mentor', active: false }, status: none, headline: sam, next: /^This account is inactive\. Turn on Active account in Edit access first/, button: false },
+    { name: 'a Mentor saved, active: gets the way back', outcome: 'ended', facts: { kind: 'mentor', active: true }, status: ended('reviewer'), headline: sam, next: 'Choose a level to give it again.', button: true },
+    { name: 'an inactive Mentor with an ended grant: says what to turn on, never repeats the remove hint, no button', outcome: 'ended', facts: { kind: 'mentor', active: false }, status: ended('editor'), headline: sam, next: 'This account is inactive. Turn on Active account in Edit access first, then choose a level here.', button: false },
+    { name: 'a Parent whose staff access was removed: add staff access first, no button, no remove hint', outcome: 'ended', facts: { kind: 'parent', active: true, staffAccess: false }, status: ended('reviewer'), headline: sam, next: 'This Parent does not have staff access. Choose Edit access to add Mentor access first, then choose a level here.', button: false },
+    { name: 'a Parent who kept staff access: gets the way back', outcome: 'ended', facts: { kind: 'parent', active: true, staffAccess: true }, status: ended('editor'), headline: sam, next: 'Choose a level to give it again.', button: true },
+    { name: 'the answer has not loaded yet: the next step is held back, so it is announced once', outcome: 'ended', facts: { kind: 'mentor', active: true }, status: 'loading', headline: sam, next: null, button: false },
+    { name: 'the answer could not load: says to check', outcome: 'ended', facts: { kind: 'mentor', active: true }, status: 'error', headline: sam, next: check, button: false },
+    { name: 'outcome unknown, answer still loading: does not claim it ended and holds back the next step', outcome: 'unknown', facts: { kind: 'mentor', active: true }, status: 'loading', headline: mayHave, next: null, button: false },
+    { name: 'outcome unknown, answer could not load: says it may have ended and to check', outcome: 'unknown', facts: { kind: 'mentor', active: true }, status: 'error', headline: mayHave, next: check, button: false },
+    { name: 'outcome unknown, nothing seen ended: says it may have ended and to check, no button', outcome: 'unknown', facts: { kind: 'mentor', active: true }, status: none, headline: mayHave, next: check, button: false },
+    { name: 'outcome unknown, then the grant is seen ended: it says so and offers the way back', outcome: 'unknown', facts: { kind: 'mentor', active: true }, status: ended('editor'), headline: sam, next: 'Choose a level to give it again.', button: true },
+  ])('$name', ({ outcome, facts, status, headline, next, button }) => {
+    const notice = accessNotice({ name: 'Sam Rivera', outcome, facts, status })
+    expect(notice.headline).toBe(headline)
+    if (next instanceof RegExp) expect(notice.next).toMatch(next); else expect(notice.next).toBe(next)
+    expect(notice.give !== null).toBe(button)
+    expect(notice.next ?? '').not.toMatch(/You can still remove their access/)
+  })
+
+  it('the button offers the levels for the saved role, not the one the list showed before', () => {
+    const notice = accessNotice({ name: 'Sam Rivera', outcome: 'ended', facts: { kind: 'mentor', active: true }, status: none })
+    expect(notice.give?.options).toEqual(['none', 'editor', 'reviewer', 'admin'])
+  })
 })

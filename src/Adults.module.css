@@ -18,7 +18,7 @@
 .table td.roleCell { white-space: nowrap; overflow-wrap: normal; }
 .roleHint { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin: -8px 0 16px; }
 .roleHint p { margin: 0; }
-/* A note that must not be missed: a coloured edge and a tinted panel, still readable in light and dark. */
+/* A note that must not be missed: a colored edge and a tinted panel, still readable in light and dark. */
 .callout { --tone: var(--chip-warning); margin: 0; padding: 12px 14px; border: 1px solid var(--border-default); border-left: 4px solid var(--tone); border-radius: 8px; background: var(--surface-metal); }
 .callout p { margin: 0; }
 .callout > button { margin-top: 10px; }
@@ -26,6 +26,8 @@
 /* An empty live region still takes a grid gap; pull the next item back up. */
 .liveSlot:empty { margin-top: -14px; }
 .notices { display: grid; gap: 10px; margin-bottom: 14px; }
+/* The status area stays on the page when it is empty (so a screen reader hears what is added), but takes no room. */
+.notices:empty { margin: 0; }
 .dialog { width: min(520px, calc(100vw - 32px)); max-height: 90vh; overflow-y: auto; padding: 24px; }
 .invites > div { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding: 14px 0; border-bottom: 1px solid var(--border-default); }
 .invites > div > div { min-width: 0; }

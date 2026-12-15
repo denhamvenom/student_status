@@ -43,6 +43,8 @@ export const mediaCopy = {
   parentEnds: 'Their access ends when a new season starts, and if you change their staff access. Come back here to give it again.',
   studentEnds: 'Their access ends when a new season starts, and if they leave the current roster. Come back here to give it again.',
   endedNotice: (name: string) => `Venom Media access ended for ${name}.`,
+  // Shown instead of endedNotice when Save was pressed before the access could be checked, so nobody knows yet.
+  mayHaveEndedNotice: (name: string) => `Venom Media access may have ended for ${name}.`,
   endedNext: 'Choose a level to give it again.',
   endedCheck: 'Check their Venom Media access on this page.',
   giveAccessAgain: 'Give Venom Media access again',
@@ -75,6 +77,42 @@ export function savingEndsAccessWarning(input: { name: string; storedRole: AppRo
   if (status === 'error') return { tone: 'warning', ends: false, text: `Saving may end ${name}’s Venom Media access. It could not be checked. After saving, check it on this page.` }
   if (status.effectiveRole === 'none') return null
   return { tone: 'warning', ends: true, text: `Saving ends ${name}’s Venom Media access as ${article(status.effectiveRole)} ${levelLabel(status.effectiveRole)}, even if you don’t change anything about Venom Media. After saving, choose a level again on this page.` }
+}
+
+/**
+ * What a save did to Venom Media access, as the form knew it when Save was pressed.
+ * ended: the warning said it would end. unknown: it could not say (still checking, or could not load). unchanged: no warning was shown.
+ */
+export type SaveOutcome = 'ended' | 'unknown' | 'unchanged'
+
+/** Reads the outcome off the warning that was showing when Save was pressed. A warning that is not certain (`ends` false) means unknown. */
+export function saveOutcomeOf(warning: EditWarning): SaveOutcome {
+  if (!warning) return 'unchanged'
+  return warning.ends ? 'ended' : 'unknown'
+}
+
+/** What the notice after a save says: a headline, a next step once Venom Media access has loaded, and the view that backs the give-again button (null means no button). */
+export type AccessNotice = { headline: string; next: string | null; give: MediaView | null }
+
+const removeHint = ' You can still remove their access.'
+
+/**
+ * Decides the notice shown after an Edit access save that ended, or may have ended, someone's Venom Media access.
+ * `facts` are the person's role and active state as they were saved, not as a filtered list shows them now: a Coach saved as a Mentor
+ * has left the Coaches list, but still gets the way back. Nothing about what to do next is said until `status` has loaded, so a screen
+ * reader hears it once. The notice never says "You can still remove their access": the person's row says that.
+ */
+export function accessNotice(input: { name: string; outcome: Exclude<SaveOutcome, 'unchanged'>; facts: AdultFacts; status: MediaLookupState }): AccessNotice {
+  const { name, outcome, facts, status } = input
+  const may = { headline: mediaCopy.mayHaveEndedNotice(name), next: mediaCopy.endedCheck, give: null }
+  const ended = { headline: mediaCopy.endedNotice(name) }
+  if (status === 'loading') return outcome === 'ended' ? { ...ended, next: null, give: null } : { headline: may.headline, next: null, give: null }
+  if (status === 'error') return outcome === 'ended' ? { ...ended, next: mediaCopy.endedCheck, give: null } : may
+  const view = adultMediaView(facts, status)
+  // Not sure at save time, and the grant is not seen ended now: do not claim it ended.
+  if (outcome === 'unknown' && view.state !== 'ended') return may
+  if (view.options.some(level => level !== 'none')) return { ...ended, next: mediaCopy.endedNext, give: view }
+  return { ...ended, next: view.message ? view.message.replace(removeHint, '') : mediaCopy.endedCheck, give: null }
 }
 
 export type MediaView = {
