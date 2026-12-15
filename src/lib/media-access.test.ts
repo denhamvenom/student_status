@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest'
+import { adultMediaView, canSaveChoice, describeChange, savingEndsAccessWarning, studentMediaView, type AdultFacts, type MediaLevel, type MediaLookupState, type MediaStatus, type StudentFacts } from './media-access'
+
+// What the Coach sees on Adults, Parent staff access and the student record, for every state the server can report.
+const none: MediaStatus = { role: 'none', effectiveRole: 'none', revision: 0 }
+const holds = (role: MediaLevel, revision = 1): MediaStatus => ({ role, effectiveRole: role, revision })
+const ended = (role: MediaLevel): MediaStatus => ({ role, effectiveRole: 'none', revision: 2 })
+
+describe('adultMediaView', () => {
+  it.each<{ name: string; adult: AdultFacts; status: MediaStatus; label: string; options: MediaLevel[]; choice: MediaLevel }>([
+    { name: 'a Coach has full access and nothing to change', adult: { kind: 'coach', active: true }, status: none, label: 'Full access (Coach)', options: [], choice: 'admin' },
+    { name: 'a Coach with an old stored grant still shows full access', adult: { kind: 'coach', active: true }, status: ended('editor'), label: 'Full access (Coach)', options: [], choice: 'admin' },
+    { name: 'a Mentor with no access can be given any level', adult: { kind: 'mentor', active: true }, status: none, label: 'None', options: ['none', 'editor', 'reviewer', 'admin'], choice: 'none' },
+    { name: 'a Mentor Reviewer shows Reviewer and can be changed to any level', adult: { kind: 'mentor', active: true }, status: holds('reviewer'), label: 'Reviewer', options: ['none', 'editor', 'reviewer', 'admin'], choice: 'reviewer' },
+    { name: 'a Mentor Admin shows Admin', adult: { kind: 'mentor', active: true }, status: holds('admin'), label: 'Admin', options: ['none', 'editor', 'reviewer', 'admin'], choice: 'admin' },
+    { name: 'a Parent with staff access gets Editor or Reviewer, never Admin', adult: { kind: 'parent', active: true, staffAccess: true }, status: holds('editor'), label: 'Editor', options: ['none', 'editor', 'reviewer'], choice: 'editor' },
+    { name: 'a Parent with staff access and no grant', adult: { kind: 'parent', active: true, staffAccess: true }, status: none, label: 'None', options: ['none', 'editor', 'reviewer'], choice: 'none' },
+    { name: 'a Parent without staff access and no grant has no choices', adult: { kind: 'parent', active: true, staffAccess: false }, status: none, label: 'None', options: [], choice: 'none' },
+    { name: 'a Parent who lost staff access can only have the old access removed', adult: { kind: 'parent', active: true, staffAccess: false }, status: ended('reviewer'), label: 'Ended (was Reviewer)', options: ['none'], choice: 'none' },
+    { name: 'an inactive Mentor with no access has no choices', adult: { kind: 'mentor', active: false }, status: none, label: 'None', options: [], choice: 'none' },
+    { name: 'an inactive Mentor with an old grant (the server says effective none) shows it ended and can only have it removed', adult: { kind: 'mentor', active: false }, status: ended('editor'), label: 'Ended (was Editor)', options: ['none'], choice: 'none' },
+    { name: 'an inactive Parent with staff access and an ended grant can only have it removed', adult: { kind: 'parent', active: false, staffAccess: true }, status: ended('editor'), label: 'Ended (was Editor)', options: ['none'], choice: 'none' },
+  ])('$name', ({ adult, status, label, options, choice }) => {
+    const view = adultMediaView(adult, status)
+    expect({ label: view.label, options: view.options, choice: view.choice }).toEqual({ label, options, choice })
+  })
+
+  it('an ended Mentor grant says it ended, preselects the old level and offers to give it again', () => {
+    const view = adultMediaView({ kind: 'mentor', active: true }, ended('admin'))
+    expect(view).toMatchObject({ state: 'ended', label: 'Ended (was Admin)', choice: 'admin', givesAgain: true })
+    expect(view.message).toMatch(/Their Admin access ended/)
+    expect(view.message).toMatch(/give it again/)
+  })
+
+  it.each<{ name: string; adult: AdultFacts; status: MediaStatus; says: RegExp }>([
+    { name: 'a Parent without staff access: give staff access first', adult: { kind: 'parent', active: true, staffAccess: false }, status: none, says: /does not have staff access\. Choose Edit access to add Mentor access first/ },
+    { name: 'an inactive account: reactivate first', adult: { kind: 'mentor', active: false }, status: none, says: /Turn on Active account in Edit access first/ },
+    { name: 'an inactive Parent: reactivate the account', adult: { kind: 'parent', active: false, staffAccess: true }, status: none, says: /Reactivate the account first/ },
+    { name: 'removal stays possible and is said so', adult: { kind: 'mentor', active: false }, status: ended('reviewer'), says: /You can still remove their access\./ },
+    { name: 'a Coach cannot be changed', adult: { kind: 'coach', active: true }, status: none, says: /always have full access/ },
+  ])('explains why choices are limited: $name', ({ adult, status, says }) => {
+    expect(adultMediaView(adult, status).message).toMatch(says)
+  })
+
+  it('says when the access ends by itself, differently for a Mentor and a Parent', () => {
+    expect(adultMediaView({ kind: 'mentor', active: true }, none).endsNote).toMatch(/with Edit access, their Venom Media access ends/)
+    expect(adultMediaView({ kind: 'parent', active: true, staffAccess: true }, none).endsNote).toMatch(/change their staff access.*new season starts/)
+  })
+
+  it('names the season as a reason an access ended only for a Parent', () => {
+    expect(adultMediaView({ kind: 'mentor', active: true }, ended('editor')).message).not.toMatch(/season/)
+    expect(adultMediaView({ kind: 'parent', active: true, staffAccess: true }, ended('editor')).message).toMatch(/season/)
+  })
+})
+
+describe('studentMediaView', () => {
+  const ready: StudentFacts = { rosterActive: true, signIn: 'linked', signInAccess: 'active' }
+  it.each<{ name: string; student: StudentFacts; status: MediaStatus; label: string; options: MediaLevel[]; says?: RegExp }>([
+    { name: 'a student with a sign-in gets None, Editor or Reviewer and never Admin', student: ready, status: none, label: 'None', options: ['none', 'editor', 'reviewer'] },
+    { name: 'a student Editor', student: ready, status: holds('editor'), label: 'Editor', options: ['none', 'editor', 'reviewer'] },
+    { name: 'a student with no sign-in yet is told to give an invitation code on Join requests', student: { rosterActive: true, signIn: 'unlinked', signInAccess: 'unknown' }, status: none, label: 'None', options: [], says: /invitation code on Join requests/ },
+    { name: 'an off-roster student with no access has no choices', student: { ...ready, rosterActive: false }, status: none, label: 'None', options: [], says: /archived\. Choose Reactivate student on this record first/ },
+    { name: 'an off-roster student with an old grant shows it ended and can only have it removed', student: { ...ready, rosterActive: false }, status: ended('reviewer'), label: 'Ended (was Reviewer)', options: ['none'], says: /You can still remove their access\./ },
+    { name: 'a turned-off sign-in with no access has no choices', student: { ...ready, signInAccess: 'inactive' }, status: none, label: 'None', options: [], says: /sign-in is turned off/ },
+    { name: 'a turned-off sign-in with an old grant shows it ended and can only have it removed', student: { ...ready, signInAccess: 'inactive' }, status: ended('editor'), label: 'Ended (was Editor)', options: ['none'] },
+    { name: 'a sign-in that could not be checked', student: { ...ready, signIn: 'unavailable' }, status: none, label: 'None', options: [], says: /could not be checked/ },
+    { name: 'an ended grant (new season) says it ended and can be given again', student: ready, status: ended('editor'), label: 'Ended (was Editor)', options: ['none', 'editor', 'reviewer'], says: /Their Editor access ended/ },
+  ])('$name', ({ student, status, label, options, says }) => {
+    const view = studentMediaView(student, status)
+    expect(view.label).toBe(label)
+    expect(view.options).toEqual(options)
+    if (says) expect(view.message).toMatch(says)
+  })
+
+  it('checks the roster before the sign-in, as the server does', () => {
+    expect(studentMediaView({ rosterActive: false, signIn: 'unlinked', signInAccess: 'unknown' }, none).message).toMatch(/archived/)
+  })
+})
+
+describe('canSaveChoice', () => {
+  it.each<{ name: string; facts: AdultFacts; status: MediaStatus; choice: MediaLevel; can: boolean }>([
+    { name: 'the level already held changes nothing', facts: { kind: 'mentor', active: true }, status: holds('editor'), choice: 'editor', can: false },
+    { name: 'a new level can be saved', facts: { kind: 'mentor', active: true }, status: holds('editor'), choice: 'reviewer', can: true },
+    { name: 'None when there is nothing to remove changes nothing', facts: { kind: 'mentor', active: true }, status: none, choice: 'none', can: false },
+    { name: 'the same level as an ended grant gives it again', facts: { kind: 'mentor', active: true }, status: ended('editor'), choice: 'editor', can: true },
+    { name: 'a level that is not offered is refused', facts: { kind: 'parent', active: true, staffAccess: true }, status: none, choice: 'admin', can: false },
+    { name: 'a Parent without staff access cannot be given anything', facts: { kind: 'parent', active: true, staffAccess: false }, status: none, choice: 'editor', can: false },
+  ])('$name', ({ facts, status, choice, can }) => {
+    expect(canSaveChoice(adultMediaView(facts, status), status, choice)).toBe(can)
+  })
+})
+
+describe('savingEndsAccessWarning', () => {
+  const warns = 'Saving ends Sam Rivera’s Venom Media access, even if you don’t change anything about Venom Media. After saving, choose a level again on this page.'
+  const coachEnds = 'Saving ends Sam Rivera’s full Venom Media access. After saving, choose a level for them on this page.'
+  const cautious = 'Saving may end Sam Rivera’s Venom Media access. It could not be checked. After saving, check it on this page.'
+  type Case = { name: string; stored: 'coach' | 'mentor' | 'parent'; next: 'coach' | 'mentor' | 'parent'; status: MediaLookupState; expect: { tone: 'checking' | 'warning'; text: string } | null }
+  it.each<Case>([
+    { name: 'a Mentor with access, saved as a Mentor', stored: 'mentor', next: 'mentor', status: holds('editor'), expect: { tone: 'warning', text: warns } },
+    { name: 'a Parent with access', stored: 'parent', next: 'parent', status: holds('reviewer'), expect: { tone: 'warning', text: warns } },
+    { name: 'a Mentor with no access', stored: 'mentor', next: 'mentor', status: none, expect: null },
+    { name: 'a Mentor whose grant already ended', stored: 'mentor', next: 'mentor', status: ended('editor'), expect: null },
+    { name: 'a Mentor with access, saved as a Coach (a Coach has full access anyway)', stored: 'mentor', next: 'coach', status: holds('editor'), expect: null },
+    { name: 'a Coach saved as a Coach', stored: 'coach', next: 'coach', status: none, expect: null },
+    { name: 'a Coach saved as a Mentor loses full access, whatever the lookup says', stored: 'coach', next: 'mentor', status: 'error', expect: { tone: 'warning', text: coachEnds } },
+    { name: 'a Coach saved as a Mentor while the lookup loads', stored: 'coach', next: 'mentor', status: 'loading', expect: { tone: 'warning', text: coachEnds } },
+    { name: 'a lookup still loading says it is checking', stored: 'mentor', next: 'mentor', status: 'loading', expect: { tone: 'checking', text: 'Checking Venom Media access…' } },
+    { name: 'a lookup that failed warns cautiously instead of saying nothing', stored: 'mentor', next: 'mentor', status: 'error', expect: { tone: 'warning', text: cautious } },
+    { name: 'a Parent whose lookup failed', stored: 'parent', next: 'parent', status: 'error', expect: { tone: 'warning', text: cautious } },
+  ])('$name', ({ stored, next, status, expect: expected }) => {
+    expect(savingEndsAccessWarning({ name: 'Sam Rivera', storedRole: stored, newRole: next, status })).toEqual(expected)
+  })
+})
+
+describe('describeChange', () => {
+  it.each<[MediaLevel, string]>([
+    ['none', 'You are ending Sam’s Venom Media access.'],
+    ['editor', 'You are giving Sam Venom Media access as an Editor.'],
+    ['reviewer', 'You are giving Sam Venom Media access as a Reviewer.'],
+    ['admin', 'You are giving Sam Venom Media access as an Admin.'],
+  ])('%s', (level, sentence) => { expect(describeChange('Sam', level)).toBe(sentence) })
+})
