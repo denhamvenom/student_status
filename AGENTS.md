@@ -18,9 +18,9 @@ Student Status (shown to people as Venom Status) helps Team 8044 Coaches, Mentor
 
 - Bun; React Router 7 Data Mode SPA; Vite; strict TypeScript; Tailwind 4; shadcn Base UI. Convex is the only domain backend.
 - Keep the approved architecture; do not add frameworks, databases or infrastructure without a task requirement.
-- Student Status stays at repository root: `bun run dev`; Timeclock: `bun run dev:timeclock`.
-- `bun run check` runs lint, types, tests and Student Status build; `bun run check:timeclock` checks Timeclock.
-- `bun run cloudflare:check` and `bun run cloudflare:timeclock` are packaging dry-runs.
+- Student Status stays at repository root: `bun run dev`; Timeclock: `bun run dev:timeclock`; Venom Media: `bun run dev:media` (port 5175).
+- `bun run check` runs lint, types, tests and Student Status build; `bun run check:timeclock` checks Timeclock; `bun run check:media` lints, tests and builds Venom Media (`bun run build:media` builds it alone).
+- `bun run cloudflare:check`, `bun run cloudflare:timeclock` and `bun run cloudflare:media` are packaging dry-runs.
 - `start.ps1 -Mode Dev` and `bun run dev:backend` synchronize Convex; frontend-only work must not start a backend watcher.
 
 ## Code map

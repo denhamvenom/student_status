@@ -17,7 +17,11 @@
     "dev:timeclock": "bun run --cwd apps/timeclock dev",
     "check:timeclock": "bun run --cwd apps/timeclock check",
     "build:timeclock": "bun run --cwd apps/timeclock build",
-    "cloudflare:timeclock": "bun run --cwd apps/timeclock cloudflare:check"
+    "cloudflare:timeclock": "bun run --cwd apps/timeclock cloudflare:check",
+    "dev:media": "bun run --cwd apps/media dev",
+    "check:media": "bun run --cwd apps/media check",
+    "build:media": "bun run --cwd apps/media build",
+    "cloudflare:media": "bun run --cwd apps/media cloudflare:check"
   },
   "dependencies": {
     "@auth/core": "^0.41.3",

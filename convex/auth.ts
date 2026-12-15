@@ -50,7 +50,7 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
     async redirect({ redirectTo }) {
       const studentSite = env.SITE_URL;
       if (!studentSite) throw new Error("SITE_URL is not configured");
-      return allowedAuthRedirect(redirectTo, studentSite, env.TIMECLOCK_SITE_URL);
+      return allowedAuthRedirect(redirectTo, { studentSite, timeclockSite: env.TIMECLOCK_SITE_URL, mediaSite: env.MEDIA_SITE_URL });
     },
   },
 });
