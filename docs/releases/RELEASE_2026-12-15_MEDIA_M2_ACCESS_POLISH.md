@@ -1,6 +1,6 @@
 # Release 2026-12-15: Venom Media M2 access polish
 
-**Status: Pull request open, awaiting the owner’s merge.** Prepared on branch `feat/media-m2-polish` at head `c7aa3bf` (commits `f47c277`, `f7af0be`, `21ef39b`, `c7aa3bf`). Not merged and not deployed. The merge commit, deploy time and checks are added after release.
+**Status: merged and deployed to production on 2026-12-15 ([PR #115](https://github.com/denhamvenom/student_status/pull/115), merge commit `0ca1ba32853bd8cfac591a622c672156179edc31`).** The owner approved the merge. No Convex change in this note. The Venom Status change went live with the production deploy from main at `150d632` (20:08:01 to 20:08:47 UTC, see M4).
 
 | Item | Value |
 | --- | --- |
@@ -33,7 +33,7 @@ Results are from the work on the branch (round 3); they were not re-run for this
 - Dry run first from a clean `wt-release` equal to origin/main, per `docs/REPOSITORY.md` “Production releases”.
 - Users & Roles and Parent staff access open and save as before.
 - https://students.team8044.org and https://timeclock.team8044.org return 200.
-- Record the deploy time and the dry-run result here. Pending.
+- **Receipt, 2026-12-15:** merged as `0ca1ba3`. Released from main at `150d632`. No Convex change in this note. By 20:08:59 UTC the live Venom Status bundle contained the new strings "Their Venom Media access ends too" and "Show Mentors and Travel Leads". https://students.team8044.org and https://timeclock.team8044.org both returned 200 with working entry files.
 
 ## Rollback
 Revert the merge commit on main and redeploy main from `wt-release`. There is no Convex change to undo.
