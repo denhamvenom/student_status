@@ -38,8 +38,9 @@ describe("registerServiceWorker", () => {
     module.registerServiceWorker();
     await vi.waitFor(() => expect(container.register).toHaveBeenCalled());
     await Promise.resolve();
-    return { container, doc };
+    return { container, doc, module };
   }
+  const takeover = (container: EventTarget) => container.dispatchEvent(new Event("controllerchange"));
 
   beforeEach(() => { vi.resetModules(); vi.useFakeTimers(); vi.setSystemTime(new Date("2026-12-15T12:00:00Z")); reload.mockClear(); });
   afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
@@ -54,6 +55,51 @@ describe("registerServiceWorker", () => {
   it("does not reload on the first visit, when the worker only now takes control (or a kill switch takes over)", async () => {
     const { container } = await start(null);
     container.dispatchEvent(new Event("controllerchange"));
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("a first-visit tab that taps Update reloads once when the new version takes over", async () => {
+    const { container, module } = await start(null);
+    takeover(container); // the first worker arrives and claims the tab: not an update
+    expect(reload).not.toHaveBeenCalled();
+    container.registration.waiting = { postMessage: vi.fn() };
+    expect(module.applyUpdate()).toBe(true);
+    takeover(container);
+    takeover(container);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("a first-visit tab that taps Update reloads even if it never saw the first takeover", async () => {
+    const { container, module } = await start(null);
+    container.registration.waiting = { postMessage: vi.fn() };
+    module.applyUpdate();
+    takeover(container);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("a first-visit tab that does not tap Update does not reload on its first takeover, but does on a later one", async () => {
+    const { container } = await start(null);
+    takeover(container);
+    expect(reload).not.toHaveBeenCalled();
+    takeover(container); // an update that another tab applied
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("does not reload twice when the tab had a controller and also asked for the update", async () => {
+    const { container, module } = await start({});
+    container.registration.waiting = { postMessage: vi.fn() };
+    module.applyUpdate();
+    takeover(container);
+    takeover(container);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("forgets the request when the new version never takes over, so a later first takeover does not reload", async () => {
+    const { container, module } = await start(null);
+    container.registration.waiting = { postMessage: vi.fn() };
+    module.applyUpdate();
+    await vi.advanceTimersByTimeAsync(8000);
+    takeover(container);
     expect(reload).not.toHaveBeenCalled();
   });
 

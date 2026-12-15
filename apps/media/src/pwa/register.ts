@@ -7,6 +7,8 @@ export type UpdateState = { status: "none" } | { status: "ready" } | { status: "
 let updateState: UpdateState = { status: "none" };
 let registration: ServiceWorkerRegistration | null = null;
 let reloading = false;
+/** Set when the person taps Update in this tab: the takeover that follows is the one they asked for, so this tab reloads into it. */
+let updateRequested = false;
 let lastUpdateCheck: number | null = null;
 const APPLY_TIMEOUT_MS = 8000;
 /** A page that stays open is asked whether a new version exists when it comes back to the front, at most this often. */
@@ -23,11 +25,15 @@ export function shouldCheckForUpdate(lastCheckedAt: number | null, now: number, 
 /** Registers the worker. A new version that finishes installing while a worker is already in charge raises the update prompt. */
 export function registerServiceWorker() {
   if (!import.meta.env.PROD || typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
-  // A new version can take over because the person tapped Update in another tab. Every open tab then reloads once, so none keeps
-  // running old scripts against the new worker. Not on the first visit (no worker was in charge), which also keeps a kill switch from looping.
-  const hadController = !!navigator.serviceWorker.controller;
+  // A new version can take over because the person tapped Update in this tab or another one. A tab then reloads once, so none keeps
+  // running old scripts against the new worker. A tab reloads when it asked for the update, when a worker already controlled it at
+  // load, or when it has already seen its first takeover (the first one, on a first visit, is the worker arriving, not an update).
+  // A first visit therefore never reloads by itself, and a kill switch, which takes nothing over on a first visit, cannot loop.
+  let controlled = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!hadController || reloading) return;
+    const shouldReload = (controlled || updateRequested) && !reloading;
+    controlled = true;
+    if (!shouldReload) return;
     reloading = true;
     window.location.reload();
   });
@@ -59,10 +65,11 @@ export function registerServiceWorker() {
 export function applyUpdate(): boolean {
   const waiting = registration?.waiting;
   if (!waiting) return false;
+  updateRequested = true;
   setUpdate({ status: "applying" });
   waiting.postMessage({ type: "SKIP_WAITING" });
   // If the new version never takes over, put the Update button back instead of leaving it stuck on "Updating…".
-  window.setTimeout(() => { if (!reloading) setUpdate({ status: "ready" }); }, APPLY_TIMEOUT_MS);
+  window.setTimeout(() => { if (!reloading) { updateRequested = false; setUpdate({ status: "ready" }); } }, APPLY_TIMEOUT_MS);
   return true;
 }
 
