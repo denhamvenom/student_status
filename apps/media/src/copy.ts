@@ -25,6 +25,7 @@ export const noAccess = {
 
 export const failures = {
   load: "Venom Media could not load. Try again. If it keeps happening, contact a Coach.",
+  screen: "This screen could not load. Try again. If it keeps happening, contact a Coach.",
   start: "Venom Media could not start. Contact a Coach.",
   tryAgain: "Try again",
   signOut: "Sign out",
@@ -35,7 +36,8 @@ export const shell = {
   mainNav: "Main",
   newPost: "New post",
   signOut: "Sign out",
-  switchTheme: "Switch light or dark mode",
+  switchToDark: "Switch to dark mode",
+  switchToLight: "Switch to light mode",
 } as const;
 
 export const roles = {
@@ -61,13 +63,17 @@ export const pages = {
 export const empty = {
   calendar: "No posts",
   mine: "No posts yet",
-  compose: "None",
+  compose: "New post",
   composeShared: "No media",
   review: "Nothing to review",
   reviewPost: "Post not found",
   media: "No media",
-  directory: "None",
-  templates: "None",
+} as const;
+
+/** The one plain line under an empty screen that has somewhere to start, or that is not built yet. */
+export const emptyNote = {
+  calendar: "Scheduled posts show here. Start with New post.",
+  compose: "Writing posts isn’t available yet.",
 } as const;
 
 export const settings = {
@@ -78,6 +84,118 @@ export const settings = {
 } as const;
 
 export const backToReview = "Back to Review queue";
+
+/** What each placeholder in a caption template is called on screen. The stored text is never shown (DESIGN.md section 5, "Chip field"). Indexing it by CaptionField fails to compile when a field has no name. */
+export const fieldNames = {
+  "event.name": "Event name",
+  "event.date": "Event date",
+  "event.time": "Start time",
+  "event.location": "Location",
+  "event.when": "Time until",
+  "team.number": "Team number",
+  "sponsor.name": "Sponsor name",
+  "student.name": "Student name",
+  "student.subteam": "Subteam",
+} as const;
+
+/** Shared by the dialogs on the Directory and Templates screens. */
+export const dialogs = {
+  close: "Close",
+  cancel: "Cancel",
+  save: "Save",
+  saving: "Saving…",
+  undo: "Undo",
+  discardTitle: "Discard changes?",
+  discard: "Discard",
+  keepEditing: "Keep editing",
+} as const;
+
+export const directory = {
+  searchLabel: "Search directory",
+  searchPlaceholder: "Search",
+  addEntry: "Add entry",
+  typeGroup: "Directory type",
+  all: "All",
+  categories: {
+    first: "FIRST & programs",
+    teams: "Teams",
+    sponsors: "Sponsors",
+    companies: "Companies",
+    schools: "Schools & community",
+    media: "Media",
+  },
+  empty: "No entries",
+  noMatches: "No matches",
+  showMore: "Show more entries",
+  verified: "Verified",
+  notVerified: "Not verified",
+  notSet: "Not set",
+  loadFailed: "Directory could not load. Try again. If it keeps happening, contact a Coach.",
+  favorite: (name: string) => `Favorite: ${name}`,
+  favoriteFailed: "Your favorites didn’t change. Try again.",
+  entryCount: (count: number) => (count === 1 ? "1 entry" : `${count} entries`),
+  copy: "Copy",
+  copyValue: (value: string) => `Copy ${value}`,
+  copied: (value: string) => `Copied ${value}`,
+  copyFailed: "Couldn’t copy. Select the text and copy it.",
+  instagram: "Instagram",
+  facebook: "Facebook Page",
+  teamNumber: "Team number",
+  addTitle: "Add entry",
+  editTitle: "Edit entry",
+  fields: {
+    name: "Name",
+    category: "Type",
+    instagramHandle: "Instagram handle",
+    facebookPageName: "Facebook Page name",
+    frcTeamNumber: "Team number",
+    instagramUserId: "Instagram account ID",
+    facebookPageId: "Facebook Page ID",
+  },
+  handlePlaceholder: "denhamvenom",
+  saved: "Entry saved",
+  archive: "Archive entry",
+  archived: (name: string) => `Archived “${name}”`,
+  verify: "Verify",
+  saveAndVerify: "Save and verify",
+  unverify: "Remove verified mark",
+  saveAndUnverify: "Save and remove verified mark",
+  organizationsOnly: "Organizations only. Never add a person or a student.",
+  more: "More",
+  verifiedToast: (name: string) => `Verified “${name}”`,
+  unverifiedToast: (name: string) => `Removed the verified mark from “${name}”`,
+  nameMissing: "Add a name.",
+  saveFailed: "That didn’t save. Try again. If it keeps happening, contact a Coach.",
+} as const;
+
+export const templates = {
+  listLabel: "Caption templates",
+  newTemplate: "New template",
+  empty: "No templates",
+  loadFailed: "Templates could not load. Try again. If it keeps happening, contact a Coach.",
+  useInPost: "Use in post",
+  edit: "Edit",
+  facebookLabel: "Facebook:",
+  newTitle: "New template",
+  editTitle: "Edit template",
+  name: "Name",
+  instagramText: "Instagram text",
+  facebookText: "Facebook text",
+  facebookPlaceholder: "Same as Instagram",
+  captionPlaceholder: "Caption…",
+  hashtags: "Hashtags",
+  hashtagsPlaceholder: "#FRC8044 #DenhamVenom",
+  nameMissing: "Give the template a name.",
+  bodyMissing: "Write the Instagram text.",
+  hashtagsInvalid: "Each hashtag can use only letters, numbers and underscores.",
+  insertField: "Insert field",
+  insertFieldIn: (field: string) => `Insert field in ${field}`,
+  saveTemplate: "Save template",
+  saved: "Template saved",
+  archive: "Archive template",
+  archived: (name: string) => `Archived “${name}”`,
+  saveFailed: "That didn’t save. Try again. If it keeps happening, contact a Coach.",
+} as const;
 
 // ---- Install help and the update prompt (M3a, src/pwa) ----
 

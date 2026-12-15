@@ -1,0 +1,63 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { pausableTimeout, type PausableTimeout } from "./toastTimer";
+import { pushToast } from "./toastQueue";
+
+export type ToastTone = "ok" | "error";
+/** A button in the toast, such as Undo. It runs once and the toast goes away. */
+export type ToastAction = { label: string; run: () => void };
+type Toast = { id: number; text: string; tone: ToastTone; action?: ToastAction };
+
+const SHOW_MS = 4000;
+const ACTION_MS = 8000;
+const ERROR_MS = 7000;
+
+/**
+ * Short messages at the bottom right (DESIGN.md section 8, "Toasts"). The screen renders `region` once and calls `show`.
+ * One live region announces each message. A toast with an action stays longer, so there is time to use it, and
+ * none goes away while the pointer is on it or focus is in it. Timers are cleared when the screen closes.
+ */
+export function useToasts(): { show: (text: string, tone?: ToastTone, action?: ToastAction) => void; region: ReactNode } {
+  const [items, setItems] = useState<Toast[]>([]);
+  const next = useRef(0);
+  const timers = useRef(new Map<number, PausableTimeout>());
+  // The ids on screen, oldest first: the same list as `items`, kept here so a new toast can tell which ones it pushes out.
+  const shown = useRef<number[]>([]);
+
+  useEffect(() => {
+    const active = timers.current;
+    return () => { active.forEach(timer => timer.cancel()); active.clear(); };
+  }, []);
+
+  const dismiss = useCallback((id: number) => {
+    timers.current.get(id)?.cancel();
+    timers.current.delete(id);
+    shown.current = shown.current.filter(other => other !== id);
+    setItems(current => current.filter(item => item.id !== id));
+  }, []);
+
+  const show = useCallback((text: string, tone: ToastTone = "ok", action?: ToastAction) => {
+    const id = next.current++;
+    const { ids, dropped } = pushToast(shown.current, id);
+    // A toast pushed out is gone for good, so its timer is cancelled and removed with it.
+    for (const gone of dropped) { timers.current.get(gone)?.cancel(); timers.current.delete(gone); }
+    shown.current = ids;
+    setItems(current => [...current.filter(item => !dropped.includes(item.id)), { id, text, tone, ...(action ? { action } : {}) }]);
+    timers.current.set(id, pausableTimeout(action ? ACTION_MS : tone === "error" ? ERROR_MS : SHOW_MS, () => dismiss(id)));
+  }, [dismiss]);
+
+  const region = (
+    <div className="toasts" role="status" aria-live="polite" aria-atomic="false">
+      {items.map(({ id, text, tone, action }) => (
+        <div
+          key={id} className={`toast ${tone}`}
+          onPointerEnter={() => timers.current.get(id)?.hold("pointer", true)} onPointerLeave={() => timers.current.get(id)?.hold("pointer", false)}
+          onFocus={() => timers.current.get(id)?.hold("focus", true)} onBlur={() => timers.current.get(id)?.hold("focus", false)}
+        >
+          <span>{text}</span>
+          {action ? <button type="button" onClick={() => { dismiss(id); action.run(); }}>{action.label}</button> : null}
+        </div>
+      ))}
+    </div>
+  );
+  return { show, region };
+}

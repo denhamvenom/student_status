@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { useNavigate } from "react-router";
 import { useAuthActions } from "@convex-dev/auth/react";
 
 /** Tab-only storage for the development sign-in key. Defined here, not in the development panel, so signing out clears it from production code too. */
@@ -38,6 +39,8 @@ export type SignOutSteps = {
   clearKey: () => void;
   /** Removes this browser's sign-in keys. Runs only when the server sign-out failed or stalled. */
   clearTokens: () => void;
+  /** Replaces the address with the start page, so the sign-in screen does not show the address of the screen the person left. Runs only after a clean sign-out. */
+  goHome: () => void;
   /** Loads the app again, signed out. Runs only when the server sign-out failed or stalled. */
   restart: () => void;
   timeoutMs?: number;
@@ -47,13 +50,16 @@ export type SignOutSteps = {
  * Signs out, but gives up waiting after `timeoutMs`. If the server sign-out fails or stalls, the sign-in keys are removed from this
  * browser anyway and the app restarts signed out, so Sign out never leaves the person signed in on a shared device. Never rejects.
  */
-export async function signOutWithin({ signOut, clearKey, clearTokens, restart, timeoutMs = SIGN_OUT_TIMEOUT_MS }: SignOutSteps): Promise<"signedOut" | "forced"> {
+export async function signOutWithin({ signOut, clearKey, clearTokens, goHome, restart, timeoutMs = SIGN_OUT_TIMEOUT_MS }: SignOutSteps): Promise<"signedOut" | "forced"> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stalled = new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), timeoutMs); });
   const finished = Promise.resolve().then(signOut).then(() => true as const, () => false as const);
   const signedOut = await Promise.race([finished, stalled]).finally(() => clearTimeout(timer));
   clearKey();
-  if (signedOut) return "signedOut";
+  if (signedOut) {
+    goHome();
+    return "signedOut";
+  }
   clearTokens();
   restart();
   return "forced";
@@ -62,7 +68,8 @@ export async function signOutWithin({ signOut, clearKey, clearTokens, restart, t
 /** Signs out, and forgets the tab's development key so the next person at this tab has to type it again. */
 export function useSignOut(): () => void {
   const { signOut } = useAuthActions();
+  const navigate = useNavigate();
   return useCallback(() => {
-    void signOutWithin({ signOut, clearKey: removeDevKey, clearTokens: clearAuthKeys, restart: () => window.location.replace("/") });
-  }, [signOut]);
+    void signOutWithin({ signOut, clearKey: removeDevKey, clearTokens: clearAuthKeys, goHome: () => { void navigate("/", { replace: true }); }, restart: () => window.location.replace("/") });
+  }, [signOut, navigate]);
 }

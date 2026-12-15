@@ -49,7 +49,7 @@ export function RouteFailure() {
   useReportedError(useRouteError());
   return (
     <div className="empty">
-      <p role="alert">{failures.load}</p>
+      <p role="alert">{failures.screen}</p>
       <button type="button" className="btn" onClick={reload}>{failures.tryAgain}</button>
     </div>
   );

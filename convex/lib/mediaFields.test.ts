@@ -1,0 +1,181 @@
+import { describe, expect, it } from "vitest";
+import { captionProblem, directorySearchText, fieldToken, formatHashtags, isNumericId, isTeamNumber, normalizeInstagramHandle, parseHashtags, splitCaption, verifiedTagTarget, searchTerms, nameKey, tidyName, countHashtags, captionLengthWithHashtags, hasHiddenCaptionCharacters, hasHiddenNameCharacters, hasVisibleText } from "./mediaFields";
+
+describe("splitCaption", () => {
+  it("splits plain text and known fields, in order", () => {
+    expect(splitCaption("Come to {{event.name}} on {{event.date}}!")).toEqual([
+      { kind: "text", text: "Come to " }, { kind: "field", field: "event.name" }, { kind: "text", text: " on " }, { kind: "field", field: "event.date" }, { kind: "text", text: "!" },
+    ]);
+  });
+  it("keeps an unknown or malformed field as plain text", () => {
+    expect(splitCaption("a {{nope.x}} b {{event.name")).toEqual([{ kind: "text", text: "a {{nope.x}} b {{event.name" }]);
+  });
+  it("writes a field the way it is stored", () => {
+    expect(fieldToken("team.number")).toBe("{{team.number}}");
+  });
+});
+
+describe("captionProblem", () => {
+  it.each([
+    ["Go Venom", false, null],
+    ["Line one\nLine two\tTabbed", false, null],
+    ["", false, "empty"],
+    ["   ", false, "empty"],
+    ["   ", true, null],
+    ["a".repeat(2200), false, null],
+    ["a".repeat(2201), false, "tooLong"],
+    ["Bell\u0007", false, "controlCharacters"],
+    ["Null\u0000", false, "controlCharacters"],
+    ["{{event.name}} {{team.number}}", false, null],
+    ["{{event.nam}}", false, "unknownField"],
+    ["{{event.name}} }}", false, "unknownField"],
+    ["{{ event.name }}", false, "unknownField"],
+  ] as const)("%j (empty allowed: %s) gives %s", (text, allowEmpty, expected) => {
+    expect(captionProblem(text, { allowEmpty })).toBe(expected);
+  });
+});
+
+describe("hashtags", () => {
+  it("reads # or comma separated tags, without the # and without repeats", () => {
+    expect(parseHashtags("#FRC8044 #DenhamVenom, frc8044")).toEqual(["FRC8044", "DenhamVenom"]);
+    expect(parseHashtags("")).toEqual([]);
+  });
+  it("returns null for anything that is not a hashtag", () => {
+    expect(parseHashtags("#two-words")).toBeNull();
+    expect(parseHashtags("#a#b")).toBeNull();
+  });
+  it("writes them with the #", () => {
+    expect(formatHashtags(["FRC8044", "Venom"])).toBe("#FRC8044 #Venom");
+  });
+});
+
+describe("directory fields", () => {
+  it.each([["@FRC118", "frc118"], ["denham.isd", "denham.isd"], ["a", "a"], ["  boeing ", "boeing"], ["bad handle", null], [".lead", null], ["trail.", null], ["", null], ["a".repeat(31), null]])("handle %j gives %j", (text, expected) => {
+    expect(normalizeInstagramHandle(text)).toBe(expected);
+  });
+  it("checks IDs and team numbers", () => {
+    expect(isNumericId("17841418283922358")).toBe(true);
+    expect(isNumericId("1234")).toBe(false);
+    expect(isNumericId("12a45")).toBe(false);
+    expect(isTeamNumber("8044")).toBe(true);
+    expect(isTeamNumber("080440")).toBe(false);
+    expect(isTeamNumber("")).toBe(false);
+  });
+  it("builds the search text from name, handle, Page and team number", () => {
+    expect(directorySearchText({ name: "Team 118 Robonauts", instagramHandle: "frc118", facebookPageName: "Robonauts Houston", frcTeamNumber: "118" })).toBe("team 118 robonauts frc118 robonauts houston 118");
+    expect(directorySearchText({ name: "Denham ISD" })).toBe("denham isd");
+  });
+});
+
+describe("verifiedTagTarget", () => {
+  const base = { archived: false, instagramHandle: "denhamisd", instagramUserId: "17841400000000001", facebookPageName: "Denham ISD", facebookPageId: "100000000000001" };
+  it("gives nothing for an entry that was never verified", () => {
+    expect(verifiedTagTarget(base)).toBeNull();
+  });
+  it("gives the stored identifiers of a verified entry", () => {
+    expect(verifiedTagTarget({ ...base, verifiedAt: 1 })).toEqual({ instagramHandle: "denhamisd", instagramUserId: "17841400000000001", facebookPageName: "Denham ISD", facebookPageId: "100000000000001" });
+  });
+  it("gives nothing for a verified entry that is archived or has no handle and no Page name", () => {
+    expect(verifiedTagTarget({ ...base, verifiedAt: 1, archived: true })).toBeNull();
+    expect(verifiedTagTarget({ archived: false, verifiedAt: 1, instagramUserId: "17841400000000001" })).toBeNull();
+  });
+});
+
+describe("hidden characters in captions", () => {
+  it.each([
+    ["\u0080", true], ["\u009f", true], ["\u061c", true], ["\u200b", true], ["\u200e", true], ["\u200f", true], ["\u2028", true], ["\u2029", true], ["\u202e", true], ["\u2060", true], ["\u2063", true], ["\u2069", true], ["\ufeff", true],
+    ["\u200c", false], ["\u200d", false],
+    ["plain text", false], ["Line\nbreak\r\nand\ttab", false], ["Café ñ — ’ “ ”", false], ["\u00a0", false], ["\u2010", false], ["\u206a", false], ["\u00ad", false],
+  ])("%j is hidden: %s", (text, hidden) => {
+    expect(hasHiddenCaptionCharacters(`a${text}b`)).toBe(hidden);
+  });
+  it("gives captions their own problem, ahead of the control-character one", () => {
+    expect(captionProblem("Hello\u200bthere", { allowEmpty: false })).toBe("hiddenCharacters");
+    expect(captionProblem("Hello\nthere", { allowEmpty: false })).toBeNull();
+  });
+  it("refuses the Arabic letter mark in captions", () => {
+    expect(captionProblem("Hello\u061cthere", { allowEmpty: false })).toBe("hiddenCharacters");
+  });
+  it.each([["a joiner alone", "\u200d"], ["joiners and spaces", " \u200c \u200d  "], ["a non-joiner alone", "\u200c"], ["spaces and a tab", " \t "]])("counts %s as an empty caption", (_label, text) => {
+    expect(captionProblem(text, { allowEmpty: false })).toBe("empty");
+    expect(captionProblem(text, { allowEmpty: true })).toBeNull();
+    expect(hasVisibleText(text)).toBe(false);
+  });
+  it("counts a caption with one visible character as not empty, joiners or not", () => {
+    expect(captionProblem("\u200d.\u200d", { allowEmpty: false })).toBeNull();
+    expect(hasVisibleText("\u{1F469}\u200D\u{1F4BB}")).toBe(true);
+  });
+  it.each([["woman technologist", "\u{1F469}\u200D\u{1F4BB}"], ["rainbow flag", "\u{1F3F3}\uFE0F\u200D\u{1F308}"], ["a joiner in a script that needs it", "\u0915\u094D\u200D\u0937"]])("accepts a caption with %s, which is built with a zero-width joiner", (_label, text) => {
+    expect(captionProblem(`Go Venom ${text}`, { allowEmpty: false })).toBeNull();
+  });
+});
+
+describe("hidden characters in names", () => {
+  it.each([
+    ["\u0080"], ["\u009f"], ["\u00ad"], ["\u061c"], ["\u115f"], ["\u1160"], ["\u200b"], ["\u200c"], ["\u200d"], ["\u200e"], ["\u200f"], ["\u2028"], ["\u202e"], ["\u2060"], ["\u2069"],
+    ["\u3164"], ["\ufeff"], ["\uffa0"], ["\ufff9"], ["\ufffa"], ["\ufffb"], ["\u{e0000}"], ["\u{e0041}"], ["\u{e007f}"],
+    // The rest of Default_Ignorable_Code_Point: variation selectors (emoji and text style too), the combining grapheme joiner, Khmer and
+    // Mongolian invisible characters, deprecated format characters, shorthand format controls, musical formatting, the paragraph separator.
+    ["\ufe0e"], ["\ufe0f"], ["\ufe00"], ["\u{e0100}"], ["\u034f"], ["\u17b4"], ["\u17b5"], ["\u180b"], ["\u180e"], ["\u206a"], ["\u206f"], ["\u{1bca0}"], ["\u{1d173}"], ["\u2029"],
+  ])("%j is hidden", text => {
+    expect(hasHiddenNameCharacters(`a${text}b`)).toBe(true);
+  });
+  it.each([
+    ["Denham ISD"], ["Café ñ’s"], ["Team 118 – Robonauts"], ["\u00a0"], ["\ufffc"], ["\u{1F469}"],
+    ["José Müller"], ["Ålesund Škola"], ["A&B Supply, Inc."], ["O’Brien & Sons"], ["Ström-Åberg"], ["Cafe\u0301 (decomposed accent)"], ["東京ロボット部"], ["Дом робототехники"],
+  ])("%j is fine", text => {
+    expect(hasHiddenNameCharacters(`a${text}b`)).toBe(false);
+  });
+});
+
+describe("names", () => {
+  it("tidies spaces for display and lowercases them for comparing", () => {
+    expect(tidyName("  Denham   ISD\t")).toBe("Denham ISD");
+    expect(nameKey("  Denham   ISD\t")).toBe("denham isd");
+    expect(nameKey("DENHAM isd")).toBe(nameKey("denham  ISD"));
+  });
+});
+
+describe("searchTerms", () => {
+  it.each([
+    ["  @FRC118 ", "frc118"],
+    ["a b c d e f g h i j k l m n o p q r s", "a b c d e f g h i j k l m n o p"],
+    ["x".repeat(150), "x".repeat(100)],
+    ["one   two\tthree", "one two three"],
+    ["@", ""],
+    ["   ", ""],
+    ["@ @", ""],
+    [" @ @ ", ""],
+    ["@@ ... --", ""],
+    ["@frc118 @robonauts", "frc118 robonauts"],
+    ["- gulf @ coast", "gulf coast"],
+  ])("%j gives %j", (text, expected) => {
+    expect(searchTerms(text)).toBe(expected);
+  });
+  it("cuts at 100 whole characters, never between the two halves of an emoji", () => {
+    const emoji = "\u{1F600}";
+    const cut = searchTerms(`${"a".repeat(99)}${emoji}${emoji}`);
+    expect(Array.from(cut)).toHaveLength(100);
+    expect(cut.endsWith(emoji)).toBe(true);
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(cut)).toBe(false);
+    const all = searchTerms(`a${emoji.repeat(150)}`);
+    expect(Array.from(all)).toHaveLength(100);
+  });
+  it("never gives more than 100 characters, and does not end on a space", () => {
+    const cut = searchTerms(`${"w".repeat(99)} next`);
+    expect(cut.length).toBeLessThanOrEqual(100);
+    expect(cut).toBe("w".repeat(99));
+  });
+});
+
+describe("caption hashtag counts and length", () => {
+  it("counts distinct hashtags in the text and on the line, ignoring case and # inside words", () => {
+    expect(countHashtags("Go #Venom and #venom! a#b #FRC8044", ["frc8044", "Extra"])).toBe(3);
+    expect(countHashtags("No tags here", [])).toBe(0);
+  });
+  it("adds the hashtags line (a blank line and the tags) to the text length", () => {
+    expect(captionLengthWithHashtags("Go Venom", [])).toBe(8);
+    expect(captionLengthWithHashtags("Go Venom", ["FRC8044", "DenhamVenom"])).toBe(8 + 2 + "#FRC8044 #DenhamVenom".length);
+    expect(captionLengthWithHashtags("  Go Venom  ", [])).toBe(8);
+  });
+});

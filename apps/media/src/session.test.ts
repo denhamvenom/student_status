@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SIGN_OUT_TIMEOUT_MS, clearAuthKeys, signOutWithin } from "./session";
 
 function steps(signOut: () => Promise<unknown>) {
-  return { signOut, clearKey: vi.fn(), clearTokens: vi.fn(), restart: vi.fn() };
+  return { signOut, clearKey: vi.fn(), clearTokens: vi.fn(), goHome: vi.fn(), restart: vi.fn() };
 }
 
 describe("signOutWithin", () => {
@@ -16,6 +16,16 @@ describe("signOutWithin", () => {
     expect(s.clearKey).toHaveBeenCalledOnce();
     expect(s.clearTokens).not.toHaveBeenCalled();
     expect(s.restart).not.toHaveBeenCalled();
+  });
+
+  it("replaces the address with the start page after a clean sign-out, and not after a forced one (which reloads at the start page itself)", async () => {
+    const clean = steps(async () => undefined);
+    await signOutWithin(clean);
+    expect(clean.goHome).toHaveBeenCalledOnce();
+    const forced = steps(async () => { throw new Error("connection lost"); });
+    await signOutWithin(forced);
+    expect(forced.goHome).not.toHaveBeenCalled();
+    expect(forced.restart).toHaveBeenCalledOnce();
   });
 
   it("gives up after the time limit when the server never answers, then clears the key and the tokens and restarts", async () => {
