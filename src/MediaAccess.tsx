@@ -1,4 +1,4 @@
-import { Component, useState, type FormEvent, type ReactNode } from 'react'
+import { Component, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery } from 'convex/react'
 import { api } from '../convex/_generated/api'
 import type { Id } from '../convex/_generated/dataModel'
@@ -8,7 +8,7 @@ import { NativeSelect, NativeSelectOption } from './components/ui/native-select'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './components/ui/dialog'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './components/ui/card'
 import { userFacingError } from './lib/error-message'
-import { canSaveChoice, describeChange, mediaCopy, savingEndsAccessWarning, studentMediaView, type AppRole, type MediaLevel, type MediaLookupState, type MediaStatus, type MediaView, type StudentFacts } from './lib/media-access'
+import { accessNotice, archiveStudentNote, canSaveChoice, describeChange, mediaCopy, saveOutcomeOf, savingEndsAccessWarning, studentMediaView, type AdultFacts, type AppRole, type MediaLevel, type MediaLookupState, type MediaStatus, type MediaView, type SaveOutcome, type StudentFacts } from './lib/media-access'
 import styles from './Adults.module.css'
 
 export type MediaResult = MediaLookupState
@@ -47,11 +47,69 @@ export function inGroupsOf50<T>(items: T[]): T[][] {
   return groups
 }
 
-/** The warning on an edit form that ends Venom Media access when saved. It sits in a live region so a late answer is announced. */
-export function EditAccessWarning({ userId, name, storedRole, newRole }: { userId: Id<'appUsers'>; name: string; storedRole: AppRole; newRole: AppRole }) {
+/** Tells the edit form what saving will do to Venom Media access, so the form can show the notice after the save. */
+function ReportOutcome({ outcome, onOutcome }: { outcome: SaveOutcome; onOutcome?: (outcome: SaveOutcome) => void }) {
+  useEffect(() => { onOutcome?.(outcome) }, [outcome, onOutcome])
+  return null
+}
+
+/**
+ * The warning on an edit form that ends Venom Media access when saved. Put it directly above the Save button.
+ * It names the level the person has now. It sits in a live region so a late answer is announced.
+ * While the answer loads it is a plain muted line, not a panel: nothing is wrong yet.
+ */
+export function EditAccessWarning({ userId, name, storedRole, newRole, onOutcome }: { userId: Id<'appUsers'>; name: string; storedRole: AppRole; newRole: AppRole; onOutcome?: (outcome: SaveOutcome) => void }) {
   return <MediaStatusGate userIds={[userId]}>{lookup => {
     const warning = savingEndsAccessWarning({ name, storedRole, newRole, status: lookup.user(userId) })
-    return <div role="status">{warning && <p className={warning.tone === 'warning' ? 'open-text' : 'muted'}>{warning.text}</p>}</div>
+    return <div role="status" className={styles.liveSlot}>
+      <ReportOutcome outcome={saveOutcomeOf(warning)} onOutcome={onOutcome}/>
+      {warning && (warning.tone === 'warning' ? <div className={`${styles.callout} ${styles.strong}`}><p>{warning.text}</p></div> : <p className="muted">{warning.text}</p>)}
+    </div>
+  }}</MediaStatusGate>
+}
+
+/**
+ * One sentence in the Archive student confirm, shown only when the student has Venom Media access that archiving will end.
+ * It sits in a status region so a late answer is announced; with no access it renders nothing, and the confirm reads as before.
+ */
+export function ArchiveStudentMediaNote({ studentId }: { studentId: Id<'students'> }) {
+  return <MediaStatusGate studentIds={[studentId]}>{lookup => {
+    const note = archiveStudentNote(lookup.student(studentId))
+    return <div role="status">{note && <p>{note}</p>}</div>
+  }}</MediaStatusGate>
+}
+
+/** Who a save may have ended Venom Media access for, with the facts as they were saved (the list the Coach is on may no longer show them). */
+export type EndedFor = { userId: Id<'appUsers'>; name: string; outcome: Exclude<SaveOutcome, 'unchanged'>; facts: AdultFacts }
+
+/** Set on the notice so a dialog can tell it is on the page. */
+const noticeMark = 'data-access-notice'
+/**
+ * For a dialog's `finalFocus`: when the dialog's save put up the notice, leave focus on the notice (it took focus when it appeared).
+ * The dialog would otherwise move focus to the first button inside it, not the notice itself. With no notice (Cancel), focus goes back to the trigger as usual.
+ * It looks only in the card's own notices area (`box`): another card on the page may show a notice of its own.
+ */
+export const returnFocusUnlessNotice = (box: { current: HTMLElement | null }) => () => box.current?.querySelector(`[${noticeMark}]`) == null
+
+/**
+ * Shown on the list after a save that ended someone's Venom Media access: it says so and offers the way back (the same dialog as Change).
+ * It decides from the facts that were saved, so it works when the person has moved to the other list. It takes focus when it appears
+ * (the Edit access button that opened the form sits below it). It sits inside the page's status area, which announces it.
+ */
+export function AccessEndedNotice({ ended, savedText, onGiveAgain }: { ended: EndedFor; savedText: string; onGiveAgain: (target: MediaTarget) => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => { box.current?.focus() }, [])
+  const { userId, name } = ended
+  return <MediaStatusGate userIds={[userId]}>{lookup => {
+    const status = lookup.user(userId)
+    const notice = accessNotice({ name, outcome: ended.outcome, facts: ended.facts, status })
+    // Nothing ended after all (they never had access): just the plain saved message. The box stays, so focus does not fall to the page.
+    if (!notice) return <div ref={box} tabIndex={-1} {...{ [noticeMark]: '' }}><p className="ready-text">{savedText}</p></div>
+    const give = notice.give
+    return <div ref={box} tabIndex={-1} {...{ [noticeMark]: '' }} className={styles.callout}>
+      <p><strong>{notice.headline}</strong>{notice.next && <> {notice.next}</>}</p>
+      {give && typeof status === 'object' && <Button type="button" variant="outline" onClick={() => onGiveAgain({ kind: 'adult', userId, name, status, view: give })}>{mediaCopy.giveAccessAgain}</Button>}
+    </div>
   }}</MediaStatusGate>
 }
 
@@ -88,10 +146,23 @@ function ChangeForm({ target, onDone, onCancel, onBusy }: { target: MediaTarget;
   </form>
 }
 
-/** Pick a level, give a reason, confirm. The title and sentence name the person. Closing is blocked while saving. */
-export function MediaAccessDialog({ target, onClose, onSaved }: { target: MediaTarget | null; onClose: () => void; onSaved: (name: string) => void }) {
+const personOf = (target: MediaTarget) => target.kind === 'adult' ? target.userId : target.studentId
+
+/**
+ * Pick a level, give a reason, confirm. The title and sentence name the person. Closing is blocked while saving.
+ * When it closes, focus goes to that person's Change button, even if the button that opened it (such as the notice after a save) is gone.
+ * `fallbackFocus` says where focus goes when that person has no Change button on the page.
+ */
+export function MediaAccessDialog({ target, onClose, onSaved, fallbackFocus }: { target: MediaTarget | null; onClose: () => void; onSaved: (name: string) => void; fallbackFocus?: () => HTMLElement | null }) {
   const [busy, setBusy] = useState(false)
-  return <Dialog open={target !== null} onOpenChange={open => { if (!open && !busy) onClose() }}><DialogContent showCloseButton={!busy} className={styles.dialog}><DialogHeader><DialogTitle>{mediaCopy.heading}{target ? `: ${target.name}` : ''}</DialogTitle><DialogDescription>{target?.view.message ?? mediaCopy.chooseIntro}</DialogDescription></DialogHeader>{target && <ChangeForm key={`${target.status.revision}:${target.status.role}`} target={target} onBusy={setBusy} onCancel={onClose} onDone={() => onSaved(target.name)}/>}</DialogContent></Dialog>
+  const lastPerson = useRef<string | null>(null)
+  if (target) lastPerson.current = personOf(target)
+  const backToPerson = () => {
+    const person = lastPerson.current
+    const button = person ? Array.from(document.querySelectorAll<HTMLElement>('[data-media-person]')).find(element => element.dataset.mediaPerson === person) : undefined
+    return button ?? fallbackFocus?.() ?? null
+  }
+  return <Dialog open={target !== null} onOpenChange={open => { if (!open && !busy) onClose() }}><DialogContent showCloseButton={!busy} className={styles.dialog} finalFocus={backToPerson}><DialogHeader><DialogTitle>{mediaCopy.heading}{target ? `: ${target.name}` : ''}</DialogTitle><DialogDescription>{target?.view.message ?? mediaCopy.chooseIntro}</DialogDescription></DialogHeader>{target && <ChangeForm key={`${target.status.revision}:${target.status.role}`} target={target} onBusy={setBusy} onCancel={onClose} onDone={() => onSaved(target.name)}/>}</DialogContent></Dialog>
 }
 
 /**
@@ -108,7 +179,7 @@ export function MediaAccessCell({ name, result, build, identify, onChange, annou
     {note}
     <span>{view.label}</span>
     {view.options.length === 0 && view.message && view.state !== 'coach' && <span className="muted tiny">{view.message}</span>}
-    {view.options.length > 0 && <Button type="button" variant="outline" aria-label={`${label}: ${mediaCopy.columnHeading} for ${name}`} onClick={() => onChange({ ...identify, name, status: result, view })}>{label}</Button>}
+    {view.options.length > 0 && <Button type="button" variant="outline" data-media-person={identify.kind === 'adult' ? identify.userId : identify.studentId} aria-label={`${label}: ${mediaCopy.columnHeading} for ${name}`} onClick={() => onChange({ ...identify, name, status: result, view })}>{label}</Button>}
   </>
 }
 
