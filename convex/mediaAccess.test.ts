@@ -6,6 +6,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { authorTeamLabel, canPhoneUpload, mediaRoleOf, type PhoneUploadSetting } from "./lib/mediaAccess";
 import type { MediaRole } from "./lib/mediaValidators";
+import { adultMediaView, studentMediaView, type AdultFacts, type MediaLevel, type StudentFacts } from "../src/lib/media-access";
 import { ASSISTANT_OPERATIONS } from "../shared/assistant-keys";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -593,6 +594,143 @@ describe("Media: taking access away is always allowed when there is a row to cle
   });
 });
 
+describe("Media: statusForPeople (what the Coach screens show)", () => {
+  it("answers for people with and without a grant, in the order asked, with the revision the set functions need", async () => {
+    const f = await fixture();
+    await f.grantAdult(f.mentor.userId, "reviewer", 0);
+    await f.grantAdult(f.mentor.userId, "none", 1);
+    await f.grantAdult(f.mentor.userId, "editor", 2);
+    const bare = await f.addUser("bare");
+    const answer = await f.coach.client.query(api.mediaAccess.statusForPeople, { userIds: [bare.userId, f.mentor.userId, f.coach.userId], studentIds: [] });
+    expect(answer.users).toEqual([
+      { userId: bare.userId, role: "none", effectiveRole: "none", revision: 0 },
+      { userId: f.mentor.userId, role: "editor", effectiveRole: "editor", revision: 3 },
+      { userId: f.coach.userId, role: "none", effectiveRole: "admin", revision: 0 },
+    ]);
+  });
+
+  it("shows a grant that ended as stored but not effective: access settings changed, new season, staff access removed", async () => {
+    const f = await fixture();
+    await f.grantAdult(f.mentor.userId, "admin", 0);
+    await f.grantAdult(f.parentStaff.userId, "editor", 0);
+    await f.t.run(async ctx => { await ctx.db.patch(f.mentor.userId, { accessRevision: 5 }); });
+    await f.startNewSeason();
+    const answer = await f.coach.client.query(api.mediaAccess.statusForPeople, { userIds: [f.mentor.userId, f.parentStaff.userId], studentIds: [] });
+    expect(answer.users.map(row => [row.role, row.effectiveRole, row.revision])).toEqual([["admin", "none", 1], ["editor", "none", 1]]);
+    // The set function accepts the revision this query handed out, so a screen can give the access again.
+    await f.grantAdult(f.mentor.userId, "admin", answer.users[0].revision);
+    expect(await f.roleOf(f.mentor.userId)).toBe("admin");
+  });
+
+  it("answers for a student from the student's own sign-in: no sign-in, no grant, a grant, an ended grant, and a row that is not a Student grant", async () => {
+    const f = await fixture();
+    const unlinked = await f.addStudent("unlinked", { userId: false });
+    const plain = await f.addStudent("plain");
+    const granted = await f.addStudent("granted");
+    await f.coach.client.mutation(api.mediaAccess.setMediaRoleForStudent, { studentId: granted.studentId, role: "reviewer", expectedRevision: 0, reason: REASON });
+    const stray = await f.addStudent("stray");
+    await f.t.run(ctx => ctx.db.insert("mediaAccess", { userId: stray.userId, role: "editor", revision: 4, grantedBy: f.coach.userId, updatedAt: Date.now() }));
+    const ask = () => f.coach.client.query(api.mediaAccess.statusForPeople, { userIds: [], studentIds: [unlinked.studentId, plain.studentId, granted.studentId, stray.studentId] });
+    expect((await ask()).students).toEqual([
+      { studentId: unlinked.studentId, role: "none", effectiveRole: "none", revision: 0 },
+      { studentId: plain.studentId, role: "none", effectiveRole: "none", revision: 0 },
+      { studentId: granted.studentId, role: "reviewer", effectiveRole: "reviewer", revision: 1 },
+      { studentId: stray.studentId, role: "none", effectiveRole: "none", revision: 4 },
+    ]);
+    await f.startNewSeason();
+    expect((await ask()).students[2]).toEqual({ studentId: granted.studentId, role: "reviewer", effectiveRole: "none", revision: 1 });
+  });
+
+  it("counts a grant as a record's own only when it is bound to that record: an earlier season's record of the same student shows none", async () => {
+    const f = await fixture();
+    const kid = await f.addStudent("kid");
+    await f.coach.client.mutation(api.mediaAccess.setMediaRoleForStudent, { studentId: kid.studentId, role: "editor", expectedRevision: 0, reason: REASON });
+    // The same sign-in also has an archived record from an earlier season.
+    const oldSeason = await f.t.run(ctx => ctx.db.insert("seasons", { name: "2025-26", year: 2025, status: "archived", startsAt: 0, permissionVersion: "v1", createdBy: f.coach.userId }));
+    const oldRecord = await f.t.run(ctx => ctx.db.insert("students", { seasonId: oldSeason, userId: kid.userId, legalName: "Student kid", preferredName: "kid", email: "kid@example.invalid", subteam: "Programming", active: false, travelTeam: false, roomCategoryLocked: false, allergies: { state: "unknown" }, medications: { state: "unknown" } }));
+    const answer = await f.coach.client.query(api.mediaAccess.statusForPeople, { userIds: [], studentIds: [kid.studentId, oldRecord] });
+    expect(answer.students).toEqual([
+      { studentId: kid.studentId, role: "editor", effectiveRole: "editor", revision: 1 },
+      { studentId: oldRecord, role: "none", effectiveRole: "none", revision: 1 },
+    ]);
+  });
+
+  it("refuses everyone but a Coach, and a list of more than 50 people, with plain messages", async () => {
+    const f = await fixture();
+    await expect(f.mentor.client.query(api.mediaAccess.statusForPeople, { userIds: [f.mentor.userId], studentIds: [] })).rejects.toThrow(NOT_COACH);
+    await expect(f.t.query(api.mediaAccess.statusForPeople, { userIds: [], studentIds: [] })).rejects.toThrow("You are not signed in");
+    const many = Array.from({ length: 51 }, () => f.mentor.userId);
+    await expect(f.coach.client.query(api.mediaAccess.statusForPeople, { userIds: many, studentIds: [] })).rejects.toThrow("could not load");
+    await expect(f.coach.client.query(api.mediaAccess.statusForPeople, { userIds: many.slice(0, 50), studentIds: [] })).resolves.toMatchObject({ users: expect.any(Array) });
+  });
+});
+
+describe("Media: the Coach screens offer exactly the levels the server accepts", () => {
+  type Fix = Awaited<ReturnType<typeof fixture>>;
+  type Case =
+    | { name: string; adult: (f: Fix) => Promise<{ userId: Id<"appUsers">; facts: AdultFacts }> }
+    | { name: string; student: (f: Fix) => Promise<{ studentId: Id<"students">; facts: StudentFacts }> };
+  const put = (f: Fix, userId: Id<"appUsers">, role: MediaRole, extra: { seasonId?: Id<"seasons">; studentId?: Id<"students">; grantedAtAccessRevision?: number } = {}) =>
+    f.t.run(ctx => ctx.db.insert("mediaAccess", { userId, role, revision: 1, grantedBy: f.coach.userId, updatedAt: Date.now(), ...extra }));
+  const adult = (kind: AdultFacts["kind"], active: boolean, staffAccess?: boolean): AdultFacts => ({ kind, active, ...(staffAccess === undefined ? {} : { staffAccess }) });
+  /** A Parent or Mentor with the given stored grant. */
+  const person = (role: "mentor" | "parent", spec: { staff?: boolean; active?: boolean; grant?: MediaRole; bump?: boolean }) => async (f: Fix) => {
+    const user = await f.addUser(`p-${Math.random().toString(36).slice(2, 8)}`, { role, active: true, ...(spec.staff ? { parentStaffAccess: "mentor" as const } : {}) });
+    if (spec.grant) await put(f, user.userId, spec.grant, { grantedAtAccessRevision: 0, ...(role === "parent" ? { seasonId: f.season } : {}) });
+    if (spec.bump) await f.t.run(ctx => ctx.db.patch(user.userId, { accessRevision: 5 }));
+    if (spec.active === false) await f.t.run(ctx => ctx.db.patch(user.userId, { active: false }));
+    return { userId: user.userId, facts: adult(role, spec.active !== false, role === "parent" ? spec.staff === true : undefined) };
+  };
+  const pupil = (spec: { signIn?: boolean; signInActive?: boolean; rosterActive?: boolean; grant?: "editor"; ended?: boolean }) => async (f: Fix) => {
+    const kid = await f.addStudent(`s-${Math.random().toString(36).slice(2, 8)}`, { userId: spec.signIn !== false });
+    if (spec.grant && spec.signIn !== false) await f.coach.client.mutation(api.mediaAccess.setMediaRoleForStudent, { studentId: kid.studentId, role: spec.grant, expectedRevision: 0, reason: REASON });
+    if (spec.ended) await f.t.run(ctx => ctx.db.patch(kid.studentId, { archivedAt: Date.now() + 10_000 }));
+    if (spec.rosterActive === false) await f.t.run(ctx => ctx.db.patch(kid.studentId, { active: false }));
+    if (spec.signInActive === false) await f.t.run(ctx => ctx.db.patch(kid.userId, { active: false }));
+    return { studentId: kid.studentId, facts: { rosterActive: spec.rosterActive !== false, signIn: spec.signIn === false ? "unlinked" : "linked", signInAccess: spec.signIn === false ? "unknown" : spec.signInActive === false ? "inactive" : "active" } as StudentFacts };
+  };
+  // The Coach with a leftover stored grant is left out on purpose: the screen shows "Full access (Coach)" with no button, though the server would still clear the old row.
+  const cases: Case[] = [
+    { name: "Mentor, no access", adult: person("mentor", {}) },
+    { name: "Mentor, Editor", adult: person("mentor", { grant: "editor" }) },
+    { name: "Mentor, grant ended", adult: person("mentor", { grant: "admin", bump: true }) },
+    { name: "inactive Mentor, no access", adult: person("mentor", { active: false }) },
+    { name: "inactive Mentor, old grant", adult: person("mentor", { grant: "editor", active: false }) },
+    { name: "Parent with staff access, no access", adult: person("parent", { staff: true }) },
+    { name: "Parent with staff access, Reviewer", adult: person("parent", { staff: true, grant: "reviewer" }) },
+    { name: "Parent without staff access", adult: person("parent", {}) },
+    { name: "Parent without staff access, old grant", adult: person("parent", { grant: "reviewer" }) },
+    { name: "inactive Parent with staff access", adult: person("parent", { staff: true, active: false }) },
+    { name: "Coach", adult: async f => ({ userId: f.coach.userId, facts: adult("coach", true) }) },
+    { name: "student on the roster with a sign-in", student: pupil({}) },
+    { name: "student with Editor", student: pupil({ grant: "editor" }) },
+    { name: "student whose grant ended", student: pupil({ grant: "editor", ended: true }) },
+    { name: "archived student", student: pupil({ rosterActive: false }) },
+    { name: "archived student with access", student: pupil({ grant: "editor", rosterActive: false }) },
+    { name: "student with no sign-in yet", student: pupil({ signIn: false }) },
+    { name: "student whose sign-in is turned off", student: pupil({ signInActive: false }) },
+    { name: "student whose sign-in is turned off, with access", student: pupil({ grant: "editor", signInActive: false }) },
+  ];
+  const levels: MediaLevel[] = ["none", "editor", "reviewer", "admin"];
+  const runs = cases.flatMap(c => levels.map(level => ({ c, level })));
+  it.each(runs)("$c.name: $level", async ({ c, level }) => {
+    const f = await fixture();
+    if ("adult" in c) {
+      const { userId, facts } = await c.adult(f);
+      const status = (await f.coach.client.query(api.mediaAccess.statusForPeople, { userIds: [userId], studentIds: [] })).users[0];
+      const offered = adultMediaView(facts, status).options.includes(level);
+      const accepted = await f.coach.client.mutation(api.mediaAccess.setMediaRoleForAdult, { userId, role: level, expectedRevision: status.revision, reason: REASON }).then(() => true, () => false);
+      expect(accepted).toBe(offered);
+    } else {
+      const { studentId, facts } = await c.student(f);
+      const status = (await f.coach.client.query(api.mediaAccess.statusForPeople, { userIds: [], studentIds: [studentId] })).students[0];
+      const offered = studentMediaView(facts, status).options.includes(level);
+      const accepted = await f.coach.client.mutation(api.mediaAccess.setMediaRoleForStudent, { studentId, role: level as "none", expectedRevision: status.revision, reason: REASON }).then(() => true, () => false);
+      expect(accepted).toBe(offered);
+    }
+  });
+});
+
 describe("Media: a Parent signed in with a staff role selected", () => {
   it.each(["mentor", "travelLead"] as const)("is a Reviewer through me, cannot grant or list, and stays capped at Reviewer (%s)", async staff => {
     const f = await fixture();
@@ -606,6 +744,7 @@ describe("Media: a Parent signed in with a staff role selected", () => {
     await expect(parent.client.mutation(api.mediaAccess.setMediaRoleForAdult, { userId: f.mentor.userId, role: "editor", expectedRevision: 0, reason: REASON })).rejects.toThrow(NOT_COACH);
     await expect(parent.client.mutation(api.mediaAccess.setMediaRoleForStudent, { studentId: kid.studentId, role: "editor", expectedRevision: 0, reason: REASON })).rejects.toThrow(NOT_COACH);
     await expect(parent.client.query(api.mediaAccess.listForCoach, { paginationOpts: { numItems: 5, cursor: null } })).rejects.toThrow(NOT_COACH);
+    await expect(parent.client.query(api.mediaAccess.statusForPeople, { userIds: [f.mentor.userId], studentIds: [] })).rejects.toThrow(NOT_COACH);
     await f.t.run(async ctx => { const row = await ctx.db.query("mediaAccess").withIndex("by_userId", q => q.eq("userId", parent.userId)).unique(); if (row) await ctx.db.patch(row._id, { role: "admin" }); });
     expect(await parent.client.query(api.media.access.me, {})).toMatchObject({ role: "reviewer" });
   });

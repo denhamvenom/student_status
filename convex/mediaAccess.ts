@@ -128,3 +128,41 @@ export const listForCoach = query({
     return { ...page, page: rows };
   },
 });
+
+const MAX_LOOKUP = 50;
+const statusValidator = v.object({ role: mediaRoleValidator, effectiveRole: mediaRoleValidator, revision: v.number() });
+
+/**
+ * What each person on a Coach screen holds now, for the people on screen (not only people with a grant row).
+ * `role` is the stored grant, `effectiveRole` what it lets them do today, and `revision` is the expectedRevision the set functions need (0 when no row).
+ * Adults are looked up by userId. A student is looked up by studentId and answered from that student's own sign-in, and only a grant bound to
+ * that very record counts (row.studentId equals the studentId asked about, as setMediaRoleForStudent binds it). A grant bound to another record of
+ * the same student (an earlier season's) shows none, with the same revision so a new grant patches the one row. Never takes a season: mediaRolesForList reads the active one itself. At most 50 people per call.
+ */
+export const statusForPeople = query({
+  args: { userIds: v.array(v.id("appUsers")), studentIds: v.array(v.id("students")) },
+  returns: v.object({ users: v.array(v.object({ userId: v.id("appUsers"), ...statusValidator.fields })), students: v.array(v.object({ studentId: v.id("students"), ...statusValidator.fields })) }),
+  handler: async (ctx, args) => {
+    await requireCoach(ctx);
+    if (args.userIds.length + args.studentIds.length > MAX_LOOKUP) throw new ConvexError("Venom Media access could not load. Reload the page and try again.");
+    const students = await Promise.all(args.studentIds.map(async studentId => ({ studentId, userId: (await ctx.db.get(studentId))?.userId ?? null })));
+    const lookups = [...args.userIds, ...students.flatMap(student => student.userId ? [student.userId] : [])];
+    const roles = await mediaRolesForList(ctx, lookups);
+    const state = new Map<Id<"appUsers">, { role: MediaRole; effectiveRole: MediaRole; revision: number; rowStudentId: Id<"students"> | undefined }>();
+    await Promise.all(lookups.map(async (userId, index) => {
+      const row = await grantRow(ctx, userId);
+      state.set(userId, { role: row?.role ?? "none", effectiveRole: roles[index], revision: row?.revision ?? 0, rowStudentId: row?.studentId });
+    }));
+    const none = { role: "none" as const, effectiveRole: "none" as const, revision: 0 };
+    return {
+      users: args.userIds.map(userId => { const { role, effectiveRole, revision } = state.get(userId)!; return { userId, role, effectiveRole, revision }; }),
+      students: students.map(({ studentId, userId }) => {
+        const found = userId ? state.get(userId) : undefined;
+        if (!found) return { studentId, ...none };
+        // Not bound to this record (no studentId, or another record): show none, but keep the revision so a new grant patches the row.
+        if (found.rowStudentId !== studentId) return { studentId, ...none, revision: found.revision };
+        return { studentId, role: found.role, effectiveRole: found.effectiveRole, revision: found.revision };
+      }),
+    };
+  },
+});

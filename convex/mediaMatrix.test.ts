@@ -36,6 +36,7 @@ const MATRIX: Record<string, Entry> = {
   "mediaAccess:setMediaRoleForAdult": { min: "coach", args: ids => ({ userId: ids.target, role: "editor", expectedRevision: 0, reason: "Matrix check" }) },
   "mediaAccess:setMediaRoleForStudent": { min: "coach", args: ids => ({ studentId: ids.student, role: "editor", expectedRevision: 0, reason: "Matrix check" }) },
   "mediaAccess:listForCoach": { min: "coach", args: () => page },
+  "mediaAccess:statusForPeople": { min: "coach", args: ids => ({ userIds: [ids.target], studentIds: [ids.student] }) },
   "media/access:me": { min: "none", args: () => ({}) },
 };
 

@@ -279,3 +279,17 @@ Coach only, on Users & Roles: invite many Mentors and Travel Leads from a CSV fi
 | Errors from the server | These invitations were already sent. Reload the page and check the Invitations list.; Invitation email isn't set up yet, so nothing was sent. Ask the person who set up Venom Status for your team to turn it on.; You can send up to 100 invitations from files at once, and the allowance refills gradually over a day. This upload would go over it. You can send this many in about {n} hours. (or "Try again later.") You can also send fewer now, or invite people one at a time with the form on this page.; {email}: {reason the row needs a fix}; {email} appears more than once in this upload. Remove the extra row, then try again.; The invitations couldn’t be sent. Try again. If it keeps happening, contact the person who set up Venom Status. | |
 | Invitations list and email | The invitation's Name (when the Coach gave one) is the first line of each card, with the email under it. The email starts "Hi {name}," when there is a name. | |
 | Results after 30 days | The results of this upload are no longer available. Check the Invitations list to see each invitation. | deleted, purged, expired record |
+
+## Venom Media access (December 15)
+
+Coach screens that give people access to Venom Media: the Venom Media access column on Users & Roles (Mentors, Coaches and Parent staff access) and the Venom Media card on a student record. Strings live in `src/lib/media-access.ts`.
+
+| Idea | Use | Avoid |
+|---|---|---|
+| The product | Venom Media; Venom Media access | Venom Social, Media app, social access |
+| Access levels | None; Editor (makes posts and sends them for review); Reviewer (approves, schedules and posts); Admin (does everything a Reviewer does, and manages accounts, templates and the tag directory). Always capitalized. | grant, role (alone), permission, capability, tier |
+| The Coach | Full access (Coach); it cannot be changed | Super admin, owner |
+| Giving and ending | Give; Give again; End access (to say it: "You are ending {name}’s Venom Media access.") | grant, revoke, reinstate |
+| Ended on its own | Ended (was Editor) | expired, stale, revoked |
+| The reason box | Reason for change | Justification, note |
+| Who can have it | Mentors; Parents with staff access (Editor or Reviewer only); Students (Editor or Reviewer only, never Admin) | staff + student roles, user types |

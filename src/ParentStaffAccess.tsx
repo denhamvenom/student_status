@@ -9,6 +9,8 @@ import { Input } from './components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './components/ui/dialog'
 import { userFacingError } from './lib/error-message'
 import styles from './Adults.module.css'
+import { EditAccessWarning, MediaAccessCell, MediaAccessDialog, MediaStatusGate, inGroupsOf50, type MediaTarget } from './MediaAccess'
+import { adultMediaView, mediaCopy } from './lib/media-access'
 
 type Parent = FunctionReturnType<typeof api.accounts.parents>['page'][number]
 
@@ -35,6 +37,7 @@ function EditParentAccess({ parent, onClose, onSaved, onBusy }: { parent: Parent
     <label className={styles.check}><Checkbox checked={lead} disabled={busy || !mentor || !parent.active && !lead} onCheckedChange={setLead}/><span>Travel Lead access</span></label>
     <p className="muted">Also manage team travel, events, and readiness. Extra finance editing and health exports stay disabled.</p>
     {!parent.active && <p>This account is inactive. You can remove staff access; reactivate the account before adding access.</p>}
+    <EditAccessWarning userId={parent.userId} name={parent.name} storedRole="parent" newRole="parent"/>
     <label>Reason for this change<Input value={reason} required maxLength={1000} disabled={busy} onChange={event => setReason(event.target.value)}/></label>
     {error && <p role="alert">{error}</p>}
     <div className={styles.actions}><Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" disabled={busy || !reason.trim()}>{busy ? 'Saving…' : 'Save access'}</Button></div>
@@ -46,10 +49,14 @@ export function ParentStaffAccess() {
   const [editing, setEditing] = useState<Parent | null>(null)
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [mediaTarget, setMediaTarget] = useState<MediaTarget | null>(null)
+  const [mediaSaved, setMediaSaved] = useState('')
   return <Card className={styles.surface}><CardHeader><CardTitle>Parent staff access</CardTitle><CardDescription>Parents keep their family access. Parents with staff access choose a role when they sign in and can switch roles later.</CardDescription></CardHeader><CardContent>
-    {status === 'LoadingFirstPage' ? <p role="status">Loading parent accounts…</p> : results.length === 0 ? <p>No parent accounts yet. Connect the parent to their child first.</p> : <div className={styles.table}><table><thead><tr><th>Name</th><th>Access</th><th><span className="sr-only">Edit access</span></th></tr></thead><tbody>{results.map(parent => <tr key={parent.userId}><td data-label="Name"><strong>{parent.name}</strong><span className="muted">{parent.email}</span></td><td data-label="Access">{parent.staffAccess === 'travelLead' ? 'Parent, Mentor, Travel Lead' : parent.staffAccess === 'mentor' ? 'Parent, Mentor' : 'Parent'}{!parent.active && <span className="muted">Inactive</span>}</td><td><Button type="button" variant="outline" onClick={() => { setEditing(parent); setSaved(false) }}>Edit access</Button></td></tr>)}</tbody></table></div>}
+    {status === 'LoadingFirstPage' ? <p role="status">Loading parent accounts…</p> : results.length === 0 ? <p>No parent accounts yet. Connect the parent to their child first.</p> : <div className={styles.table}><table><thead><tr><th>Name</th><th>Access</th><th>{mediaCopy.columnHeading}</th><th><span className="sr-only">Edit access</span></th></tr></thead><tbody>{inGroupsOf50(results).map((group, index) => <MediaStatusGate key={index} userIds={group.map(parent => parent.userId)}>{lookup => group.map(parent => <tr key={parent.userId}><td data-label="Name"><strong>{parent.name}</strong><span className="muted">{parent.email}</span></td><td data-label="Access">{parent.staffAccess === 'travelLead' ? 'Parent, Mentor, Travel Lead' : parent.staffAccess === 'mentor' ? 'Parent, Mentor' : 'Parent'}{!parent.active && <span className="muted">Inactive</span>}</td><td data-label={mediaCopy.columnHeading}><MediaAccessCell announce={group[0] === parent} name={parent.name} result={lookup.user(parent.userId)} identify={{ kind: 'adult', userId: parent.userId }} build={status => adultMediaView({ kind: 'parent', active: parent.active, staffAccess: parent.staffAccess !== null }, status)} onChange={target => { setMediaTarget(target); setSaved(false); setMediaSaved('') }}/></td><td><Button type="button" variant="outline" onClick={() => { setEditing(parent); setSaved(false); setMediaSaved('') }}>Edit access</Button></td></tr>)}</MediaStatusGate>)}</tbody></table></div>}
     {status !== 'Exhausted' && status !== 'LoadingFirstPage' && <Button variant="outline" disabled={status === 'LoadingMore'} onClick={() => loadMore(20)}>{status === 'LoadingMore' ? 'Loading…' : 'Show more parents'}</Button>}
     {saved && <p role="status">Parent staff access saved.</p>}
+    {mediaSaved && <p role="status" className="ready-text">{mediaSaved}</p>}
+    <MediaAccessDialog target={mediaTarget} onClose={() => setMediaTarget(null)} onSaved={who => { setMediaTarget(null); setMediaSaved(mediaCopy.savedFor(who)) }}/>
     <Dialog open={editing !== null} onOpenChange={open => { if (!open && !busy) setEditing(null) }}><DialogContent showCloseButton={!busy} className={styles.dialog}><DialogHeader><DialogTitle>Parent staff access</DialogTitle><DialogDescription>Choose the team roles this parent may use. Family connections stay in place.</DialogDescription></DialogHeader>{editing && <EditParentAccess key={`${editing.userId}:${editing.revision}`} parent={editing} onBusy={setBusy} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setSaved(true) }}/>}</DialogContent></Dialog>
   </CardContent></Card>
 }
