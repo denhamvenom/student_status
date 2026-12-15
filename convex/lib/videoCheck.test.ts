@@ -39,6 +39,8 @@ describe("checkVideoStream: a clean file", () => {
 
 describe("checkVideoStream: location data blocks the asset (A-Mc)", () => {
   const xmp = (body: string) => ascii(body);
+  const xmp16 = (body: string) => body;
+  const utf16 = (text: string, order: "le" | "be") => Uint8Array.from([...text].flatMap(ch => (order === "le" ? [ch.charCodeAt(0), 0] : [0, ch.charCodeAt(0)])));
   const XMP_UUID = Uint8Array.from([0xbe, 0x7a, 0xcf, 0xcb, 0x97, 0xa9, 0x42, 0xe8, 0x9c, 0x71, 0x99, 0x94, 0x91, 0xe3, 0xaf, 0xac]);
   const iso6709 = ascii("com.apple.quicktime.location.ISO6709");
   const cases: Array<[string, Uint8Array]> = [
@@ -51,9 +53,25 @@ describe("checkVideoStream: location data blocks the asset (A-Mc)", () => {
     ["a top-level XMP uuid box before the moov", concat(ftyp(), box("uuid", XMP_UUID, xmp("<exif:GPSLongitude>1</exif:GPSLongitude>")), mdat(), moov())],
     ["XMP in moov > uuid", good(box("uuid", XMP_UUID, xmp("<exif:GPSLatitude>1</exif:GPSLatitude>")))],
     ["XMP_ inside a top-level meta", concat(ftyp(), mdat(), moov(), box("meta", u32(0), box("XMP_", xmp("exif:GPSLatitude=1"))))],
+    // F6 / L4: the gaps the review found.
+    ["©xyz in a top-level udta", concat(ftyp(), mdat(), moov(), box("udta", box("©xyz", u32(0), ascii("+40.0-075.0/"))))],
+    ["loci in a top-level udta before the moov", concat(ftyp(), box("udta", box("loci", new Uint8Array(24))), mdat(), moov())],
+    ["©xyz in a top-level udta, after other boxes in it", concat(ftyp(), mdat(), moov(), box("udta", box("name", ascii("clip")), box("©xyz", u32(0), ascii("+1+1/"))))],
+    ["a QuickTime location key other than ISO6709", good(box("meta", u32(0), box("keys", u32(0), u32(1), box("mdta", ascii("com.apple.quicktime.location.accuracy.horizontal")))))],
+    ["a QuickTime location key (name) in a top-level meta", concat(ftyp(), mdat(), moov(), box("meta", u32(0), box("keys", u32(0), u32(1), box("mdta", ascii("com.apple.quicktime.location.name"))))) ],
+    ["XMP GPS fields under another prefix bound to the exif namespace", concat(ftyp(), mdat(), moov(), box("uuid", XMP_UUID, xmp('<x:xmpmeta xmlns:e="http://ns.adobe.com/exif/1.0/"><rdf:Description e:GPSLatitude="40,0.0N" e:GPSLongitude="75,0.0W"/></x:xmpmeta>')))],
+    ["XMP with only GPSLongitude, as an attribute", concat(ftyp(), mdat(), moov(), box("uuid", XMP_UUID, xmp('<rdf:Description exif:GPSLongitude="75,0.0W"/>')))],
+    ["XMP in UTF-16 little-endian in a uuid box", concat(ftyp(), mdat(), moov(), box("uuid", XMP_UUID, utf16(xmp16("<exif:GPSLatitude>40</exif:GPSLatitude>"), "le")))],
+    ["XMP in UTF-16 big-endian in a uuid box", concat(ftyp(), mdat(), moov(), box("uuid", XMP_UUID, utf16(xmp16("<exif:GPSLatitude>40</exif:GPSLatitude>"), "be")))],
+    ["XMP in UTF-16 little-endian with a byte order mark, inside moov > udta > XMP_", good(box("udta", box("XMP_", Uint8Array.from([0xff, 0xfe]), utf16(xmp16("<rdf:Description e:GPSLongitude='1'/>"), "le"))))],
+    ["a QuickTime location key written in UTF-16", concat(ftyp(), mdat(), moov(), box("meta", u32(0), utf16(xmp16("com.apple.quicktime.location.ISO6709"), "be")))],
   ];
   it.each(cases)("%s", async (_name, bytes) => {
     for (const chunk of [bytes.length, 5]) expect(await check(bytes, { chunk })).toMatchObject({ ok: false, code: "location_found" });
+  });
+  it("still passes a file whose top-level udta and meta hold only harmless boxes", async () => {
+    const harmless = concat(ftyp(), mdat(), moov(), box("udta", box("name", ascii("clip")), box("©too", u32(0), ascii("a camera app"))), box("meta", u32(0), box("hdlr", new Uint8Array(20))));
+    for (const chunk of [harmless.length, 5]) expect((await check(harmless, { chunk })).ok).toBe(true);
   });
   it("does not flag a file only because 4 random bytes look like ©xyz inside sample tables", async () => {
     const stbl = box("trak", box("mdia", box("minf", box("stbl", box("stsz", Uint8Array.from([0xa9, 0x78, 0x79, 0x7a, 0, 0, 0, 1]))))));
@@ -105,6 +123,16 @@ describe("checkVideoStream: the byte cap, time and stream errors", () => {
     expect(await checkVideoStream(stream, { mimeType: "video/mp4", maxBytes: MAX_VIDEO_BYTES, hasher: nodeHasher() })).toMatchObject({ ok: false, code: "location_found" });
     expect(pulled).toBeLessThan(10);
   });
+  it("gives up on a read that never answers when the signal aborts, and cancels the stream (F3)", async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({ pull: () => new Promise<void>(() => undefined), cancel() { cancelled = true; } });
+    const controller = new AbortController();
+    const pending = checkVideoStream(stream, { mimeType: "video/mp4", maxBytes: MAX_VIDEO_BYTES, hasher: nodeHasher(), signal: controller.signal });
+    const outcome = expect(pending).rejects.toBeInstanceOf(VideoCheckTimeout);
+    controller.abort();
+    await outcome;
+    expect(cancelled).toBe(true);
+  });
   it("throws VideoCheckTimeout when the time budget is over, and cancels the stream", async () => {
     let cancelled = false;
     let sent = false;
@@ -147,6 +175,49 @@ describe("checkVideoStream: the 300 MB streamed check (S2), against a generated 
     const file = syntheticFile(MAX_VIDEO_BYTES - concat(ftyp(), moov()).length - 16 + 1);
     expect(file.total).toBe(MAX_VIDEO_BYTES + 1);
     expect(await checkVideoStream(file.stream(), { mimeType: "video/mp4", maxBytes: MAX_VIDEO_BYTES, hasher: nodeHasher() })).toMatchObject({ ok: false, code: "too_large" });
+  }, 60_000);
+});
+
+describe("checkVideoStream: crafted files cannot waste time (L3)", () => {
+  /** `levels` meta boxes inside each other, the innermost holding `children` small boxes. */
+  const nested = (levels: number, children: number): Uint8Array => {
+    const frees = new Uint8Array(children * 8);
+    for (let i = 0; i < children; i++) frees.set(concat(u32(8), ascii("free")), i * 8);
+    let inner: Uint8Array = frees;
+    for (let level = 0; level < levels; level++) inner = box("meta", u32(0), inner);
+    return inner;
+  };
+
+  it("walks deeply nested meta boxes once each: a file that is only large, not hostile, passes", async () => {
+    // Each nested region is walked once, so the visits stay near the number of boxes (about 6,000) and far under the 100,000 allowed in all.
+    const bytes = concat(ftyp(), mdat(), moov(nested(7, 6000)));
+    for (const chunk of [bytes.length, 5000]) expect(await check(bytes, { chunk })).toMatchObject({ ok: true });
+  });
+
+  it("finds location at the bottom of a deep chain of meta boxes", async () => {
+    let inner: Uint8Array = box("©xyz", u32(0), ascii("+1+1/"));
+    for (let level = 0; level < 7; level++) inner = box("meta", u32(0), inner);
+    const bytes = concat(ftyp(), mdat(), moov(inner));
+    expect(await check(bytes, { chunk: 5 })).toMatchObject({ ok: false, code: "location_found" });
+  });
+
+  it("counts boxes visited over the whole file, not per box: many busy top-level meta boxes are refused", async () => {
+    const busy = box("meta", u32(0), nested(1, 20_000)); // 20,000 visits each
+    const bytes = concat(ftyp(), mdat(), moov(), busy, busy, busy, busy, busy, busy);
+    expect(await check(bytes)).toMatchObject({ ok: false, code: "bad_header" });
+  });
+
+  it("counts bytes scanned over the whole file: a stream of maximum-size meta boxes is refused", async () => {
+    const payload = 2 * 1024 * 1024 - 64;
+    const head = concat(ftyp(), concat(u32(8 + payload), ascii("meta")));
+    let boxes = 0;
+    const stream = new ReadableStream<Uint8Array>({ pull(controller) {
+      if (boxes >= 60) { controller.close(); return; }
+      if (boxes++ > 0) controller.enqueue(concat(u32(8 + payload), ascii("meta")));
+      else controller.enqueue(head);
+      controller.enqueue(new Uint8Array(payload).fill(1));
+    } });
+    expect(await checkVideoStream(stream, { mimeType: "video/mp4", maxBytes: MAX_VIDEO_BYTES, hasher: nodeHasher() })).toMatchObject({ ok: false, code: "bad_header" });
   }, 60_000);
 });
 

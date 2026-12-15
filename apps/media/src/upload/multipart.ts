@@ -9,7 +9,7 @@ import { upload as words } from "../copy";
 /** Codes the server sends in a ConvexError (convex/lib/mediaUpload.ts), plus the two only the browser knows. */
 export type UploadCode =
   | "type_not_allowed" | "too_large" | "size_mismatch" | "bad_header" | "metadata_found" | "location_found" | "upload_expired" | "storage" | "network" | "unknown"
-  | "phone_upload_off" | "too_many_open" | "daily_limit" | "bad_part" | "session_not_found" | "session_closed"
+  | "phone_upload_off" | "too_many_open" | "daily_limit" | "too_many_starts" | "bad_part" | "session_not_found" | "session_closed"
   | "connection_lost" | "wrong_file";
 
 export type StartResult = { sessionId: string; assetId: string; partSize: number; partCount: number; expiresAt: number };

@@ -480,6 +480,8 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
    * `r2Key` is server-only: never returned to a client, never logged, never in an audit row or an error.
    * `sha256` is set by the server check, so it is unset until the asset is `ready`. `deleteAfter` is the time the sweeper acts on the row:
    * a `checking` asset past it is failed and its object deleted; a `failed` asset that still has `r2Key` has its object deleted.
+   * A failed delete adds to `sweepFailures` and moves `deleteAfter` out with a growing wait. Every way an upload fails keeps `r2Key`
+   * (a finished object may exist even when R2's answer was lost) and sets `deleteAfter` to now, so the object is deleted, not orphaned.
    */
   mediaAssets: defineTable({
     source: v.union(v.literal("drive"), v.literal("canvas"), v.literal("upload")),
@@ -491,16 +493,18 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     backend: v.union(v.literal("convex"), v.literal("r2")),
     storageId: v.optional(v.id("_storage")), r2Key: v.optional(v.string()),
     state: mediaAssetStateValidator, errorCode: v.optional(mediaAssetErrorCodeValidator),
-    createdBy: v.id("appUsers"), createdAt: v.number(), deleteAfter: v.optional(v.number()),
+    createdBy: v.id("appUsers"), createdAt: v.number(), deleteAfter: v.optional(v.number()), sweepFailures: v.optional(v.number()),
   }).index("by_createdBy_and_createdAt", ["createdBy", "createdAt"]).index("by_driveFileId_and_driveMd5", ["driveFileId", "driveMd5"]).index("by_state_and_deleteAfter", ["state", "deleteAfter"]),
   /**
    * One R2 multipart upload (IMPLEMENTATION.md 6.7). `r2Key` and `r2UploadId` are server-only. `parts` holds the ETags the browser reported, as a
    * resume hint only: completion uses R2's own ListParts (A-H1). `sweepFailures` counts failed abort attempts by the sweeper.
+   * `sweepAt` is when the sweeper next looks at the session: `expiresAt` at first, then pushed out after a failed abort. (`expiresAt` itself
+   * never moves, so a session the sweeper is still retrying cannot be used again.)
    */
   uploadSessions: defineTable({
     userId: v.id("appUsers"), assetId: v.id("mediaAssets"), r2Key: v.string(), r2UploadId: v.string(), mimeType: mediaMimeTypeValidator,
     bytes: v.number(), partSize: v.number(), partCount: v.number(),
     parts: v.array(v.object({ partNumber: v.number(), etag: v.string() })),
-    state: uploadSessionStateValidator, expiresAt: v.number(), createdAt: v.number(), sweepFailures: v.optional(v.number()),
-  }).index("by_userId_and_state", ["userId", "state"]).index("by_state_and_expiresAt", ["state", "expiresAt"]),
+    state: uploadSessionStateValidator, expiresAt: v.number(), sweepAt: v.number(), createdAt: v.number(), sweepFailures: v.optional(v.number()),
+  }).index("by_userId_and_state", ["userId", "state"]).index("by_state_and_sweepAt", ["state", "sweepAt"]),
 });

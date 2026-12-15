@@ -7,7 +7,7 @@ import { ConvexError } from "convex/values";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import schema from "./schema";
-import { CHECK_STALE_MS, DAILY_BYTES, MAX_OPEN_SESSIONS, MAX_SWEEP_FAILURES, MAX_VIDEO_BYTES, PART_SIZE, SESSION_MS, SWEEP_BATCH } from "./lib/mediaUpload";
+import { CHECK_STALE_MS, uploadMessage, DAILY_BYTES, START_LIMIT_PER_HOUR, HOUR_MS, SWEEP_BACKOFF_BASE_MS, SWEEP_BACKOFF_MAX_MS, sweepBackoffMs, MAX_OPEN_SESSIONS, MAX_SWEEP_FAILURES, MAX_VIDEO_BYTES, PART_SIZE, SESSION_MS, SWEEP_BATCH } from "./lib/mediaUpload";
 import { newR2Key } from "./lib/r2";
 import { FAKE_R2, FAKE_R2_ENV, FakeR2 } from "../testR2Fake";
 import { ascii, box, concat, ftyp, good, mdat, u32 } from "../testVideoBytes";
@@ -71,7 +71,12 @@ async function begin(f: Fixture, who: Who = "editor", file = video()) {
   };
   return { ...started, upload };
 }
-const finishScheduled = (f: Fixture) => f.t.finishAllScheduledFunctions(vi.runAllTimers);
+// Advance a little at a time: runAllTimers would also fire the check's own 8-minute budget timer before the check could finish.
+const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+const pendingSweeps = async (f: Fixture) => (await f.t.run(ctx => ctx.db.system.query("_scheduled_functions").collect())).filter(row => row.name.includes("uploads:sweep") && row.state.kind === "pending");
+/** Takes the editor's Media grant away, so a function that checks the stored role refuses from then on. */
+const revokeGrant = (f: Fixture, userId: Id<"appUsers">) => f.t.run(async ctx => { const grant = await ctx.db.query("mediaAccess").withIndex("by_userId", q => q.eq("userId", userId)).unique(); await ctx.db.patch(grant!._id, { role: "none" }); });
+const finishScheduled = (f: Fixture) => f.t.finishAllScheduledFunctions(() => { vi.advanceTimersByTime(1000); });
 
 describe("uploads.start", () => {
   it("opens a session and an uploading asset, and returns nothing server-only", async () => {
@@ -166,6 +171,37 @@ describe("uploads.start", () => {
   });
 });
 
+describe("uploads.start rate limit (L2)", () => {
+  const starts = () => fake.log.filter(request => request.method === "POST" && "uploads" in request.query).length;
+
+  it("allows 20 starts an hour per person, refuses the 21st before any R2 call, and lets the person start again an hour later", async () => {
+    const f = await fixture();
+    for (let i = 0; i < START_LIMIT_PER_HOUR; i++) {
+      const opened = await f.clients.editor.action(api.media.uploads.start, video("a.mp4", 1000));
+      await f.clients.editor.action(api.media.uploads.abort, { sessionId: opened.sessionId }); // keeps the open-session limit out of the way
+    }
+    expect(starts()).toBe(START_LIMIT_PER_HOUR);
+    const refused = await errorData(f.clients.editor.action(api.media.uploads.start, video("a.mp4", 1000)));
+    expect(refused).toEqual({ code: "too_many_starts", message: uploadMessage("too_many_starts") });
+    expect(starts()).toBe(START_LIMIT_PER_HOUR); // the refused start never reached R2
+    await f.clients.other.action(api.media.uploads.start, video()); // per person
+    later(HOUR_MS + 1000);
+    await f.clients.editor.action(api.media.uploads.start, video());
+    expect(starts()).toBe(START_LIMIT_PER_HOUR + 2);
+  });
+
+  it("does not charge a start that is refused for its file, its role or the open-session limit", async () => {
+    const f = await fixture();
+    for (let i = 0; i < 30; i++) await errorData(f.clients.editor.action(api.media.uploads.start, video("a.jpg", 100, "image/jpeg")));
+    await errorData(f.clients.none.action(api.media.uploads.start, video()));
+    for (let i = 0; i < START_LIMIT_PER_HOUR; i++) {
+      const opened = await f.clients.editor.action(api.media.uploads.start, video());
+      await f.clients.editor.action(api.media.uploads.abort, { sessionId: opened.sessionId });
+    }
+    expect(starts()).toBe(START_LIMIT_PER_HOUR);
+  });
+});
+
 describe("R2 settings unset or mismatched", () => {
   it("every entry point refuses with the mapped storage error, and R2 is never called", async () => {
     const f = await fixture();
@@ -178,7 +214,7 @@ describe("R2 settings unset or mismatched", () => {
       f.clients.editor.action(api.media.uploads.complete, { sessionId: live.sessionId }),
       f.clients.editor.action(api.media.uploads.abort, { sessionId: live.sessionId }),
     ];
-    for (const call of calls) expect(await errorData(call)).toMatchObject({ code: "storage", message: "Video storage is not available. Try again later." });
+    for (const call of calls) expect(await errorData(call)).toMatchObject({ code: "storage", message: uploadMessage("storage") });
     expect(fake.log).toHaveLength(0);
     expect((await sessionRow(f, live.sessionId))!.state).toBe("uploading");
   });
@@ -198,7 +234,7 @@ describe("uploads.partUrls", () => {
     const mine = await begin(f);
     expect(await errorData(f.clients.other.action(api.media.uploads.partUrls, { sessionId: mine.sessionId, partNumbers: [1] }))).toMatchObject({ code: "session_not_found" });
     expect(await errorData(f.clients.none.action(api.media.uploads.partUrls, { sessionId: mine.sessionId, partNumbers: [1] }))).toBe("You do not have access to this. Ask a Coach.");
-    const gone = await f.t.run(async ctx => { const id = await ctx.db.insert("uploadSessions", { userId: f.ids.editor, assetId: mine.assetId, r2Key: "v/x", r2UploadId: "x", mimeType: "video/mp4", bytes: 1, partSize: PART_SIZE, partCount: 1, parts: [], state: "uploading", expiresAt: 1, createdAt: 1 }); await ctx.db.delete(id); return id; });
+    const gone = await f.t.run(async ctx => { const id = await ctx.db.insert("uploadSessions", { userId: f.ids.editor, assetId: mine.assetId, r2Key: "v/x", r2UploadId: "x", mimeType: "video/mp4", bytes: 1, partSize: PART_SIZE, partCount: 1, parts: [], state: "uploading", expiresAt: 1, sweepAt: 1, createdAt: 1 }); await ctx.db.delete(id); return id; });
     expect(await errorData(f.clients.editor.action(api.media.uploads.partUrls, { sessionId: gone, partNumbers: [1] }))).toMatchObject({ code: "session_not_found" });
   });
 
@@ -328,6 +364,124 @@ describe("uploads.complete", () => {
   });
 });
 
+describe("uploads.complete: a finished object is never orphaned (F1)", () => {
+  const clip = good();
+  const completeRequest = (request: { method: string; query: Record<string, string> }) => request.method === "POST" && Boolean(request.query.uploadId);
+  const deleteRequest = (request: { method: string; query: Record<string, string> }) => request.method === "DELETE" && !request.query.uploadId;
+  const lostAnswer = () => new Response("busy", { status: 503 });
+  const uploaded = async (f: Fixture, who: Who = "editor") => { const session = await begin(f, who, video("clip.mp4", clip.length)); await session.upload([clip]); return session; };
+
+  it("R2 completes, then answers 503: the retry ends the upload as failed and the finished object is deleted, never ready", async () => {
+    const f = await fixture();
+    const session = await uploaded(f);
+    fake.injectAfter(completeRequest, lostAnswer);
+    expect(await errorData(f.clients.editor.action(api.media.uploads.complete, { sessionId: session.sessionId }))).toMatchObject({ code: "network" });
+    expect(fake.objects.size).toBe(1); // R2 did finish the object
+    expect(await errorData(f.clients.editor.action(api.media.uploads.complete, { sessionId: session.sessionId }))).toMatchObject({ code: "upload_expired" });
+    const asset = await neverReady(f, session.assetId);
+    expect(asset).toMatchObject({ state: "failed", errorCode: "upload_expired" });
+    objectGone(asset);
+    expect(fake.objects.size).toBe(0);
+    expect((await sessionRow(f, session.sessionId))!.state).toBe("aborted");
+    await finishScheduled(f);
+    expect((await assetRow(f, session.assetId))!.state).toBe("failed");
+  });
+
+  it("when that delete is refused too, the row keeps its key and is due now, and the sweeper deletes the object", async () => {
+    const f = await fixture();
+    const session = await uploaded(f);
+    fake.injectAfter(completeRequest, lostAnswer);
+    await errorData(f.clients.editor.action(api.media.uploads.complete, { sessionId: session.sessionId }));
+    fake.inject(deleteRequest, lostAnswer, 1);
+    await errorData(f.clients.editor.action(api.media.uploads.complete, { sessionId: session.sessionId }));
+    const key = [...fake.objects.keys()][0];
+    expect(await assetRow(f, session.assetId)).toMatchObject({ state: "failed", r2Key: key });
+    expect((await assetRow(f, session.assetId))!.deleteAfter).toBeLessThanOrEqual(Date.now());
+    later(1000);
+    await f.t.action(internal.media.uploads.sweep, {});
+    expect(fake.objects.size).toBe(0);
+    objectGone(await assetRow(f, session.assetId));
+  });
+
+  it("finishComplete fails after R2 completed (the role was revoked): the asset ends failed, the object is deleted, and it is never ready", async () => {
+    const f = await fixture();
+    const session = await uploaded(f);
+    fake.injectAfter(completeRequest, async original => { await revokeGrant(f, f.ids.editor); return original; });
+    expect(await errorData(f.clients.editor.action(api.media.uploads.complete, { sessionId: session.sessionId }))).toBe("You do not have access to this. Ask a Coach.");
+    const asset = await neverReady(f, session.assetId);
+    expect(asset).toMatchObject({ state: "failed", errorCode: "unknown" });
+    objectGone(asset);
+    expect(fake.objects.size).toBe(0);
+    expect((await sessionRow(f, session.sessionId))!.state).toBe("aborted");
+    await finishScheduled(f);
+    expect((await assetRow(f, session.assetId))!.state).toBe("failed");
+  });
+
+  it("finishComplete fails after R2 completed and the delete is refused: the key stays with a due `deleteAfter` for the sweeper", async () => {
+    const f = await fixture();
+    const session = await uploaded(f);
+    fake.injectAfter(completeRequest, async original => { await revokeGrant(f, f.ids.editor); return original; });
+    fake.inject(deleteRequest, lostAnswer, 1);
+    await errorData(f.clients.editor.action(api.media.uploads.complete, { sessionId: session.sessionId }));
+    const key = [...fake.objects.keys()][0];
+    expect(await assetRow(f, session.assetId)).toMatchObject({ state: "failed", errorCode: "unknown", r2Key: key });
+    later(1000);
+    await f.t.action(internal.media.uploads.sweep, {});
+    expect(fake.objects.size).toBe(0);
+    objectGone(await assetRow(f, session.assetId));
+  });
+
+  it("the sweeper closing a session that was completing: its abort finds no upload, and the finished object is still deleted", async () => {
+    const f = await fixture();
+    const session = await uploaded(f);
+    fake.injectAfter(completeRequest, lostAnswer);
+    await errorData(f.clients.editor.action(api.media.uploads.complete, { sessionId: session.sessionId })); // the session is open again, the object exists
+    expect(fake.objects.size).toBe(1);
+    await f.t.run(ctx => ctx.db.patch(session.sessionId, { expiresAt: 1, sweepAt: 1 }));
+    await f.t.action(internal.media.uploads.sweep, {});
+    expect(await sessionRow(f, session.sessionId)).toMatchObject({ state: "aborted" });
+    expect(await assetRow(f, session.assetId)).toMatchObject({ state: "failed", errorCode: "upload_expired" });
+    objectGone(await assetRow(f, session.assetId));
+    expect(fake.objects.size).toBe(0);
+  });
+
+  it("the owner stopping an upload whose completion answer was lost deletes the finished object too", async () => {
+    const f = await fixture();
+    const session = await uploaded(f);
+    fake.injectAfter(completeRequest, lostAnswer);
+    await errorData(f.clients.editor.action(api.media.uploads.complete, { sessionId: session.sessionId }));
+    expect(fake.objects.size).toBe(1);
+    await f.clients.editor.action(api.media.uploads.abort, { sessionId: session.sessionId });
+    expect(fake.objects.size).toBe(0);
+    expect(await assetRow(f, session.assetId)).toBeNull();
+    // ...and when R2 will not confirm that delete, the row is kept as failed for the sweeper instead of being dropped with its key.
+    const second = await uploaded(f, "other");
+    fake.injectAfter(completeRequest, lostAnswer);
+    await errorData(f.clients.other.action(api.media.uploads.complete, { sessionId: second.sessionId }));
+    fake.inject(deleteRequest, lostAnswer, 1);
+    await f.clients.other.action(api.media.uploads.abort, { sessionId: second.sessionId });
+    expect(await assetRow(f, second.assetId)).toMatchObject({ state: "failed", r2Key: [...fake.objects.keys()][0] });
+    later(1000);
+    await f.t.action(internal.media.uploads.sweep, {});
+    expect(fake.objects.size).toBe(0);
+  });
+
+  it("a size mismatch still leaves no key behind once R2 confirmed the abort, and keeps it for the sweeper when the delete is refused", async () => {
+    const f = await fixture();
+    const session = await begin(f, "editor", video("a.mp4", PART_SIZE + 100));
+    const { urls } = await f.clients.editor.action(api.media.uploads.partUrls, { sessionId: session.sessionId, partNumbers: [1] });
+    await fake.putPart(urls[0].url, new Uint8Array(PART_SIZE));
+    fake.inject(deleteRequest, lostAnswer, 1);
+    await errorData(f.clients.editor.action(api.media.uploads.complete, { sessionId: session.sessionId }));
+    const kept = (await assetRow(f, session.assetId))!;
+    expect(kept).toMatchObject({ state: "failed", errorCode: "size_mismatch" });
+    expect(kept.r2Key).toBeDefined();
+    later(1000);
+    await f.t.action(internal.media.uploads.sweep, {});
+    objectGone(await assetRow(f, session.assetId));
+  });
+});
+
 describe("uploads.abort", () => {
   it("aborts the upload on R2, ends the session and drops the never-visible asset; only the owner may", async () => {
     const f = await fixture();
@@ -410,7 +564,7 @@ describe("the server check (uploadCheck.run)", () => {
     const stream = () => { let sent = 0; return new ReadableStream<Uint8Array>({ pull(controller) { controller.enqueue(sent === 0 ? clip.slice(0, 10) : clip.slice(10, 20)); sent++; vi.setSystemTime(Date.now() + 5 * 60 * 1000); } }); };
     const { assetId, r2Key } = await checkingAsset(f, { size: clip.length, stream }, clip.length);
     await runCheck(f, assetId);
-    expect(await neverReady(f, assetId)).toMatchObject({ state: "failed", errorCode: "network" });
+    expect(await neverReady(f, assetId)).toMatchObject({ state: "failed", errorCode: "unknown" }); // out of time is `unknown`, not `network`
     objectGone(await assetRow(f, assetId));
     expect(fake.objects.has(r2Key)).toBe(false);
   });
@@ -454,7 +608,7 @@ describe("the server check (uploadCheck.run)", () => {
 });
 
 describe("the sweeper (crons: abort expired media uploads)", () => {
-  const expire = (f: Fixture, id: Id<"uploadSessions">, expiresAt: number) => f.t.run(ctx => ctx.db.patch(id, { expiresAt }));
+  const expire = (f: Fixture, id: Id<"uploadSessions">, expiresAt: number) => f.t.run(ctx => ctx.db.patch(id, { expiresAt, sweepAt: expiresAt }));
 
   it("is a no-op that never calls R2 or writes while R2 is not set up", async () => {
     const f = await fixture();
@@ -504,6 +658,9 @@ describe("the sweeper (crons: abort expired media uploads)", () => {
     expect(states.filter(state => state === "aborted")).toHaveLength(2);
     expect(states.filter(state => state === "uploading")).toHaveLength(1);
     await f.t.action(internal.media.uploads.sweep, {});
+    expect((await sessionRow(f, a.sessionId))!.state === "uploading" || (await sessionRow(f, b.sessionId))!.state === "uploading" || (await sessionRow(f, c.sessionId))!.state === "uploading").toBe(true); // backed off, not retried at once
+    later(31 * 60 * 1000);
+    await f.t.action(internal.media.uploads.sweep, {});
     expect(await Promise.all([a, b, c].map(async s => (await sessionRow(f, s.sessionId))!.state))).toEqual(["aborted", "aborted", "aborted"]);
     expect(fake.openUploadCount()).toBe(0);
   });
@@ -513,7 +670,13 @@ describe("the sweeper (crons: abort expired media uploads)", () => {
     const stuck = await begin(f);
     await expire(f, stuck.sessionId, 1);
     fake.inject(request => request.method === "DELETE" && Boolean(request.query.uploadId), () => new Response("busy", { status: 503 }), 100);
-    for (let i = 0; i < MAX_SWEEP_FAILURES; i++) await f.t.action(internal.media.uploads.sweep, {});
+    for (let i = 0; i < MAX_SWEEP_FAILURES; i++) {
+      await f.t.action(internal.media.uploads.sweep, {});
+      if (i < MAX_SWEEP_FAILURES - 1) {
+        expect((await sessionRow(f, stuck.sessionId))!.state).toBe("uploading");
+        later(sweepBackoffMs(i + 1) + 1000); // each wait is longer than the last, so the five tries are spread over hours, not seconds
+      }
+    }
     expect(await sessionRow(f, stuck.sessionId)).toMatchObject({ state: "aborted" });
     expect(await assetRow(f, stuck.assetId)).toMatchObject({ state: "failed", errorCode: "upload_expired" });
   });
@@ -524,7 +687,7 @@ describe("the sweeper (crons: abort expired media uploads)", () => {
     await f.t.run(async ctx => {
       for (let i = 0; i < total; i++) {
         const assetId = await ctx.db.insert("mediaAssets", { source: "upload", name: "a.mp4", mimeType: "video/mp4", kind: "video", bytes: 10, backend: "r2", r2Key: `v/${i}`, state: "uploading", createdBy: f.ids.editor, createdAt: 1 });
-        await ctx.db.insert("uploadSessions", { userId: f.ids.editor, assetId, r2Key: `v/${i}`, r2UploadId: `gone-${i}`, mimeType: "video/mp4", bytes: 10, partSize: PART_SIZE, partCount: 1, parts: [], state: "uploading", expiresAt: 1 + i, createdAt: 1 });
+        await ctx.db.insert("uploadSessions", { userId: f.ids.editor, assetId, r2Key: `v/${i}`, r2UploadId: `gone-${i}`, mimeType: "video/mp4", bytes: 10, partSize: PART_SIZE, partCount: 1, parts: [], state: "uploading", expiresAt: 1 + i, sweepAt: 1 + i, createdAt: 1 });
       }
     });
     const work = await f.t.query(internal.media.uploads.sweepWork, { now: Date.now() });
@@ -532,7 +695,66 @@ describe("the sweeper (crons: abort expired media uploads)", () => {
     expect(work.more).toBe(true);
     await f.t.action(internal.media.uploads.sweep, {});
     await finishScheduled(f);
-    expect(await f.t.run(ctx => ctx.db.query("uploadSessions").withIndex("by_state_and_expiresAt", q => q.eq("state", "uploading")).take(1))).toHaveLength(0);
+    expect(await f.t.run(ctx => ctx.db.query("uploadSessions").withIndex("by_state_and_sweepAt", q => q.eq("state", "uploading")).take(1))).toHaveLength(0);
+  });
+
+  const dueAssets = (f: Fixture, count: number) => f.t.run(async ctx => {
+    const ids: Id<"mediaAssets">[] = [];
+    for (let i = 0; i < count; i++) {
+      fake.putObject(`v/due-${i}`, { size: 1, stream: () => new ReadableStream() });
+      ids.push(await ctx.db.insert("mediaAssets", { source: "upload", name: "a.mp4", mimeType: "video/mp4", kind: "video", bytes: 1, backend: "r2", r2Key: `v/due-${i}`, state: "failed", errorCode: "unknown", createdBy: f.ids.editor, createdAt: 1, deleteAfter: 1 + i }));
+    }
+    return ids;
+  });
+  const deleteRequests = () => fake.log.filter(request => request.method === "DELETE" && !request.query.uploadId).length;
+
+  it("does not run again at once when 26 due rows keep failing to delete: they back off, 30 minutes and doubling (F2)", async () => {
+    const f = await fixture();
+    const ids = await dueAssets(f, SWEEP_BATCH + 1);
+    fake.inject(request => request.method === "DELETE" && !request.query.uploadId, () => new Response("busy", { status: 503 }), 1000);
+    const started = Date.now();
+    await f.t.action(internal.media.uploads.sweep, {});
+    expect(await pendingSweeps(f)).toHaveLength(0); // no progress, so no immediate rerun
+    expect(deleteRequests()).toBe(SWEEP_BATCH); // only the rows that were actually taken
+    const rows = await Promise.all(ids.map(id => assetRow(f, id)));
+    const backedOff = rows.filter(row => row!.sweepFailures === 1);
+    expect(backedOff).toHaveLength(SWEEP_BATCH);
+    for (const row of backedOff) expect(row!.deleteAfter).toBeGreaterThanOrEqual(started + SWEEP_BACKOFF_BASE_MS);
+    expect(rows.filter(row => row!.sweepFailures === undefined)).toHaveLength(1); // the 26th was not taken
+    // A run right away finds only that one row due, and a run after the first wait backs the others off for twice as long.
+    fake.log.length = 0;
+    await f.t.action(internal.media.uploads.sweep, {});
+    expect(deleteRequests()).toBe(1);
+    later(SWEEP_BACKOFF_BASE_MS + 1000);
+    const secondStart = Date.now();
+    fake.log.length = 0;
+    await f.t.action(internal.media.uploads.sweep, {});
+    expect(deleteRequests()).toBe(SWEEP_BATCH);
+    const second = (await Promise.all(ids.map(id => assetRow(f, id)))).filter(row => row!.sweepFailures === 2);
+    expect(second.length).toBeGreaterThan(0);
+    for (const row of second) expect(row!.deleteAfter).toBeGreaterThanOrEqual(secondStart + 2 * SWEEP_BACKOFF_BASE_MS);
+    expect(await pendingSweeps(f)).toHaveLength(0);
+  });
+
+  it("does run again at once when a run made progress and a row is really left over, and not when exactly one batch was due", async () => {
+    const f = await fixture();
+    await dueAssets(f, SWEEP_BATCH);
+    await f.t.action(internal.media.uploads.sweep, {});
+    expect(await pendingSweeps(f)).toHaveLength(0); // exactly one batch: nothing left over
+    expect(fake.objects.size).toBe(0);
+    const g = await fixture();
+    await dueAssets(g, SWEEP_BATCH + 1);
+    await g.t.action(internal.media.uploads.sweep, {});
+    expect(await pendingSweeps(g)).toHaveLength(1);
+    await finishScheduled(g);
+    expect(fake.objects.size).toBe(0);
+  });
+
+  it("grows the wait by doubling and stops at the cap", () => {
+    expect([1, 2, 3, 4].map(sweepBackoffMs)).toEqual([30, 60, 120, 240].map(minutes => minutes * 60 * 1000));
+    expect(sweepBackoffMs(0)).toBe(SWEEP_BACKOFF_BASE_MS);
+    expect(sweepBackoffMs(40)).toBe(SWEEP_BACKOFF_MAX_MS);
+    for (let failures = 1; failures < 60; failures++) expect(sweepBackoffMs(failures)).toBeLessThanOrEqual(SWEEP_BACKOFF_MAX_MS);
   });
 
   it("fails a check that never finished (the action was killed) and deletes its object, but never touches one that just passed", async () => {
@@ -589,6 +811,42 @@ describe("leak test (IMPLEMENTATION.md 5.2, A-Mf)", () => {
     for (const asset of rows.assets) if (asset.errorCode) expect(["type_not_allowed", "too_large", "size_mismatch", "bad_header", "metadata_found", "location_found", "upload_expired", "storage", "network", "unknown"]).toContain(asset.errorCode);
     expect(rows.audit.length).toBeGreaterThan(0);
     expect(seen.length).toBeGreaterThan(3);
+  });
+
+  it("also holds on the cleanup paths: a lost completion answer, a failed record, a refused delete, the sweeper backing off and the start limit", async () => {
+    const f = await fixture();
+    const logs: string[] = [];
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logs.push(args.map(String).join(" ")); });
+    const seen: string[] = [];
+    const record = (value: unknown) => { seen.push(typeof value === "string" ? value : JSON.stringify(value)); };
+    const attempt = async (call: Promise<unknown>) => { try { record(await call); } catch (error) { record({ message: (error as Error).message, data: (error as ConvexError<ErrorData>).data }); } };
+    const poisonDelete = (times: number) => fake.inject(request => request.method === "DELETE" && !request.query.uploadId, () => { throw new Error(poison("v/leaky-key")); }, times);
+    const afterComplete = (respond: (original: Response) => Response | Promise<Response>) => fake.injectAfter(request => request.method === "POST" && Boolean(request.query.uploadId), respond);
+    const clip = good();
+
+    const first = await begin(f, "editor", video("clip.mp4", clip.length));
+    await first.upload([clip]);
+    afterComplete(() => { throw new Error(poison("v/leaky-key")); });
+    await attempt(f.clients.editor.action(api.media.uploads.complete, { sessionId: first.sessionId }));
+    poisonDelete(1);
+    await attempt(f.clients.editor.action(api.media.uploads.complete, { sessionId: first.sessionId })); // retry: expired, and the delete throws too
+    const second = await begin(f, "other", video("clip.mp4", clip.length));
+    await second.upload([clip]);
+    afterComplete(async original => { await revokeGrant(f, f.ids.other); return original; });
+    poisonDelete(1);
+    await attempt(f.clients.other.action(api.media.uploads.complete, { sessionId: second.sessionId })); // the record fails after R2 completed
+    poisonDelete(3);
+    await attempt(f.t.action(internal.media.uploads.sweep, {}));
+    for (let i = 0; i <= START_LIMIT_PER_HOUR; i++) await attempt(f.clients.kid.action(api.media.uploads.start, video("a.mp4", 10)).then(opened => f.clients.kid.action(api.media.uploads.abort, { sessionId: opened.sessionId })));
+
+    const rows = await f.t.run(async ctx => ({ audit: await ctx.db.query("audit").take(80), assets: await ctx.db.query("mediaAssets").take(80), sessions: await ctx.db.query("uploadSessions").take(80) }));
+    record(rows.audit);
+    record(rows.assets.map(({ errorCode, state, sweepFailures }) => ({ errorCode, state, sweepFailures })));
+    const keys = rows.sessions.flatMap(row => [row.r2Key, row.r2UploadId]);
+    const allText = [...seen, ...logs].join("\n");
+    for (const secret of [...SECRETS(), "leaky-key", "deadbeef", ...keys, ...rows.assets.flatMap(asset => (asset.r2Key ? [asset.r2Key] : []))]) expect(allText, `leaked: ${secret}`).not.toContain(secret);
+    expect(seen.join("\n")).toContain("too_many_starts");
+    expect(rows.assets.some(asset => asset.sweepFailures !== undefined)).toBe(true); // the backoff path really ran
   });
 
   it("returns URLs only from partUrls, only to the owner, with no secret, and no key or upload id as a field", async () => {

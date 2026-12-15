@@ -26,6 +26,17 @@ export const MAX_ETAG_LENGTH = 128;
 /** Failed abort attempts before the sweeper gives up on a session (R2's lifecycle rule then removes it). */
 export const MAX_SWEEP_FAILURES = 5;
 export const SWEEP_BATCH = 25;
+/** Starts per person per hour (lead decision). Each start makes a billed R2 call, so this is charged before it. */
+export const START_LIMIT_PER_HOUR = 20;
+export const HOUR_MS = 60 * 60 * 1000;
+/** After a failed R2 call the sweeper waits this long, doubling each time up to the cap, so a failing R2 is not hammered. */
+export const SWEEP_BACKOFF_BASE_MS = 30 * 60 * 1000;
+export const SWEEP_BACKOFF_MAX_MS = 12 * HOUR_MS;
+
+/** Wait before the sweeper tries a row again, after its `failures`-th failure (1 for the first): 30 minutes, doubling, capped. */
+export function sweepBackoffMs(failures: number): number {
+  return Math.min(SWEEP_BACKOFF_BASE_MS * 2 ** Math.max(0, failures - 1), SWEEP_BACKOFF_MAX_MS);
+}
 
 export function partCountFor(bytes: number): number { return Math.ceil(bytes / PART_SIZE); }
 /** The exact `content-length` of a part: `PART_SIZE`, or for the last part what is left. */
@@ -41,26 +52,30 @@ export function cleanAssetName(raw: string): string {
   return (cleaned || "Video").slice(0, MAX_NAME_LENGTH);
 }
 
-export type UploadRefusalCode = "phone_upload_off" | "too_many_open" | "daily_limit" | "bad_part" | "session_not_found" | "session_closed";
+export type UploadRefusalCode = "phone_upload_off" | "too_many_open" | "daily_limit" | "too_many_starts" | "bad_part" | "session_not_found" | "session_closed";
 export type UploadErrorCode = MediaAssetErrorCode | UploadRefusalCode;
 
+const LOCATION_MESSAGE = "This video has your location saved in it. Turn off Location in your phone’s share options, then choose the video again.";
+
 const MESSAGES: Record<UploadErrorCode, string> = {
-  type_not_allowed: "This file type cannot be uploaded. Choose an MP4 or MOV video.",
-  too_large: "This video is too large. The limit is 300 MB.",
-  size_mismatch: "What was uploaded does not match the video you chose. Start the upload again.",
-  bad_header: "This file is not a video we can use. Choose another file.",
-  metadata_found: "This file has location or camera details in it. Turn off Location in Share Options, then add it again.",
-  location_found: "This video has location data. Turn off Location in Share Options, then add it again.",
-  upload_expired: "This upload has expired. Start the upload again.",
-  storage: "Video storage is not available. Try again later.",
-  network: "The connection to video storage failed. Try again.",
-  unknown: "The upload failed. Try again.",
-  phone_upload_off: "Uploading from a phone is not turned on for your role. Ask a Coach.",
-  too_many_open: "You already have uploads in progress. Finish or cancel one, then try again.",
-  daily_limit: "You have reached the upload limit for today. Try again tomorrow.",
-  bad_part: "That piece of the upload is not valid. Reload the page and try again.",
-  session_not_found: "This upload was not found. Start the upload again.",
-  session_closed: "This upload is already finished or stopped. Start the upload again.",
+  type_not_allowed: "That file type can’t be uploaded. Choose an MP4 or MOV video.",
+  too_large: "This video is over 300 MB. Choose a shorter one or save it at a lower quality.",
+  size_mismatch: "The upload didn’t match the video you chose. Choose the video again to start over.",
+  bad_header: "That file isn’t a video we can use. Choose an MP4 or MOV video.",
+  // One shared text for both location refusals (lead decision). Phone-specific help comes with the upload screens in M6a.
+  metadata_found: LOCATION_MESSAGE,
+  location_found: LOCATION_MESSAGE,
+  upload_expired: "This upload ran out of time. Choose the video again to start over.",
+  storage: "Videos can’t be saved right now. Try again in a few minutes. If it keeps happening, contact a Coach.",
+  network: "The connection dropped. Check your signal and try again.",
+  unknown: "The upload failed. Try again. If it keeps happening, contact a Coach.",
+  phone_upload_off: "Phone uploads aren’t turned on for you. Ask a Coach.",
+  too_many_open: "You already have two uploads going. Finish or cancel one, then try again.",
+  daily_limit: "You’ve reached today’s upload limit. Try again tomorrow.",
+  too_many_starts: "You’ve started a lot of uploads this hour. Wait a little while, then try again.",
+  bad_part: "Some of the video didn’t upload. Reload the page and choose the video again.",
+  session_not_found: "We can’t find this upload. Choose the video again to start over.",
+  session_closed: "This upload already finished or was stopped. Check the Media library, or choose the video again.",
 };
 
 export const uploadMessage = (code: UploadErrorCode) => MESSAGES[code];

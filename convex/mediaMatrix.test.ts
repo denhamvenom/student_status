@@ -41,7 +41,7 @@ const MATRIX: Record<string, Entry> = {
   "mediaAccess:listForCoach": { min: "coach", args: () => page },
   "mediaAccess:statusForPeople": { min: "coach", args: ids => ({ userIds: [ids.target], studentIds: [ids.student] }) },
   "media/access:me": { min: "none", args: () => ({}) },
-  // Video upload (M4a). The sessions belong to the Editor persona, so each of these also checks "own session only" for the personas above it.
+  // Video upload (M4a). The sessions belong to the Editor persona; "own session only" for every persona above it is checked in the describe below.
   "media/uploads:start": { min: "editor", args: () => ({ name: "clip.mp4", mimeType: "video/mp4", bytes: 1000 }) },
   "media/uploads:partUrls": { min: "editor", args: ids => ({ sessionId: ids.session, partNumbers: [1] }) },
   "media/uploads:recordPart": { min: "editor", args: ids => ({ sessionId: ids.session, partNumber: 1, etag: '"abc123"' }) },
@@ -73,6 +73,7 @@ const loaded = [
   ...Object.entries(mediaModules).flatMap(([file, exports]) => registeredExports(file.replace(/^\.\//, "").replace(/\.ts$/, ""), exports)),
 ];
 const publicFunctions = loaded.filter(fn => fn.isPublic);
+const MATRIX_KIND: Record<string, "query" | "mutation" | "action"> = Object.fromEntries(publicFunctions.map(fn => [fn.key, fn.kind]));
 
 async function seed() {
   const t = convexTest(schema, modules);
@@ -131,6 +132,21 @@ describe("Media authorization matrix", () => {
     expect(error).toBeInstanceOf(ConvexError);
     expect(REFUSALS).toContain((error as ConvexError<string>).data);
     expect(await t.run(async ctx => ({ grants: await ctx.db.query("mediaAccess").take(50), audits: await ctx.db.query("audit").take(50) }))).toEqual(before);
+  });
+
+  // A session belongs to the person who started it. Someone with a higher role, or another Editor, is refused it like a session that does not exist.
+  const ownSessionOnly = ["media/uploads:partUrls", "media/uploads:recordPart", "media/uploads:complete", "media/uploads:abort"];
+  const others = ["studentEditor", "reviewer", "admin", "coach"] as const;
+  it.each(ownSessionOnly.flatMap(key => others.map(persona => ({ key, persona }))))("$key refuses $persona on the Editor's session", async ({ key, persona }) => {
+    const { t, clients, ids } = await seed();
+    const kind = MATRIX_KIND[key];
+    const before = await t.run(ctx => ctx.db.get(ids.session));
+    const logged = fakeR2.log.length;
+    const error = await asClient(clients[persona])[kind](makeFunctionReference<typeof kind>(key) as never, MATRIX[key].args(ids) as never).then(() => null, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(ConvexError);
+    expect((error as ConvexError<{ code: string }>).data).toMatchObject({ code: "session_not_found" });
+    expect(await t.run(ctx => ctx.db.get(ids.session))).toEqual(before); // untouched
+    expect(fakeR2.log).toHaveLength(logged); // and R2 was not asked anything
   });
 
   // Every function also works at its lowest allowed role (each against a fresh seed, because mutations change it).

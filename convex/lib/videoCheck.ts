@@ -1,7 +1,7 @@
 // Streaming MP4/MOV check for phone-uploaded video (IMPLEMENTATION.md 6.3 rule 3, 6.6 Videos, A-Mc).
 //
 // It reads an object as a stream, once, in order. Per chunk it counts the bytes, feeds the hash and walks the top-level boxes.
-// Only the boxes it has to read (ftyp, moov, uuid, meta) are kept in memory, each under a fixed cap. Everything else (mdat) is skipped.
+// Only the boxes it has to read (ftyp, moov, uuid, meta, udta) are kept in memory, each under a fixed cap. Everything else (mdat) is skipped.
 // It never buffers the file. The byte count is its own, not the declared size and not HEAD's, so it stops above the cap whatever
 // anyone declared. Pure: no I/O, no clock reads except through the injected `expired` check, and no runtime-specific hash.
 
@@ -18,6 +18,8 @@ export type VideoCheckOptions = {
   hasher: Hasher;
   /** Called between chunks. When true the check throws `VideoCheckTimeout`, so the caller marks the asset failed and deletes the object. */
   expired?: () => boolean;
+  /** When it aborts, a read that is stuck is given up on and the check throws `VideoCheckTimeout`. */
+  signal?: AbortSignal;
 };
 
 export class VideoCheckTimeout extends Error {
@@ -30,15 +32,25 @@ export class VideoCheckTimeout extends Error {
 // Fixed caps. A real phone video has a moov box of a few hundred KB; anything near these is not one.
 const MAX_FTYP = 4 * 1024;
 const MAX_MOOV = 32 * 1024 * 1024;
-const MAX_SMALL_BOX = 2 * 1024 * 1024; // top-level uuid and meta (XMP packets)
+const MAX_SMALL_BOX = 2 * 1024 * 1024; // top-level uuid, meta and udta (XMP packets, location atoms)
 const MAX_TOP_LEVEL_BOXES = 20_000;
 const MAX_WALK_DEPTH = 8;
+/** Boxes visited and bytes scanned over the whole file, not per box, so a crafted file cannot multiply the work (L3). */
 const MAX_WALK_BOXES = 100_000;
+const MAX_SCAN_BYTES = 96 * 1024 * 1024;
 
 const ascii = (text: string) => Uint8Array.from(text, ch => ch.charCodeAt(0) & 0xff);
-const ISO6709_KEY = ascii("com.apple.quicktime.location.ISO6709");
-const XMP_GPS = ascii("exif:GPS");
-const XMP_UUID = Uint8Array.from([0xbe, 0x7a, 0xcf, 0xcb, 0x97, 0xa9, 0x42, 0xe8, 0x9c, 0x71, 0x99, 0x94, 0x91, 0xe3, 0xaf, 0xac]);
+const utf16le = (text: string) => Uint8Array.from([...text].flatMap(ch => [ch.charCodeAt(0) & 0xff, 0]));
+const utf16be = (text: string) => Uint8Array.from([...text].flatMap(ch => [0, ch.charCodeAt(0) & 0xff]));
+/**
+ * Text that means location, whatever the container. The QuickTime key prefix covers every `com.apple.quicktime.location.*` key. In XMP the exif
+ * GPS fields are matched by their local names, so any prefix bound to the exif namespace is caught, and in UTF-16 as well as ASCII and UTF-8
+ * (an XMP packet may be written in either UTF-16 byte order).
+ */
+const LOCATION_TEXT = ["com.apple.quicktime.location.", "exif:GPS", "GPSLatitude", "GPSLongitude"];
+const MARKERS: Uint8Array[] = LOCATION_TEXT.flatMap(text => [ascii(text), utf16le(text), utf16be(text)]);
+const MARKER_FIRST_BYTES = new Map<number, Uint8Array[]>();
+for (const marker of MARKERS) MARKER_FIRST_BYTES.set(marker[0], [...(MARKER_FIRST_BYTES.get(marker[0]) ?? []), marker]);
 const CONTAINERS = new Set(["moov", "trak", "mdia", "minf", "udta", "meta", "ilst", "edts", "dinf"]);
 
 const fourCC = (bytes: Uint8Array, at: number) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
@@ -49,19 +61,18 @@ function u64(bytes: Uint8Array, at: number): number | null {
   return high > 0x1fffff ? null : high * 0x100000000 + low;
 }
 
-function contains(haystack: Uint8Array, needle: Uint8Array): boolean {
-  const last = haystack.length - needle.length;
-  outer: for (let i = 0; i <= last; i++) {
-    if (haystack[i] !== needle[0]) continue;
-    for (let j = 1; j < needle.length; j++) if (haystack[i + j] !== needle[j]) continue outer;
-    return true;
+/** One pass over `bytes` for any of the location texts above. */
+function containsLocationText(bytes: Uint8Array): boolean {
+  for (let i = 0; i < bytes.length; i++) {
+    const candidates = MARKER_FIRST_BYTES.get(bytes[i]);
+    if (!candidates) continue;
+    outer: for (const marker of candidates) {
+      if (i + marker.length > bytes.length) continue;
+      for (let j = 1; j < marker.length; j++) if (bytes[i + j] !== marker[j]) continue outer;
+      return true;
+    }
   }
   return false;
-}
-function startsWith(bytes: Uint8Array, prefix: Uint8Array): boolean {
-  if (bytes.length < prefix.length) return false;
-  for (let i = 0; i < prefix.length; i++) if (bytes[i] !== prefix[i]) return false;
-  return true;
 }
 
 type Header = { size: number; headerLength: number; type: string };
@@ -84,12 +95,21 @@ function readHeader(bytes: Uint8Array, at: number, end: number): Header | null {
 }
 
 type Findings = { location: boolean; malformed: boolean; durationMs: number | null };
+const freshFindings = (): Findings => ({ location: false, malformed: false, durationMs: null });
+/** Shared by every walk of one file: the visit budget, whether it ran out, and the regions already walked in the box being read. */
+type WalkContext = { budget: { left: number; exhausted: boolean }; seen: Set<string> };
 
-/** Looks for location in one captured box payload. Bounded in depth and in boxes visited. */
-function walk(bytes: Uint8Array, start: number, end: number, depth: number, found: Findings, budget: { left: number }): void {
+/**
+ * Looks for location atoms in one captured box payload. Bounded in depth and, over the whole file, in boxes visited. The location texts are
+ * looked for once per captured box before the walk (containsLocationText), so the walk reads structure only and never rescans bytes.
+ */
+function walk(bytes: Uint8Array, start: number, end: number, depth: number, found: Findings, ctx: WalkContext): void {
+  const region = `${start}:${end}`;
+  if (ctx.seen.has(region)) return; // the same bytes read the same way: nothing new to find
+  ctx.seen.add(region);
   let at = start;
   while (at + 8 <= end && !found.location) {
-    if (--budget.left < 0) { found.malformed = true; return; }
+    if (--ctx.budget.left < 0) { ctx.budget.exhausted = true; found.malformed = true; return; }
     const header = readHeader(bytes, at, end);
     if (!header) { found.malformed = true; return; }
     const payload = at + header.headerLength, next = at + header.size;
@@ -109,21 +129,18 @@ function walk(bytes: Uint8Array, start: number, end: number, depth: number, foun
         }
         break;
       }
-      case "uuid":
-        if (contains(bytes.subarray(payload, next), XMP_GPS)) { found.location = true; return; }
-        break;
       case "meta":
         // ISO files put a 4-byte version and flags first, QuickTime files often do not. Walk both ways; a bad guess only makes one walk end early.
         if (depth < MAX_WALK_DEPTH) {
-          if (contains(bytes.subarray(payload, next), ISO6709_KEY) || contains(bytes.subarray(payload, next), XMP_GPS)) { found.location = true; return; }
-          const scratch: Findings = { location: false, malformed: false, durationMs: null };
-          walk(bytes, payload + 4, next, depth + 1, scratch, budget);
-          if (!scratch.location) walk(bytes, payload, next, depth + 1, scratch, budget);
-          if (scratch.location) { found.location = true; return; }
+          for (const childStart of [payload + 4, payload]) {
+            const scratch = freshFindings();
+            walk(bytes, childStart, next, depth + 1, scratch, ctx);
+            if (scratch.location) { found.location = true; return; }
+          }
         }
         break;
       default:
-        if (CONTAINERS.has(header.type) && depth < MAX_WALK_DEPTH) walk(bytes, payload, next, depth + 1, found, budget);
+        if (CONTAINERS.has(header.type) && depth < MAX_WALK_DEPTH) walk(bytes, payload, next, depth + 1, found, ctx);
         break;
     }
     at = next;
@@ -148,6 +165,8 @@ class BoxScanner {
   private sawFtyp = false;
   private sawMoov = false;
   private brand = "";
+  private readonly budget = { left: MAX_WALK_BOXES, exhausted: false };
+  private scanLeft = MAX_SCAN_BYTES;
 
   constructor(private readonly mimeType: VideoCheckOptions["mimeType"]) {}
 
@@ -192,7 +211,7 @@ class BoxScanner {
       this.header = [];
       if (++this.boxes > MAX_TOP_LEVEL_BOXES) { this.failure = "bad_header"; return at; }
       if (this.offset === headerLength && type !== "ftyp") { this.failure = "bad_header"; return at; } // magic: the file must start with ftyp
-      const limit = type === "ftyp" ? MAX_FTYP : type === "moov" ? MAX_MOOV : type === "uuid" || type === "meta" ? MAX_SMALL_BOX : 0;
+      const limit = type === "ftyp" ? MAX_FTYP : type === "moov" ? MAX_MOOV : type === "uuid" || type === "meta" || type === "udta" ? MAX_SMALL_BOX : 0;
       const payload = size - headerLength;
       if (limit > 0 && payload > limit) { this.failure = "bad_header"; return at; }
       this.current = { type, remaining: payload, capture: limit > 0 ? [] : null, captured: 0 };
@@ -200,6 +219,23 @@ class BoxScanner {
       return at;
     }
     return at;
+  }
+
+  /** A captured box: its location texts are looked for once, then its children are walked (`childOffsets` says where they may start). */
+  private scanBox(bytes: Uint8Array, childOffsets: number[], depth: number): Findings | null {
+    this.scanLeft -= bytes.length;
+    if (this.scanLeft < 0) { this.failure = "bad_header"; return null; }
+    const found = freshFindings();
+    if (containsLocationText(bytes)) { found.location = true; return found; }
+    const ctx: WalkContext = { budget: this.budget, seen: new Set() };
+    for (const start of childOffsets) {
+      const attempt = freshFindings();
+      walk(bytes, start, bytes.length, depth, attempt, ctx);
+      if (attempt.location) { found.location = true; return found; }
+      if (childOffsets.length === 1) { found.malformed = attempt.malformed; found.durationMs = attempt.durationMs; }
+    }
+    if (this.budget.exhausted) { this.failure = "bad_header"; return null; } // ran out of budget: part of the file was never read
+    return found;
   }
 
   private finishBox(): void {
@@ -215,26 +251,24 @@ class BoxScanner {
         break;
       case "moov": {
         this.sawMoov = true;
-        const found: Findings = { location: false, malformed: false, durationMs: null };
-        if (contains(bytes, ISO6709_KEY) || contains(bytes, XMP_GPS)) found.location = true;
-        else walk(bytes, 0, bytes.length, 0, found, { left: MAX_WALK_BOXES });
+        const found = this.scanBox(bytes, [0], 0);
+        if (!found) break;
         if (found.location) this.failure = "location_found";
         else if (found.malformed) this.failure = "bad_header";
         else this.durationMs = found.durationMs;
         break;
       }
-      case "uuid":
-        if (contains(bytes, XMP_GPS) || (startsWith(bytes, XMP_UUID) && contains(bytes, ISO6709_KEY))) this.failure = "location_found";
+      case "uuid": {
+        const found = this.scanBox(bytes, [], 1);
+        if (found?.location) this.failure = "location_found";
         break;
-      case "meta":
-        if (contains(bytes, ISO6709_KEY) || contains(bytes, XMP_GPS)) this.failure = "location_found";
-        else {
-          const found: Findings = { location: false, malformed: false, durationMs: null };
-          walk(bytes, 4, bytes.length, 1, found, { left: MAX_WALK_BOXES });
-          if (!found.location) walk(bytes, 0, bytes.length, 1, found, { left: MAX_WALK_BOXES });
-          if (found.location) this.failure = "location_found";
-        }
+      }
+      case "udta": // a top-level user-data box holds child atoms (©xyz, loci) directly, like the one inside moov
+      case "meta": { // a top-level meta may or may not start with version and flags
+        const found = this.scanBox(bytes, box.type === "udta" ? [0] : [4, 0], 1);
+        if (found?.location) this.failure = "location_found";
         break;
+      }
       default:
         break;
     }
@@ -264,7 +298,7 @@ export async function checkVideoStream(stream: ReadableStream<Uint8Array>, optio
   try {
     for (;;) {
       if (options.expired?.()) throw new VideoCheckTimeout();
-      const { done, value } = await reader.read();
+      const { done, value } = await (options.signal ? abortable(reader.read(), options.signal) : reader.read());
       if (done) break;
       bytes += value.length;
       if (bytes > options.maxBytes) return { ok: false, code: "too_large", bytes };
@@ -278,4 +312,14 @@ export async function checkVideoStream(stream: ReadableStream<Uint8Array>, optio
   const code = scanner.finish();
   if (code) return { ok: false, code, bytes };
   return { ok: true, bytes, sha256: options.hasher.digestHex(), durationMs: scanner.durationMs };
+}
+
+/** Settles with `promise`, or rejects with `VideoCheckTimeout` as soon as `signal` aborts, so a call that never answers cannot hold the check past its budget. */
+export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new VideoCheckTimeout());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new VideoCheckTimeout());
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
 }

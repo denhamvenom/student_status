@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { ConvexError } from "convex/values";
+import { upload as words } from "../copy";
 import { firstPartHash, readUploadError, uploadVideo, type PartUrl, type SavedUpload, type UploadApi, type UploadState } from "./multipart";
 
 // The server is replaced by a small in-memory API (the system edge); the helper's own logic is what is under test. Part size is tiny here
@@ -108,18 +111,18 @@ describe("uploadVideo", () => {
   });
 
   it("shows only the server's mapped message for a refusal, and a plain one for anything else", async () => {
-    const refused = fakeApi({ startError: new ConvexError({ code: "too_large", message: "This video is too large. The limit is 300 MB." }) });
-    expect(await uploadVideo(fileOf(10), refused.api, { fetchFn: okPut([]), sleep: instant })).toEqual({ ok: false, code: "too_large", message: "This video is too large. The limit is 300 MB.", saved: null });
+    const refused = fakeApi({ startError: new ConvexError({ code: "too_large", message: "This video is over 300 MB. Choose a shorter one or save it at a lower quality." }) });
+    expect(await uploadVideo(fileOf(10), refused.api, { fetchFn: okPut([]), sleep: instant })).toEqual({ ok: false, code: "too_large", message: "This video is over 300 MB. Choose a shorter one or save it at a lower quality.", saved: null });
     const odd = fakeApi({ startError: new Error("Uncaught: token=abc123 at https://deployment.example.invalid") });
     const result = await uploadVideo(fileOf(10), odd.api, { fetchFn: okPut([]), sleep: instant });
-    expect(result).toEqual({ ok: false, code: "unknown", message: "The upload failed. Try again.", saved: null });
-    expect(readUploadError(new Error("x"))).toEqual({ code: "unknown", message: "The upload failed. Try again." });
+    expect(result).toEqual({ ok: false, code: "unknown", message: "The upload failed. Try again. If it keeps happening, contact a Coach.", saved: null });
+    expect(readUploadError(new Error("x"))).toEqual({ code: "unknown", message: "The upload failed. Try again. If it keeps happening, contact a Coach." });
   });
 
   it("forgets a session the server has ended, but keeps one it can still resume", async () => {
-    const ended = fakeApi({ completeError: new ConvexError({ code: "upload_expired", message: "This upload has expired. Start the upload again." }) });
+    const ended = fakeApi({ completeError: new ConvexError({ code: "upload_expired", message: "This upload ran out of time. Choose the video again to start over." }) });
     expect(await uploadVideo(fileOf(PART), ended.api, { fetchFn: okPut([]), sleep: instant })).toMatchObject({ ok: false, code: "upload_expired", saved: null });
-    const busy = fakeApi({ completeError: new ConvexError({ code: "network", message: "The connection to video storage failed. Try again." }) });
+    const busy = fakeApi({ completeError: new ConvexError({ code: "network", message: "The connection dropped. Check your signal and try again." }) });
     const result = await uploadVideo(fileOf(PART), busy.api, { fetchFn: okPut([]), sleep: instant });
     expect(result).toMatchObject({ ok: false, code: "network" });
     if (!result.ok) expect(result.saved?.sessionId).toBe("session-1");
@@ -134,7 +137,14 @@ describe("uploadVideo", () => {
     expect(result).toMatchObject({ ok: false, saved: null });
     expect(names()).toContain("abort");
     expect(names()).not.toContain("complete");
-    expect(states.at(-1)).toEqual({ status: "stopped", message: "The upload was stopped." });
+    expect(states.at(-1)).toEqual({ status: "stopped", message: "The upload was stopped. Choose the video to start again." });
     expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("copy shared with the server", () => {
+  it("shows the server's own `unknown` text when the browser has to say the upload failed", () => {
+    const server = readFileSync(fileURLToPath(new URL("../../../../convex/lib/mediaUpload.ts", import.meta.url)), "utf8");
+    expect(server).toContain(`unknown: "${words.failed}"`);
   });
 });

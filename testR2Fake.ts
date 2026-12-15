@@ -27,6 +27,7 @@ type Part = { size: number; etag: string; bytes: Uint8Array };
 type Upload = { key: string; contentType: string; parts: Map<number, Part>; aborted: boolean };
 export type LoggedRequest = { method: string; key: string; query: Record<string, string> };
 type Injection = { when: (request: LoggedRequest) => boolean; respond: () => Response | Promise<Response>; times: number };
+type LateInjection = { when: (request: LoggedRequest) => boolean; respond: (original: Response) => Response | Promise<Response>; times: number };
 
 const xml = (status: number, body: string, headers: Record<string, string> = {}) => new Response(body, { status, headers: { "content-type": "application/xml", ...headers } });
 const errorXml = (status: number, code: string) => xml(status, `<?xml version="1.0"?><Error><Code>${code}</Code><Message>fake</Message></Error>`);
@@ -44,10 +45,17 @@ export class FakeR2 {
   /** Part listings page at this size (default: everything in one page), so pagination can be tested. */
   listPageSize = 1000;
   private injections: Injection[] = [];
+  private lateInjections: LateInjection[] = [];
   private counter = 0;
 
   /** Makes the next `times` requests that match answer with `respond` (or throw, if `respond` throws). */
   inject(when: (request: LoggedRequest) => boolean, respond: () => Response | Promise<Response>, times = 1) { this.injections.push({ when, respond, times }); }
+
+  /**
+   * Lets the next `times` matching requests really happen, then answers with `respond(original)` instead: R2 did the work but the caller never
+   * hears of it (a lost reply or a 5xx after the fact). `respond` may also run a side effect.
+   */
+  injectAfter(when: (request: LoggedRequest) => boolean, respond: (original: Response) => Response | Promise<Response>, times = 1) { this.lateInjections.push({ when, respond, times }); }
 
   /** Stores an object that is generated on read, so a very large one never sits in memory. */
   putObject(key: string, object: FakeObject) { this.objects.set(key, object); }
@@ -60,6 +68,18 @@ export class FakeR2 {
   }
 
   fetch = async (input: string, init: RequestInit = {}): Promise<Response> => {
+    const response = await this.handle(input, init);
+    const url = new URL(input);
+    const prefix = `/${FAKE_R2.bucket}/`;
+    if (!url.pathname.startsWith(prefix)) return response;
+    const request: LoggedRequest = { method: (init.method ?? "GET").toUpperCase(), key: decodeURIComponent(url.pathname.slice(prefix.length)), query: Object.fromEntries(url.searchParams) };
+    const late = this.lateInjections.find(item => item.times > 0 && item.when(request));
+    if (!late) return response;
+    late.times--;
+    return late.respond(response);
+  };
+
+  private handle = async (input: string, init: RequestInit): Promise<Response> => {
     const url = new URL(input);
     const method = (init.method ?? "GET").toUpperCase();
     const prefix = `/${FAKE_R2.bucket}/`;

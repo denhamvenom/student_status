@@ -1,13 +1,13 @@
 import { RateLimiter } from "@convex-dev/rate-limiter";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { action, internalAction, internalMutation, internalQuery, mutation, type ActionCtx, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { audit } from "../lib/access";
 import { canPhoneUpload, requireMediaRole, type PhoneUploadSetting } from "../lib/mediaAccess";
 import {
-  checkStart, DAILY_BYTES, DAY_MS, isPlausibleEtag, listedPartsMatch, MAX_OPEN_SESSIONS, MAX_PARTS_PER_CALL, MAX_SWEEP_FAILURES, PART_SIZE, partLength,
-  CHECK_STALE_MS, SESSION_MS, SWEEP_BATCH, uploadError,
+  checkStart, DAILY_BYTES, DAY_MS, HOUR_MS, isPlausibleEtag, listedPartsMatch, MAX_OPEN_SESSIONS, MAX_PARTS_PER_CALL, MAX_SWEEP_FAILURES, PART_SIZE, partLength,
+  CHECK_STALE_MS, SESSION_MS, START_LIMIT_PER_HOUR, SWEEP_BATCH, sweepBackoffMs, uploadError,
 } from "../lib/mediaUpload";
 import { mediaAssetErrorCodeValidator, type MediaAssetErrorCode } from "../lib/mediaValidators";
 import { mapR2Failure, newR2Key, PART_URL_SECONDS, type R2Client, type R2Part } from "../lib/r2";
@@ -20,6 +20,8 @@ import { r2EnvConfigured, r2FromEnv } from "../lib/r2Env";
 
 const limiter = new RateLimiter(components.rateLimiter, {
   mediaUploadBytes: { kind: "fixed window", rate: DAILY_BYTES, period: DAY_MS },
+  // Every start makes a billed R2 call, and a tiny upload barely touches the byte limit, so starts have their own limit (L2).
+  mediaUploadStarts: { kind: "fixed window", rate: START_LIMIT_PER_HOUR, period: HOUR_MS },
 });
 
 type Ctx = QueryCtx | MutationCtx;
@@ -29,6 +31,7 @@ type PartUrlsResult = { urls: Array<{ partNumber: number; url: string; contentLe
 type CompleteResult = { assetId: Id<"mediaAssets">; state: "checking" };
 type Opened = { ok: true; sessionId: Id<"uploadSessions">; assetId: Id<"mediaAssets">; expiresAt: number } | { ok: false; code: "too_many_open" | "daily_limit" };
 type SweepWork = { sessions: Array<{ sessionId: Id<"uploadSessions">; r2Key: string; r2UploadId: string; sweepFailures: number }>; assets: Array<{ assetId: Id<"mediaAssets">; r2Key: string; state: "checking" | "failed" }>; more: boolean };
+type StartGate = { mimeType: "video/mp4" | "video/quicktime"; name: string; partCount: number };
 const videoTypeValidator = v.union(v.literal("video/mp4"), v.literal("video/quicktime"));
 
 /** Q24 (A-L3): who may phone-upload follows `mediaSettings.phoneUpload`, read here on the server. No settings row means "editors". */
@@ -67,6 +70,18 @@ async function viaR2<T>(call: () => Promise<T>): Promise<T> {
 async function abortQuietly(r2: R2Client, key: string, uploadId: string): Promise<boolean> {
   try { await r2.abortMultipartUpload(key, uploadId); return true; } catch { return false; }
 }
+/** Best-effort delete of an object. Returns whether R2 confirmed (an object that is not there counts). A failure is never shown or logged. */
+async function deleteQuietly(r2: R2Client, key: string): Promise<boolean> {
+  try { await r2.deleteObject(key); return true; } catch { return false; }
+}
+/**
+ * The upload cannot finish, and R2 may or may not hold an object for it (a finished upload whose answer was lost is an object). The asset is failed
+ * with its key kept and `deleteAfter` of now, then the object is deleted here; a delete R2 does not confirm is left to the sweeper, never dropped.
+ */
+async function discardUpload(ctx: ActionCtx, r2: R2Client, sessionId: Id<"uploadSessions">, key: string, code: MediaAssetErrorCode, aborted: boolean): Promise<void> {
+  const assetId: Id<"mediaAssets"> | null = await ctx.runMutation(internal.media.uploads.failUpload, { sessionId, code, aborted });
+  if (assetId && aborted && await deleteQuietly(r2, key)) await ctx.runMutation(internal.media.uploads.clearObject, { assetId });
+}
 
 // ---------- Public functions ----------
 
@@ -74,9 +89,8 @@ export const start = action({
   args: { name: v.string(), mimeType: v.string(), bytes: v.number(), uploadedVia: v.optional(v.union(v.literal("share_target"), v.literal("picker"))) },
   returns: v.object({ sessionId: v.id("uploadSessions"), assetId: v.id("mediaAssets"), partSize: v.number(), partCount: v.number(), expiresAt: v.number() }),
   handler: async (ctx, args): Promise<StartResult> => {
-    await ctx.runQuery(internal.media.uploads.startContext, { now: Date.now() });
-    const check = checkStart(args);
-    if (!check.ok) throw uploadError(check.code);
+    // Access, the declared file, the open-session limit and the start limit are all decided before R2 is touched.
+    const check: StartGate = await ctx.runMutation(internal.media.uploads.startGate, { name: args.name, mimeType: args.mimeType, bytes: args.bytes });
     const r2 = r2OrRefuse();
     const r2Key = newR2Key();
     const r2UploadId = await viaR2(() => r2.createMultipartUpload(r2Key, check.mimeType));
@@ -141,22 +155,29 @@ export const complete = action({
     try {
       listed = await r2.listParts(session.r2Key, session.r2UploadId);
     } catch (error) {
-      return await failComplete(ctx, args.sessionId, mapR2Failure(error).code);
+      return await failComplete(ctx, r2, session, mapR2Failure(error).code);
     }
     if (!listedPartsMatch(session.bytes, listed)) {
       // A part is missing, extra or the wrong size: stop the upload for good.
       const aborted = await abortQuietly(r2, session.r2Key, session.r2UploadId);
-      await ctx.runMutation(internal.media.uploads.failUpload, { sessionId: args.sessionId, code: "size_mismatch", aborted });
+      await discardUpload(ctx, r2, args.sessionId, session.r2Key, "size_mismatch", aborted);
       throw uploadError("size_mismatch");
     }
     try {
       // R2's own ETags, never the client's.
       await r2.completeMultipartUpload(session.r2Key, session.r2UploadId, listed.map(part => ({ partNumber: part.partNumber, etag: part.etag })));
     } catch (error) {
-      return await failComplete(ctx, args.sessionId, mapR2Failure(error).code);
+      return await failComplete(ctx, r2, session, mapR2Failure(error).code);
     }
-    const finished: CompleteResult = await ctx.runMutation(internal.media.uploads.finishComplete, { sessionId: args.sessionId });
-    return finished;
+    try {
+      const finished: CompleteResult = await ctx.runMutation(internal.media.uploads.finishComplete, { sessionId: args.sessionId });
+      return finished;
+    } catch (error) {
+      // R2 has finished the object but it could not be recorded (the role was revoked, the sweeper got there first, the database failed).
+      // An object nobody has checked must not stay: fail the asset and delete it.
+      await discardUpload(ctx, r2, args.sessionId, session.r2Key, "unknown", true);
+      throw error instanceof ConvexError ? error : uploadError("unknown");
+    }
   },
 });
 
@@ -167,29 +188,42 @@ export const abort = action({
     const session: OwnSession = await ctx.runQuery(internal.media.uploads.ownSession, { sessionId: args.sessionId, now: Date.now() });
     const r2 = r2OrRefuse();
     await viaR2(() => r2.abortMultipartUpload(session.r2Key, session.r2UploadId));
-    await ctx.runMutation(internal.media.uploads.closeByOwner, { sessionId: args.sessionId });
+    // A completion whose answer was lost leaves a finished object behind an upload R2 no longer knows: delete it too.
+    const objectDeleted = await deleteQuietly(r2, session.r2Key);
+    await ctx.runMutation(internal.media.uploads.closeByOwner, { sessionId: args.sessionId, objectDeleted });
     return null;
   },
 });
 
-/** A failed completion: an expired upload ends here; a connection or storage hiccup returns the session to `uploading` so the user can try again. */
-async function failComplete(ctx: ActionCtx, sessionId: Id<"uploadSessions">, code: MediaAssetErrorCode): Promise<never> {
-  if (code === "upload_expired") await ctx.runMutation(internal.media.uploads.failUpload, { sessionId, code, aborted: true });
-  else await ctx.runMutation(internal.media.uploads.reopenSession, { sessionId });
+/**
+ * A failed completion: an expired upload ends here; a connection or storage hiccup returns the session to `uploading` so the user can try again.
+ * "Expired" can also mean R2 finished the upload and its answer was lost (the retry then finds no upload), so the object is deleted, not assumed absent.
+ */
+async function failComplete(ctx: ActionCtx, r2: R2Client, session: OwnSession, code: MediaAssetErrorCode): Promise<never> {
+  if (code === "upload_expired") await discardUpload(ctx, r2, session.sessionId, session.r2Key, code, true);
+  else await ctx.runMutation(internal.media.uploads.reopenSession, { sessionId: session.sessionId });
   throw uploadError(code);
 }
 
 // ---------- Internal queries and mutations (never in `api`) ----------
 
-/** Who may start an upload: Editor or higher, allowed by the phone-upload setting, with fewer than the open-session limit. */
-export const startContext = internalQuery({
-  args: { now: v.number() },
-  returns: v.null(),
+/**
+ * Who may start an upload and whether this start is allowed: Editor or higher, allowed by the phone-upload setting, a file that passes the declared
+ * checks, fewer than the open-session limit, and under the per-hour start limit. A mutation, so the start is charged here, before any R2 call.
+ * A refusal throws, which also undoes the charge: only starts that go on to R2 count.
+ */
+export const startGate = internalMutation({
+  args: { name: v.string(), mimeType: v.string(), bytes: v.number() },
+  returns: v.object({ mimeType: videoTypeValidator, name: v.string(), partCount: v.number() }),
   handler: async (ctx, args) => {
     const { user, role } = await requireMediaRole(ctx, "editor");
     await requirePhoneUpload(ctx, user, role);
-    if ((await openCount(ctx, user._id, args.now)) >= MAX_OPEN_SESSIONS) throw uploadError("too_many_open");
-    return null;
+    const check = checkStart(args);
+    if (!check.ok) throw uploadError(check.code);
+    if ((await openCount(ctx, user._id, Date.now())) >= MAX_OPEN_SESSIONS) throw uploadError("too_many_open");
+    const allowance = await limiter.limit(ctx, "mediaUploadStarts", { key: user._id });
+    if (!allowance.ok) throw uploadError("too_many_starts");
+    return { mimeType: check.mimeType, name: check.name, partCount: check.partCount };
   },
 });
 
@@ -229,7 +263,7 @@ export const openSession = internalMutation({
     });
     const sessionId = await ctx.db.insert("uploadSessions", {
       userId: user._id, assetId, r2Key: args.r2Key, r2UploadId: args.r2UploadId, mimeType: args.mimeType, bytes: args.bytes, partSize: PART_SIZE,
-      partCount: Math.ceil(args.bytes / PART_SIZE), parts: [], state: "uploading", expiresAt, createdAt: now,
+      partCount: Math.ceil(args.bytes / PART_SIZE), parts: [], state: "uploading", expiresAt, sweepAt: expiresAt, createdAt: now,
     });
     return { ok: true as const, sessionId, assetId, expiresAt };
   },
@@ -259,23 +293,27 @@ export const reopenSession = internalMutation({
 
 /**
  * Ends a session that cannot finish. `aborted` says whether R2 confirmed the abort; when it did not, the session stays open with an expiry of
- * now, so the next sweep aborts it. The asset is `failed` with a mapped code and no object (an unfinished multipart upload is not an object).
+ * now, so the next sweep aborts it. The asset is `failed` with a mapped code. It KEEPS `r2Key` and gets a `deleteAfter` of now: an aborted
+ * multipart upload is not an object, but a finished one whose answer was lost is, and the sweeper deletes the key either way (a delete of
+ * something that is not there counts as done). Returns the asset that is now `failed`, or null when there is none to clean up.
  */
 export const failUpload = internalMutation({
   args: { sessionId: v.id("uploadSessions"), code: mediaAssetErrorCodeValidator, aborted: v.boolean() },
-  returns: v.null(),
+  returns: v.union(v.id("mediaAssets"), v.null()),
   handler: async (ctx, args) => {
     const session = await ctx.db.get(args.sessionId);
     if (!session) return null;
     const now = Date.now();
-    if (session.state !== "done" && session.state !== "aborted") await ctx.db.patch(session._id, args.aborted ? { state: "aborted" } : { state: "uploading", expiresAt: now });
+    if (session.state !== "done" && session.state !== "aborted") await ctx.db.patch(session._id, args.aborted ? { state: "aborted" } : { state: "uploading", expiresAt: now, sweepAt: now });
     const asset = await ctx.db.get(session.assetId);
-    if (asset && asset.state === "uploading") {
-      await ctx.db.patch(asset._id, { state: "failed", errorCode: args.code, r2Key: undefined, deleteAfter: undefined });
+    if (!asset) return null;
+    if (asset.state === "uploading") {
+      await ctx.db.patch(asset._id, { state: "failed", errorCode: args.code, deleteAfter: now });
       const owner = await ctx.db.get(asset.createdBy);
       if (owner) await audit(ctx, owner, "mediaAssets", asset._id, "uploadRejected", null, { code: args.code, bytes: asset.bytes });
+      return asset._id;
     }
-    return null;
+    return asset.state === "failed" && asset.r2Key ? asset._id : null;
   },
 });
 
@@ -298,16 +336,22 @@ export const finishComplete = internalMutation({
   },
 });
 
-/** The owner stopped an upload: the unfinished upload is gone from R2, the session ends and the never-visible asset row is removed. */
+/**
+ * The owner stopped an upload: the unfinished upload is gone from R2 and the session ends. The never-visible asset row is removed when R2 confirmed
+ * its object is gone too; otherwise it is kept as `failed` with its key for the sweeper.
+ */
 export const closeByOwner = internalMutation({
-  args: { sessionId: v.id("uploadSessions") },
+  args: { sessionId: v.id("uploadSessions"), objectDeleted: v.boolean() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const { user } = await requireMediaRole(ctx, "editor");
     const session = await ownLiveSession(ctx, user._id, args.sessionId, Date.now(), ["uploading"]);
     await ctx.db.patch(session._id, { state: "aborted" });
     const asset = await ctx.db.get(session.assetId);
-    if (asset && asset.state === "uploading") await ctx.db.delete(asset._id);
+    if (asset && asset.state === "uploading") {
+      if (args.objectDeleted) await ctx.db.delete(asset._id);
+      else await ctx.db.patch(asset._id, { state: "failed", errorCode: "unknown", deleteAfter: Date.now() });
+    }
     return null;
   },
 });
@@ -362,7 +406,10 @@ async function failCheckRow(ctx: MutationCtx, assetId: Id<"mediaAssets">, code: 
 // ---------- The sweeper (convex/crons.ts) ----------
 
 const staleAssetValidator = v.object({ assetId: v.id("mediaAssets"), r2Key: v.string(), state: v.union(v.literal("checking"), v.literal("failed")) });
-/** At most SWEEP_BATCH rows of each kind, straight off an index. No scan, no listing of R2. */
+/**
+ * At most SWEEP_BATCH rows of each kind, straight off an index. No scan, no listing of R2. One extra row is read only to know whether more are due,
+ * so `more` is true only when a row is really left over.
+ */
 export const sweepWork = internalQuery({
   args: { now: v.number() },
   returns: v.object({
@@ -374,49 +421,56 @@ export const sweepWork = internalQuery({
     const sessions: Array<{ sessionId: Id<"uploadSessions">; r2Key: string; r2UploadId: string; sweepFailures: number }> = [];
     let more = false;
     for (const state of ["uploading", "completing"] as const) {
-      const rows = await ctx.db.query("uploadSessions").withIndex("by_state_and_expiresAt", q => q.eq("state", state).lte("expiresAt", args.now)).take(SWEEP_BATCH);
-      if (rows.length === SWEEP_BATCH) more = true;
-      for (const row of rows) sessions.push({ sessionId: row._id, r2Key: row.r2Key, r2UploadId: row.r2UploadId, sweepFailures: row.sweepFailures ?? 0 });
+      const rows = await ctx.db.query("uploadSessions").withIndex("by_state_and_sweepAt", q => q.eq("state", state).lte("sweepAt", args.now)).take(SWEEP_BATCH + 1);
+      if (rows.length > SWEEP_BATCH) more = true;
+      for (const row of rows.slice(0, SWEEP_BATCH)) sessions.push({ sessionId: row._id, r2Key: row.r2Key, r2UploadId: row.r2UploadId, sweepFailures: row.sweepFailures ?? 0 });
     }
     const assets: Array<{ assetId: Id<"mediaAssets">; r2Key: string; state: "checking" | "failed" }> = [];
     for (const state of ["checking", "failed"] as const) {
       // gt(0) leaves out rows with no deleteAfter, which sort before every number.
-      const rows = await ctx.db.query("mediaAssets").withIndex("by_state_and_deleteAfter", q => q.eq("state", state).gt("deleteAfter", 0).lte("deleteAfter", args.now)).take(SWEEP_BATCH);
-      if (rows.length === SWEEP_BATCH) more = true;
-      for (const row of rows) if (row.r2Key) assets.push({ assetId: row._id, r2Key: row.r2Key, state });
+      const rows = await ctx.db.query("mediaAssets").withIndex("by_state_and_deleteAfter", q => q.eq("state", state).gt("deleteAfter", 0).lte("deleteAfter", args.now)).take(SWEEP_BATCH + 1);
+      if (rows.length > SWEEP_BATCH) more = true;
+      for (const row of rows.slice(0, SWEEP_BATCH)) if (row.r2Key) assets.push({ assetId: row._id, r2Key: row.r2Key, state });
     }
     return { sessions, assets, more };
   },
 });
 
-/** An expired session is over. Its asset, if still `uploading`, is `failed` with `upload_expired`; the key is dropped because no object was ever completed. */
-async function closeExpiredRow(ctx: MutationCtx, sessionId: Id<"uploadSessions">): Promise<void> {
+/**
+ * An expired session is over. Its asset, if still `uploading`, is `failed` with `upload_expired`. The key is KEPT with a `deleteAfter` of now:
+ * the session may have been completing when it expired, and a finished object has to be deleted (a delete of nothing counts as done).
+ * Returns the asset whose object now needs deleting, or null.
+ */
+async function closeExpiredRow(ctx: MutationCtx, sessionId: Id<"uploadSessions">): Promise<Id<"mediaAssets"> | null> {
   const session = await ctx.db.get(sessionId);
-  if (!session || (session.state !== "uploading" && session.state !== "completing")) return;
+  if (!session || (session.state !== "uploading" && session.state !== "completing")) return null;
   await ctx.db.patch(session._id, { state: "aborted" });
   const asset = await ctx.db.get(session.assetId);
-  if (asset && asset.state === "uploading") {
-    await ctx.db.patch(asset._id, { state: "failed", errorCode: "upload_expired", r2Key: undefined, deleteAfter: undefined });
-    const owner = await ctx.db.get(asset.createdBy);
-    if (owner) await audit(ctx, owner, "mediaAssets", asset._id, "uploadRejected", null, { code: "upload_expired", bytes: asset.bytes });
-  }
+  if (!asset || asset.state !== "uploading") return null;
+  await ctx.db.patch(asset._id, { state: "failed", errorCode: "upload_expired", deleteAfter: Date.now() });
+  const owner = await ctx.db.get(asset.createdBy);
+  if (owner) await audit(ctx, owner, "mediaAssets", asset._id, "uploadRejected", null, { code: "upload_expired", bytes: asset.bytes });
+  return asset._id;
 }
 export const closeExpired = internalMutation({
   args: { sessionId: v.id("uploadSessions") },
-  returns: v.null(),
-  handler: async (ctx, args) => { await closeExpiredRow(ctx, args.sessionId); return null; },
+  returns: v.union(v.id("mediaAssets"), v.null()),
+  handler: (ctx, args) => closeExpiredRow(ctx, args.sessionId),
 });
 
-/** An abort that R2 did not confirm. After MAX_SWEEP_FAILURES the session is closed anyway (R2's lifecycle rule aborts it within a day). */
+/**
+ * An abort that R2 did not confirm. The session is tried again after a growing wait (its `expiresAt` does not move, so it stays expired). After
+ * MAX_SWEEP_FAILURES the session is closed anyway (R2's lifecycle rule aborts it within a day). Returns the asset to clean up when it closed.
+ */
 export const sweepFailed = internalMutation({
   args: { sessionId: v.id("uploadSessions") },
-  returns: v.null(),
+  returns: v.union(v.id("mediaAssets"), v.null()),
   handler: async (ctx, args) => {
     const session = await ctx.db.get(args.sessionId);
     if (!session) return null;
     const failures = (session.sweepFailures ?? 0) + 1;
-    if (failures >= MAX_SWEEP_FAILURES) await closeExpiredRow(ctx, session._id);
-    else await ctx.db.patch(session._id, { sweepFailures: failures });
+    if (failures >= MAX_SWEEP_FAILURES) return await closeExpiredRow(ctx, session._id);
+    await ctx.db.patch(session._id, { sweepFailures: failures, sweepAt: Date.now() + sweepBackoffMs(failures) });
     return null;
   },
 });
@@ -434,14 +488,38 @@ export const clearObject = internalMutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const asset = await ctx.db.get(args.assetId);
-    if (asset && asset.state === "failed") await ctx.db.patch(asset._id, { r2Key: undefined, deleteAfter: undefined });
+    if (asset && asset.state === "failed") await ctx.db.patch(asset._id, { r2Key: undefined, deleteAfter: undefined, sweepFailures: undefined });
     return null;
   },
 });
 
+/** R2 did not confirm a delete: the row waits longer each time (30 minutes, doubling, capped) so a failing R2 is not asked again at once. */
+export const deleteFailed = internalMutation({
+  args: { assetId: v.id("mediaAssets") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const asset = await ctx.db.get(args.assetId);
+    if (!asset || asset.state !== "failed" || !asset.r2Key) return null;
+    const failures = (asset.sweepFailures ?? 0) + 1;
+    await ctx.db.patch(asset._id, { sweepFailures: failures, deleteAfter: Date.now() + sweepBackoffMs(failures) });
+    return null;
+  },
+});
+
+/** Deletes one failed asset's object. True when R2 confirmed and the key was dropped; a failure backs the row off. */
+async function removeObject(ctx: ActionCtx, r2: R2Client, assetId: Id<"mediaAssets">, key: string): Promise<boolean> {
+  if (!await deleteQuietly(r2, key)) {
+    await ctx.runMutation(internal.media.uploads.deleteFailed, { assetId });
+    return false;
+  }
+  await ctx.runMutation(internal.media.uploads.clearObject, { assetId });
+  return true;
+}
+
 /**
- * Cron target. A cheap no-op while R2 is not set up (nothing to abort) and when nothing has expired (one small indexed read of each kind).
- * It works from the database, not from a listing of R2 (S5: one listing missed an item), and takes the next batch when a batch was full.
+ * Cron target. A cheap no-op while R2 is not set up (nothing to abort) and when nothing is due (one small indexed read of each kind).
+ * It works from the database, not from a listing of R2 (S5: one listing missed an item). It takes the next batch right away only when this run
+ * made progress and a row is really left over; a row R2 keeps refusing moves out of the due set (backoff), so the sweeper cannot loop on it.
  */
 export const sweep = internalAction({
   args: {},
@@ -451,17 +529,26 @@ export const sweep = internalAction({
     const work: SweepWork = await ctx.runQuery(internal.media.uploads.sweepWork, { now: Date.now() });
     if (work.sessions.length === 0 && work.assets.length === 0) return null;
     const r2 = r2FromEnv();
+    let progress = 0;
     for (const session of work.sessions) {
-      if (await abortQuietly(r2, session.r2Key, session.r2UploadId)) await ctx.runMutation(internal.media.uploads.closeExpired, { sessionId: session.sessionId });
-      else await ctx.runMutation(internal.media.uploads.sweepFailed, { sessionId: session.sessionId });
+      let assetId: Id<"mediaAssets"> | null;
+      if (await abortQuietly(r2, session.r2Key, session.r2UploadId)) {
+        progress++;
+        assetId = await ctx.runMutation(internal.media.uploads.closeExpired, { sessionId: session.sessionId });
+      } else {
+        assetId = await ctx.runMutation(internal.media.uploads.sweepFailed, { sessionId: session.sessionId });
+        if (assetId) progress++; // gave up on the abort and closed the session
+      }
+      if (assetId) await removeObject(ctx, r2, assetId, session.r2Key);
     }
     for (const asset of work.assets) {
-      if (asset.state === "checking" && !(await ctx.runMutation(internal.media.uploads.failStaleCheck, { assetId: asset.assetId }))) continue;
-      try { await r2.deleteObject(asset.r2Key); } catch { continue; }
-      await ctx.runMutation(internal.media.uploads.clearObject, { assetId: asset.assetId });
+      if (asset.state === "checking") {
+        if (!(await ctx.runMutation(internal.media.uploads.failStaleCheck, { assetId: asset.assetId }))) continue;
+        progress++;
+      }
+      if (await removeObject(ctx, r2, asset.assetId, asset.r2Key)) progress++;
     }
-    if (work.more) await ctx.scheduler.runAfter(0, internal.media.uploads.sweep, {});
+    if (work.more && progress > 0) await ctx.scheduler.runAfter(0, internal.media.uploads.sweep, {});
     return null;
   },
 });
-

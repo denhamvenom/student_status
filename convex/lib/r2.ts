@@ -187,8 +187,9 @@ export function createR2Client(config: R2Config, deps: R2Deps = {}): R2Client {
   async function send(method: string, key: string, query: QueryPairs, body?: string, signal?: AbortSignal, extraHeaders: Record<string, string> = {}): Promise<Response> {
     const payloadHash = body === undefined ? EMPTY_SHA256 : await sha256Hex(body);
     const path = objectPath(key);
-    const headers = { host, "x-amz-content-sha256": payloadHash, "x-amz-date": amzDates(now()).amzDate, ...extraHeaders };
-    const signed = await sigV4({ method, path, query, headers, payloadHash, accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey, region: R2_REGION, service: SERVICE, at: now() });
+    const at = now(); // one clock read: the x-amz-date header and the signature must name the same second
+    const headers = { host, "x-amz-content-sha256": payloadHash, "x-amz-date": amzDates(at).amzDate, ...extraHeaders };
+    const signed = await sigV4({ method, path, query, headers, payloadHash, accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey, region: R2_REGION, service: SERVICE, at });
     const authorization = `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${signed.scope}, SignedHeaders=${signed.signedHeaders}, Signature=${signed.signature}`;
     const { host: _host, ...sendHeaders } = headers;
     const queryText = canonicalQuery(query);
@@ -201,14 +202,23 @@ export function createR2Client(config: R2Config, deps: R2Deps = {}): R2Client {
     }
   }
 
-  const failure = async (response: Response): Promise<never> => {
+  /** The `<Code>` of an S3 error document, or "" when there is none. The body is only used to recognise a few codes; a failed read changes nothing. */
+  const errorCode = async (response: Response): Promise<string> => {
+    try { return /<Code>([A-Za-z]+)<\/Code>/.exec(await response.text())?.[1] ?? ""; } catch { return ""; }
+  };
+  const failure = async (response: Response, knownCode?: string): Promise<never> => {
     const status = response.status;
-    let text = "";
-    try { text = await response.text(); } catch { /* the body is only used to recognise NoSuchUpload; a failed read changes nothing */ }
-    if (status === 404 && /NoSuchUpload/.test(text)) throw new R2Failure("upload_expired");
+    if (status === 404 && (knownCode ?? await errorCode(response)) === "NoSuchUpload") throw new R2Failure("upload_expired");
     throw new R2Failure(status >= 500 || status === 429 ? "network" : "storage");
   };
   const okOrFail = async (response: Response) => { if (!response.ok) await failure(response); };
+  /** An abort or delete answered "already gone". Only the named code counts: any other 404 (a missing bucket, for one) is a real failure. */
+  const goneOrFail = async (response: Response, goneCode: "NoSuchUpload" | "NoSuchKey") => {
+    if (response.ok) { await response.body?.cancel(); return; }
+    const code = await errorCode(response);
+    if (response.status === 404 && code === goneCode) return;
+    await failure(response, code);
+  };
 
   async function presign(method: string, key: string, extraQuery: QueryPairs, signedHeaders: Record<string, string>, expiresInSeconds: number, cap: number) {
     if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 1 || expiresInSeconds > cap) throw new R2Failure("unknown");
@@ -265,10 +275,8 @@ export function createR2Client(config: R2Config, deps: R2Deps = {}): R2Client {
       if (/<Error>/.test(await response.text())) throw new R2Failure("storage");
     },
     async abortMultipartUpload(key, uploadId) {
-      const response = await send("DELETE", key, [["uploadId", uploadId]]);
-      // Already gone (finished or aborted) is the state we wanted.
-      if (response.status === 404) { await response.body?.cancel(); return; }
-      await okOrFail(response);
+      // An upload R2 no longer knows (NoSuchUpload) is the state we wanted.
+      await goneOrFail(await send("DELETE", key, [["uploadId", uploadId]]), "NoSuchUpload");
     },
     async headObject(key) {
       const response = await send("HEAD", key, []);
@@ -285,9 +293,7 @@ export function createR2Client(config: R2Config, deps: R2Deps = {}): R2Client {
       return response.body;
     },
     async deleteObject(key) {
-      const response = await send("DELETE", key, []);
-      if (response.status === 404) { await response.body?.cancel(); return; }
-      await okOrFail(response);
+      await goneOrFail(await send("DELETE", key, []), "NoSuchKey");
     },
     presignUploadPart(key, uploadId, partNumber, contentLength, expiresInSeconds) {
       if (!Number.isInteger(contentLength) || contentLength < 1) throw new R2Failure("unknown");

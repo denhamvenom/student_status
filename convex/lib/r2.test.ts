@@ -2,9 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createR2Client, loadR2Config, mapR2Failure, MAX_GET_URL_SECONDS, MAX_PART_URL_SECONDS, newR2Key, PART_URL_SECONDS, R2Failure, r2Configured, sigV4, signingKey, UNSIGNED_PAYLOAD, type SignInput } from "./r2";
 import { FAKE_R2, FAKE_R2_ENV, FakeR2 } from "../../testR2Fake";
 
-// A-L5: the signer reproduces the published AWS Signature Version 4 examples. A 256-bit signature that matches cannot match by chance.
-// Sources: the Amazon S3 "Signature Calculations for the Authorization Header" and "Authenticating Requests: Using Query Parameters" examples,
-// and the IAM "Create a signed request" example. Re-check them against the live AWS pages before the M4a merge (IMPLEMENTATION.md Q28).
+// A-L5 / Q28: the signer reproduces the published AWS Signature Version 4 examples. A 256-bit signature that matches cannot match by chance.
+// Re-checked on 2026-12-15 by fetching the AWS pages (the values below were found in the page text):
+//  - https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sig-v4-header-based-auth.html : the GET-with-Range, PUT (test$file.text),
+//    GET lifecycle and List Objects signatures.
+//  - https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html : the presigned GET signature.
+// NOT re-found on a live AWS page: the IAM ListUsers signature (5d672d79...) and the signing key (c4afb1cc...). AWS restructured the IAM pages
+// (https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-create-signed-request.html no longer carries those numbers); they are the long-published
+// examples, and the ListUsers value is quoted by third-party implementations that test against it. They cannot be checked against a page today.
 const AWS_EXAMPLE_KEY = "AKIAIOSFODNN7EXAMPLE";
 const AWS_EXAMPLE_SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
 const EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -182,6 +187,33 @@ describe("R2 client against the strict fake", () => {
     const r2 = client();
     await expect(r2.abortMultipartUpload("v/x", "no-such-upload")).resolves.toBeUndefined();
     await expect(r2.deleteObject("v/never-there")).resolves.toBeUndefined();
+  });
+
+  const errorDocument = (status: number, code: string) => () => new Response(`<?xml version="1.0"?><Error><Code>${code}</Code></Error>`, { status });
+  it("counts only NoSuchUpload (abort) and NoSuchKey (delete) as already gone; any other 404 is a storage failure (F5)", async () => {
+    const r2 = client();
+    fake.inject(() => true, errorDocument(404, "NoSuchKey"));
+    await expect(r2.deleteObject("v/x")).resolves.toBeUndefined();
+    fake.inject(() => true, errorDocument(404, "NoSuchUpload"));
+    await expect(r2.abortMultipartUpload("v/x", "u")).resolves.toBeUndefined();
+    for (const code of ["NoSuchBucket", "NoSuchUpload", ""]) {
+      fake.inject(() => true, code ? errorDocument(404, code) : () => new Response("", { status: 404 }));
+      // A missing upload is not a missing key, and a bare 404 says nothing.
+      if (code !== "NoSuchUpload") await expect(r2.deleteObject("v/x")).rejects.toMatchObject({ code: "storage" });
+      else await expect(r2.deleteObject("v/x")).rejects.toMatchObject({ code: "upload_expired" });
+    }
+    for (const code of ["NoSuchBucket", "NoSuchKey", ""]) {
+      fake.inject(() => true, code ? errorDocument(404, code) : () => new Response("", { status: 404 }));
+      await expect(r2.abortMultipartUpload("v/x", "u")).rejects.toMatchObject({ code: "storage" });
+    }
+  });
+
+  it("reads the clock once per request, so the signed time and the x-amz-date header cannot disagree (I1)", async () => {
+    let reads = 0;
+    // Each read is 5 seconds later than the last: two reads would sign one time and send another, and the strict fake would answer 403.
+    const r2 = createR2Client(loadR2Config(FAKE_R2_ENV), { fetchFn: fake.fetch, now: () => 1_800_000_000_000 + reads++ * 5000 });
+    expect(await r2.headObject("v/none")).toBeNull();
+    expect(reads).toBe(1);
   });
 
   it("refuses a CompleteMultipartUpload answered 200 with an error document", async () => {
