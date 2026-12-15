@@ -109,19 +109,21 @@ const removeHint = ' You can still remove their access.'
  * has left the Coaches list, but still gets the way back. Nothing about what to do next is said until `status` has loaded, so a screen
  * reader hears it once. The notice never says "You can still remove their access": the person's row says that.
  */
-export function accessNotice(input: { name: string; outcome: Exclude<SaveOutcome, 'unchanged'>; facts: AdultFacts; status: MediaLookupState }): AccessNotice {
+export function accessNotice(input: { name: string; outcome: Exclude<SaveOutcome, 'unchanged'>; facts: AdultFacts; status: MediaLookupState }): AccessNotice | null {
   const { name, outcome, facts, status } = input
   const may = { headline: mediaCopy.mayHaveEndedNotice(name), next: mediaCopy.endedCheck, give: null }
   const ended = { headline: mediaCopy.endedNotice(name) }
   if (status === 'loading') return outcome === 'ended' ? { ...ended, next: null, give: null } : { headline: may.headline, next: null, give: null }
   if (status === 'error') return outcome === 'ended' ? { ...ended, next: mediaCopy.endedCheck, give: null } : may
   const view = adultMediaView(facts, status)
+  // Not sure at save time, and no grant was ever stored: nothing ended, so there is no notice (the caller shows the plain saved message).
+  if (outcome === 'unknown' && status.role === 'none') return null
   // Not sure at save time, and the grant is not seen ended now: do not claim it ended.
   if (outcome === 'unknown' && view.state !== 'ended') return may
   if (view.options.some(level => level !== 'none')) {
-    // This notice follows a save that caused the ending, so the dialog says that, not the general rule.
+    // Only when the form knew this save would end it: then the dialog says so. After an unknown outcome it keeps the general rule, which does not blame this save.
     const cause = facts.kind === 'parent' ? mediaCopy.endedBySavingStaffAccess : mediaCopy.endedBySavingAccount
-    return { ...ended, next: mediaCopy.endedNext, give: view.state === 'ended' ? { ...view, message: cause(levelLabel(status.role)) } : view }
+    return { ...ended, next: mediaCopy.endedNext, give: view.state === 'ended' && outcome === 'ended' ? { ...view, message: cause(levelLabel(status.role)) } : view }
   }
   return { ...ended, next: view.message ? view.message.replace(removeHint, '') : mediaCopy.endedCheck, give: null }
 }
@@ -172,7 +174,7 @@ export function adultMediaView(adult: AdultFacts, status: MediaStatus): MediaVie
   // A Mentor can be any level. A Parent with staff access is never Admin (rules 3 and 5).
   const options: MediaLevel[] = adult.kind === 'mentor' ? ['none', 'editor', 'reviewer', 'admin'] : ['none', 'editor', 'reviewer']
   // The rule (convex/lib/mediaAccess.ts): a grant is tied to the account's access settings, which every Edit access or staff access save moves; a Parent's grant also ends with the season.
-  const rule = adult.kind === 'parent' ? 'Access ends when a Coach saves their account or staff access, or when a new season starts.' : 'Access ends when a Coach saves their account with Edit access.'
+  const rule = adult.kind === 'parent' ? 'Access ends when a Coach saves their staff access, or when a new season starts.' : 'Access ends when a Coach saves their account with Edit access.'
   const message = state === 'ended' ? `Their ${levelLabel(status.role)} access ended. ${rule} Choose a level to give it again.` : null
   return { state, label, options, choice: preselected(status, options), message, endsNote, givesAgain: state === 'ended' }
 }

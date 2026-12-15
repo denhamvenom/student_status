@@ -84,25 +84,27 @@ export type EndedFor = { userId: Id<'appUsers'>; name: string; outcome: Exclude<
 
 /** Set on the notice so a dialog can tell it is on the page. */
 const noticeMark = 'data-access-notice'
-const accessNoticeElement = () => document.querySelector<HTMLElement>(`[${noticeMark}]`)
 /**
  * For a dialog's `finalFocus`: when the dialog's save put up the notice, leave focus on the notice (it took focus when it appeared).
  * The dialog would otherwise move focus to the first button inside it, not the notice itself. With no notice (Cancel), focus goes back to the trigger as usual.
+ * It looks only in the card's own notices area (`box`): another card on the page may show a notice of its own.
  */
-export const returnFocusUnlessNotice = () => accessNoticeElement() === null
+export const returnFocusUnlessNotice = (box: { current: HTMLElement | null }) => () => box.current?.querySelector(`[${noticeMark}]`) == null
 
 /**
  * Shown on the list after a save that ended someone's Venom Media access: it says so and offers the way back (the same dialog as Change).
  * It decides from the facts that were saved, so it works when the person has moved to the other list. It takes focus when it appears
  * (the Edit access button that opened the form sits below it). It sits inside the page's status area, which announces it.
  */
-export function AccessEndedNotice({ ended, onGiveAgain }: { ended: EndedFor; onGiveAgain: (target: MediaTarget) => void }) {
+export function AccessEndedNotice({ ended, savedText, onGiveAgain }: { ended: EndedFor; savedText: string; onGiveAgain: (target: MediaTarget) => void }) {
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => { box.current?.focus() }, [])
   const { userId, name } = ended
   return <MediaStatusGate userIds={[userId]}>{lookup => {
     const status = lookup.user(userId)
     const notice = accessNotice({ name, outcome: ended.outcome, facts: ended.facts, status })
+    // Nothing ended after all (they never had access): just the plain saved message. The box stays, so focus does not fall to the page.
+    if (!notice) return <div ref={box} tabIndex={-1} {...{ [noticeMark]: '' }}><p className="ready-text">{savedText}</p></div>
     const give = notice.give
     return <div ref={box} tabIndex={-1} {...{ [noticeMark]: '' }} className={styles.callout}>
       <p><strong>{notice.headline}</strong>{notice.next && <> {notice.next}</>}</p>

@@ -160,10 +160,10 @@ describe('accessNotice (after an Edit access save)', () => {
     { name: 'the answer could not load: says to check', outcome: 'ended', facts: { kind: 'mentor', active: true }, status: 'error', headline: sam, next: check, button: false },
     { name: 'outcome unknown, answer still loading: does not claim it ended and holds back the next step', outcome: 'unknown', facts: { kind: 'mentor', active: true }, status: 'loading', headline: mayHave, next: null, button: false },
     { name: 'outcome unknown, answer could not load: says it may have ended and to check', outcome: 'unknown', facts: { kind: 'mentor', active: true }, status: 'error', headline: mayHave, next: check, button: false },
-    { name: 'outcome unknown, nothing seen ended: says it may have ended and to check, no button', outcome: 'unknown', facts: { kind: 'mentor', active: true }, status: none, headline: mayHave, next: check, button: false },
+    { name: 'outcome unknown, a grant is stored but works now: says it may have ended and to check, no button', outcome: 'unknown', facts: { kind: 'mentor', active: true }, status: holds('editor'), headline: mayHave, next: check, button: false },
     { name: 'outcome unknown, then the grant is seen ended: it says so and offers the way back', outcome: 'unknown', facts: { kind: 'mentor', active: true }, status: ended('editor'), headline: sam, next: 'Choose a level to give it again.', button: true },
   ])('$name', ({ outcome, facts, status, headline, next, button }) => {
-    const notice = accessNotice({ name: 'Sam Rivera', outcome, facts, status })
+    const notice = accessNotice({ name: 'Sam Rivera', outcome, facts, status })!
     expect(notice.headline).toBe(headline)
     if (next instanceof RegExp) expect(notice.next).toMatch(next); else expect(notice.next).toBe(next)
     expect(notice.give !== null).toBe(button)
@@ -172,7 +172,7 @@ describe('accessNotice (after an Edit access save)', () => {
 
   it('the button offers the levels for the saved role, not the one the list showed before', () => {
     const notice = accessNotice({ name: 'Sam Rivera', outcome: 'ended', facts: { kind: 'mentor', active: true }, status: none })
-    expect(notice.give?.options).toEqual(['none', 'editor', 'reviewer', 'admin'])
+    expect(notice?.give?.options).toEqual(['none', 'editor', 'reviewer', 'admin'])
   })
 })
 
@@ -181,18 +181,18 @@ describe('give-again dialog, opened from the notice after a save', () => {
     { name: 'a Mentor saved: the cause is saving their account', facts: { kind: 'mentor', active: true }, status: ended('editor'), says: 'Their Editor access ended because you saved their account. Choose a level to give it again.' },
     { name: 'a Parent saved: the cause is saving their staff access', facts: { kind: 'parent', active: true, staffAccess: true }, status: ended('reviewer'), says: 'Their Reviewer access ended because you saved their staff access. Choose a level to give it again.' },
   ])('$name', ({ facts, status, says }) => {
-    expect(accessNotice({ name: 'Sam Rivera', outcome: 'ended', facts, status }).give?.message).toBe(says)
+    expect(accessNotice({ name: 'Sam Rivera', outcome: 'ended', facts, status })?.give?.message).toBe(says)
   })
 
   it('a former Coach has no grant that ended, so the dialog keeps its plain introduction', () => {
-    expect(accessNotice({ name: 'Sam Rivera', outcome: 'ended', facts: { kind: 'mentor', active: true }, status: none }).give?.message).toBeNull()
+    expect(accessNotice({ name: 'Sam Rivera', outcome: 'ended', facts: { kind: 'mentor', active: true }, status: none })?.give?.message).toBeNull()
   })
 })
 
 describe('the general line when a grant has ended (not opened from the notice)', () => {
   it.each<{ name: string; facts: AdultFacts; says: RegExp; not?: RegExp }>([
     { name: 'a Mentor: ends when a Coach saves the account with Edit access, and nothing about a season', facts: { kind: 'mentor', active: true }, says: /^Their Editor access ended\. Access ends when a Coach saves their account with Edit access\. Choose a level to give it again\.$/, not: /season/ },
-    { name: 'a Parent: ends when a Coach saves the account or staff access, or a new season starts', facts: { kind: 'parent', active: true, staffAccess: true }, says: /^Their Editor access ended\. Access ends when a Coach saves their account or staff access, or when a new season starts\. Choose a level to give it again\.$/ },
+    { name: 'a Parent: ends when a Coach saves their staff access, or a new season starts (a Parent has no Edit access save)', facts: { kind: 'parent', active: true, staffAccess: true }, says: /^Their Editor access ended\. Access ends when a Coach saves their staff access, or when a new season starts\. Choose a level to give it again\.$/ },
   ])('$name', ({ facts, says, not }) => {
     const message = adultMediaView(facts, ended('editor')).message
     expect(message).toMatch(says)
@@ -210,5 +210,28 @@ describe('archiveStudentNote (the Archive student confirm)', () => {
     { name: 'could not be checked: says so, and that it ends if they have it', status: 'error', note: 'Venom Media access could not be checked. If they have it, it ends too.' },
   ])('$name', ({ status, note }) => {
     expect(archiveStudentNote(status)).toBe(note)
+  })
+})
+
+describe('accessNotice when nothing ended after all', () => {
+  it.each<{ name: string; outcome: 'ended' | 'unknown'; facts: AdultFacts; status: MediaLookupState; notice: 'none' | 'shown' }>([
+    { name: 'unknown outcome, and they never had a grant: no notice, only the plain saved message', outcome: 'unknown', facts: { kind: 'mentor', active: true }, status: none, notice: 'none' },
+    { name: 'unknown outcome, a Parent who never had a grant: no notice', outcome: 'unknown', facts: { kind: 'parent', active: true, staffAccess: true }, status: none, notice: 'none' },
+    { name: 'unknown outcome, a grant is stored and ended: a notice', outcome: 'unknown', facts: { kind: 'mentor', active: true }, status: ended('editor'), notice: 'shown' },
+    { name: 'unknown outcome, the lookup failed: a cautious notice', outcome: 'unknown', facts: { kind: 'mentor', active: true }, status: 'error', notice: 'shown' },
+    { name: 'known to end (a Coach saved as a Mentor): a notice even with no stored grant', outcome: 'ended', facts: { kind: 'mentor', active: true }, status: none, notice: 'shown' },
+  ])('$name', ({ outcome, facts, status, notice }) => {
+    expect(accessNotice({ name: 'Sam Rivera', outcome, facts, status }) === null).toBe(notice === 'none')
+  })
+})
+
+describe('give-again dialog cause blames this save only when the form knew it would end the access', () => {
+  it.each<{ name: string; outcome: 'ended' | 'unknown'; facts: AdultFacts; says: RegExp }>([
+    { name: 'a Mentor, known to end: because you saved their account', outcome: 'ended', facts: { kind: 'mentor', active: true }, says: /^Their Editor access ended because you saved their account\./ },
+    { name: 'a Mentor, unknown outcome: the general rule, no blame', outcome: 'unknown', facts: { kind: 'mentor', active: true }, says: /^Their Editor access ended\. Access ends when a Coach saves their account with Edit access\./ },
+    { name: 'a Parent, known to end: because you saved their staff access', outcome: 'ended', facts: { kind: 'parent', active: true, staffAccess: true }, says: /^Their Editor access ended because you saved their staff access\./ },
+    { name: 'a Parent, unknown outcome: the general rule, no blame', outcome: 'unknown', facts: { kind: 'parent', active: true, staffAccess: true }, says: /^Their Editor access ended\. Access ends when a Coach saves their staff access, or when a new season starts\./ },
+  ])('$name', ({ outcome, facts, says }) => {
+    expect(accessNotice({ name: 'Sam Rivera', outcome, facts, status: ended('editor') })?.give?.message).toMatch(says)
   })
 })
