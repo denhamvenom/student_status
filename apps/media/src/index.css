@@ -233,7 +233,7 @@ dialog.modal[open] { animation: fade .15s ease-out; }
 .ds-row { display: grid; grid-template-columns: 90px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
 .ds-row strong { font-weight: 600; overflow-wrap: anywhere; }
 .more-fields { display: flex; flex-direction: column; gap: 16px; }
-.more-fields > summary { cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 500; min-height: 32px; display: flex; align-items: center; }
+.more-fields > summary { cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 500; min-height: var(--ctl); display: flex; align-items: center; }
 .more-fields[open] > summary { margin-bottom: 8px; }
 .more-fields > summary::after { content: ""; width: 6px; height: 6px; margin: -3px 0 0 8px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); }
 .more-fields[open] > summary::after { margin-top: 3px; transform: rotate(-135deg); }
@@ -245,14 +245,16 @@ dialog.modal.ask { width: min(360px, calc(100% - 32px)); }
 .vmark.on { color: var(--accent); }
 
 /* Toasts (demo: #toasts, .toast). One live region; the popover-free version keeps the strict style policy happy. */
-.toasts { position: fixed; right: 24px; top: 80px; pointer-events: none; display: flex; flex-direction: column; gap: 8px; z-index: 2147483000; max-width: min(400px, calc(100vw - 32px)); }
-.toast { background: #222; color: #fff; border-radius: 10px; padding: 12px 16px; display: flex; gap: 12px; align-items: center; box-shadow: var(--pop); animation: pop .18s ease-out; font-size: var(--fs-sm); }
+.toasts { position: fixed; right: 24px; bottom: 24px; pointer-events: none; display: flex; flex-direction: column; gap: 8px; z-index: 2147483000; max-width: min(400px, calc(100vw - 32px)); }
+.toast { pointer-events: auto; background: #222; color: #fff; border-radius: 10px; padding: 12px 16px; display: flex; gap: 12px; align-items: center; box-shadow: var(--pop); animation: pop .18s ease-out; font-size: var(--fs-sm); }
 [data-theme="dark"] .toast { background: #2C2C31; border: 1px solid var(--line2); }
 .toast button { pointer-events: auto; color: #fff; background: none; border: 0; font-weight: 600; min-height: 44px; padding: 0 4px; margin-left: auto; text-decoration: underline; text-underline-offset: 3px; --focus: #CDB8F5; }
 .toast::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #A1A1AA; flex: none; }
 .toast.error::before { background: #F87171; }
 .toast.ok::before { background: #4ADE80; }
 @keyframes pop { from { transform: translateY(6px); opacity: 0; } }
+/* The update bar sits bottom left. On a window too narrow for both side by side, the toasts rise above it. */
+@media (min-width: 861px) and (max-width: 1200px) { body:has(.update-bar) .toasts { bottom: 150px; } }
 
 /* Empty line inside a list (demo: .qempty). */
 .qempty { display: flex; align-items: center; gap: 14px; padding: 24px 0; border-top: 1px solid var(--line); }
@@ -320,6 +322,7 @@ dialog.modal.ask { width: min(360px, calc(100% - 32px)); }
   .fchips::-webkit-scrollbar { display: none; }
   .fchips .fchip { flex: none; white-space: nowrap; min-height: 44px; }
   .toasts { top: auto; bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 84px); right: 16px; left: 16px; max-width: none; }
+  body:has(.update-bar) .toasts { bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 84px + 112px); }
   dialog.modal.sheet { width: 100%; max-width: 100%; max-height: 85vh; margin: auto 0 0; border-radius: 16px 16px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
   .modal .mb { padding: 16px; }
   .tform .actions { position: sticky; bottom: 0; z-index: 2; margin: 0 -16px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); background: var(--surface); border-top: 1px solid var(--line); flex-wrap: nowrap; }

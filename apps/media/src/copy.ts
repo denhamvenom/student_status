@@ -153,7 +153,6 @@ export const directory = {
   saveAndVerify: "Save and verify",
   unverify: "Remove verified mark",
   saveAndUnverify: "Save and remove verified mark",
-  restored: (name: string) => `Restored “${name}”`,
   organizationsOnly: "Organizations only. Never add a person or a student.",
   more: "More",
   verifiedToast: (name: string) => `Verified “${name}”`,
@@ -188,7 +187,6 @@ export const templates = {
   saved: "Template saved",
   archive: "Archive template",
   archived: (name: string) => `Archived “${name}”`,
-  restored: (name: string) => `Restored “${name}”`,
   saveFailed: "That didn’t save. Try again. If it keeps happening, contact a Coach.",
 } as const;
 

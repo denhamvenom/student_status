@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx } from "../_generated/server";
 import { audit } from "../lib/access";
-import { HIDDEN_TEXT_MESSAGE, MAX_CAPTION_LENGTH, MAX_HASHTAGS, MAX_TEMPLATE_NAME, captionLengthWithHashtags, captionProblem, countHashtags, hasHiddenCharacters, isHashtagWord, isPlainLine, nameKey, tidyName, type CaptionProblem } from "../lib/mediaFields";
+import { HIDDEN_TEXT_MESSAGE, MAX_CAPTION_LENGTH, MAX_HASHTAGS, MAX_TEMPLATE_NAME, captionLengthWithHashtags, captionProblem, countHashtags, hasHiddenNameCharacters, isHashtagWord, isPlainLine, nameKey, tidyName, type CaptionProblem } from "../lib/mediaFields";
 import { requireMediaRole } from "../lib/mediaAccess";
 
 // Caption templates (IMPLEMENTATION.md 3.5, 4). Everyone with Venom Media access reads them; Reviewers and Admins (the Coach counts as Admin)
@@ -80,9 +80,11 @@ export const save = mutation({
   handler: async (ctx, args) => {
     const { user } = await requireMediaRole(ctx, "reviewer");
     if (!args.name.trim()) throw new ConvexError("Give the template a name.");
-    if (hasHiddenCharacters(args.name)) throw new ConvexError(HIDDEN_TEXT_MESSAGE);
-    const name = tidyName(args.name);
-    if (name.length > MAX_TEMPLATE_NAME || !isPlainLine(args.name.trim())) throw new ConvexError(`Use a name of up to ${MAX_TEMPLATE_NAME} characters on one line.`);
+    // Trimmed first, as everywhere else, so a stray byte order mark at either end is dropped rather than refused.
+    const trimmedName = args.name.trim();
+    if (hasHiddenNameCharacters(trimmedName)) throw new ConvexError(HIDDEN_TEXT_MESSAGE);
+    const name = tidyName(trimmedName);
+    if (name.length > MAX_TEMPLATE_NAME || !isPlainLine(trimmedName)) throw new ConvexError(`Use a name of up to ${MAX_TEMPLATE_NAME} characters on one line.`);
     const bodyProblem = captionProblem(args.body, { allowEmpty: false });
     if (bodyProblem) throw new ConvexError(problemMessage(bodyProblem, "Instagram text"));
     const facebookProblem = args.facebook === undefined ? null : captionProblem(args.facebook, { allowEmpty: true });

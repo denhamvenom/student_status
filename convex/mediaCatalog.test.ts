@@ -188,15 +188,16 @@ describe("directory", () => {
     expect(await names("robonauts", "teams")).toEqual(["Team 118 Robonauts"]);
   });
 
-  it("returns at most 25 search results, never an archived entry, and refuses empty or long search text", async () => {
-    const { reviewer, editor, fail } = await seed();
+  it("returns at most 25 search results, never an archived entry, and finds nothing for empty text", async () => {
+    const { reviewer, editor } = await seed();
     for (let index = 0; index < 30; index++) await addOrg(reviewer, `Booster ${String(index).padStart(2, "0")}`);
     const hidden = await addOrg(reviewer, "Booster hidden");
     await reviewer.client.mutation(api.media.directory.archive, { orgId: hidden, expectedRevision: 1 });
     const found = await editor.client.query(api.media.directory.search, { text: "booster" });
     expect(found).toHaveLength(25);
     expect(found.map(row => row.name)).not.toContain("Booster hidden");
-    for (const text of ["", "   ", "@"]) expect(await fail(editor.client.query(api.media.directory.search, { text }))).toBe("Type a name, handle or team number to search.");
+    // Nothing to search for gives an empty list, not an error.
+    for (const text of ["", "   ", "@", "@ @", " @ @ ", "... --"]) expect(await editor.client.query(api.media.directory.search, { text })).toEqual([]);
   });
 
   it("stars and unstars for the caller only, lists the caller's stars by name, and drops archived entries", async () => {
@@ -318,7 +319,21 @@ describe("directory uniqueness, hidden characters and restore", () => {
     ["a name with a direction mark", { name: "Right\u200Fto left" }],
     ["a name with a line separator", { name: "Line\u2028break" }],
     ["a name with an invisible operator", { name: "Join\u2063er" }],
-    ["a name with a byte order mark", { name: "\uFEFFBoeing" }],
+    ["a name with a byte order mark inside", { name: "Boe\uFEFFing" }],
+    ["a name with a zero-width joiner", { name: "Join\u200Der" }],
+    ["a name with a zero-width non-joiner", { name: "Join\u200Cer" }],
+    ["a name with a soft hyphen", { name: "Soft\u00ADhyphen" }],
+    ["a name with an Arabic letter mark", { name: "Mark\u061Cer" }],
+    ["a name with a Hangul choseong filler", { name: "Fill\u115Fer" }],
+    ["a name with a Hangul jungseong filler", { name: "Fill\u1160er" }],
+    ["a name with a Hangul filler", { name: "Fill\u3164er" }],
+    ["a name with a half-width Hangul filler", { name: "Fill\uFFA0er" }],
+    ["a name with an interlinear annotation anchor", { name: "Note\uFFF9here" }],
+    ["a name with an interlinear annotation separator", { name: "Note\uFFFAhere" }],
+    ["a name with an interlinear annotation terminator", { name: "Note\uFFFBhere" }],
+    ["a name with a tag character", { name: "Tag\u{E0041}ged" }],
+    ["a name with the last tag character", { name: "Tag\u{E007F}ged" }],
+    ["a Facebook Page name with a zero-width joiner", { name: "Fine", facebookPageName: "Page\u200Dname" }],
     ["a name with a C1 control", { name: "Bell\u0085here" }],
     ["a Facebook Page name", { name: "Fine", facebookPageName: "Hid\u202Eden" }],
     ["an Instagram handle", { name: "Fine", instagramHandle: "team\u200B" }],
@@ -515,6 +530,7 @@ describe("caption template limits, names and restore", () => {
 
   it.each([
     ["the name", { name: "Zero\u200Bwidth" }],
+    ["the name with a zero-width joiner", { name: "Join\u200Der" }],
     ["the Instagram text", { body: "Hello\u200Fthere" }],
     ["the Facebook text", { facebook: "Hello\u2060there" }],
     ["the text with a byte order mark", { body: "Hel\uFEFFlo" }],
@@ -581,5 +597,94 @@ describe("caption template limits, names and restore", () => {
     expect(await fail(editor.client.mutation(api.media.templates.restore, { templateId, expectedRevision: 2 }))).toBe(NOT_ALLOWED);
     await t.run(ctx => ctx.db.delete(templateId));
     expect(await fail(reviewer.client.mutation(api.media.templates.restore, { templateId, expectedRevision: 2 }))).toContain("no longer available");
+  });
+});
+
+describe("round 3: emoji, byte order marks, save and verify", () => {
+  const save = (who: Awaited<ReturnType<typeof seed>>["reviewer"], args: Partial<{ name: string; body: string; facebook: string; hashtags: string[] }> = {}) =>
+    who.client.mutation(api.media.templates.save, { name: "Emoji", body: "Hello", hashtags: [], ...args });
+
+  it("accepts the zero-width joiner in caption text, so emoji built with it are posted", async () => {
+    const { reviewer, editor } = await seed();
+    const technologist = "\u{1F469}\u200D\u{1F4BB}";
+    const rainbow = "\u{1F3F3}\uFE0F\u200D\u{1F308}";
+    await save(reviewer, { body: `Go Venom ${technologist}`, facebook: `Pride ${rainbow}` });
+    const [row] = await editor.client.query(api.media.templates.list, {});
+    expect(row.body).toBe(`Go Venom ${technologist}`);
+    expect(row.facebook).toBe(`Pride ${rainbow}`);
+  });
+
+  it("still refuses the zero-width space and the direction marks in caption text", async () => {
+    const { reviewer, fail } = await seed();
+    for (const bad of ["\u200B", "\u200E", "\u200F"]) expect(await fail(save(reviewer, { body: `Hel${bad}lo` }))).toContain("hidden characters");
+  });
+
+  it("drops a byte order mark at either end of a name instead of refusing it, in every name field", async () => {
+    const { reviewer, editor } = await seed();
+    await reviewer.client.mutation(api.media.directory.upsert, { category: "sponsors", name: "\uFEFFBoeing\uFEFF", facebookPageName: "\uFEFFBoeing Page\uFEFF" });
+    const [org] = (await editor.client.query(api.media.directory.list, page())).page;
+    expect(org).toMatchObject({ name: "Boeing", facebookPageName: "Boeing Page" });
+    await save(reviewer, { name: "\uFEFFMeet the team\uFEFF" });
+    expect((await editor.client.query(api.media.templates.list, {}))[0].name).toBe("Meet the team");
+  });
+
+  it("treats a name that is only a byte order mark as missing", async () => {
+    const { reviewer, fail } = await seed();
+    expect(await fail(reviewer.client.mutation(api.media.directory.upsert, { category: "sponsors", name: "\uFEFF" }))).toBe("Add a name.");
+    expect(await fail(save(reviewer, { name: "\uFEFF" }))).toBe("Give the template a name.");
+  });
+
+  it("saves and verifies a new entry in one step, with an audit trail", async () => {
+    const { reviewer, audits, t } = await seed();
+    const orgId = await reviewer.client.mutation(api.media.directory.upsert, { category: "teams", name: "Team 118", instagramHandle: "frc118", verified: true });
+    expect((await t.run(ctx => ctx.db.get(orgId)))).toMatchObject({ revision: 1 });
+    expect((await t.run(ctx => ctx.db.get(orgId)))?.verifiedAt).toBeTypeOf("number");
+    expect((await audits("directoryOrgs")).map(row => row.action)).toEqual(["create", "verify"]);
+  });
+
+  it("saves changes and verifies them in the same step, even when the handle changed", async () => {
+    const { reviewer, audits, t } = await seed();
+    const orgId = await addOrg(reviewer, "NASA", { instagramHandle: "nasa_old" });
+    await reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 1, category: "companies", name: "NASA", instagramHandle: "nasa_new", verified: true });
+    const org = await t.run(ctx => ctx.db.get(orgId));
+    expect(org).toMatchObject({ instagramHandle: "nasa_new", revision: 2, category: "companies" });
+    expect(org?.verifiedAt).toBeTypeOf("number");
+    expect(org?.verifiedBy).toBeDefined();
+    expect((await audits("directoryOrgs")).map(row => row.action)).toEqual(["create", "update", "verify"]);
+  });
+
+  it("saves and takes the mark off in the same step, and audits it only when there was a mark", async () => {
+    const { reviewer, audits, t } = await seed();
+    const orgId = await addOrg(reviewer, "NASA", { instagramHandle: "nasa" });
+    await reviewer.client.mutation(api.media.directory.verify, { orgId, expectedRevision: 1, verified: true });
+    await reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 2, category: "companies", name: "NASA", instagramHandle: "nasa", verified: false });
+    expect((await t.run(ctx => ctx.db.get(orgId)))?.verifiedAt).toBeUndefined();
+    await reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 3, category: "companies", name: "NASA", instagramHandle: "nasa", verified: false });
+    expect((await audits("directoryOrgs")).map(row => row.action)).toEqual(["create", "verify", "update", "unverify", "update"]);
+  });
+
+  it("refuses to verify an entry with no handle or Page name, and then saves nothing", async () => {
+    const { reviewer, fail, t, audits } = await seed();
+    const orgId = await addOrg(reviewer, "Plain");
+    expect(await fail(reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 1, category: "sponsors", name: "Plain renamed", frcTeamNumber: "12", verified: true }))).toBe("Add an Instagram handle or a Facebook Page name before verifying this entry.");
+    expect(await t.run(ctx => ctx.db.get(orgId))).toMatchObject({ name: "Plain", revision: 1 });
+    expect(await fail(reviewer.client.mutation(api.media.directory.upsert, { category: "sponsors", name: "New plain", verified: true }))).toContain("before verifying");
+    expect((await audits("directoryOrgs")).map(row => row.action)).toEqual(["create"]);
+  });
+
+  it("verifies on a Page name alone, and a failed validation or a stale revision saves and verifies nothing", async () => {
+    const { reviewer, fail, t } = await seed();
+    const orgId = await addOrg(reviewer, "Page only", { facebookPageName: "Page only" });
+    await reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 1, category: "sponsors", name: "Page only", facebookPageName: "Page only", verified: true });
+    expect((await t.run(ctx => ctx.db.get(orgId)))?.verifiedAt).toBeTypeOf("number");
+    expect(await fail(reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 1, category: "sponsors", name: "Stale", facebookPageName: "Page only", verified: false }))).toContain("changed since you opened it");
+    expect(await fail(reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 2, category: "sponsors", name: "Bad", instagramHandle: "bad handle", verified: false }))).toContain("Instagram handle");
+    expect(await t.run(ctx => ctx.db.get(orgId))).toMatchObject({ name: "Page only", revision: 2 });
+    expect((await t.run(ctx => ctx.db.get(orgId)))?.verifiedAt).toBeTypeOf("number");
+  });
+
+  it("refuses the verified argument for an Editor like every other write", async () => {
+    const { editor, fail } = await seed();
+    expect(await fail(editor.client.mutation(api.media.directory.upsert, { category: "sponsors", name: "Nope", instagramHandle: "nope", verified: true }))).toBe(NOT_ALLOWED);
   });
 });

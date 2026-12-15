@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { captionProblem, directorySearchText, fieldToken, formatHashtags, isNumericId, isTeamNumber, normalizeInstagramHandle, parseHashtags, splitCaption, verifiedTagTarget, searchTerms, hasHiddenCharacters, nameKey, tidyName, countHashtags, captionLengthWithHashtags } from "./mediaFields";
+import { captionProblem, directorySearchText, fieldToken, formatHashtags, isNumericId, isTeamNumber, normalizeInstagramHandle, parseHashtags, splitCaption, verifiedTagTarget, searchTerms, nameKey, tidyName, countHashtags, captionLengthWithHashtags, hasHiddenCaptionCharacters, hasHiddenNameCharacters } from "./mediaFields";
 
 describe("splitCaption", () => {
   it("splits plain text and known fields, in order", () => {
@@ -81,16 +81,32 @@ describe("verifiedTagTarget", () => {
   });
 });
 
-describe("hidden characters", () => {
+describe("hidden characters in captions", () => {
   it.each([
-    ["\u0080", true], ["\u009f", true], ["​", true], ["‏", true], [" ", true], [" ", true], ["‮", true], ["⁠", true], ["⁣", true], ["⁩", true], ["﻿", true],
-    ["plain text", false], ["Line\nbreak\r\nand\ttab", false], ["Café ñ — ’ “ ”", false], [" ", false], ["‐", false], ["⁪", false],
+    ["\u0080", true], ["\u009f", true], ["\u200b", true], ["\u200e", true], ["\u200f", true], ["\u2028", true], ["\u2029", true], ["\u202e", true], ["\u2060", true], ["\u2063", true], ["\u2069", true], ["\ufeff", true],
+    ["\u200c", false], ["\u200d", false],
+    ["plain text", false], ["Line\nbreak\r\nand\ttab", false], ["Café ñ — ’ “ ”", false], ["\u00a0", false], ["\u2010", false], ["\u206a", false], ["\u00ad", false],
   ])("%j is hidden: %s", (text, hidden) => {
-    expect(hasHiddenCharacters(`a${text}b`)).toBe(hidden);
+    expect(hasHiddenCaptionCharacters(`a${text}b`)).toBe(hidden);
   });
   it("gives captions their own problem, ahead of the control-character one", () => {
-    expect(captionProblem("Hello​there", { allowEmpty: false })).toBe("hiddenCharacters");
+    expect(captionProblem("Hello\u200bthere", { allowEmpty: false })).toBe("hiddenCharacters");
     expect(captionProblem("Hello\nthere", { allowEmpty: false })).toBeNull();
+  });
+  it.each([["woman technologist", "\u{1F469}\u200D\u{1F4BB}"], ["rainbow flag", "\u{1F3F3}\uFE0F\u200D\u{1F308}"], ["a joiner in a script that needs it", "\u0915\u094D\u200D\u0937"]])("accepts a caption with %s, which is built with a zero-width joiner", (_label, text) => {
+    expect(captionProblem(`Go Venom ${text}`, { allowEmpty: false })).toBeNull();
+  });
+});
+
+describe("hidden characters in names", () => {
+  it.each([
+    ["\u0080"], ["\u009f"], ["\u00ad"], ["\u061c"], ["\u115f"], ["\u1160"], ["\u200b"], ["\u200c"], ["\u200d"], ["\u200e"], ["\u200f"], ["\u2028"], ["\u202e"], ["\u2060"], ["\u2069"],
+    ["\u3164"], ["\ufeff"], ["\uffa0"], ["\ufff9"], ["\ufffa"], ["\ufffb"], ["\u{e0000}"], ["\u{e0041}"], ["\u{e007f}"],
+  ])("%j is hidden", text => {
+    expect(hasHiddenNameCharacters(`a${text}b`)).toBe(true);
+  });
+  it.each([["Denham ISD"], ["Café ñ’s"], ["Team 118 – Robonauts"], ["\u00a0"], ["\ufffc"], ["\u{1F469}"]])("%j is fine", text => {
+    expect(hasHiddenNameCharacters(`a${text}b`)).toBe(false);
   });
 });
 
@@ -110,6 +126,11 @@ describe("searchTerms", () => {
     ["one   two\tthree", "one two three"],
     ["@", ""],
     ["   ", ""],
+    ["@ @", ""],
+    [" @ @ ", ""],
+    ["@@ ... --", ""],
+    ["@frc118 @robonauts", "frc118 robonauts"],
+    ["- gulf @ coast", "gulf coast"],
   ])("%j gives %j", (text, expected) => {
     expect(searchTerms(text)).toBe(expected);
   });

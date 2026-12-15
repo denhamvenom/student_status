@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { EVERYONE, type Audience } from "./access";
+import { EVERYONE, type Audience, type StaffRole } from "./access";
 import { pages } from "./copy";
 
 type RouteModule = { Component: ComponentType };
@@ -23,7 +23,12 @@ export type RouteId = keyof typeof loaders;
 /** New post in the top bar: "show" is the gold button (and the phone button), "quiet" a plain button on desktop only (the screen has its own gold action), "hide" none. */
 export type NewPost = "show" | "quiet" | "hide";
 
-export type RouteInfo = { id: RouteId; path: string; title: string; phoneTitle: string; audience: Audience; newPost: NewPost };
+export type RouteInfo = { id: RouteId; path: string; title: string; phoneTitle: string; audience: Audience; newPost: NewPost; editorNewPost?: NewPost };
+
+/** The New post state for one role: Editors have no gold action of their own on the Directory, so it shows New post there. */
+export function newPostFor(route: RouteInfo, role: StaffRole): NewPost {
+  return role === "editor" && route.editorNewPost ? route.editorNewPost : route.newPost;
+}
 
 /** Paths from IMPLEMENTATION.md section 2 (Router). `POST /share` is not a route; only a service worker answers it. */
 export const ROUTES: readonly RouteInfo[] = [
@@ -34,7 +39,7 @@ export const ROUTES: readonly RouteInfo[] = [
   { id: "review", path: "review", title: pages.review.title, phoneTitle: pages.review.tab, audience: ["reviewer", "admin"], newPost: "show" },
   { id: "reviewPost", path: "review/:postId", title: pages.reviewPost.title, phoneTitle: pages.reviewPost.tab, audience: ["reviewer", "admin"], newPost: "hide" },
   { id: "media", path: "media", title: pages.media.title, phoneTitle: pages.media.tab, audience: EVERYONE, newPost: "show" },
-  { id: "directory", path: "directory", title: pages.directory.title, phoneTitle: pages.directory.title, audience: EVERYONE, newPost: "quiet" },
+  { id: "directory", path: "directory", title: pages.directory.title, phoneTitle: pages.directory.title, audience: EVERYONE, newPost: "quiet", editorNewPost: "show" },
   { id: "templates", path: "templates", title: pages.templates.title, phoneTitle: pages.templates.title, audience: EVERYONE, newPost: "quiet" },
   { id: "settings", path: "settings", title: pages.settings.title, phoneTitle: pages.settings.title, audience: EVERYONE, newPost: "hide" },
 ];

@@ -124,7 +124,8 @@ function TemplatesScreen() {
   const restore = useMutation(api.media.templates.restore);
 
   async function undo(template: Template, revision: number) {
-    try { await restore({ templateId: template._id, expectedRevision: revision }); show(copy.restored(template.name)); } catch (error) { show(messageFor(error, copy.saveFailed), "error"); }
+    // No message when it works: the row is back, which is the confirmation.
+    try { await restore({ templateId: template._id, expectedRevision: revision }); } catch (error) { show(messageFor(error, copy.saveFailed), "error"); }
   }
 
   const newTemplate = <button type="button" className="btn" onClick={() => setDialog({ kind: "form", template: null })}><Plus aria-hidden="true" strokeWidth={1.75} />{copy.newTemplate}</button>;

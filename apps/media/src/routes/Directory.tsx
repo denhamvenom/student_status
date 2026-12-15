@@ -4,7 +4,7 @@ import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { BadgeCheck, Copy, Star } from "lucide-react";
 import { api } from "../../../../convex/_generated/api";
-import { DIRECTORY_CATEGORIES, type DirectoryCategory } from "../../../../convex/lib/mediaFields";
+import { DIRECTORY_CATEGORIES, searchTerms, type DirectoryCategory } from "../../../../convex/lib/mediaFields";
 import type { Member } from "../accessRefusal";
 import { EmptyState } from "../components";
 import { dialogs, directory as copy } from "../copy";
@@ -107,18 +107,17 @@ function OrgForm({ org, category, handle, onSaved, onArchived, onVerified }: { o
     });
   }
 
-  /** With unsaved changes this saves first, and stops if the save fails, so a mark is never put on data that was not saved. */
+  /**
+   * With unsaved changes this is one request that saves and sets the mark together, so a mark is never put on data that was not saved
+   * and a refusal leaves everything as it was. With none, it only changes the mark.
+   */
   function changeMark(verified: boolean) {
     if (!org) return;
     const result = draftArgs();
     if (dirty && !result.ok) { setState({ status: "error", message: copy.nameMissing }); return; }
     void run(async () => {
-      let revision = org.revision;
-      if (dirty && result.ok) {
-        await upsert({ orgId: org._id, expectedRevision: revision, ...result.args });
-        revision += 1;
-      }
-      await verify({ orgId: org._id, expectedRevision: revision, verified });
+      if (dirty && result.ok) await upsert({ orgId: org._id, expectedRevision: org.revision, ...result.args, verified });
+      else await verify({ orgId: org._id, expectedRevision: org.revision, verified });
       onVerified(draft.name.trim() || org.name, verified);
     });
   }
@@ -177,7 +176,7 @@ function DirectoryScreen() {
   const toggleFavorite = useMutation(api.media.directory.toggleFavorite);
   const restore = useMutation(api.media.directory.restore);
 
-  const query = useDebounced(text.trim().replace(/^@+/, ""), 200);
+  const query = useDebounced(searchTerms(text), 200);
   const searching = query.length > 0;
   const scope = category === "all" ? {} : { category };
   const browse = usePaginatedQuery(api.media.directory.list, searching ? "skip" : scope, { initialNumItems: 50 });
@@ -205,7 +204,8 @@ function DirectoryScreen() {
   }
 
   async function undoArchive(org: Org, revision: number) {
-    try { await restore({ orgId: org._id, expectedRevision: revision }); show(copy.restored(org.name)); } catch (error) { show(messageFor(error, copy.saveFailed), "error"); }
+    // No message when it works: the row is back, which is the confirmation.
+    try { await restore({ orgId: org._id, expectedRevision: revision }); } catch (error) { show(messageFor(error, copy.saveFailed), "error"); }
   }
 
   const open = (org: Org) => setDialog(canMaintain ? { kind: "form", org, category: org.category } : { kind: "sheet", org });

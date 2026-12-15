@@ -6,7 +6,7 @@ import { homePath } from "./access";
 import { brand, roles, shell } from "./copy";
 import { Logo } from "./components";
 import { navFor } from "./nav";
-import { ROUTES, preloadRoute } from "./routes";
+import { ROUTES, newPostFor, preloadRoute } from "./routes";
 import { useSignOut } from "./session";
 import { useTheme } from "./theme";
 
@@ -48,7 +48,7 @@ export function Shell({ member }: { member: Member }) {
   // The entry page sends each role to its own start screen. An unknown address, or a screen another role owns, goes there too.
   if (!route || !route.audience.includes(member.role)) return <Navigate to={homePath(member.role)} replace />;
 
-  const { newPost } = route;
+  const newPost = newPostFor(route, member.role);
   return (
     <>
       <a className="skip" href="#view">{shell.skip}</a>

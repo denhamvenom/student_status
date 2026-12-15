@@ -39,11 +39,21 @@ export const MAX_TEMPLATE_NAME = 60;
 
 export type CaptionProblem = "empty" | "tooLong" | "controlCharacters" | "hiddenCharacters" | "unknownField";
 
-/** Invisible or direction-changing characters that look like nothing on screen but change what is posted: C1 controls, zero-width and direction marks, line and paragraph separators, embeds and overrides, invisible operators and the byte order mark. */
-const HIDDEN = /[\u0080-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+/**
+ * Invisible or direction-changing characters that look like nothing on screen but change what is posted: C1 controls, zero-width space,
+ * left-to-right and right-to-left marks, line and paragraph separators, embeds and overrides, invisible operators and the byte order mark.
+ * Caption texts allow the zero-width non-joiner and joiner (U+200C, U+200D), because emoji such as the woman technologist and the rainbow flag are built with them.
+ */
+const HIDDEN_IN_CAPTION = /[\u0080-\u009f\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+/** Names, handles and Page names are short plain labels, so the strict set applies: the caption set, the joiners, and characters that render as blanks (soft hyphen, Arabic letter mark, Hangul and half-width fillers, interlinear marks, tag characters). */
+const HIDDEN_IN_NAME = /[\u0080-\u009f\u00ad\u061c\u115f\u1160\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/u;
 
-export function hasHiddenCharacters(text: string): boolean {
-  return HIDDEN.test(text);
+export function hasHiddenCaptionCharacters(text: string): boolean {
+  return HIDDEN_IN_CAPTION.test(text);
+}
+
+export function hasHiddenNameCharacters(text: string): boolean {
+  return HIDDEN_IN_NAME.test(text);
 }
 
 export const HIDDEN_TEXT_MESSAGE = "That text has hidden characters that can’t be posted. Retype it or paste it as plain text.";
@@ -53,7 +63,7 @@ export function captionProblem(text: string, options: { allowEmpty: boolean }): 
   const trimmed = text.trim();
   if (!trimmed) return options.allowEmpty ? null : "empty";
   if (trimmed.length > MAX_CAPTION_LENGTH) return "tooLong";
-  if (hasHiddenCharacters(trimmed)) return "hiddenCharacters";
+  if (hasHiddenCaptionCharacters(trimmed)) return "hiddenCharacters";
   // eslint-disable-next-line no-control-regex -- the point of the check
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) return "controlCharacters";
   const leftover = trimmed.replace(TOKEN, (whole, key: string) => (isCaptionField(key) ? "" : whole));
@@ -78,9 +88,12 @@ export function captionLengthWithHashtags(body: string, hashtags: readonly strin
   return body.trim().length + (hashtags.length > 0 ? 2 + formatHashtags(hashtags).length : 0);
 }
 
-/** The search text as the index reads it: no leading @, lowercase, at most 16 words and 100 characters. Longer input is cut, never refused. */
+/**
+ * The search text as the index reads it: lowercase words with no leading @, at most 16 words and 100 characters. Longer input is cut, never refused.
+ * A word with no letter or number in it ("@", "...") is dropped, so text that is only marks gives "" and the caller searches for nothing.
+ */
 export function searchTerms(text: string): string {
-  return text.trim().replace(/^@+/, "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 16).join(" ").slice(0, 100).trim();
+  return text.toLowerCase().split(/\s+/).map(word => word.replace(/^@+/, "")).filter(word => /[\p{L}\p{N}]/u.test(word)).slice(0, 16).join(" ").slice(0, 100).trim();
 }
 
 /** One hashtag without its #: letters, numbers and underscores. */

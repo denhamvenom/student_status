@@ -3,7 +3,7 @@ import { paginationOptsValidator, paginationResultValidator } from "convex/serve
 import type { Doc, Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { audit } from "../lib/access";
-import { HIDDEN_TEXT_MESSAGE, MAX_ORG_NAME, directorySearchText, hasHiddenCharacters, isNumericId, isPlainLine, isTeamNumber, nameKey, normalizeInstagramHandle, searchTerms, tidyName } from "../lib/mediaFields";
+import { HIDDEN_TEXT_MESSAGE, MAX_ORG_NAME, directorySearchText, hasHiddenNameCharacters, isNumericId, isPlainLine, isTeamNumber, nameKey, normalizeInstagramHandle, searchTerms, tidyName } from "../lib/mediaFields";
 import { requireMediaRole } from "../lib/mediaAccess";
 import { directoryCategoryValidator, type MediaRole } from "../lib/mediaValidators";
 
@@ -11,6 +11,7 @@ import { directoryCategoryValidator, type MediaRole } from "../lib/mediaValidato
 // (the Coach counts as Admin) change it. The role is checked on the server from the stored account (requireMediaRole), never from the screen.
 
 const staleMessage = "This entry changed since you opened it. Close it and open it again, then redo your change.";
+const needsHandleMessage = "Add an Instagram handle or a Facebook Page name before verifying this entry.";
 const notFoundMessage = "This entry is no longer in the directory. Close this to see the current list.";
 const SEARCH_LIMIT = 25;
 /** A person can star this many live entries. */
@@ -92,7 +93,8 @@ export const search = query({
   handler: async (ctx, args) => {
     const { user, role } = await requireMediaRole(ctx, "editor");
     const text = searchTerms(args.text);
-    if (!text) throw new ConvexError("Type a name, handle or team number to search.");
+    // Text with nothing to search for (only @ and punctuation) finds nothing, rather than failing.
+    if (!text) return [];
     const category = args.category;
     const found = await ctx.db.query("directoryOrgs").withSearchIndex("search_text", q => {
       const base = q.search("searchText", text).eq("archived", false);
@@ -112,9 +114,11 @@ function optionalText(value: string | undefined): string | undefined {
 
 /** A one-line text field: hidden characters get their own sentence, then length and line breaks. */
 function lineText(text: string, label: string): string {
-  if (hasHiddenCharacters(text)) throw new ConvexError(HIDDEN_TEXT_MESSAGE);
-  const tidy = tidyName(text);
-  if (tidy.length > MAX_ORG_NAME || !isPlainLine(text.trim())) throw new ConvexError(`Use a ${label} of up to ${MAX_ORG_NAME} characters on one line.`);
+  // Trimmed first, so a stray byte order mark at either end is dropped the same way here as in captions.
+  const trimmed = text.trim();
+  if (hasHiddenNameCharacters(trimmed)) throw new ConvexError(HIDDEN_TEXT_MESSAGE);
+  const tidy = tidyName(trimmed);
+  if (tidy.length > MAX_ORG_NAME || !isPlainLine(trimmed)) throw new ConvexError(`Use a ${label} of up to ${MAX_ORG_NAME} characters on one line.`);
   return tidy;
 }
 
@@ -124,7 +128,7 @@ function cleanOrg(args: { category: Cleaned["category"]; name: string; instagram
   const cleaned: Cleaned = { category: args.category, name: lineText(args.name, "name") };
   const handleText = optionalText(args.instagramHandle);
   if (handleText !== undefined) {
-    if (hasHiddenCharacters(handleText)) throw new ConvexError(HIDDEN_TEXT_MESSAGE);
+    if (hasHiddenNameCharacters(handleText)) throw new ConvexError(HIDDEN_TEXT_MESSAGE);
     const handle = normalizeInstagramHandle(handleText);
     if (!handle) throw new ConvexError("That Instagram handle does not look right. Use letters, numbers, periods and underscores.");
     cleaned.instagramHandle = handle;
@@ -166,12 +170,16 @@ function summary(org: Pick<Doc<"directoryOrgs">, "category" | "name" | "instagra
   return { category: org.category, name: org.name, instagramHandle: org.instagramHandle ?? null, instagramUserId: org.instagramUserId ?? null, facebookPageName: org.facebookPageName ?? null, facebookPageId: org.facebookPageId ?? null, frcTeamNumber: org.frcTeamNumber ?? null, verified: org.verifiedAt !== undefined, archived: org.archived, revision: org.revision };
 }
 
-/** Add an entry (no orgId) or change one (orgId and the revision the screen showed). Changing a handle, Page name or ID clears verification. */
+/**
+ * Add an entry (no orgId) or change one (orgId and the revision the screen showed). Changing a handle, Page name or ID clears verification.
+ * `verified` is optional: true saves and verifies in one step (it needs a handle or Page name, as `verify` does), false saves and takes the mark off.
+ */
 export const upsert = mutation({
   args: {
     orgId: v.optional(v.id("directoryOrgs")), expectedRevision: v.optional(v.number()),
     category: directoryCategoryValidator, name: v.string(),
     instagramHandle: v.optional(v.string()), instagramUserId: v.optional(v.string()), facebookPageName: v.optional(v.string()), facebookPageId: v.optional(v.string()), frcTeamNumber: v.optional(v.string()),
+    verified: v.optional(v.boolean()),
   },
   returns: v.id("directoryOrgs"),
   handler: async (ctx, args) => {
@@ -183,21 +191,30 @@ export const upsert = mutation({
       if (args.expectedRevision !== existing.revision) throw new ConvexError(staleMessage);
     }
     await requireUnique(ctx, cleaned, existing?._id);
-    const fields = { ...cleaned, nameKey: nameKey(cleaned.name), searchText: directorySearchText(cleaned), updatedBy: user._id, updatedAt: Date.now() };
+    // `verified: true` says the handle and Page saved here are right, in the same step as the save, so nothing is ever verified that was not saved.
+    if (args.verified === true && !cleaned.instagramHandle && !cleaned.facebookPageName) throw new ConvexError(needsHandleMessage);
+    const now = Date.now();
+    const fields = { ...cleaned, nameKey: nameKey(cleaned.name), searchText: directorySearchText(cleaned), updatedBy: user._id, updatedAt: now };
+    const mark = { verifiedAt: now, verifiedBy: user._id };
     if (!existing) {
-      const id = await ctx.db.insert("directoryOrgs", { ...fields, archived: false, revision: 1 });
+      const id = await ctx.db.insert("directoryOrgs", { ...fields, archived: false, revision: 1, ...(args.verified === true ? mark : {}) });
       const created = await ctx.db.get(id);
       await audit(ctx, user, "directoryOrgs", id, "create", null, created && summary(created));
+      if (args.verified === true && created) await audit(ctx, user, "directoryOrgs", id, "verify", summary({ ...created, verifiedAt: undefined }), summary(created));
       return id;
     }
     // The optional fields are written whole: one that was cleared on the screen is removed from the row.
     const identityChanged = existing.instagramHandle !== cleaned.instagramHandle || existing.instagramUserId !== cleaned.instagramUserId || existing.facebookPageName !== cleaned.facebookPageName || existing.facebookPageId !== cleaned.facebookPageId;
+    // Left alone, the mark stays unless the handle, Page or an ID changed. true puts it on (again); false takes it off.
+    const keepMark = args.verified === undefined && existing.verifiedAt !== undefined && !identityChanged && existing.verifiedBy;
     const replacement: Omit<Doc<"directoryOrgs">, "_id" | "_creationTime"> = {
       ...fields, archived: false, revision: existing.revision + 1,
-      ...(existing.verifiedAt !== undefined && !identityChanged && existing.verifiedBy ? { verifiedAt: existing.verifiedAt, verifiedBy: existing.verifiedBy } : {}),
+      ...(args.verified === true ? mark : keepMark ? { verifiedAt: existing.verifiedAt, verifiedBy: existing.verifiedBy } : {}),
     };
     await ctx.db.replace(existing._id, replacement);
     await audit(ctx, user, "directoryOrgs", existing._id, "update", summary(existing), summary(replacement));
+    if (args.verified === true) await audit(ctx, user, "directoryOrgs", existing._id, "verify", summary(existing), summary(replacement));
+    else if (args.verified === false && existing.verifiedAt !== undefined) await audit(ctx, user, "directoryOrgs", existing._id, "unverify", summary(existing), summary(replacement));
     return existing._id;
   },
 });
@@ -251,7 +268,7 @@ export const verify = mutation({
     const org = await ctx.db.get(args.orgId);
     if (!org || org.archived) throw new ConvexError(notFoundMessage);
     if (org.revision !== args.expectedRevision) throw new ConvexError(staleMessage);
-    if (args.verified && !org.instagramHandle && !org.facebookPageName) throw new ConvexError("Add an Instagram handle or a Facebook Page name before verifying this entry.");
+    if (args.verified && !org.instagramHandle && !org.facebookPageName) throw new ConvexError(needsHandleMessage);
     const revision = org.revision + 1;
     const now = Date.now();
     if (args.verified) await ctx.db.patch(org._id, { verifiedAt: now, verifiedBy: user._id, revision, updatedBy: user._id, updatedAt: now });
