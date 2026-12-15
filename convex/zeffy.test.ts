@@ -102,6 +102,90 @@ describe("Zeffy donation safety", () => {
     expect(await f.t.run(ctx => ctx.db.query("zeffyPayments").withIndex("by_paymentId", q => q.eq("paymentId", payment.id)).unique())).toBeNull();
   });
 
+  it("quietly skips payments from campaigns no student is linked to, and clears their old review items", async () => {
+    const f = await fixture();
+    const unlinked = { ...campaign, id: "camp-team-form", url: "https://www.zeffy.com/fundraising/team-form", category: "DonationForm" };
+    const exceptionFor = (id: string) => f.t.run(ctx => ctx.db.query("zeffyExceptions").withIndex("by_key", q => q.eq("key", `payment:${id}`)).unique());
+    const unsupported = { ...payment, id: "pay-team-unsupported", campaign_id: unlinked.id, campaign_category: "donation_form", type: "offline" };
+    const valid = { ...payment, id: "pay-team-valid", campaign_id: unlinked.id };
+    await f.t.run(ctx => ctx.db.insert("zeffyExceptions", { key: "payment:pay-team-unsupported", code: "unsupportedPayment", message: "old", campaignId: unlinked.id, paymentId: unsupported.id, firstSeenAt: 1, lastSeenAt: 1, occurrences: 3 }));
+    expect(await f.t.mutation(apply, { runId: f.ids.run, campaign: unlinked, payment: unsupported })).toBe("unchanged");
+    expect(await f.t.mutation(apply, { runId: f.ids.run, campaign: unlinked, payment: valid })).toBe("unchanged");
+    expect(await exceptionFor(unsupported.id)).toBeNull();
+    expect(await exceptionFor(valid.id)).toBeNull();
+    expect(await f.t.run(ctx => ctx.db.query("zeffyPayments").take(5))).toHaveLength(0);
+    expect(await f.t.run(ctx => ctx.db.query("ledgerEntries").withIndex("by_idempotencyKey", q => q.eq("idempotencyKey", "zeffy:pay-team-valid")).unique())).toBeNull();
+  });
+
+  it("shows one review notice per unlinked student fundraising page, never per payment, and credits once linked", async () => {
+    const f = await fixture();
+    const page = { ...campaign, id: "camp-unlinked-page", url: "https://www.zeffy.com/fundraising/unlinked-page" };
+    const pays = ["u1", "u2", "u3"].map(id => ({ ...payment, id: `pay-${id}`, campaign_id: page.id }));
+    const rows = () => f.t.run(async ctx => ({ campaignItems: await ctx.db.query("zeffyExceptions").withIndex("by_key", q => q.eq("key", `campaign:${page.id}`)).take(5), all: await ctx.db.query("zeffyExceptions").take(10), credits: await ctx.db.query("zeffyPayments").take(10) }));
+    await f.t.run(ctx => ctx.db.insert("zeffyExceptions", { key: `campaign:${page.id}`, code: "linkConflict", message: "stale", campaignId: page.id, firstSeenAt: 1, lastSeenAt: 1, occurrences: 1 }));
+    for (const p of pays) expect(await f.t.mutation(apply, { runId: f.ids.run, campaign: page, payment: p })).toBe("unchanged");
+    let state = await rows();
+    expect(state.all).toHaveLength(1);
+    expect(state.campaignItems[0]).toMatchObject({ code: "unlinkedPage", message: `"${page.title}" is a student fundraising page that isn't connected to any student. Add its address as that student's fundraiser link.` });
+    expect(state.credits).toHaveLength(0);
+    await f.t.run(ctx => ctx.db.patch(f.ids.student, { fundraiserUrl: page.url }));
+    expect(await f.t.mutation(apply, { runId: f.ids.run, campaign: page, payment: pays[0] })).toBe("credited");
+    state = await rows();
+    expect(state.campaignItems).toHaveLength(0);
+    expect(state.credits).toHaveLength(1);
+  });
+
+  it("clears a stale link-problem item when the campaign turns out to be a team form", async () => {
+    const f = await fixture();
+    const team = { ...campaign, id: "camp-team-2", url: "https://www.zeffy.com/fundraising/team-two", category: "DonationForm" };
+    await f.t.run(ctx => ctx.db.insert("zeffyExceptions", { key: `campaign:${team.id}`, code: "linkConflict", message: "stale", campaignId: team.id, firstSeenAt: 1, lastSeenAt: 1, occurrences: 1 }));
+    expect(await f.t.mutation(apply, { runId: f.ids.run, campaign: team, payment: { ...payment, id: "pay-team-2", campaign_id: team.id } })).toBe("unchanged");
+    expect(await f.t.run(ctx => ctx.db.query("zeffyExceptions").take(5))).toHaveLength(0);
+  });
+
+  it("still reviews a campaign that is linked only through a saved mapping under another campaign id", async () => {
+    const f = await fixture();
+    const other = { ...campaign, id: "camp-renamed", url: "https://www.zeffy.com/fundraising/renamed-page" };
+    await f.t.run(ctx => ctx.db.insert("zeffyCampaignMappings", { campaignId: "camp-original", canonicalUrl: other.url, studentId: f.ids.student, seasonId: f.ids.season, linkRevision: 1, firstSeenAt: 1, lastSeenAt: 1 }));
+    expect(await f.t.mutation(apply, { runId: f.ids.run, campaign: other, payment: { ...payment, id: "pay-renamed", campaign_id: other.id } })).toBe("review");
+    expect(await f.t.run(ctx => ctx.db.query("zeffyExceptions").withIndex("by_key", q => q.eq("key", "payment:pay-renamed")).unique())).toMatchObject({ code: "linkConflict" });
+  });
+
+  it("preview agrees with apply for unlinked team forms and unlinked student pages", async () => {
+    const f = await fixture();
+    const team = { ...campaign, id: "camp-team-3", url: "https://www.zeffy.com/fundraising/team-three", category: "DonationForm" };
+    const page = { ...campaign, id: "camp-page-3", url: "https://www.zeffy.com/fundraising/page-three" };
+    const teamPay = { ...payment, id: "pay-team-3", campaign_id: team.id, campaign_category: "donation_form" };
+    const pagePay = { ...payment, id: "pay-page-3", campaign_id: page.id };
+    await f.t.mutation(expire, { runId: f.ids.run });
+    vi.stubEnv("ZEFFY_API_KEY", "synthetic-local-key");
+    vi.stubGlobal("fetch", vi.fn(async (input: URL | string) => {
+      const kind = new URL(input.toString()).pathname.endsWith("/campaigns") ? "campaigns" : "payments";
+      return { ok: true, json: async () => ({ object: "list", data: kind === "campaigns" ? [team, page] : [teamPay, pagePay].map(p => ({ ...p, refunds: [], dispute: null })), has_more: false, next_cursor: null }) };
+    }));
+    let preview;
+    try { preview = await f.t.withIdentity({ subject: `${f.ids.auth}|session` }).action(makeFunctionReference<"action">("zeffyActions:preview"), {}); } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+    expect(preview.rows.map((r: { outcome: string }) => r.outcome)).toEqual(["unchanged", "unchanged"]);
+    expect(preview.eligibleCount).toBe(0);
+    expect(preview.reviewCount).toBe(0);
+    expect(preview.exceptions).toEqual([expect.objectContaining({ code: "unlinkedPage", campaignId: page.id })]);
+    const runId = await f.t.run(async ctx => { const settings = await ctx.db.query("zeffySettings").withIndex("by_key", q => q.eq("key", "team")).unique(); const id = await ctx.db.insert("zeffyRuns", { actorId: f.ids.coach, state: "running", startedAt: Date.now(), credited: 0, unchanged: 0, review: 0 }); await ctx.db.patch(settings!._id, { runningRunId: id }); return id; });
+    expect(await f.t.mutation(apply, { runId, campaign: team, payment: teamPay })).toBe("unchanged");
+    expect(await f.t.mutation(apply, { runId, campaign: page, payment: pagePay })).toBe("unchanged");
+    expect((await f.t.run(ctx => ctx.db.query("zeffyExceptions").take(5))).map(e => e.key)).toEqual([`campaign:${page.id}`]);
+  });
+
+  it("still flags a linked campaign's refund, a credited payment's later refund, and a link conflict", async () => {
+    const f = await fixture();
+    expect(await f.t.mutation(apply, { runId: f.ids.run, campaign, payment: { ...payment, id: "linked-refund", refund_status: "full" } })).toBe("review");
+    expect(await f.t.run(ctx => ctx.db.query("zeffyExceptions").withIndex("by_key", q => q.eq("key", "payment:linked-refund")).unique())).toMatchObject({ code: "refundOrDispute" });
+    expect(await f.t.mutation(apply, { runId: f.ids.run, campaign, payment })).toBe("credited");
+    expect(await f.t.mutation(apply, { runId: f.ids.run, campaign, payment: { ...payment, has_dispute: true } })).toBe("review");
+    await f.t.run(ctx => ctx.db.insert("students", { seasonId: f.ids.season, legalName: "Second Synthetic", preferredName: "Second", email: "second@example.invalid", subteam: "A", active: true, travelTeam: false, roomCategoryLocked: false, allergies: { state: "unknown" }, medications: { state: "unknown" }, fundraiserUrl: campaign.url }));
+    expect(await f.t.mutation(apply, { runId: f.ids.run, campaign, payment: { ...payment, id: "conflict" } })).toBe("review");
+    expect(await f.t.run(ctx => ctx.db.query("zeffyExceptions").withIndex("by_key", q => q.eq("key", "payment:conflict")).unique())).toMatchObject({ code: "linkConflict" });
+  });
+
   it("expires an interrupted run and requires a Coach for the explicit enable setting", async () => {
     const f = await fixture();
     await expect(f.t.withIdentity({ subject: `${f.ids.studentAuth}|session` }).mutation(setEnabled, { enabled: false, reason: "Synthetic access check" })).rejects.toThrow();

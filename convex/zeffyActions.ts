@@ -72,8 +72,9 @@ export const preview = action({ args: {}, returns: v.object({ safeToRun: v.boole
   const byId = new Map(campaigns.map(campaign => [campaign.id, campaign]));
   const byPayment = new Map(snapshot.payments.map(payment => [payment.paymentId, payment]));
   const paymentCampaigns = new Set(payments.map(payment => payment.campaign_id));
+  const pendingCampaigns = new Set(payments.filter(payment => !byPayment.has(payment.id)).map(payment => payment.campaign_id));
   const exceptions: Array<{ code: string; message: string; campaignId?: string; paymentId?: string }> = [];
-  const resolved = new Map<string, { status: string; studentId?: typeof snapshot.students[number]["id"]; studentName?: string }>();
+  const resolved = new Map<string, { status: string; studentId?: typeof snapshot.students[number]["id"]; studentName?: string; unlinked: boolean }>();
   for (const campaign of campaigns) {
     const canonical = canonicalZeffyUrl(campaign.url);
     const matches = snapshot.students.filter(s => canonical && canonicalZeffyUrl(s.url ?? "") === canonical);
@@ -81,16 +82,19 @@ export const preview = action({ args: {}, returns: v.object({ safeToRun: v.boole
     const conflict = snapshot.mappings.some(m => m.canonicalUrl === canonical && m.campaignId !== campaign.id);
     const valid = canonical && campaign.category === "PeerToPeerCampaign" && campaign.currency.toLowerCase() === "usd" && matches.length === 1 && matches[0].active && matches[0].seasonId === snapshot.activeSeasonId && !conflict && (!mapping || mapping.studentId === matches[0].id && mapping.seasonId === matches[0].seasonId && mapping.canonicalUrl === canonical);
     const status = valid ? "matched" : "review";
-    resolved.set(campaign.id, { status, studentId: valid ? matches[0].id : undefined, studentName: valid ? matches[0].name : undefined });
-    if (!valid && (matches.length || mapping || paymentCampaigns.has(campaign.id))) exceptions.push({ code: "linkConflict", message: "This fundraising page isn't linked to exactly one current student. Fix the fundraiser link.", campaignId: campaign.id });
+    const unlinked = !matches.length && !mapping && !conflict;
+    resolved.set(campaign.id, { status, studentId: valid ? matches[0].id : undefined, studentName: valid ? matches[0].name : undefined, unlinked });
+    if (unlinked && campaign.category === "PeerToPeerCampaign" && pendingCampaigns.has(campaign.id)) exceptions.push({ code: "unlinkedPage", message: `${campaign.title.trim() ? `"${campaign.title.trim().slice(0, 100)}"` : "A fundraising page"} is a student fundraising page that isn't connected to any student. Add its address as that student's fundraiser link.`, campaignId: campaign.id });
+    if (!valid && !unlinked && (matches.length || mapping || paymentCampaigns.has(campaign.id))) exceptions.push({ code: "linkConflict", message: "This fundraising page isn't linked to exactly one current student. Fix the fundraiser link.", campaignId: campaign.id });
   }
   const rows = payments.map(payment => {
     const campaign = byId.get(payment.campaign_id); const match = resolved.get(payment.campaign_id); const safety = paymentSafety(payment);
     const oldSeason = !!snapshot.mappings.find(m => m.campaignId === payment.campaign_id && m.seasonId !== snapshot.activeSeasonId);
     const posted = byPayment.get(payment.id);
     const changed = !!posted && (posted.amountCents !== payment.amount || posted.campaignId !== payment.campaign_id);
-    const outcome = posted ? safety || changed ? "review" as const : "unchanged" as const : safety === "notSucceeded" ? "unchanged" as const : !campaign || match?.status !== "matched" || safety || oldSeason ? "review" as const : "eligible" as const;
-    const message = outcome === "review" ? changed ? "This payment was already credited but changed in Zeffy. Review it." : oldSeason ? "Prior-season donation needs review." : safety ? "Payment needs review in Zeffy." : "Campaign link needs review." : safety === "notSucceeded" ? "Payment has not succeeded; no credit will be posted." : undefined;
+    const skipped = !posted && !!campaign && !!match?.unlinked;
+    const outcome = posted ? safety || changed ? "review" as const : "unchanged" as const : skipped || safety === "notSucceeded" ? "unchanged" as const : !campaign || match?.status !== "matched" || safety || oldSeason ? "review" as const : "eligible" as const;
+    const message = outcome === "review" ? changed ? "This payment was already credited but changed in Zeffy. Review it." : oldSeason ? "Prior-season donation needs review." : safety ? "Payment needs review in Zeffy." : "Campaign link needs review." : skipped ? campaign?.category === "PeerToPeerCampaign" ? `${campaign?.title.trim() ? `"${campaign.title.trim().slice(0, 100)}"` : "This page"} is not connected to a student; no credit will be added.` : "Team form or other page that is not a student fundraising page; skipped." : safety === "notSucceeded" ? "Payment has not succeeded; no credit will be posted." : undefined;
     if (outcome === "review") exceptions.push({ code: changed ? "paymentChanged" : oldSeason ? "oldSeason" : safety ?? "linkConflict", message: message!, campaignId: payment.campaign_id, paymentId: payment.id });
     return { paymentId: payment.id, studentName: match?.studentName, amountCents: payment.amount, outcome, message };
   });
