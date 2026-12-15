@@ -7,6 +7,7 @@ import { consentProfileV2Validator } from "./consentProfileV2Schema";
 import { adminContactTopicValidator } from "./lib/adminContact";
 import { answerValue, questionKind } from "./lib/eventSignupExtras";
 import { sheetFileKind, sheetFolder } from "./lib/sheetKinds";
+import { mediaRoleValidator } from "./lib/mediaValidators";
 import { assistantApprovalValidator, assistantJobFields, assistantRequestStatusValidator, assistantScopesValidator, assistantStoredModeValidator } from "./lib/assistantKeyValidators";
 
 const role = v.union(v.literal("coach"), v.literal("mentor"), v.literal("parent"), v.literal("student"));
@@ -460,4 +461,7 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   /** assistantKeyId/assistantKeyName/assistantApproval: set when the Coach acted through an assistant key (the key's name at that moment; approval is "coach", "assistant" or "auto"). */
   audit: defineTable({ actorId: v.id("appUsers"), entity: v.string(), entityId: v.string(), action: v.string(), beforeJson: v.optional(v.string()), afterJson: v.optional(v.string()), reason: v.optional(v.string()), at: v.number(), assistantKeyId: v.optional(v.id("assistantKeys")), assistantKeyName: v.optional(v.string()), assistantApproval: v.optional(assistantApprovalValidator) })
     .index("by_entity_and_entityId", ["entity", "entityId"]).index("by_actorId_and_at", ["actorId", "at"]),
+  /** Venom Media grants, one row per user. studentId/seasonId: required on Student rows, and seasonId on Parent rows (the active season at grant time). grantedAtAccessRevision: Mentor and Parent rows (the account's appUsers.accessRevision at grant time). revision is 0 when no row exists. */
+  mediaAccess: defineTable({ userId: v.id("appUsers"), role: mediaRoleValidator, studentId: v.optional(v.id("students")), seasonId: v.optional(v.id("seasons")), grantedAtAccessRevision: v.optional(v.number()), revision: v.number(), grantedBy: v.id("appUsers"), updatedAt: v.number() })
+    .index("by_userId", ["userId"]).index("by_role", ["role"]),
 });
