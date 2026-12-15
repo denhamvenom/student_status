@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { pausableTimeout, type PausableTimeout } from "./toastTimer";
+import { pushToast } from "./toastQueue";
 
 export type ToastTone = "ok" | "error";
 /** A button in the toast, such as Undo. It runs once and the toast goes away. */
@@ -19,6 +20,8 @@ export function useToasts(): { show: (text: string, tone?: ToastTone, action?: T
   const [items, setItems] = useState<Toast[]>([]);
   const next = useRef(0);
   const timers = useRef(new Map<number, PausableTimeout>());
+  // The ids on screen, oldest first: the same list as `items`, kept here so a new toast can tell which ones it pushes out.
+  const shown = useRef<number[]>([]);
 
   useEffect(() => {
     const active = timers.current;
@@ -28,12 +31,17 @@ export function useToasts(): { show: (text: string, tone?: ToastTone, action?: T
   const dismiss = useCallback((id: number) => {
     timers.current.get(id)?.cancel();
     timers.current.delete(id);
+    shown.current = shown.current.filter(other => other !== id);
     setItems(current => current.filter(item => item.id !== id));
   }, []);
 
   const show = useCallback((text: string, tone: ToastTone = "ok", action?: ToastAction) => {
     const id = next.current++;
-    setItems(current => [...current.slice(-2), { id, text, tone, ...(action ? { action } : {}) }]);
+    const { ids, dropped } = pushToast(shown.current, id);
+    // A toast pushed out is gone for good, so its timer is cancelled and removed with it.
+    for (const gone of dropped) { timers.current.get(gone)?.cancel(); timers.current.delete(gone); }
+    shown.current = ids;
+    setItems(current => [...current.filter(item => !dropped.includes(item.id)), { id, text, tone, ...(action ? { action } : {}) }]);
     timers.current.set(id, pausableTimeout(action ? ACTION_MS : tone === "error" ? ERROR_MS : SHOW_MS, () => dismiss(id)));
   }, [dismiss]);
 

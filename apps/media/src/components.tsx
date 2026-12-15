@@ -12,12 +12,13 @@ function Wasp() {
   );
 }
 
-/** A bold line, and at most one action (DESIGN.md section 5, "Empty states"). */
-export function EmptyState({ title, action, children }: { title: string; action?: { label: string; to: string }; children?: ReactNode }) {
+/** A bold line, at most one plain line under it, and at most one action (DESIGN.md section 5, "Empty states"). */
+export function EmptyState({ title, note, action, children }: { title: string; note?: string; action?: { label: string; to: string }; children?: ReactNode }) {
   return (
     <div className="empty">
       <Wasp />
       <h2>{title}</h2>
+      {note ? <p className="empty-note">{note}</p> : null}
       {action ? <Link className="btn" to={action.to}>{action.label}</Link> : null}
       {children}
     </div>

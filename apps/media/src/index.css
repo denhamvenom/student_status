@@ -127,6 +127,7 @@ button { font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer
 .empty .wasp img { width: 32px; height: auto; }
 .empty h2 { font-size: var(--fs-md); margin-bottom: 8px; }
 .empty .btn { margin-top: 16px; }
+.empty-note { color: var(--muted); }
 .on-dark { display: none; }
 [data-theme="dark"] .on-dark { display: block; }
 [data-theme="dark"] .on-light { display: none; }

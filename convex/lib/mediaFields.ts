@@ -41,12 +41,23 @@ export type CaptionProblem = "empty" | "tooLong" | "controlCharacters" | "hidden
 
 /**
  * Invisible or direction-changing characters that look like nothing on screen but change what is posted: C1 controls, zero-width space,
- * left-to-right and right-to-left marks, line and paragraph separators, embeds and overrides, invisible operators and the byte order mark.
- * Caption texts allow the zero-width non-joiner and joiner (U+200C, U+200D), because emoji such as the woman technologist and the rainbow flag are built with them.
+ * the Arabic letter mark, left-to-right and right-to-left marks, line and paragraph separators, embeds and overrides, invisible operators
+ * and the byte order mark. Caption texts allow the zero-width non-joiner and joiner (U+200C, U+200D), because emoji such as the woman
+ * technologist and the rainbow flag are built with them. Captions are plain text, so no other set applies.
  */
-const HIDDEN_IN_CAPTION = /[\u0080-\u009f\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
-/** Names, handles and Page names are short plain labels, so the strict set applies: the caption set, the joiners, and characters that render as blanks (soft hyphen, Arabic letter mark, Hangul and half-width fillers, interlinear marks, tag characters). */
-const HIDDEN_IN_NAME = /[\u0080-\u009f\u00ad\u061c\u115f\u1160\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/u;
+const HIDDEN_IN_CAPTION = /[\u0080-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+/**
+ * Names, handles and Page names are short plain labels, so every character Unicode marks Default_Ignorable_Code_Point is refused (soft hyphen,
+ * Arabic letter mark, Hangul and half-width fillers, zero-width characters and joiners, direction marks and overrides, invisible operators,
+ * variation selectors including FE0E and FE0F, the byte order mark, tag characters), plus C1 controls, the line and paragraph separators
+ * and the interlinear annotation marks U+FFF9 to U+FFFB.
+ */
+const HIDDEN_IN_NAME = /[\p{Default_Ignorable_Code_Point}\u0080-\u009f\u2028\u2029\ufff9-\ufffb]/u;
+
+/** True when the text has something a person can see: not only spaces and the zero-width joiners that caption texts allow. */
+export function hasVisibleText(text: string): boolean {
+  return /[^\s\u200c\u200d]/.test(text);
+}
 
 export function hasHiddenCaptionCharacters(text: string): boolean {
   return HIDDEN_IN_CAPTION.test(text);
@@ -61,7 +72,8 @@ export const HIDDEN_TEXT_MESSAGE = "That text has hidden characters that can’t
 /** Plain text only: new lines and tabs are fine, other control characters and hidden characters are not. Unknown or half-written fields are refused so they never reach a post. */
 export function captionProblem(text: string, options: { allowEmpty: boolean }): CaptionProblem | null {
   const trimmed = text.trim();
-  if (!trimmed) return options.allowEmpty ? null : "empty";
+  // A text of only spaces and joiners has nothing to show, so it is empty.
+  if (!hasVisibleText(trimmed)) return options.allowEmpty ? null : "empty";
   if (trimmed.length > MAX_CAPTION_LENGTH) return "tooLong";
   if (hasHiddenCaptionCharacters(trimmed)) return "hiddenCharacters";
   // eslint-disable-next-line no-control-regex -- the point of the check
@@ -89,11 +101,13 @@ export function captionLengthWithHashtags(body: string, hashtags: readonly strin
 }
 
 /**
- * The search text as the index reads it: lowercase words with no leading @, at most 16 words and 100 characters. Longer input is cut, never refused.
+ * The search text as the index reads it: lowercase words with no leading @, at most 16 words and 100 characters (whole code points). Longer input is cut, never refused.
  * A word with no letter or number in it ("@", "...") is dropped, so text that is only marks gives "" and the caller searches for nothing.
  */
 export function searchTerms(text: string): string {
-  return text.toLowerCase().split(/\s+/).map(word => word.replace(/^@+/, "")).filter(word => /[\p{L}\p{N}]/u.test(word)).slice(0, 16).join(" ").slice(0, 100).trim();
+  const words = text.toLowerCase().split(/\s+/).map(word => word.replace(/^@+/, "")).filter(word => /[\p{L}\p{N}]/u.test(word)).slice(0, 16).join(" ");
+  // Cut by whole characters: an emoji is two code units, and cutting between them would leave half of one.
+  return Array.from(words).slice(0, 100).join("").trim();
 }
 
 /** One hashtag without its #: letters, numbers and underscores. */

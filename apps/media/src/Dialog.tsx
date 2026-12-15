@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { dialogs } from "./copy";
+import { openDialog } from "./dialogLifecycle";
 
 /** What a dialog's content can do: close for good, ask to close (which checks for unsaved changes), and say whether there are any. */
 export type DialogHandle = { close: () => void; attemptClose: () => void; setDirty: (dirty: boolean) => void };
@@ -19,12 +20,15 @@ export function Dialog({ title, variant = "form", onClose, children }: { title: 
   const dirty = useRef(false);
   const [confirming, setConfirming] = useState(false);
 
+  // The screen is told when the dialog is really closed, never when React tears it down and sets it up again (development StrictMode).
+  const closed = useRef(onClose);
+  useEffect(() => { closed.current = onClose; });
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (!dialog.open) dialog.showModal();
+    const stop = openDialog(dialog, () => closed.current());
     dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
-    return () => { if (dialog.open) dialog.close(); };
+    return stop;
   }, []);
 
   useEffect(() => {
@@ -36,11 +40,10 @@ export function Dialog({ title, variant = "form", onClose, children }: { title: 
   const attemptClose = () => { if (dirty.current) setConfirming(true); else close(); };
   const handle: DialogHandle = { close, attemptClose, setDirty: value => { dirty.current = value; } };
 
-  // The close and cancel events of the question inside bubble up through React, so each handler checks that the event is its own dialog's.
+  // The cancel event of the question inside bubbles up through React, so the handler checks that the event is its own dialog's.
   return (
     <dialog
       ref={ref} className={`modal ${variant}`} aria-label={title}
-      onClose={event => { if (event.target === event.currentTarget) onClose(); }}
       onCancel={event => { if (event.target === event.currentTarget && dirty.current) { event.preventDefault(); setConfirming(true); } }}
       onClick={event => { if (variant === "sheet" && event.target === event.currentTarget) close(); }}
     >

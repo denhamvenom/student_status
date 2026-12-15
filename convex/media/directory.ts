@@ -199,22 +199,27 @@ export const upsert = mutation({
     if (!existing) {
       const id = await ctx.db.insert("directoryOrgs", { ...fields, archived: false, revision: 1, ...(args.verified === true ? mark : {}) });
       const created = await ctx.db.get(id);
-      await audit(ctx, user, "directoryOrgs", id, "create", null, created && summary(created));
-      if (args.verified === true && created) await audit(ctx, user, "directoryOrgs", id, "verify", summary({ ...created, verifiedAt: undefined }), summary(created));
+      // The trail reads in the order things happened: the entry is created (not yet verified), then verified.
+      if (created) {
+        const unverified = { ...created, verifiedAt: undefined };
+        await audit(ctx, user, "directoryOrgs", id, "create", null, summary(unverified));
+        if (args.verified === true) await audit(ctx, user, "directoryOrgs", id, "verify", summary(unverified), summary(created));
+      }
       return id;
     }
     // The optional fields are written whole: one that was cleared on the screen is removed from the row.
     const identityChanged = existing.instagramHandle !== cleaned.instagramHandle || existing.instagramUserId !== cleaned.instagramUserId || existing.facebookPageName !== cleaned.facebookPageName || existing.facebookPageId !== cleaned.facebookPageId;
-    // Left alone, the mark stays unless the handle, Page or an ID changed. true puts it on (again); false takes it off.
-    const keepMark = args.verified === undefined && existing.verifiedAt !== undefined && !identityChanged && existing.verifiedBy;
-    const replacement: Omit<Doc<"directoryOrgs">, "_id" | "_creationTime"> = {
-      ...fields, archived: false, revision: existing.revision + 1,
-      ...(args.verified === true ? mark : keepMark ? { verifiedAt: existing.verifiedAt, verifiedBy: existing.verifiedBy } : {}),
-    };
+    // What the save alone does to the mark: it stays unless the handle, Page or an ID changed.
+    const keepsMark = existing.verifiedAt !== undefined && !identityChanged && existing.verifiedBy !== undefined;
+    const base: Omit<Doc<"directoryOrgs">, "_id" | "_creationTime"> = { ...fields, archived: false, revision: existing.revision + 1 };
+    const afterSave = keepsMark ? { ...base, verifiedAt: existing.verifiedAt, verifiedBy: existing.verifiedBy } : base;
+    // Then `verified` has its say: true puts the mark on (again), false takes it off, left out leaves what the save did.
+    const replacement = args.verified === true ? { ...base, ...mark } : args.verified === false ? base : afterSave;
     await ctx.db.replace(existing._id, replacement);
-    await audit(ctx, user, "directoryOrgs", existing._id, "update", summary(existing), summary(replacement));
-    if (args.verified === true) await audit(ctx, user, "directoryOrgs", existing._id, "verify", summary(existing), summary(replacement));
-    else if (args.verified === false && existing.verifiedAt !== undefined) await audit(ctx, user, "directoryOrgs", existing._id, "unverify", summary(existing), summary(replacement));
+    // Two rows when both happen, each from the state before it: the update (its mark as the save alone leaves it), then the change of mark.
+    await audit(ctx, user, "directoryOrgs", existing._id, "update", summary(existing), summary(afterSave));
+    if (args.verified === true) await audit(ctx, user, "directoryOrgs", existing._id, "verify", summary(afterSave), summary(replacement));
+    else if (args.verified === false && afterSave.verifiedAt !== undefined) await audit(ctx, user, "directoryOrgs", existing._id, "unverify", summary(afterSave), summary(replacement));
     return existing._id;
   },
 });

@@ -36,7 +36,8 @@ export const shell = {
   mainNav: "Main",
   newPost: "New post",
   signOut: "Sign out",
-  switchTheme: "Switch light or dark mode",
+  switchToDark: "Switch to dark mode",
+  switchToLight: "Switch to light mode",
 } as const;
 
 export const roles = {
@@ -62,11 +63,17 @@ export const pages = {
 export const empty = {
   calendar: "No posts",
   mine: "No posts yet",
-  compose: "None",
+  compose: "New post",
   composeShared: "No media",
   review: "Nothing to review",
   reviewPost: "Post not found",
   media: "No media",
+} as const;
+
+/** The one plain line under an empty screen that has somewhere to start, or that is not built yet. */
+export const emptyNote = {
+  calendar: "Scheduled posts show here. Start with New post.",
+  compose: "Writing posts isn’t available yet.",
 } as const;
 
 export const settings = {

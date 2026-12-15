@@ -225,7 +225,7 @@ function DirectoryScreen() {
       <div className="fchips" role="group" aria-label={copy.typeGroup}>
         {FILTERS.map(option => <button key={option} type="button" className="fchip" aria-pressed={category === option} onClick={() => setCategory(option)}>{filterLabel(option)}</button>)}
       </div>
-      <p className="sr" role="status">{rows === undefined || refreshing ? "" : rows.length === 0 ? copy.noMatches : copy.entryCount(rows.length)}</p>
+      <p className="sr" role="status">{rows === undefined || refreshing ? "" : rows.length === 0 ? (searching || category !== "all" ? copy.noMatches : copy.empty) : copy.entryCount(rows.length)}</p>
       <div className="dir-list" aria-busy={refreshing}>{list}</div>
       {!searching && browse.status === "CanLoadMore" ? <div className="more"><button type="button" className="btn" onClick={() => browse.loadMore(50)}>{copy.showMore}</button></div> : null}
       {dialog.kind === "sheet" ? <Dialog title={dialog.org.name} variant="sheet" onClose={() => setDialog({ kind: "closed" })}>{() => <Sheet org={dialog.org} onCopy={value => { void copyText(value); }} />}</Dialog> : null}

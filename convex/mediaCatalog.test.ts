@@ -321,6 +321,14 @@ describe("directory uniqueness, hidden characters and restore", () => {
     ["a name with an invisible operator", { name: "Join\u2063er" }],
     ["a name with a byte order mark inside", { name: "Boe\uFEFFing" }],
     ["a name with a zero-width joiner", { name: "Join\u200Der" }],
+    ["a name with an emoji variation selector", { name: "Star\uFE0F" }],
+    ["a name with a text variation selector", { name: "Star\uFE0E" }],
+    ["a name with a combining grapheme joiner", { name: "Joined\u034F" }],
+    ["a name with a Khmer invisible vowel", { name: "Khmer\u17B4" }],
+    ["a name with a Mongolian variation selector", { name: "Mong\u180B" }],
+    ["a name with a supplementary variation selector", { name: "Var\u{E0100}" }],
+    ["a name with a deprecated format character", { name: "Old\u206A" }],
+    ["a name with a paragraph separator", { name: "Para\u2029graph" }],
     ["a name with a zero-width non-joiner", { name: "Join\u200Cer" }],
     ["a name with a soft hyphen", { name: "Soft\u00ADhyphen" }],
     ["a name with an Arabic letter mark", { name: "Mark\u061Cer" }],
@@ -686,5 +694,77 @@ describe("round 3: emoji, byte order marks, save and verify", () => {
   it("refuses the verified argument for an Editor like every other write", async () => {
     const { editor, fail } = await seed();
     expect(await fail(editor.client.mutation(api.media.directory.upsert, { category: "sponsors", name: "Nope", instagramHandle: "nope", verified: true }))).toBe(NOT_ALLOWED);
+  });
+});
+
+describe("round 4: caption edge cases, names, audit order", () => {
+  const save = (who: Awaited<ReturnType<typeof seed>>["reviewer"], args: Partial<{ name: string; body: string; facebook: string; hashtags: string[] }> = {}) =>
+    who.client.mutation(api.media.templates.save, { name: "Edge", body: "Hello", hashtags: [], ...args });
+
+  it("refuses the Arabic letter mark in a caption, and still takes emoji joiners", async () => {
+    const { reviewer, fail } = await seed();
+    expect(await fail(save(reviewer, { body: "Hel\u061Clo" }))).toContain("hidden characters");
+    expect(await fail(save(reviewer, { facebook: "Hel\u061Clo" }))).toContain("hidden characters");
+  });
+
+  it.each([["a joiner", "\u200D"], ["joiners and spaces", "  \u200C\u200D  "]])("refuses a caption of only %s as missing", async (_label, body) => {
+    const { reviewer, fail, t } = await seed();
+    expect(await fail(save(reviewer, { body }))).toBe("Write the Instagram text.");
+    expect(await t.run(ctx => ctx.db.query("captionTemplates").take(5))).toEqual([]);
+  });
+
+  it("drops a Facebook text of only joiners and spaces, like a blank one", async () => {
+    const { reviewer, editor } = await seed();
+    await save(reviewer, { facebook: " \u200D\u200C " });
+    expect((await editor.client.query(api.media.templates.list, {}))[0].facebook).toBeNull();
+  });
+
+  it.each([["José Müller"], ["Ålesund Škola"], ["A&B Supply, Inc."], ["O’Brien & Sons"], ["Cafe\u0301 Réunion"]])("accepts the ordinary name %j everywhere", async name => {
+    const { reviewer, editor } = await seed();
+    await reviewer.client.mutation(api.media.directory.upsert, { category: "sponsors", name, facebookPageName: name });
+    await save(reviewer, { name });
+    expect((await editor.client.query(api.media.directory.list, page())).page[0]).toMatchObject({ name, facebookPageName: name });
+    expect((await editor.client.query(api.media.templates.list, {}))[0].name).toBe(name);
+  });
+
+  it("logs a save that changes the handle and verifies as an update with no mark, then a verify from there", async () => {
+    const { reviewer, audits } = await seed();
+    const orgId = await addOrg(reviewer, "NASA", { instagramHandle: "nasa_old" });
+    await reviewer.client.mutation(api.media.directory.verify, { orgId, expectedRevision: 1, verified: true });
+    await reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 2, category: "companies", name: "NASA", instagramHandle: "nasa_new", verified: true });
+    const rows = (await audits("directoryOrgs")).slice(2);
+    expect(rows.map(row => row.action)).toEqual(["update", "verify"]);
+    const [update, verify] = rows.map(row => ({ before: JSON.parse(row.beforeJson ?? "null"), after: JSON.parse(row.afterJson ?? "null") }));
+    expect(update.before).toMatchObject({ verified: true, instagramHandle: "nasa_old", revision: 2 });
+    expect(update.after).toMatchObject({ verified: false, instagramHandle: "nasa_new", revision: 3 });
+    expect(verify.before).toEqual(update.after);
+    expect(verify.after).toMatchObject({ verified: true, instagramHandle: "nasa_new", revision: 3 });
+  });
+
+  it("logs the update with the mark kept when the identity did not change, then the verify", async () => {
+    const { reviewer, audits } = await seed();
+    const orgId = await addOrg(reviewer, "NASA", { instagramHandle: "nasa" });
+    await reviewer.client.mutation(api.media.directory.verify, { orgId, expectedRevision: 1, verified: true });
+    await reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 2, category: "companies", name: "NASA Johnson", instagramHandle: "nasa", verified: true });
+    const [update, verify] = (await audits("directoryOrgs")).slice(2).map(row => ({ before: JSON.parse(row.beforeJson ?? "null"), after: JSON.parse(row.afterJson ?? "null") }));
+    expect(update.after).toMatchObject({ verified: true, name: "NASA Johnson" });
+    expect(verify.before).toEqual(update.after);
+  });
+
+  it("logs a save that changes the handle and removes the mark as one update with no mark, and no unverify", async () => {
+    const { reviewer, audits } = await seed();
+    const orgId = await addOrg(reviewer, "NASA", { instagramHandle: "nasa_old" });
+    await reviewer.client.mutation(api.media.directory.verify, { orgId, expectedRevision: 1, verified: true });
+    await reviewer.client.mutation(api.media.directory.upsert, { orgId, expectedRevision: 2, category: "companies", name: "NASA", instagramHandle: "nasa_new", verified: false });
+    expect((await audits("directoryOrgs")).slice(2).map(row => row.action)).toEqual(["update"]);
+  });
+
+  it("logs a new entry that is verified as create (no mark yet) and then verify, like an update", async () => {
+    const { reviewer, audits } = await seed();
+    await reviewer.client.mutation(api.media.directory.upsert, { category: "teams", name: "Team 118", instagramHandle: "frc118", verified: true });
+    const [create, verify] = (await audits("directoryOrgs")).map(row => ({ before: JSON.parse(row.beforeJson ?? "null"), after: JSON.parse(row.afterJson ?? "null") }));
+    expect(create.after).toMatchObject({ verified: false, revision: 1 });
+    expect(verify.before).toEqual(create.after);
+    expect(verify.after).toMatchObject({ verified: true });
   });
 });

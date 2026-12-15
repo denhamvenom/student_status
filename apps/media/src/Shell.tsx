@@ -19,8 +19,10 @@ function currentRoute(pathname: string) {
 
 function ThemeButton() {
   const { theme, toggle } = useTheme();
+  // The name says what the button will do, so it does not also need a pressed state.
+  const label = theme === "dark" ? shell.switchToLight : shell.switchToDark;
   return (
-    <button type="button" className="btn iconbtn" onClick={toggle} aria-label={shell.switchTheme} title={shell.switchTheme} aria-pressed={theme === "dark"}>
+    <button type="button" className="btn iconbtn" onClick={toggle} aria-label={label} title={label}>
       {theme === "dark" ? <Sun aria-hidden="true" strokeWidth={1.75} /> : <Moon aria-hidden="true" strokeWidth={1.75} />}
     </button>
   );

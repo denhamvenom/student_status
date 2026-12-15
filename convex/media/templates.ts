@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx } from "../_generated/server";
 import { audit } from "../lib/access";
-import { HIDDEN_TEXT_MESSAGE, MAX_CAPTION_LENGTH, MAX_HASHTAGS, MAX_TEMPLATE_NAME, captionLengthWithHashtags, captionProblem, countHashtags, hasHiddenNameCharacters, isHashtagWord, isPlainLine, nameKey, tidyName, type CaptionProblem } from "../lib/mediaFields";
+import { HIDDEN_TEXT_MESSAGE, MAX_CAPTION_LENGTH, MAX_HASHTAGS, MAX_TEMPLATE_NAME, captionLengthWithHashtags, captionProblem, countHashtags, hasHiddenNameCharacters, hasVisibleText, isHashtagWord, isPlainLine, nameKey, tidyName, type CaptionProblem } from "../lib/mediaFields";
 import { requireMediaRole } from "../lib/mediaAccess";
 
 // Caption templates (IMPLEMENTATION.md 3.5, 4). Everyone with Venom Media access reads them; Reviewers and Admins (the Coach counts as Admin)
@@ -100,7 +100,7 @@ export const save = mutation({
       if (args.expectedRevision !== existing.revision) throw new ConvexError(staleMessage);
     }
     await requireFreeName(ctx, name, existing?._id);
-    const facebook = args.facebook?.trim() ? args.facebook.trim() : undefined;
+    const facebook = args.facebook !== undefined && hasVisibleText(args.facebook) ? args.facebook.trim() : undefined;
     const fields = { name, nameKey: nameKey(name), body: args.body.trim(), ...(facebook !== undefined ? { facebook } : {}), hashtags, updatedBy: user._id, updatedAt: Date.now() };
     if (!existing) {
       await requireRoom(ctx);
