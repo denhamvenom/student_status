@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { accessNotice, adultMediaView, canSaveChoice, describeChange, saveOutcomeOf, savingEndsAccessWarning, studentMediaView, type AdultFacts, type MediaLevel, type MediaLookupState, type MediaStatus, type StudentFacts } from './media-access'
+import { accessNotice, adultMediaView, archiveStudentNote, canSaveChoice, describeChange, saveOutcomeOf, savingEndsAccessWarning, studentMediaView, type AdultFacts, type MediaLevel, type MediaLookupState, type MediaStatus, type StudentFacts } from './media-access'
 
 // What the Coach sees on Adults, Parent staff access and the student record, for every state the server can report.
 const none: MediaStatus = { role: 'none', effectiveRole: 'none', revision: 0 }
@@ -144,8 +144,8 @@ describe('saveOutcomeOf', () => {
 })
 
 describe('accessNotice (after an Edit access save)', () => {
-  const sam = 'Venom Media access ended for Sam Rivera.'
-  const mayHave = 'Venom Media access may have ended for Sam Rivera.'
+  const sam = 'Saved. Venom Media access ended for Sam Rivera.'
+  const mayHave = 'Saved. Venom Media access may have ended for Sam Rivera.'
   const check = 'Check their Venom Media access on this page.'
   type Case = { name: string; outcome: 'ended' | 'unknown'; facts: AdultFacts; status: MediaLookupState; headline: string; next: string | RegExp | null; button: boolean }
   it.each<Case>([
@@ -173,5 +173,42 @@ describe('accessNotice (after an Edit access save)', () => {
   it('the button offers the levels for the saved role, not the one the list showed before', () => {
     const notice = accessNotice({ name: 'Sam Rivera', outcome: 'ended', facts: { kind: 'mentor', active: true }, status: none })
     expect(notice.give?.options).toEqual(['none', 'editor', 'reviewer', 'admin'])
+  })
+})
+
+describe('give-again dialog, opened from the notice after a save', () => {
+  it.each<{ name: string; facts: AdultFacts; status: MediaStatus; says: string }>([
+    { name: 'a Mentor saved: the cause is saving their account', facts: { kind: 'mentor', active: true }, status: ended('editor'), says: 'Their Editor access ended because you saved their account. Choose a level to give it again.' },
+    { name: 'a Parent saved: the cause is saving their staff access', facts: { kind: 'parent', active: true, staffAccess: true }, status: ended('reviewer'), says: 'Their Reviewer access ended because you saved their staff access. Choose a level to give it again.' },
+  ])('$name', ({ facts, status, says }) => {
+    expect(accessNotice({ name: 'Sam Rivera', outcome: 'ended', facts, status }).give?.message).toBe(says)
+  })
+
+  it('a former Coach has no grant that ended, so the dialog keeps its plain introduction', () => {
+    expect(accessNotice({ name: 'Sam Rivera', outcome: 'ended', facts: { kind: 'mentor', active: true }, status: none }).give?.message).toBeNull()
+  })
+})
+
+describe('the general line when a grant has ended (not opened from the notice)', () => {
+  it.each<{ name: string; facts: AdultFacts; says: RegExp; not?: RegExp }>([
+    { name: 'a Mentor: ends when a Coach saves the account with Edit access, and nothing about a season', facts: { kind: 'mentor', active: true }, says: /^Their Editor access ended\. Access ends when a Coach saves their account with Edit access\. Choose a level to give it again\.$/, not: /season/ },
+    { name: 'a Parent: ends when a Coach saves the account or staff access, or a new season starts', facts: { kind: 'parent', active: true, staffAccess: true }, says: /^Their Editor access ended\. Access ends when a Coach saves their account or staff access, or when a new season starts\. Choose a level to give it again\.$/ },
+  ])('$name', ({ facts, says, not }) => {
+    const message = adultMediaView(facts, ended('editor')).message
+    expect(message).toMatch(says)
+    if (not) expect(message).not.toMatch(not)
+  })
+})
+
+describe('archiveStudentNote (the Archive student confirm)', () => {
+  it.each<{ name: string; status: MediaLookupState; note: string | null }>([
+    { name: 'a student with access: their access ends too', status: holds('editor'), note: 'Their Venom Media access ends too.' },
+    { name: 'a student Reviewer: their access ends too', status: holds('reviewer'), note: 'Their Venom Media access ends too.' },
+    { name: 'a student with no access: the confirm is unchanged', status: none, note: null },
+    { name: 'a grant that already ended: nothing more to end', status: ended('editor'), note: null },
+    { name: 'still loading: nothing is said yet', status: 'loading', note: null },
+    { name: 'could not be checked: says so, and that it ends if they have it', status: 'error', note: 'Venom Media access could not be checked. If they have it, it ends too.' },
+  ])('$name', ({ status, note }) => {
+    expect(archiveStudentNote(status)).toBe(note)
   })
 })

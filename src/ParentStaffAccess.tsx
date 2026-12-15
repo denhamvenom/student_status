@@ -36,6 +36,7 @@ function EditParentAccess({ parent, onClose, onSaved, onBusy }: { parent: Parent
     } catch (cause) { setError(userFacingError(cause, 'Access could not be saved. Please try again.')) } finally { setBusy(false); onBusy(false) }
   }
   return <form className={styles.form} onSubmit={event => void save(event)}>
+    <EditAccessWarning userId={parent.userId} name={parent.name} storedRole="parent" newRole="parent" onOutcome={outcome => { mediaOutcome.current = outcome }}/>
     <p><strong>{parent.name}</strong><br/>{parent.email}</p>
     <label className={styles.check}><Checkbox checked={mentor} disabled={busy || !parent.active && !mentor} onCheckedChange={checked => { setMentor(checked); if (!checked) setLead(false) }}/><span>Mentor access</span></label>
     <p className="muted">Staff profile, team roster, and mentor reports.</p>
@@ -44,7 +45,6 @@ function EditParentAccess({ parent, onClose, onSaved, onBusy }: { parent: Parent
     {!parent.active && <p>This account is inactive. You can remove staff access; reactivate the account before adding access.</p>}
     <label>Reason for this change<Input value={reason} required maxLength={1000} disabled={busy} onChange={event => setReason(event.target.value)}/></label>
     {error && <p role="alert">{error}</p>}
-    <EditAccessWarning userId={parent.userId} name={parent.name} storedRole="parent" newRole="parent" onOutcome={outcome => { mediaOutcome.current = outcome }}/>
     <div className={styles.actions}><Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" disabled={busy || !reason.trim()}>{busy ? 'Saving…' : 'Save access'}</Button></div>
   </form>
 }
@@ -62,7 +62,7 @@ export function ParentStaffAccess() {
   const notices = useRef<HTMLDivElement>(null)
   return <Card className={styles.surface}><CardHeader><CardTitle>Parent staff access</CardTitle><CardDescription>Parents keep their family access. Parents with staff access choose a role when they sign in and can switch roles later.</CardDescription></CardHeader><CardContent>
     <div role="status" tabIndex={-1} ref={notices} className={styles.notices}>
-      {saved && <p>Parent staff access saved.</p>}
+      {saved && !endedFor && <p>Parent staff access saved.</p>}
       {mediaSaved && <p className="ready-text">{mediaSaved}</p>}
       {endedFor && <AccessEndedNotice ended={endedFor} onGiveAgain={target => { setMediaTarget(target); setSaved(false); setMediaSaved(''); setEndedFor(null) }}/>}
     </div>

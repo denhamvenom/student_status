@@ -7,6 +7,8 @@
 .form > button { justify-self: start; }
 .check { display: flex; gap: 10px; align-items: center; font-weight: 400; min-height: 44px; }
 .rolePicker { max-width: 320px; margin-bottom: 16px; }
+/* The page's unlayered select rule beats the component's pr-9, so the arrow sat on the end of the longest option. Leave room for it. */
+.rolePicker select { padding-right: 40px; }
 .table { width: 100%; overflow-x: auto; margin-bottom: 14px; }
 .table table { width: 100%; }
 .table th { text-align: left; }
@@ -25,6 +27,8 @@
 .callout.strong { --tone: var(--stop-dot); }
 /* An empty live region still takes a grid gap; pull the next item back up. */
 .liveSlot:empty { margin-top: -14px; }
+/* First in a form (the warning at the top of a dialog): an empty one must not add a gap above the first line. */
+.liveSlot:first-child:empty { position: absolute; margin: 0; }
 .notices { display: grid; gap: 10px; margin-bottom: 14px; }
 /* The status area stays on the page when it is empty (so a screen reader hears what is added), but takes no room. */
 .notices:empty { margin: 0; }

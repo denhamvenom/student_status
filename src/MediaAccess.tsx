@@ -8,7 +8,7 @@ import { NativeSelect, NativeSelectOption } from './components/ui/native-select'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './components/ui/dialog'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './components/ui/card'
 import { userFacingError } from './lib/error-message'
-import { accessNotice, canSaveChoice, describeChange, mediaCopy, saveOutcomeOf, savingEndsAccessWarning, studentMediaView, type AdultFacts, type AppRole, type MediaLevel, type MediaLookupState, type MediaStatus, type MediaView, type SaveOutcome, type StudentFacts } from './lib/media-access'
+import { accessNotice, archiveStudentNote, canSaveChoice, describeChange, mediaCopy, saveOutcomeOf, savingEndsAccessWarning, studentMediaView, type AdultFacts, type AppRole, type MediaLevel, type MediaLookupState, type MediaStatus, type MediaView, type SaveOutcome, type StudentFacts } from './lib/media-access'
 import styles from './Adults.module.css'
 
 export type MediaResult = MediaLookupState
@@ -65,6 +65,17 @@ export function EditAccessWarning({ userId, name, storedRole, newRole, onOutcome
       <ReportOutcome outcome={saveOutcomeOf(warning)} onOutcome={onOutcome}/>
       {warning && (warning.tone === 'warning' ? <div className={`${styles.callout} ${styles.strong}`}><p>{warning.text}</p></div> : <p className="muted">{warning.text}</p>)}
     </div>
+  }}</MediaStatusGate>
+}
+
+/**
+ * One sentence in the Archive student confirm, shown only when the student has Venom Media access that archiving will end.
+ * It sits in a status region so a late answer is announced; with no access it renders nothing, and the confirm reads as before.
+ */
+export function ArchiveStudentMediaNote({ studentId }: { studentId: Id<'students'> }) {
+  return <MediaStatusGate studentIds={[studentId]}>{lookup => {
+    const note = archiveStudentNote(lookup.student(studentId))
+    return <div role="status">{note && <p>{note}</p>}</div>
   }}</MediaStatusGate>
 }
 
