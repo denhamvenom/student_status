@@ -5,3 +5,14 @@ import { v } from "convex/values";
 /** The Media roles a grant can hold. `none` is a revoked grant. */
 export const mediaRoleValidator = v.union(v.literal("none"), v.literal("editor"), v.literal("reviewer"), v.literal("admin"));
 export type MediaRole = "none" | "editor" | "reviewer" | "admin";
+
+// Phone upload and R2 storage (IMPLEMENTATION.md 4, 6.7). Allowlist: no SVG, HEIC or GIF.
+export const mediaMimeTypeValidator = v.union(v.literal("image/jpeg"), v.literal("image/png"), v.literal("video/mp4"), v.literal("video/quicktime"));
+export const mediaAssetStateValidator = v.union(v.literal("uploading"), v.literal("snapshotting"), v.literal("checking"), v.literal("ready"), v.literal("failed"));
+/** Mapped codes only (A-Mf): the stored value is never a raw message, URL or key. */
+export const mediaAssetErrorCodeValidator = v.union(
+  v.literal("type_not_allowed"), v.literal("too_large"), v.literal("size_mismatch"), v.literal("bad_header"), v.literal("metadata_found"),
+  v.literal("location_found"), v.literal("upload_expired"), v.literal("storage"), v.literal("network"), v.literal("unknown"),
+);
+export type MediaAssetErrorCode = "type_not_allowed" | "too_large" | "size_mismatch" | "bad_header" | "metadata_found" | "location_found" | "upload_expired" | "storage" | "network" | "unknown";
+export const uploadSessionStateValidator = v.union(v.literal("uploading"), v.literal("completing"), v.literal("done"), v.literal("aborted"));

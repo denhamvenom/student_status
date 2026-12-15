@@ -1,11 +1,14 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
+import rateLimiter from "@convex-dev/rate-limiter/test";
 import { makeFunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import * as mediaAccessModule from "./mediaAccess";
+import { api } from "./_generated/api";
+import { FAKE_R2_ENV, FakeR2 } from "../testR2Fake";
 
 // IMPLEMENTATION.md 3.5: every public function in convex/mediaAccess.ts and convex/media/**/*.ts must be in MATRIX. Each one is
 // called as every role below its minimum and must be refused with an access refusal, and called as its minimum role and must
@@ -19,7 +22,7 @@ const RANK = { signedOut: 0, none: 1, editor: 2, studentEditor: 2, reviewer: 3, 
 type Persona = keyof typeof RANK;
 type MinPersona = Exclude<Persona, "studentEditor">;
 const PERSONAS = Object.keys(RANK) as Persona[];
-type Ids = { target: Id<"appUsers">; student: Id<"students"> };
+type Ids = { target: Id<"appUsers">; student: Id<"students">; session: Id<"uploadSessions"> };
 type Entry = { min: MinPersona; args: (ids: Ids) => Record<string, unknown> };
 
 /** The access refusals a caller can get: viewer() sign-in checks, requireRole and requireMediaRole. Anything else (such as a bad-arguments error) is not a refusal. */
@@ -38,7 +41,24 @@ const MATRIX: Record<string, Entry> = {
   "mediaAccess:listForCoach": { min: "coach", args: () => page },
   "mediaAccess:statusForPeople": { min: "coach", args: ids => ({ userIds: [ids.target], studentIds: [ids.student] }) },
   "media/access:me": { min: "none", args: () => ({}) },
+  // Video upload (M4a). The sessions belong to the Editor persona, so each of these also checks "own session only" for the personas above it.
+  "media/uploads:start": { min: "editor", args: () => ({ name: "clip.mp4", mimeType: "video/mp4", bytes: 1000 }) },
+  "media/uploads:partUrls": { min: "editor", args: ids => ({ sessionId: ids.session, partNumbers: [1] }) },
+  "media/uploads:recordPart": { min: "editor", args: ids => ({ sessionId: ids.session, partNumber: 1, etag: '"abc123"' }) },
+  "media/uploads:complete": { min: "editor", args: ids => ({ sessionId: ids.session }) },
+  "media/uploads:abort": { min: "editor", args: ids => ({ sessionId: ids.session }) },
 };
+
+// The upload functions call R2 once the role check passes, so the whole file runs against the in-memory fake and with fake settings.
+// Fake timers keep the check that `complete` schedules from running on its own.
+let fakeR2: FakeR2;
+beforeEach(() => {
+  vi.useFakeTimers();
+  fakeR2 = new FakeR2();
+  vi.stubGlobal("fetch", fakeR2.fetch);
+  for (const [name, value] of Object.entries(FAKE_R2_ENV)) vi.stubEnv(name, value);
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 type Registered = { isQuery?: boolean; isMutation?: boolean; isAction?: boolean; isPublic?: boolean; isInternal?: boolean };
 function registeredExports(path: string, moduleExports: Record<string, unknown>) {
@@ -56,6 +76,7 @@ const publicFunctions = loaded.filter(fn => fn.isPublic);
 
 async function seed() {
   const t = convexTest(schema, modules);
+  rateLimiter.register(t);
   const make = async (key: string, role: "coach" | "mentor" | "student") => {
     const authUserId = await t.run(ctx => ctx.db.insert("users", { email: `${key}@example.invalid` }));
     const userId = await t.run(ctx => ctx.db.insert("appUsers", { authUserId, email: `${key}@example.invalid`, name: key, role, travelLead: false, financialEdit: false, active: true }));
@@ -76,7 +97,11 @@ async function seed() {
   const kidRecord = await rosterRecord("kid", kid.userId);
   await t.run(ctx => ctx.db.insert("mediaAccess", { userId: kid.userId, role: "editor", studentId: kidRecord, seasonId: season, revision: 1, grantedBy: coach.userId, updatedAt: Date.now() }));
   const clients: Record<Persona, ReturnType<typeof t.withIdentity> | typeof t> = { signedOut: t, none: none.client, editor: editor.client, studentEditor: kid.client, reviewer: reviewer.client, admin: admin.client, coach: coach.client };
-  return { t, clients, ids: { target: target.userId, student: pupilRecord } };
+  // An open upload for the Editor persona, with one part stored, for the functions that act on a session.
+  const started = await editor.client.action(api.media.uploads.start, { name: "seed.mp4", mimeType: "video/mp4", bytes: 1000 });
+  const { urls } = await editor.client.action(api.media.uploads.partUrls, { sessionId: started.sessionId, partNumbers: [1] });
+  await fakeR2.putPart(urls[0].url, new Uint8Array(1000));
+  return { t, clients, ids: { target: target.userId, student: pupilRecord, session: started.sessionId } };
 }
 type Client = Record<"query" | "mutation" | "action", (ref: never, args: never) => Promise<unknown>>;
 const asClient = (client: unknown) => client as Client;

@@ -78,3 +78,11 @@ export const settings = {
 } as const;
 
 export const backToReview = "Back to Review queue";
+
+// Phone video upload (convex/media/uploads.ts). The server sends its own plain message with every refusal; these are the ones only the browser knows.
+export const upload = {
+  connectionLost: "The connection was lost. Choose the same video to pick up where it stopped.",
+  wrongFile: "This is not the video you started with. Choose the same file to pick up where it stopped.",
+  stopped: "The upload was stopped.",
+  failed: "The upload failed. Try again.",
+} as const;
