@@ -30,7 +30,7 @@ type StartResult = { sessionId: Id<"uploadSessions">; assetId: Id<"mediaAssets">
 type PartUrlsResult = { urls: Array<{ partNumber: number; url: string; contentLength: number; expiresAt: number }>; savedParts: number[] };
 type CompleteResult = { assetId: Id<"mediaAssets">; state: "checking" };
 type Opened = { ok: true; sessionId: Id<"uploadSessions">; assetId: Id<"mediaAssets">; expiresAt: number } | { ok: false; code: "too_many_open" | "daily_limit" };
-type SweepWork = { sessions: Array<{ sessionId: Id<"uploadSessions">; r2Key: string; r2UploadId: string; sweepFailures: number }>; assets: Array<{ assetId: Id<"mediaAssets">; r2Key: string; state: "checking" | "failed" }>; more: boolean };
+type SweepWork = { sessions: Array<{ sessionId: Id<"uploadSessions">; r2Key: string; r2UploadId: string; sweepFailures: number }>; assets: Array<{ assetId: Id<"mediaAssets">; r2Key: string; state: "uploading" | "checking" | "failed" }>; more: boolean };
 type StartGate = { mimeType: "video/mp4" | "video/quicktime"; name: string; partCount: number };
 const videoTypeValidator = v.union(v.literal("video/mp4"), v.literal("video/quicktime"));
 
@@ -89,8 +89,6 @@ export const start = action({
   args: { name: v.string(), mimeType: v.string(), bytes: v.number(), uploadedVia: v.optional(v.union(v.literal("share_target"), v.literal("picker"))) },
   returns: v.object({ sessionId: v.id("uploadSessions"), assetId: v.id("mediaAssets"), partSize: v.number(), partCount: v.number(), expiresAt: v.number() }),
   handler: async (ctx, args): Promise<StartResult> => {
-    // With R2 unset nothing can be started, so refuse before the start is charged to the person's hourly limit.
-    if (!r2EnvConfigured()) throw uploadError("storage");
     // Access, the declared file, the open-session limit and the start limit are all decided before R2 is touched.
     const check: StartGate = await ctx.runMutation(internal.media.uploads.startGate, { name: args.name, mimeType: args.mimeType, bytes: args.bytes });
     const r2 = r2OrRefuse();
@@ -227,6 +225,8 @@ export const startGate = internalMutation({
   handler: async (ctx, args) => {
     const { user, role } = await requireMediaRole(ctx, "editor");
     await requirePhoneUpload(ctx, user, role);
+    // With R2 unset nothing can be started: refuse a person who has access (anyone else was refused above), before anything is charged.
+    if (!r2EnvConfigured()) throw uploadError("storage");
     const check = checkStart(args);
     if (!check.ok) throw uploadError(check.code);
     if ((await openCount(ctx, user._id, Date.now())) >= MAX_OPEN_SESSIONS) throw uploadError("too_many_open");
@@ -438,7 +438,7 @@ async function failCheckRow(ctx: MutationCtx, assetId: Id<"mediaAssets">, code: 
 
 // ---------- The sweeper (convex/crons.ts) ----------
 
-const staleAssetValidator = v.object({ assetId: v.id("mediaAssets"), r2Key: v.string(), state: v.union(v.literal("checking"), v.literal("failed")) });
+const staleAssetValidator = v.object({ assetId: v.id("mediaAssets"), r2Key: v.string(), state: v.union(v.literal("uploading"), v.literal("checking"), v.literal("failed")) });
 /**
  * At most SWEEP_BATCH rows of each kind, straight off an index. No scan, no listing of R2. One extra row is read only to know whether more are due,
  * so `more` is true only when a row is really left over.
@@ -458,8 +458,9 @@ export const sweepWork = internalQuery({
       if (rows.length > SWEEP_BATCH) more = true;
       for (const row of rows.slice(0, SWEEP_BATCH)) sessions.push({ sessionId: row._id, r2Key: row.r2Key, r2UploadId: row.r2UploadId, sweepFailures: row.sweepFailures ?? 0 });
     }
-    const assets: Array<{ assetId: Id<"mediaAssets">; r2Key: string; state: "checking" | "failed" }> = [];
-    for (const state of ["checking", "failed"] as const) {
+    const assets: Array<{ assetId: Id<"mediaAssets">; r2Key: string; state: "uploading" | "checking" | "failed" }> = [];
+    // `uploading` rows are due only once their session has expired: `deleteAfter` is set to the session's expiry when the row is made and the expiry never moves.
+    for (const state of ["uploading", "checking", "failed"] as const) {
       // gt(0) leaves out rows with no deleteAfter, which sort before every number.
       const rows = await ctx.db.query("mediaAssets").withIndex("by_state_and_deleteAfter", q => q.eq("state", state).gt("deleteAfter", 0).lte("deleteAfter", args.now)).take(SWEEP_BATCH + 1);
       if (rows.length > SWEEP_BATCH) more = true;
@@ -505,6 +506,24 @@ export const sweepFailed = internalMutation({
     if (failures >= MAX_SWEEP_FAILURES) return await closeExpiredRow(ctx, session._id);
     await ctx.db.patch(session._id, { sweepFailures: failures, sweepAt: Date.now() + sweepBackoffMs(failures) });
     return null;
+  },
+});
+
+/**
+ * An `uploading` asset whose session expired and was never closed (the owner's abort died after claiming the session, or a role was revoked in the
+ * middle of it). `failed` with `upload_expired`, key kept, due now. True only when this call did it. A live upload (`deleteAfter` still ahead) is never touched.
+ */
+export const failStaleUpload = internalMutation({
+  args: { assetId: v.id("mediaAssets") },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const asset = await ctx.db.get(args.assetId);
+    const now = Date.now();
+    if (!asset || asset.state !== "uploading" || asset.deleteAfter === undefined || asset.deleteAfter > now) return false;
+    await ctx.db.patch(asset._id, { state: "failed", errorCode: "upload_expired", deleteAfter: now });
+    const owner = await ctx.db.get(asset.createdBy);
+    if (owner) await audit(ctx, owner, "mediaAssets", asset._id, "uploadRejected", null, { code: "upload_expired", bytes: asset.bytes });
+    return true;
   },
 });
 
@@ -575,8 +594,11 @@ export const sweep = internalAction({
       if (assetId) await removeObject(ctx, r2, assetId, session.r2Key);
     }
     for (const asset of work.assets) {
-      if (asset.state === "checking") {
-        if (!(await ctx.runMutation(internal.media.uploads.failStaleCheck, { assetId: asset.assetId }))) continue;
+      if (asset.state !== "failed") {
+        const failed: boolean = asset.state === "checking"
+          ? await ctx.runMutation(internal.media.uploads.failStaleCheck, { assetId: asset.assetId })
+          : await ctx.runMutation(internal.media.uploads.failStaleUpload, { assetId: asset.assetId });
+        if (!failed) continue;
         progress++;
       }
       if (await removeObject(ctx, r2, asset.assetId, asset.r2Key)) progress++;

@@ -218,6 +218,23 @@ describe("uploads.start with R2 unset", () => {
   });
 });
 
+describe("uploads.start with R2 unset: access is decided first", () => {
+  it("a signed-out person and a person with no grant get the access refusal; an Editor gets `storage` every time and is never charged", async () => {
+    const f = await fixture();
+    vi.stubEnv("MEDIA_R2_ACCOUNT_ID", "");
+    expect(await errorData(f.t.action(api.media.uploads.start, video()))).toBe("You are not signed in. Sign in to continue.");
+    expect(await errorData(f.clients.none.action(api.media.uploads.start, video()))).toBe("You do not have access to this. Ask a Coach.");
+    for (let i = 0; i < START_LIMIT_PER_HOUR + 5; i++) expect(await errorData(f.clients.editor.action(api.media.uploads.start, video()))).toMatchObject({ code: "storage" });
+    expect(fake.log).toHaveLength(0);
+    vi.stubEnv("MEDIA_R2_ACCOUNT_ID", FAKE_R2_ENV.MEDIA_R2_ACCOUNT_ID);
+    for (let i = 0; i < START_LIMIT_PER_HOUR; i++) {
+      const opened = await f.clients.editor.action(api.media.uploads.start, video());
+      await f.clients.editor.action(api.media.uploads.abort, { sessionId: opened.sessionId });
+    }
+    expect(await errorData(f.clients.editor.action(api.media.uploads.start, video()))).toMatchObject({ code: "too_many_starts" });
+  });
+});
+
 describe("R2 settings unset or mismatched", () => {
   it("every entry point refuses with the mapped storage error, and R2 is never called", async () => {
     const f = await fixture();
@@ -826,6 +843,57 @@ describe("the sweeper (crons: abort expired media uploads)", () => {
     const second = (await Promise.all(ids.map(id => assetRow(f, id)))).filter(row => row!.sweepFailures === 2);
     expect(second.length).toBeGreaterThan(0);
     for (const row of second) expect(row!.deleteAfter).toBeGreaterThanOrEqual(secondStart + 2 * SWEEP_BACKOFF_BASE_MS);
+    expect(await pendingSweeps(f)).toHaveLength(0);
+  });
+
+  it("takes an `uploading` asset left behind by an abort that died after its claim, once the session has expired: the object is deleted and the key dropped", async () => {
+    const f = await fixture();
+    const clip = good();
+    const completeRequest = (request: { method: string; query: Record<string, string> }) => request.method === "POST" && Boolean(request.query.uploadId);
+    const stuck = await begin(f, "editor", video("clip.mp4", clip.length));
+    await stuck.upload([clip]);
+    fake.injectAfter(completeRequest, () => new Response("busy", { status: 503 })); // R2 finished the object, the answer was lost
+    await errorData(f.clients.editor.action(api.media.uploads.complete, { sessionId: stuck.sessionId }));
+    const key = [...fake.objects.keys()][0];
+    // The owner stops it: the claim is made, then the role is revoked, so the action dies before the asset row is dealt with. The delete is refused too.
+    fake.injectAfter(request => request.method === "DELETE" && Boolean(request.query.uploadId), async original => { await revokeGrant(f, f.ids.editor); return original; });
+    fake.inject(request => request.method === "DELETE" && !request.query.uploadId, () => new Response("busy", { status: 503 }), 1);
+    await errorData(f.clients.editor.action(api.media.uploads.abort, { sessionId: stuck.sessionId }));
+    expect(await sessionRow(f, stuck.sessionId)).toMatchObject({ state: "aborted" });
+    expect(await assetRow(f, stuck.assetId)).toMatchObject({ state: "uploading", r2Key: key });
+    expect(fake.objects.has(key)).toBe(true);
+    // A live upload that started later, by someone else.
+    later(SESSION_MS / 2);
+    const live = await begin(f, "other", video("live.mp4", clip.length));
+    const liveAsset = (await assetRow(f, live.assetId))!;
+    // Before the stuck session's expiry nothing is due: R2 is not even asked.
+    fake.log.length = 0;
+    await f.t.action(internal.media.uploads.sweep, {});
+    expect(fake.log).toHaveLength(0);
+    expect(fake.objects.has(key)).toBe(true);
+    // Past its expiry, but not the live one's.
+    later(SESSION_MS / 2 + 1000);
+    await f.t.action(internal.media.uploads.sweep, {});
+    expect(fake.objects.has(key)).toBe(false);
+    const swept = (await assetRow(f, stuck.assetId))!;
+    expect(swept).toMatchObject({ state: "failed", errorCode: "upload_expired" });
+    objectGone(swept);
+    expect(await assetRow(f, live.assetId)).toEqual(liveAsset); // untouched
+    expect((await sessionRow(f, live.sessionId))!.state).toBe("uploading");
+    expect(fake.openUploadCount()).toBe(1);
+  });
+
+  it("backs an `uploading` asset off like any other when R2 refuses the delete, and does not run again at once", async () => {
+    const f = await fixture();
+    await f.t.run(async ctx => {
+      fake.putObject("v/stuck", { size: 1, stream: () => new ReadableStream() });
+      await ctx.db.insert("mediaAssets", { source: "upload", name: "a.mp4", mimeType: "video/mp4", kind: "video", bytes: 1, backend: "r2", r2Key: "v/stuck", state: "uploading", createdBy: f.ids.editor, createdAt: 1, deleteAfter: 5 });
+    });
+    fake.inject(request => request.method === "DELETE" && !request.query.uploadId, () => new Response("busy", { status: 503 }), 10);
+    await f.t.action(internal.media.uploads.sweep, {});
+    const [row] = await f.t.run(ctx => ctx.db.query("mediaAssets").take(5));
+    expect(row).toMatchObject({ state: "failed", errorCode: "upload_expired", sweepFailures: 1, r2Key: "v/stuck" });
+    expect(row.deleteAfter).toBeGreaterThanOrEqual(Date.now() + SWEEP_BACKOFF_BASE_MS);
     expect(await pendingSweeps(f)).toHaveLength(0);
   });
 

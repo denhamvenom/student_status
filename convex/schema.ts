@@ -479,7 +479,7 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
    * Venom Media assets (IMPLEMENTATION.md 4). M4a creates only `source: "upload"` video rows in R2 (`backend: "r2"`).
    * `r2Key` is server-only: never returned to a client, never logged, never in an audit row or an error.
    * `sha256` is set by the server check, so it is unset until the asset is `ready`. `deleteAfter` is the time the sweeper acts on the row:
-   * a `checking` asset past it is failed and its object deleted; a `failed` asset that still has `r2Key` has its object deleted.
+   * an `uploading` asset past it (its session expired and was never closed) or a `checking` asset past it is failed and its object deleted; a `failed` asset that still has `r2Key` has its object deleted.
    * A failed delete adds to `sweepFailures` and moves `deleteAfter` out with a growing wait. Every way an upload fails keeps `r2Key`
    * (a finished object may exist even when R2's answer was lost) and sets `deleteAfter` to now, so the object is deleted, not orphaned.
    */
