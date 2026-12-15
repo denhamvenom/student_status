@@ -1,6 +1,6 @@
 # Release 2026-12-15: Venom Media M1 access foundation
 
-**Status: prepared on branch `feat/media-m1-access` at head `b8dc97b` ([PR #111](https://github.com/denhamvenom/student_status/pull/111)); not merged and not deployed.** The owner approved the merge and the production Convex deploy for this release on 2026-12-15. The merge commit, deploy time and checks are added after release.
+**Status: merged and deployed to production on 2026-12-15 ([PR #111](https://github.com/denhamvenom/student_status/pull/111), merge commit `b69e4b562acf0af09873a43b9a813948b7d88bd1`).** The owner approved the merge and the production Convex deploy. The deploy to `amicable-eel-413` ran from the clean release worktree on main, 15:39:17 to 15:40:05 UTC.
 
 | Item | Value |
 | --- | --- |
@@ -34,7 +34,7 @@ Results are from the PR body, run on the branch; they were not re-run for this n
 ## Production checks after deploy
 - Dry run first from a clean `wt-release` equal to origin/main, per `docs/REPOSITORY.md` "Production releases".
 - The function spec lists `mediaAccess:setMediaRoleForAdult`, `mediaAccess:setMediaRoleForStudent`, `mediaAccess:listForCoach` and `media/access:me`.
-- Record the deploy time and the dry-run result here.
+- **Receipt, 2026-12-15:** merged as `b69e4b5`. Deploy to `amicable-eel-413` ran 15:39:17 to 15:40:05 UTC. The function list went from 679 to 683. The dry run showed only the expected changes: the new indexes `mediaAccess.by_role` and `mediaAccess.by_userId`, plus a blank "Change the server's version for Node.js actions" line.
 
 ## Rollback
 Revert the merge commit on main and redeploy main from `wt-release`. The `mediaAccess` table is unused by older code and can stay.

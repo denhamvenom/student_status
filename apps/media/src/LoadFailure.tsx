@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { useRouteError } from "react-router";
-import { useAuthActions } from "@convex-dev/auth/react";
 import { Logo } from "./components";
 import { brand, failures } from "./copy";
+import { useSignOut } from "./session";
 import { useBrandBar } from "./theme";
 
 /** Name and message only, with any address reduced to a placeholder, so a log line never carries a token or a query string. */
@@ -23,7 +23,7 @@ const reload = () => window.location.reload();
  * `error` is passed by the gate; for a router error it comes from the route.
  */
 export function LoadFailure({ error }: { error?: unknown }) {
-  const { signOut } = useAuthActions();
+  const signOut = useSignOut();
   const routeError = useRouteError();
   useReportedError(error ?? routeError);
   useBrandBar();
@@ -37,7 +37,7 @@ export function LoadFailure({ error }: { error?: unknown }) {
         <p className="lede lede-alone" role="alert">{failures.load}</p>
         <div className="actions">
           <button type="button" className="gbtn" onClick={reload}>{failures.tryAgain}</button>
-          <button type="button" className="ghostbtn" onClick={() => { void signOut(); }}>{failures.signOut}</button>
+          <button type="button" className="ghostbtn" onClick={signOut}>{failures.signOut}</button>
         </div>
       </main>
     </div>
@@ -49,7 +49,7 @@ export function RouteFailure() {
   useReportedError(useRouteError());
   return (
     <div className="empty">
-      <p role="alert">{failures.load}</p>
+      <p role="alert">{failures.screen}</p>
       <button type="button" className="btn" onClick={reload}>{failures.tryAgain}</button>
     </div>
   );

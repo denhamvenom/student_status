@@ -2,7 +2,9 @@ import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath, URL } from "node:url";
+import { assertNoDeveloperSignInInOutput, excludeDeveloperSignIn } from "./devSignInGuard.ts";
 import { headersFile } from "./headers.ts";
+import { serviceWorkerBuild } from "./pwaBuild.ts";
 
 // Cloudflare reads _headers from the build output. It is written for each build from the one Convex
 // deployment the bundle talks to, so the policy never allows a host the app does not use.
@@ -25,7 +27,7 @@ export default defineConfig(({ mode }) => {
   return {
     root: here,
     envDir: here,
-    plugins: [react(), tailwindcss(), pinnedHeaders(env.VITE_CONVEX_URL, env.MEDIA_R2_HOST)],
+    plugins: [react(), tailwindcss(), pinnedHeaders(env.VITE_CONVEX_URL, env.MEDIA_R2_HOST), excludeDeveloperSignIn(), serviceWorkerBuild(here, process.env.MEDIA_KILL_SWITCH === "1", assertNoDeveloperSignInInOutput)],
     resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
     server: { port: 5175, strictPort: true },
     build: { outDir: "dist", emptyOutDir: true, sourcemap: false },

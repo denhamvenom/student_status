@@ -16,3 +16,6 @@ export const mediaAssetErrorCodeValidator = v.union(
 );
 export type MediaAssetErrorCode = "type_not_allowed" | "too_large" | "size_mismatch" | "bad_header" | "metadata_found" | "location_found" | "upload_expired" | "storage" | "network" | "unknown";
 export const uploadSessionStateValidator = v.union(v.literal("uploading"), v.literal("completing"), v.literal("done"), v.literal("aborted"));
+
+/** The six directory groups (IMPLEMENTATION.md 4, `directoryOrgs.category`). Keep in step with DIRECTORY_CATEGORIES in mediaFields.ts. */
+export const directoryCategoryValidator = v.union(v.literal("first"), v.literal("teams"), v.literal("sponsors"), v.literal("companies"), v.literal("schools"), v.literal("media"));

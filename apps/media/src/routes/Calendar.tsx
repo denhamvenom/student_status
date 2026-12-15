@@ -1,4 +1,4 @@
 import { EmptyState } from "../components";
-import { empty } from "../copy";
+import { empty, emptyNote } from "../copy";
 
-export function Component() { return <EmptyState title={empty.calendar} />; }
+export function Component() { return <EmptyState title={empty.calendar} note={emptyNote.calendar} />; }

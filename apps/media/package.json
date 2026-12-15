@@ -7,7 +7,8 @@
     "dev": "vite --host localhost",
     "typecheck": "tsc --noEmit",
     "build": "bun run typecheck && vite build",
-    "lint": "eslint src public vite.config.ts headers.ts headers.test.ts",
+    "lint": "eslint src public scripts vite.config.ts headers.ts headers.test.ts pwaBuild.ts pwaBuild.test.ts pwaAssets.test.ts serviceWorker.test.ts devSignInGuard.ts devSignInGuard.test.ts killSwitchSw.js",
+    "icons": "bun scripts/generate-icons.mjs",
     "test": "vitest run --root ../.. apps/media",
     "check": "bun run lint && bun run test && bun run build",
     "cloudflare:check": "wrangler deploy --dry-run"

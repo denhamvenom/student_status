@@ -1,13 +1,13 @@
 import { useEffect, useMemo } from "react";
 import { Link, NavLink, Navigate, Outlet, matchPath, useLocation } from "react-router";
-import { useAuthActions } from "@convex-dev/auth/react";
 import { Moon, Plus, Sun } from "lucide-react";
 import type { Member } from "./accessRefusal";
 import { homePath } from "./access";
 import { brand, roles, shell } from "./copy";
 import { Logo } from "./components";
 import { navFor } from "./nav";
-import { ROUTES, preloadRoute } from "./routes";
+import { ROUTES, newPostFor, preloadRoute } from "./routes";
+import { useSignOut } from "./session";
 import { useTheme } from "./theme";
 
 const avatarTone = (name: string) => `av${name.length % 6}`;
@@ -19,15 +19,17 @@ function currentRoute(pathname: string) {
 
 function ThemeButton() {
   const { theme, toggle } = useTheme();
+  // The name says what the button will do, so it does not also need a pressed state.
+  const label = theme === "dark" ? shell.switchToLight : shell.switchToDark;
   return (
-    <button type="button" className="btn iconbtn" onClick={toggle} aria-label={shell.switchTheme} title={shell.switchTheme} aria-pressed={theme === "dark"}>
+    <button type="button" className="btn iconbtn" onClick={toggle} aria-label={label} title={label}>
       {theme === "dark" ? <Sun aria-hidden="true" strokeWidth={1.75} /> : <Moon aria-hidden="true" strokeWidth={1.75} />}
     </button>
   );
 }
 
 export function Shell({ member }: { member: Member }) {
-  const { signOut } = useAuthActions();
+  const signOut = useSignOut();
   const { pathname } = useLocation();
   const route = currentRoute(pathname);
   const items = useMemo(() => navFor(member.role), [member.role]);
@@ -48,7 +50,7 @@ export function Shell({ member }: { member: Member }) {
   // The entry page sends each role to its own start screen. An unknown address, or a screen another role owns, goes there too.
   if (!route || !route.audience.includes(member.role)) return <Navigate to={homePath(member.role)} replace />;
 
-  const showNewPost = !route.hideNewPost;
+  const newPost = newPostFor(route, member.role);
   return (
     <>
       <a className="skip" href="#view">{shell.skip}</a>
@@ -76,7 +78,7 @@ export function Shell({ member }: { member: Member }) {
               <div>
                 <strong>{member.name}</strong>
                 <small>{roles[member.role]}</small>
-                <button type="button" className="link" onClick={() => { void signOut(); }}>{shell.signOut}</button>
+                <button type="button" className="link" onClick={signOut}>{shell.signOut}</button>
               </div>
             </div>
           </div>
@@ -91,14 +93,14 @@ export function Shell({ member }: { member: Member }) {
             <div className="tools">
               <ThemeButton />
             </div>
-            {showNewPost ? <Link className="btn primary new-post" to="/compose" onPointerEnter={() => preloadRoute("compose")} onFocus={() => preloadRoute("compose")}><Plus aria-hidden="true" strokeWidth={2} />{shell.newPost}</Link> : null}
+            {newPost !== "hide" ? <Link className={newPost === "show" ? "btn primary new-post" : "btn new-post"} to="/compose" onPointerEnter={() => preloadRoute("compose")} onFocus={() => preloadRoute("compose")}><Plus aria-hidden="true" strokeWidth={2} />{shell.newPost}</Link> : null}
           </header>
           <main className="content" id="view" tabIndex={-1}>
             <Outlet context={member} />
           </main>
         </div>
       </div>
-      {showNewPost ? <Link className="fab" to="/compose" aria-label={shell.newPost} title={shell.newPost}><Plus aria-hidden="true" strokeWidth={2} /></Link> : null}
+      {newPost === "show" ? <Link className="fab" to="/compose" aria-label={shell.newPost} title={shell.newPost}><Plus aria-hidden="true" strokeWidth={2} /></Link> : null}
       <nav className="tabbar" aria-label={shell.mainNav}>
         {items.map(item => (
           <NavLink key={item.id} to={item.path} onPointerDown={() => preloadRoute(item.id)}>

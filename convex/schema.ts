@@ -7,7 +7,7 @@ import { consentProfileV2Validator } from "./consentProfileV2Schema";
 import { adminContactTopicValidator } from "./lib/adminContact";
 import { answerValue, questionKind } from "./lib/eventSignupExtras";
 import { sheetFileKind, sheetFolder } from "./lib/sheetKinds";
-import { mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaMimeTypeValidator, mediaRoleValidator, uploadSessionStateValidator } from "./lib/mediaValidators";
+import { directoryCategoryValidator, mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaMimeTypeValidator, mediaRoleValidator, uploadSessionStateValidator } from "./lib/mediaValidators";
 import { assistantApprovalValidator, assistantJobFields, assistantRequestStatusValidator, assistantScopesValidator, assistantStoredModeValidator } from "./lib/assistantKeyValidators";
 
 const role = v.union(v.literal("coach"), v.literal("mentor"), v.literal("parent"), v.literal("student"));
@@ -507,4 +507,15 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     parts: v.array(v.object({ partNumber: v.number(), etag: v.string() })),
     state: uploadSessionStateValidator, expiresAt: v.number(), sweepAt: v.number(), createdAt: v.number(), sweepFailures: v.optional(v.number()),
   }).index("by_userId_and_state", ["userId", "state"]).index("by_state_and_sweepAt", ["state", "sweepAt"]),
+  /** Venom Media caption templates (IMPLEMENTATION.md 4). Plain text. body is the Instagram text and the Facebook text unless `facebook` is set. hashtags are stored without the #. nameKey is the name lowercased with spaces collapsed (unique among live templates). */
+  captionTemplates: defineTable({ name: v.string(), nameKey: v.string(), body: v.string(), facebook: v.optional(v.string()), hashtags: v.array(v.string()), archived: v.boolean(), revision: v.number(), updatedBy: v.id("appUsers"), updatedAt: v.number() })
+    .index("by_archived_and_nameKey", ["archived", "nameKey"]),
+  /** Venom Media tag directory: organizations only, never people (IMPLEMENTATION.md 3.5, L3). instagramHandle is lowercase without the @. nameKey is the name lowercased with spaces collapsed (names are unique among live entries on it). API tags come only from rows with verifiedAt set (convex/lib/mediaFields.ts verifiedTagTarget). searchText is built by directorySearchText. */
+  directoryOrgs: defineTable({ category: directoryCategoryValidator, name: v.string(), nameKey: v.string(), instagramHandle: v.optional(v.string()), instagramUserId: v.optional(v.string()), facebookPageName: v.optional(v.string()), facebookPageId: v.optional(v.string()), frcTeamNumber: v.optional(v.string()), searchText: v.string(), verifiedAt: v.optional(v.number()), verifiedBy: v.optional(v.id("appUsers")), archived: v.boolean(), revision: v.number(), updatedBy: v.id("appUsers"), updatedAt: v.number() })
+    .index("by_archived_and_nameKey", ["archived", "nameKey"]).index("by_category_and_archived_and_nameKey", ["category", "archived", "nameKey"])
+    .index("by_instagramHandle_and_archived", ["instagramHandle", "archived"]).index("by_instagramUserId_and_archived", ["instagramUserId", "archived"]).index("by_facebookPageId_and_archived", ["facebookPageId", "archived"])
+    .searchIndex("search_text", { searchField: "searchText", filterFields: ["archived", "category"] }),
+  directoryFavorites: defineTable({ userId: v.id("appUsers"), orgId: v.id("directoryOrgs") }).index("by_userId_and_orgId", ["userId", "orgId"]),
+  /** Events an organization is linked to, for tag suggestions in Compose (M6). Nothing writes it yet. */
+  directoryEventLinks: defineTable({ orgId: v.id("directoryOrgs"), eventId: v.id("events") }).index("by_eventId", ["eventId"]).index("by_orgId", ["orgId"]),
 });
