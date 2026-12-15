@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useOutletContext } from "react-router";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
@@ -8,7 +8,7 @@ import { DIRECTORY_CATEGORIES, type DirectoryCategory } from "../../../../convex
 import type { Member } from "../accessRefusal";
 import { EmptyState } from "../components";
 import { dialogs, directory as copy } from "../copy";
-import { Dialog } from "../Dialog";
+import { Dialog, type DialogHandle } from "../Dialog";
 import { orgArgs } from "../drafts";
 import { messageFor } from "../errors";
 import { ScreenBoundary } from "../ScreenBoundary";
@@ -18,7 +18,7 @@ import { useDebounced } from "../useDebounced";
 
 type Org = FunctionReturnType<typeof api.media.directory.search>[number];
 type Category = DirectoryCategory | "all";
-type DialogState = { kind: "closed" } | { kind: "sheet"; org: Org } | { kind: "form"; org: Org | null };
+type DialogState = { kind: "closed" } | { kind: "sheet"; org: Org } | { kind: "form"; org: Org | null; category: DirectoryCategory };
 type FormState = { status: "idle" } | { status: "saving" } | { status: "error"; message: string };
 
 const FILTERS: readonly Category[] = ["all", ...DIRECTORY_CATEGORIES];
@@ -32,16 +32,15 @@ function OrgRow({ org, pending, onStar, onCopy, onOpen }: { org: Org; pending: b
   const value = copyValue(org);
   return (
     <div className="dir-row">
-      <button type="button" className="dir-star" aria-pressed={org.favorite} aria-label={org.favorite ? copy.removeFavorite(org.name) : copy.addFavorite(org.name)} disabled={pending} onClick={onStar}>
+      <button type="button" className="dir-star" aria-pressed={org.favorite} aria-label={copy.favorite(org.name)} disabled={pending} onClick={onStar}>
         <Star aria-hidden="true" strokeWidth={1.75} className={org.favorite ? "on" : undefined} />
       </button>
       <button type="button" className="dir-main" onClick={onOpen}>
-        <span className="dir-n">
-          <strong>{org.name}</strong>
-          <small>{kindLine(org)}</small>
-          {org.verified ? <small className="vmark"><BadgeCheck aria-hidden="true" strokeWidth={1.75} />{copy.verified}</small> : null}
+        <span className="dir-n"><strong>{org.name}</strong><small>{kindLine(org)}</small></span>
+        <span className="dir-h">
+          <span className="dir-hv">{handles(org)}</span>
+          {org.verified ? <span className="vmark"><BadgeCheck aria-hidden="true" strokeWidth={1.75} />{copy.verified}</span> : null}
         </span>
-        <span className="dir-h">{handles(org)}</span>
       </button>
       {value ? (
         <button type="button" className="btn sm iconbtn copybtn" onClick={() => onCopy(value)} aria-label={copy.copyValue(value)} title={copy.copyValue(value)}><Copy aria-hidden="true" strokeWidth={1.75} /></button>
@@ -68,19 +67,26 @@ function Sheet({ org, onCopy }: { org: Org; onCopy: (value: string) => void }) {
   );
 }
 
-function OrgForm({ org, close, onSaved, onArchived, onVerified }: { org: Org | null; close: () => void; onSaved: () => void; onArchived: (name: string) => void; onVerified: (name: string, verified: boolean) => void }) {
+type Draft = { name: string; category: DirectoryCategory; instagramHandle: string; facebookPageName: string; frcTeamNumber: string; instagramUserId: string; facebookPageId: string };
+
+function draftOf(org: Org | null, category: DirectoryCategory): Draft {
+  return { name: org?.name ?? "", category: org?.category ?? category, instagramHandle: org?.instagramHandle ?? "", facebookPageName: org?.facebookPageName ?? "", frcTeamNumber: org?.frcTeamNumber ?? "", instagramUserId: org?.instagramUserId ?? "", facebookPageId: org?.facebookPageId ?? "" };
+}
+
+function OrgForm({ org, category, handle, onSaved, onArchived, onVerified }: { org: Org | null; category: DirectoryCategory; handle: DialogHandle; onSaved: () => void; onArchived: (org: Org, revision: number) => void; onVerified: (name: string, verified: boolean) => void }) {
+  const { close, attemptClose, setDirty } = handle;
   const upsert = useMutation(api.media.directory.upsert);
   const archive = useMutation(api.media.directory.archive);
   const verify = useMutation(api.media.directory.verify);
   const [state, setState] = useState<FormState>({ status: "idle" });
-  const [name, setName] = useState(org?.name ?? "");
-  const [category, setCategory] = useState<DirectoryCategory>(org?.category ?? "sponsors");
-  const [instagramHandle, setInstagramHandle] = useState(org?.instagramHandle ?? "");
-  const [facebookPageName, setFacebookPageName] = useState(org?.facebookPageName ?? "");
-  const [frcTeamNumber, setFrcTeamNumber] = useState(org?.frcTeamNumber ?? "");
-  const [instagramUserId, setInstagramUserId] = useState(org?.instagramUserId ?? "");
-  const [facebookPageId, setFacebookPageId] = useState(org?.facebookPageId ?? "");
+  const initial = useRef(draftOf(org, category)).current;
+  const [draft, setDraft] = useState<Draft>(initial);
   const busy = state.status === "saving";
+  const dirty = (Object.keys(initial) as (keyof Draft)[]).some(key => draft[key] !== initial[key]);
+  // The ID fields are behind "More", open from the start when the entry already has one.
+  const hasId = initial.instagramUserId !== "" || initial.facebookPageId !== "";
+  useEffect(() => { setDirty(dirty); }, [dirty, setDirty]);
+  const set = (key: keyof Draft) => (value: string) => setDraft(current => ({ ...current, [key]: value }));
 
   /** Runs one request and closes on success. A refusal stays on screen as the server's sentence. */
   async function run(request: () => Promise<void>) {
@@ -89,9 +95,11 @@ function OrgForm({ org, close, onSaved, onArchived, onVerified }: { org: Org | n
     try { await request(); close(); } catch (error) { setState({ status: "error", message: messageFor(error, copy.saveFailed) }); }
   }
 
+  const draftArgs = () => orgArgs(draft);
+
   function submit(event: FormEvent) {
     event.preventDefault();
-    const result = orgArgs({ name, category, instagramHandle, facebookPageName, frcTeamNumber, instagramUserId, facebookPageId });
+    const result = draftArgs();
     if (!result.ok) { setState({ status: "error", message: copy.nameMissing }); return; }
     void run(async () => {
       await upsert({ ...(org ? { orgId: org._id, expectedRevision: org.revision } : {}), ...result.args });
@@ -99,35 +107,61 @@ function OrgForm({ org, close, onSaved, onArchived, onVerified }: { org: Org | n
     });
   }
 
-  const input = (id: string, label: string, value: string, set: (text: string) => void, extra: { first?: boolean; placeholder?: string; maxLength?: number } = {}) => (
-    <label className="field" htmlFor={id}>{label}<input id={id} className="inp" value={value} onChange={event => set(event.target.value)} autoComplete="off" {...(extra.first ? { "data-autofocus": true } : {})} placeholder={extra.placeholder} maxLength={extra.maxLength} /></label>
+  /** With unsaved changes this saves first, and stops if the save fails, so a mark is never put on data that was not saved. */
+  function changeMark(verified: boolean) {
+    if (!org) return;
+    const result = draftArgs();
+    if (dirty && !result.ok) { setState({ status: "error", message: copy.nameMissing }); return; }
+    void run(async () => {
+      let revision = org.revision;
+      if (dirty && result.ok) {
+        await upsert({ orgId: org._id, expectedRevision: revision, ...result.args });
+        revision += 1;
+      }
+      await verify({ orgId: org._id, expectedRevision: revision, verified });
+      onVerified(draft.name.trim() || org.name, verified);
+    });
+  }
+
+  const input = (id: string, label: string, key: keyof Draft, extra: { first?: boolean; placeholder?: string; maxLength?: number } = {}) => (
+    <label className="field" htmlFor={id}>{label}<input id={id} className="inp" value={draft[key]} onChange={event => set(key)(event.target.value)} autoComplete="off" {...(extra.first ? { "data-autofocus": true } : {})} placeholder={extra.placeholder} maxLength={extra.maxLength} /></label>
   );
 
   return (
     <form className="tform" onSubmit={submit} noValidate>
-      {input("df-name", copy.fields.name, name, setName, { first: true, maxLength: 100 })}
+      <p className="muted">{copy.organizationsOnly}</p>
+      {input("df-name", copy.fields.name, "name", { first: true, maxLength: 100 })}
       <label className="field" htmlFor="df-category">{copy.fields.category}
-        <select id="df-category" className="inp" value={category} onChange={event => setCategory(DIRECTORY_CATEGORIES.find(option => option === event.target.value) ?? category)}>
+        <select id="df-category" className="inp" value={draft.category} onChange={event => set("category")(DIRECTORY_CATEGORIES.find(option => option === event.target.value) ?? draft.category)}>
           {DIRECTORY_CATEGORIES.map(option => <option key={option} value={option}>{copy.categories[option]}</option>)}
         </select>
       </label>
-      {input("df-ig", copy.fields.instagramHandle, instagramHandle, setInstagramHandle, { placeholder: copy.handlePlaceholder })}
-      {input("df-fb", copy.fields.facebookPageName, facebookPageName, setFacebookPageName, { maxLength: 100 })}
-      {input("df-team", copy.fields.frcTeamNumber, frcTeamNumber, setFrcTeamNumber, { maxLength: 5 })}
-      {input("df-igid", copy.fields.instagramUserId, instagramUserId, setInstagramUserId)}
-      {input("df-fbid", copy.fields.facebookPageId, facebookPageId, setFacebookPageId)}
+      {input("df-ig", copy.fields.instagramHandle, "instagramHandle", { placeholder: copy.handlePlaceholder })}
+      {input("df-fb", copy.fields.facebookPageName, "facebookPageName", { maxLength: 100 })}
+      {input("df-team", copy.fields.frcTeamNumber, "frcTeamNumber", { maxLength: 5 })}
+      <details className="more-fields" open={hasId}>
+        <summary>{copy.more}</summary>
+        {input("df-igid", copy.fields.instagramUserId, "instagramUserId")}
+        {input("df-fbid", copy.fields.facebookPageId, "facebookPageId")}
+      </details>
       {org ? (
         <div className="verify-row">
           <span className={org.verified ? "vmark on" : "vmark"}>{org.verified ? <BadgeCheck aria-hidden="true" strokeWidth={1.75} /> : null}{org.verified ? copy.verified : copy.notVerified}</span>
-          <button type="button" className="btn sm" disabled={busy} onClick={() => { void run(async () => { await verify({ orgId: org._id, expectedRevision: org.revision, verified: !org.verified }); onVerified(org.name, !org.verified); }); }}>{org.verified ? copy.unverify : copy.verify}</button>
+          <button type="button" className="btn sm" disabled={busy} onClick={() => changeMark(!org.verified)}>
+            {org.verified ? (dirty ? copy.saveAndUnverify : copy.unverify) : (dirty ? copy.saveAndVerify : copy.verify)}
+          </button>
         </div>
       ) : null}
       {state.status === "error" ? <p className="form-error" role="alert">{state.message}</p> : null}
-      <div className="row">
+      <div className="row actions">
         <button type="submit" className="btn primary" disabled={busy}>{busy ? dialogs.saving : dialogs.save}</button>
-        <button type="button" className="btn" onClick={close}>{dialogs.cancel}</button>
-        {org ? <button type="button" className="btn quiet-danger" disabled={busy} onClick={() => { void run(async () => { await archive({ orgId: org._id, expectedRevision: org.revision }); onArchived(org.name); }); }}>{copy.archive}</button> : null}
+        <button type="button" className="btn" onClick={attemptClose}>{dialogs.cancel}</button>
       </div>
+      {org ? (
+        <div className="danger-row">
+          <button type="button" className="btn quiet-danger" disabled={busy} onClick={() => { void run(async () => { onArchived(org, await archive({ orgId: org._id, expectedRevision: org.revision })); }); }}>{copy.archive}</button>
+        </div>
+      ) : null}
     </form>
   );
 }
@@ -141,6 +175,7 @@ function DirectoryScreen() {
   const [starring, setStarring] = useState<ReadonlySet<string>>(new Set());
   const { show, region } = useToasts();
   const toggleFavorite = useMutation(api.media.directory.toggleFavorite);
+  const restore = useMutation(api.media.directory.restore);
 
   const query = useDebounced(text.trim().replace(/^@+/, ""), 200);
   const searching = query.length > 0;
@@ -149,40 +184,54 @@ function DirectoryScreen() {
   const found = useQuery(api.media.directory.search, searching ? { text: query, ...scope } : "skip");
   const stars = useQuery(api.media.directory.favorites, {});
 
-  let rows: Org[] | undefined;
-  if (searching) rows = found && favoritesFirst(found);
-  else if (stars && browse.status !== "LoadingFirstPage") rows = [...stars.filter(star => category === "all" || star.category === category), ...browse.results.filter(row => !row.favorite)];
+  let current: Org[] | undefined;
+  if (searching) current = found && favoritesFirst(found);
+  else if (stars && browse.status !== "LoadingFirstPage") current = [...stars.filter(star => category === "all" || star.category === category), ...browse.results.filter(row => !row.favorite)];
+
+  // While a new search or group loads, the rows already on screen stay, so the list does not flash to a skeleton and back.
+  const shown = useRef<Org[] | undefined>(undefined);
+  useEffect(() => { if (current !== undefined) shown.current = current; });
+  const rows = current ?? shown.current;
+  const refreshing = current === undefined && rows !== undefined;
 
   async function star(org: Org) {
-    setStarring(current => new Set(current).add(org._id));
+    setStarring(now => new Set(now).add(org._id));
     try { await toggleFavorite({ orgId: org._id }); } catch (error) { show(messageFor(error, copy.favoriteFailed), "error"); }
-    finally { setStarring(current => { const next = new Set(current); next.delete(org._id); return next; }); }
+    finally { setStarring(now => { const next = new Set(now); next.delete(org._id); return next; }); }
   }
 
   async function copyText(value: string) {
     try { await navigator.clipboard.writeText(value); show(copy.copied(value)); } catch { show(copy.copyFailed, "error"); }
   }
 
+  async function undoArchive(org: Org, revision: number) {
+    try { await restore({ orgId: org._id, expectedRevision: revision }); show(copy.restored(org.name)); } catch (error) { show(messageFor(error, copy.saveFailed), "error"); }
+  }
+
+  const open = (org: Org) => setDialog(canMaintain ? { kind: "form", org, category: org.category } : { kind: "sheet", org });
+  const addEntry = () => setDialog({ kind: "form", org: null, category: category === "all" ? "sponsors" : category });
+
   let list;
   if (rows === undefined) list = <RowsSkeleton />;
   else if (rows.length === 0) list = searching || category !== "all" ? <div className="qempty"><p><strong>{copy.noMatches}</strong></p></div> : <EmptyState title={copy.empty} />;
-  else list = rows.map(org => <OrgRow key={org._id} org={org} pending={starring.has(org._id)} onStar={() => { void star(org); }} onCopy={value => { void copyText(value); }} onOpen={() => setDialog(canMaintain ? { kind: "form", org } : { kind: "sheet", org })} />);
+  else list = rows.map(org => <OrgRow key={org._id} org={org} pending={starring.has(org._id)} onStar={() => { void star(org); }} onCopy={value => { void copyText(value); }} onOpen={() => open(org)} />);
 
   return (
     <>
       <div className="dir-head">
-        <input className="inp" type="search" name="dir-q" aria-label={copy.searchLabel} placeholder={copy.searchPlaceholder} autoComplete="off" value={text} onChange={event => setText(event.target.value)} />
-        {canMaintain ? <button type="button" className="btn primary" onClick={() => setDialog({ kind: "form", org: null })}>{copy.addEntry}</button> : null}
+        <input className="inp" type="search" name="dir-q" aria-label={copy.searchLabel} placeholder={copy.searchPlaceholder} autoComplete="off" maxLength={100} value={text} onChange={event => setText(event.target.value)} />
+        {canMaintain ? <button type="button" className="btn primary" onClick={addEntry}>{copy.addEntry}</button> : null}
       </div>
       <div className="fchips" role="group" aria-label={copy.typeGroup}>
         {FILTERS.map(option => <button key={option} type="button" className="fchip" aria-pressed={category === option} onClick={() => setCategory(option)}>{filterLabel(option)}</button>)}
       </div>
-      <div className="dir-list" aria-live="polite">{list}</div>
+      <p className="sr" role="status">{rows === undefined || refreshing ? "" : rows.length === 0 ? copy.noMatches : copy.entryCount(rows.length)}</p>
+      <div className="dir-list" aria-busy={refreshing}>{list}</div>
       {!searching && browse.status === "CanLoadMore" ? <div className="more"><button type="button" className="btn" onClick={() => browse.loadMore(50)}>{copy.showMore}</button></div> : null}
       {dialog.kind === "sheet" ? <Dialog title={dialog.org.name} variant="sheet" onClose={() => setDialog({ kind: "closed" })}>{() => <Sheet org={dialog.org} onCopy={value => { void copyText(value); }} />}</Dialog> : null}
       {dialog.kind === "form" ? (
         <Dialog title={dialog.org ? copy.editTitle : copy.addTitle} onClose={() => setDialog({ kind: "closed" })}>
-          {close => <OrgForm org={dialog.org} close={close} onSaved={() => show(copy.saved)} onArchived={name => show(copy.archived(name))} onVerified={(name, verified) => show(verified ? copy.verifiedToast(name) : copy.unverifiedToast(name))} />}
+          {handle => <OrgForm org={dialog.org} category={dialog.category} handle={handle} onSaved={() => show(copy.saved)} onArchived={(org, revision) => show(copy.archived(org.name), "ok", { label: dialogs.undo, run: () => { void undoArchive(org, revision); } })} onVerified={(name, verified) => show(verified ? copy.verifiedToast(name) : copy.unverifiedToast(name))} />}
         </Dialog>
       ) : null}
       {region}

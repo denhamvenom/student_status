@@ -160,7 +160,7 @@ describe("directory", () => {
     const media = await editor.client.query(api.media.directory.list, { category: "media", ...page() });
     expect(media.page.map(row => row.name)).toEqual(["Delta"]);
     // Page sizes are bounded at 50, and 0 or a fraction is not a page size.
-    for (const numItems of [0, 51, 2.5]) expect(await fail(editor.client.query(api.media.directory.list, page(numItems)))).toBe("The directory could not load. Reload the page and try again.");
+    for (const numItems of [0, 51, 2.5]) expect(await fail(editor.client.query(api.media.directory.list, page(numItems)))).toBe("Directory could not load. Reload the page and try again.");
   });
 
   it("shows account and Page IDs to Reviewers and Admins but not to Editors", async () => {
@@ -196,7 +196,7 @@ describe("directory", () => {
     const found = await editor.client.query(api.media.directory.search, { text: "booster" });
     expect(found).toHaveLength(25);
     expect(found.map(row => row.name)).not.toContain("Booster hidden");
-    for (const text of ["", "   ", "@", "x".repeat(101)]) expect(await fail(editor.client.query(api.media.directory.search, { text }))).toBe("Type a name, handle or team number to search.");
+    for (const text of ["", "   ", "@"]) expect(await fail(editor.client.query(api.media.directory.search, { text }))).toBe("Type a name, handle or team number to search.");
   });
 
   it("stars and unstars for the caller only, lists the caller's stars by name, and drops archived entries", async () => {
@@ -217,19 +217,154 @@ describe("directory", () => {
     expect((await editor.client.query(api.media.directory.favorites, {})).map(row => row.name)).toEqual(["Bravo"]);
   });
 
-  it("refuses a 101st star and a star on an archived or missing entry", async () => {
+  it("refuses a 101st live star, but stars on archived entries do not use the limit up", async () => {
     const { reviewer, editor, t, fail } = await seed();
     const orgId = await addOrg(reviewer, "Extra");
     const userId = await t.run(async ctx => (await ctx.db.query("appUsers").take(20)).find(user => user.name === "editor")!._id);
+    const filler = async (count: number, archived: boolean) => t.run(async ctx => {
+      for (let index = 0; index < count; index++) {
+        const id = await ctx.db.insert("directoryOrgs", { category: "media", name: `Filler ${archived} ${index}`, nameKey: `filler ${archived} ${index}`, searchText: `filler ${index}`, archived, revision: 1, updatedBy: userId, updatedAt: 1 });
+        await ctx.db.insert("directoryFavorites", { userId, orgId: id });
+      }
+    });
+    await filler(20, true);
+    await filler(100, false);
+    expect(await fail(editor.client.mutation(api.media.directory.toggleFavorite, { orgId }))).toBe("You can star up to 100 entries. Remove a star first.");
+    // One live star is removed, so the archived ones were not counted: there is room again.
+    const [live] = await editor.client.query(api.media.directory.favorites, {});
+    await editor.client.mutation(api.media.directory.toggleFavorite, { orgId: live._id });
+    expect(await editor.client.mutation(api.media.directory.toggleFavorite, { orgId })).toBe(true);
+    expect(await editor.client.query(api.media.directory.favorites, {})).toHaveLength(100);
+  });
+
+  it("refuses a star on an archived or missing entry, but always lets a star come off, and keeps stars through archive and restore", async () => {
+    const { reviewer, editor, t, fail } = await seed();
+    const orgId = await addOrg(reviewer, "Keep me");
+    await editor.client.mutation(api.media.directory.toggleFavorite, { orgId });
+    const revision = await reviewer.client.mutation(api.media.directory.archive, { orgId, expectedRevision: 1 });
+    expect(await editor.client.query(api.media.directory.favorites, {})).toEqual([]);
+    expect(await t.run(ctx => ctx.db.query("directoryFavorites").take(5))).toHaveLength(1);
+    await reviewer.client.mutation(api.media.directory.restore, { orgId, expectedRevision: revision });
+    expect((await editor.client.query(api.media.directory.favorites, {})).map(row => row.name)).toEqual(["Keep me"]);
+    // Archived again: the star can still be removed, and a new star on it is refused.
+    await reviewer.client.mutation(api.media.directory.archive, { orgId, expectedRevision: revision + 1 });
+    expect(await editor.client.mutation(api.media.directory.toggleFavorite, { orgId })).toBe(false);
+    expect(await t.run(ctx => ctx.db.query("directoryFavorites").take(5))).toEqual([]);
+    expect(await fail(editor.client.mutation(api.media.directory.toggleFavorite, { orgId }))).toContain("no longer in the directory");
+  });
+
+  it("refuses a star when 300 stars are stored, so the read of a person's stars stays bounded", async () => {
+    const { reviewer, editor, t, fail } = await seed();
+    const orgId = await addOrg(reviewer, "One too many");
+    const userId = await t.run(async ctx => (await ctx.db.query("appUsers").take(20)).find(user => user.name === "editor")!._id);
     await t.run(async ctx => {
-      for (let index = 0; index < 100; index++) {
-        const id = await ctx.db.insert("directoryOrgs", { category: "media", name: `Filler ${index}`, searchText: `filler ${index}`, archived: false, revision: 1, updatedBy: userId, updatedAt: 1 });
+      for (let index = 0; index < 300; index++) {
+        const id = await ctx.db.insert("directoryOrgs", { category: "media", name: `Gone ${index}`, nameKey: `gone ${index}`, searchText: `gone ${index}`, archived: true, revision: 2, updatedBy: userId, updatedAt: 1 });
         await ctx.db.insert("directoryFavorites", { userId, orgId: id });
       }
     });
     expect(await fail(editor.client.mutation(api.media.directory.toggleFavorite, { orgId }))).toBe("You can star up to 100 entries. Remove a star first.");
+  });
+
+  it("accepts long search text instead of refusing it, and still finds the entry from its first words", async () => {
+    const { reviewer, editor } = await seed();
+    await addOrg(reviewer, "Gulf Coast Machining");
+    const names = async (text: string) => (await editor.client.query(api.media.directory.search, { text })).map(row => row.name);
+    expect(await names(`gulf coast machining ${"filler ".repeat(40)}`)).toEqual(["Gulf Coast Machining"]);
+    expect(await names(`machining ${"y".repeat(500)}`)).toEqual(["Gulf Coast Machining"]);
+    expect(await names("   MACHINING   ")).toEqual(["Gulf Coast Machining"]);
+  });
+});
+
+describe("directory uniqueness, hidden characters and restore", () => {
+  it("compares names without regard to case or extra spaces, among live entries only", async () => {
+    const { reviewer, fail } = await seed();
+    const first = await addOrg(reviewer, "  Denham   ISD ");
+    expect(await fail(addOrg(reviewer, "denham isd"))).toBe("An entry named “denham isd” is already in the directory.");
+    expect(await fail(addOrg(reviewer, "DENHAM ISD"))).toContain("already in the directory");
+    await reviewer.client.mutation(api.media.directory.archive, { orgId: first, expectedRevision: 1 });
+    await expect(addOrg(reviewer, "DENHAM ISD")).resolves.toBeTruthy();
+  });
+
+  it("keeps the name as written with spaces collapsed", async () => {
+    const { reviewer, editor } = await seed();
+    await addOrg(reviewer, "  Gulf    Coast  Machining ");
+    expect((await editor.client.query(api.media.directory.list, page())).page[0].name).toBe("Gulf Coast Machining");
+  });
+
+  it("finds a live handle even when more than 5 archived entries share it", async () => {
+    const { reviewer, fail, t } = await seed();
+    const userId = await t.run(async ctx => (await ctx.db.query("appUsers").take(20)).find(user => user.name === "reviewer")!._id);
+    await t.run(async ctx => {
+      for (let index = 0; index < 8; index++) await ctx.db.insert("directoryOrgs", { category: "media", name: `Old ${index}`, nameKey: `old ${index}`, instagramHandle: "sharedhandle", searchText: `old ${index}`, archived: true, revision: 2, updatedBy: userId, updatedAt: 1 });
+    });
+    await addOrg(reviewer, "Live one", { instagramHandle: "sharedhandle" });
+    expect(await fail(addOrg(reviewer, "Live two", { instagramHandle: "@SharedHandle" }))).toBe("Another entry already uses @sharedhandle.");
+  });
+
+  it("keeps the Instagram account ID and the Facebook Page ID unique among live entries", async () => {
+    const { reviewer, fail } = await seed();
+    const first = await addOrg(reviewer, "One", { instagramUserId: "17841400000000001", facebookPageId: "100000000000001" });
+    expect(await fail(addOrg(reviewer, "Two", { instagramUserId: "17841400000000001" }))).toBe("Another entry already uses that Instagram account ID.");
+    expect(await fail(addOrg(reviewer, "Three", { facebookPageId: "100000000000001" }))).toBe("Another entry already uses that Facebook Page ID.");
+    // Its own IDs are not a clash when it is saved again.
+    await reviewer.client.mutation(api.media.directory.upsert, { orgId: first, expectedRevision: 1, category: "sponsors", name: "One renamed", instagramUserId: "17841400000000001", facebookPageId: "100000000000001" });
+    await reviewer.client.mutation(api.media.directory.archive, { orgId: first, expectedRevision: 2 });
+    await expect(addOrg(reviewer, "Two", { instagramUserId: "17841400000000001", facebookPageId: "100000000000001" })).resolves.toBeTruthy();
+  });
+
+  it.each([
+    ["a name", { name: "Zero\u200Bwidth" }],
+    ["a name with a direction mark", { name: "Right\u200Fto left" }],
+    ["a name with a line separator", { name: "Line\u2028break" }],
+    ["a name with an invisible operator", { name: "Join\u2063er" }],
+    ["a name with a byte order mark", { name: "\uFEFFBoeing" }],
+    ["a name with a C1 control", { name: "Bell\u0085here" }],
+    ["a Facebook Page name", { name: "Fine", facebookPageName: "Hid\u202Eden" }],
+    ["an Instagram handle", { name: "Fine", instagramHandle: "team\u200B" }],
+  ])("refuses hidden characters in %s with the same sentence", async (_label, args) => {
+    const { reviewer, fail, t } = await seed();
+    expect(await fail(reviewer.client.mutation(api.media.directory.upsert, { category: "sponsors", ...args }))).toBe("That text has hidden characters that can’t be posted. Retype it or paste it as plain text.");
+    expect(await t.run(ctx => ctx.db.query("directoryOrgs").take(5))).toEqual([]);
+  });
+
+  it("restores an archived entry with its verification, audits it, and refuses a restore that is not archived", async () => {
+    const { reviewer, editor, fail, audits, t } = await seed();
+    const orgId = await addOrg(reviewer, "Texas Instruments", { instagramHandle: "texasinstruments" });
+    await reviewer.client.mutation(api.media.directory.verify, { orgId, expectedRevision: 1, verified: true });
+    const revision = await reviewer.client.mutation(api.media.directory.archive, { orgId, expectedRevision: 2 });
+    expect(revision).toBe(3);
+    expect((await editor.client.query(api.media.directory.list, page())).page).toEqual([]);
+    expect(await fail(reviewer.client.mutation(api.media.directory.restore, { orgId, expectedRevision: 2 }))).toContain("changed since you opened it");
+    await reviewer.client.mutation(api.media.directory.restore, { orgId, expectedRevision: revision });
+    const listed = (await editor.client.query(api.media.directory.list, page())).page;
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ name: "Texas Instruments", verified: true, revision: 4 });
+    expect((await t.run(ctx => ctx.db.get(orgId)))?.verifiedBy).toBeDefined();
+    expect(await fail(reviewer.client.mutation(api.media.directory.restore, { orgId, expectedRevision: 4 }))).toBe("This entry is already in the directory.");
+    expect((await audits("directoryOrgs")).map(row => row.action)).toEqual(["create", "verify", "archive", "restore"]);
+  });
+
+  it("refuses a restore when another live entry has taken the name, the handle or an ID since", async () => {
+    const { reviewer, fail } = await seed();
+    const mk = (name: string, extra: Record<string, string> = {}) => addOrg(reviewer, name, extra);
+    const a = await mk("Original", { instagramHandle: "orig", instagramUserId: "17841400000000001", facebookPageId: "100000000000001" });
+    const b = await mk("Elsewhere", { instagramHandle: "elsewhere", instagramUserId: "17841400000000002", facebookPageId: "100000000000002" });
+    await reviewer.client.mutation(api.media.directory.archive, { orgId: a, expectedRevision: 1 });
+    await reviewer.client.mutation(api.media.directory.archive, { orgId: b, expectedRevision: 1 });
+    await mk("original");
+    expect(await fail(reviewer.client.mutation(api.media.directory.restore, { orgId: a, expectedRevision: 2 }))).toContain("already in the directory");
+    await mk("Taker", { instagramHandle: "elsewhere" });
+    expect(await fail(reviewer.client.mutation(api.media.directory.restore, { orgId: b, expectedRevision: 2 }))).toBe("Another entry already uses @elsewhere.");
+  });
+
+  it("refuses a restore by an Editor, or of an entry that does not exist", async () => {
+    const { reviewer, editor, fail, t } = await seed();
+    const orgId = await addOrg(reviewer, "Gone soon");
     await reviewer.client.mutation(api.media.directory.archive, { orgId, expectedRevision: 1 });
-    expect(await fail(editor.client.mutation(api.media.directory.toggleFavorite, { orgId }))).toContain("was not found");
+    expect(await fail(editor.client.mutation(api.media.directory.restore, { orgId, expectedRevision: 2 }))).toBe(NOT_ALLOWED);
+    await t.run(ctx => ctx.db.delete(orgId));
+    expect(await fail(reviewer.client.mutation(api.media.directory.restore, { orgId, expectedRevision: 2 }))).toContain("no longer in the directory");
   });
 });
 
@@ -272,16 +407,16 @@ describe("caption templates", () => {
     ["no name", { name: "  " }, "Give the template a name."],
     ["a name of 61 characters", { name: "n".repeat(61) }, "Use a name of up to 60 characters on one line."],
     ["no text", { body: "   " }, "Write the Instagram text."],
-    ["text of 2,201 characters", { body: "a".repeat(2201) }, "That text is too long."],
+    ["text of 2,201 characters", { body: "a".repeat(2201) }, "is too long."],
     ["a field that does not exist", { body: "Hello {{student.email}}" }, "Use Insert field to add event details."],
     ["a half-written field", { body: "Hello {{event.name" }, "Use Insert field to add event details."],
     ["a field with spaces inside", { body: "Hello {{ event.name }}" }, "Use Insert field to add event details."],
     ["a control character", { body: "Hello\u0007" }, "characters that can’t be posted"],
     ["a Facebook text with an unknown field", { facebook: "Hi {{x.y}}" }, "Use Insert field to add event details."],
-    ["a Facebook text of 2,201 characters", { facebook: "b".repeat(2201) }, "That text is too long."],
-    ["a hashtag with a space", { hashtags: ["two words"] }, "Hashtags use letters, numbers and underscores"],
-    ["a hashtag with the #", { hashtags: ["#FRC"] }, "Hashtags use letters, numbers and underscores"],
-    ["31 hashtags", { hashtags: Array.from({ length: 31 }, (_, index) => `tag${index}`) }, "Use up to 30 hashtags."],
+    ["a Facebook text of 2,201 characters", { facebook: "b".repeat(2201) }, "is too long."],
+    ["a hashtag with a space", { hashtags: ["two words"] }, "Each hashtag can use only letters, numbers and underscores."],
+    ["a hashtag with the #", { hashtags: ["#FRC"] }, "Each hashtag can use only letters, numbers and underscores."],
+    ["31 hashtags", { hashtags: Array.from({ length: 31 }, (_, index) => `tag${index}`) }, "Use up to 30 hashtags, counting the ones in the text."],
   ])("refuses %s with a sentence that says what to change", async (_label, args, message) => {
     const { reviewer, fail, t } = await seed();
     expect(await fail(save(reviewer, args))).toContain(message);
@@ -326,8 +461,8 @@ describe("caption templates", () => {
     await reviewer.client.mutation(api.media.templates.archive, { templateId, expectedRevision: 1 });
     expect(await editor.client.query(api.media.templates.list, {})).toEqual([]);
     expect(await editor.client.query(api.media.templates.get, { templateId })).toMatchObject({ archived: true, revision: 2 });
-    expect(await fail(reviewer.client.mutation(api.media.templates.archive, { templateId, expectedRevision: 2 }))).toContain("was not found");
-    expect(await fail(save(reviewer, { templateId, expectedRevision: 2, name: "Back" }))).toContain("was not found");
+    expect(await fail(reviewer.client.mutation(api.media.templates.archive, { templateId, expectedRevision: 2 }))).toContain("no longer");
+    expect(await fail(save(reviewer, { templateId, expectedRevision: 2, name: "Back" }))).toContain("no longer");
     expect((await audits("captionTemplates")).map(row => row.action)).toEqual(["create", "archive"]);
   });
 
@@ -342,9 +477,109 @@ describe("caption templates", () => {
     const { reviewer, t, fail, editor } = await seed();
     const userId = await t.run(async ctx => (await ctx.db.query("appUsers").take(20)).find(user => user.name === "reviewer")!._id);
     await t.run(async ctx => {
-      for (let index = 0; index < 100; index++) await ctx.db.insert("captionTemplates", { name: `Template ${String(index).padStart(3, "0")}`, body: "Go Venom", hashtags: [], archived: false, revision: 1, updatedBy: userId, updatedAt: 1 });
+      for (let index = 0; index < 100; index++) await ctx.db.insert("captionTemplates", { name: `Template ${String(index).padStart(3, "0")}`, nameKey: `template ${String(index).padStart(3, "0")}`, body: "Go Venom", hashtags: [], archived: false, revision: 1, updatedBy: userId, updatedAt: 1 });
     });
     expect(await fail(save(reviewer))).toBe("There are already 100 templates. Archive one before adding another.");
     expect(await editor.client.query(api.media.templates.list, {})).toHaveLength(100);
+  });
+});
+
+describe("caption template limits, names and restore", () => {
+  const save = (who: Awaited<ReturnType<typeof seed>>["reviewer"], args: Partial<{ templateId: Id<"captionTemplates">; expectedRevision: number; name: string; body: string; facebook: string; hashtags: string[] }> = {}) =>
+    who.client.mutation(api.media.templates.save, { name: "Event announcement", body: "Heading to {{event.name}}", hashtags: ["FRC8044"], ...args });
+
+  it("counts the hashtags in the text and the hashtags line together, once each", async () => {
+    const { reviewer, fail } = await seed();
+    const tags = (from: number, count: number) => Array.from({ length: count }, (_, index) => `tag${from + index}`);
+    // 20 in the text + 10 on the line = 30: allowed.
+    await save(reviewer, { name: "At the limit", body: tags(0, 20).map(tag => `#${tag}`).join(" "), hashtags: tags(100, 10) });
+    // 20 + 11 = 31: refused.
+    expect(await fail(save(reviewer, { name: "Over", body: tags(0, 20).map(tag => `#${tag}`).join(" "), hashtags: tags(100, 11) }))).toBe("Use up to 30 hashtags, counting the ones in the text.");
+    // The same word in both places, in any case, is one hashtag.
+    await save(reviewer, { name: "Same word", body: `${tags(0, 29).map(tag => `#${tag}`).join(" ")} #FRC8044`, hashtags: ["frc8044"] });
+    // A # inside a word is not a hashtag.
+    await save(reviewer, { name: "Not tags", body: `${tags(0, 30).map(tag => `#${tag}`).join(" ")} a#b`, hashtags: [] });
+  });
+
+  it("counts the text and the hashtags line together toward 2,200 characters, and names the field", async () => {
+    const { reviewer, fail } = await seed();
+    const hashtags = ["FRC8044", "DenhamVenom"]; // "#FRC8044 #DenhamVenom" is 21 characters, plus 2 for the blank line
+    const room = 2200 - 23;
+    await save(reviewer, { name: "Exactly full", body: "a".repeat(room), hashtags });
+    expect(await fail(save(reviewer, { name: "One over", body: "a".repeat(room + 1), hashtags }))).toBe("The Instagram text and hashtags is too long. Use up to 2,200 characters.");
+    expect(await fail(save(reviewer, { name: "Body alone over", body: "a".repeat(2201), hashtags: [] }))).toBe("The Instagram text is too long. Use up to 2,200 characters.");
+    expect(await fail(save(reviewer, { name: "Facebook over", facebook: "f".repeat(2201) }))).toBe("The Facebook text is too long. Use up to 2,200 characters.");
+    // The Facebook text keeps its own limit and does not share the Instagram one.
+    await save(reviewer, { name: "Facebook full", body: "a".repeat(room), hashtags, facebook: "f".repeat(2200) });
+  });
+
+  it.each([
+    ["the name", { name: "Zero\u200Bwidth" }],
+    ["the Instagram text", { body: "Hello\u200Fthere" }],
+    ["the Facebook text", { facebook: "Hello\u2060there" }],
+    ["the text with a byte order mark", { body: "Hel\uFEFFlo" }],
+    ["the text with a C1 control", { body: "Hello\u0085there" }],
+  ])("refuses hidden characters in %s with the same sentence", async (_label, args) => {
+    const { reviewer, fail, t } = await seed();
+    expect(await fail(save(reviewer, args))).toBe("That text has hidden characters that can’t be posted. Retype it or paste it as plain text.");
+    expect(await t.run(ctx => ctx.db.query("captionTemplates").take(5))).toEqual([]);
+  });
+
+  it("allows normal line breaks and tabs in the text", async () => {
+    const { reviewer, editor } = await seed();
+    await save(reviewer, { body: "Line one\r\nLine two\n\nLine three\tTabbed", facebook: "A\nB" });
+    expect((await editor.client.query(api.media.templates.list, {}))[0].facebook).toBe("A\nB");
+  });
+
+  it("compares template names without regard to case or extra spaces, among live templates only", async () => {
+    const { reviewer, fail, editor } = await seed();
+    const first = await save(reviewer, { name: "  Meet   the team " });
+    expect(await fail(save(reviewer, { name: "MEET THE TEAM" }))).toBe("A template named “MEET THE TEAM” already exists.");
+    expect((await editor.client.query(api.media.templates.list, {}))[0].name).toBe("Meet the team");
+    await reviewer.client.mutation(api.media.templates.archive, { templateId: first, expectedRevision: 1 });
+    await expect(save(reviewer, { name: "meet the team" })).resolves.toBeTruthy();
+  });
+
+  it("lists templates by name regardless of case", async () => {
+    const { reviewer, editor } = await seed();
+    for (const name of ["banana", "Apple", "cherry"]) await save(reviewer, { name });
+    expect((await editor.client.query(api.media.templates.list, {})).map(row => row.name)).toEqual(["Apple", "banana", "cherry"]);
+  });
+
+  it("restores an archived template, audits it, and refuses when it is not archived or the revision is old", async () => {
+    const { reviewer, editor, fail, audits } = await seed();
+    const templateId = await save(reviewer);
+    const revision = await reviewer.client.mutation(api.media.templates.archive, { templateId, expectedRevision: 1 });
+    expect(revision).toBe(2);
+    expect(await fail(reviewer.client.mutation(api.media.templates.restore, { templateId, expectedRevision: 1 }))).toContain("changed since you opened it");
+    await reviewer.client.mutation(api.media.templates.restore, { templateId, expectedRevision: revision });
+    expect(await editor.client.query(api.media.templates.list, {})).toMatchObject([{ name: "Event announcement", revision: 3, archived: false }]);
+    expect(await fail(reviewer.client.mutation(api.media.templates.restore, { templateId, expectedRevision: 3 }))).toBe("This template is already in the list.");
+    expect((await audits("captionTemplates")).map(row => row.action)).toEqual(["create", "archive", "restore"]);
+  });
+
+  it("refuses a restore when the name was taken since, or when 100 templates are active", async () => {
+    const { reviewer, editor, fail, t } = await seed();
+    const first = await save(reviewer);
+    await reviewer.client.mutation(api.media.templates.archive, { templateId: first, expectedRevision: 1 });
+    await save(reviewer, { name: "EVENT ANNOUNCEMENT" });
+    expect(await fail(reviewer.client.mutation(api.media.templates.restore, { templateId: first, expectedRevision: 2 }))).toBe("A template named “Event announcement” already exists.");
+    const userId = await t.run(async ctx => (await ctx.db.query("appUsers").take(20)).find(user => user.name === "reviewer")!._id);
+    const second = await save(reviewer, { name: "Second" });
+    await reviewer.client.mutation(api.media.templates.archive, { templateId: second, expectedRevision: 1 });
+    await t.run(async ctx => {
+      for (let index = 0; index < 99; index++) await ctx.db.insert("captionTemplates", { name: `Filler ${index}`, nameKey: `filler ${index}`, body: "Go", hashtags: [], archived: false, revision: 1, updatedBy: userId, updatedAt: 1 });
+    });
+    expect(await editor.client.query(api.media.templates.list, {})).toHaveLength(100);
+    expect(await fail(reviewer.client.mutation(api.media.templates.restore, { templateId: second, expectedRevision: 2 }))).toBe("There are already 100 templates. Archive one before adding another.");
+  });
+
+  it("refuses a restore by an Editor, or of a template that does not exist", async () => {
+    const { reviewer, editor, fail, t } = await seed();
+    const templateId = await save(reviewer);
+    await reviewer.client.mutation(api.media.templates.archive, { templateId, expectedRevision: 1 });
+    expect(await fail(editor.client.mutation(api.media.templates.restore, { templateId, expectedRevision: 2 }))).toBe(NOT_ALLOWED);
+    await t.run(ctx => ctx.db.delete(templateId));
+    expect(await fail(reviewer.client.mutation(api.media.templates.restore, { templateId, expectedRevision: 2 }))).toContain("no longer available");
   });
 });

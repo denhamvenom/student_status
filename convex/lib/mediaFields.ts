@@ -37,18 +37,50 @@ export const MAX_CAPTION_LENGTH = 2200;
 export const MAX_HASHTAGS = 30;
 export const MAX_TEMPLATE_NAME = 60;
 
-export type CaptionProblem = "empty" | "tooLong" | "controlCharacters" | "unknownField";
+export type CaptionProblem = "empty" | "tooLong" | "controlCharacters" | "hiddenCharacters" | "unknownField";
 
-/** Plain text only: new lines and tabs are fine, other control characters are not. Unknown or half-written fields are refused so they never reach a post. */
+/** Invisible or direction-changing characters that look like nothing on screen but change what is posted: C1 controls, zero-width and direction marks, line and paragraph separators, embeds and overrides, invisible operators and the byte order mark. */
+const HIDDEN = /[\u0080-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+
+export function hasHiddenCharacters(text: string): boolean {
+  return HIDDEN.test(text);
+}
+
+export const HIDDEN_TEXT_MESSAGE = "That text has hidden characters that can’t be posted. Retype it or paste it as plain text.";
+
+/** Plain text only: new lines and tabs are fine, other control characters and hidden characters are not. Unknown or half-written fields are refused so they never reach a post. */
 export function captionProblem(text: string, options: { allowEmpty: boolean }): CaptionProblem | null {
   const trimmed = text.trim();
   if (!trimmed) return options.allowEmpty ? null : "empty";
   if (trimmed.length > MAX_CAPTION_LENGTH) return "tooLong";
+  if (hasHiddenCharacters(trimmed)) return "hiddenCharacters";
   // eslint-disable-next-line no-control-regex -- the point of the check
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) return "controlCharacters";
   const leftover = trimmed.replace(TOKEN, (whole, key: string) => (isCaptionField(key) ? "" : whole));
   if (leftover.includes("{{") || leftover.includes("}}")) return "unknownField";
   return null;
+}
+
+const HASHTAG_IN_TEXT = /(?<![\p{L}\p{N}_])#([\p{L}\p{N}_]{1,100})/gu;
+
+/** Distinct hashtags (case does not matter) in the caption text and the hashtags line together. Instagram allows 30 in one caption. */
+export function countHashtags(body: string, hashtags: readonly string[]): number {
+  const seen = new Set<string>(hashtags.map(tag => tag.toLowerCase()));
+  for (const match of body.matchAll(HASHTAG_IN_TEXT)) seen.add(match[1].toLowerCase());
+  return seen.size;
+}
+
+/**
+ * Length of the Instagram caption as it will be written: the text, then the hashtags on their own line. The text still has its fields
+ * in it ({{event.name}}), so this is a floor: M6 must check the length again on the filled-in caption, where the event name and date are words.
+ */
+export function captionLengthWithHashtags(body: string, hashtags: readonly string[]): number {
+  return body.trim().length + (hashtags.length > 0 ? 2 + formatHashtags(hashtags).length : 0);
+}
+
+/** The search text as the index reads it: no leading @, lowercase, at most 16 words and 100 characters. Longer input is cut, never refused. */
+export function searchTerms(text: string): string {
+  return text.trim().replace(/^@+/, "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 16).join(" ").slice(0, 100).trim();
 }
 
 /** One hashtag without its #: letters, numbers and underscores. */
@@ -100,6 +132,16 @@ export function isTeamNumber(text: string): boolean {
 export function isPlainLine(text: string): boolean {
   // eslint-disable-next-line no-control-regex -- the point of the check
   return !/[\u0000-\u001f\u007f]/.test(text);
+}
+
+/** A name as shown: trimmed, with runs of spaces collapsed. */
+export function tidyName(name: string): string {
+  return name.trim().replace(/\s+/g, " ");
+}
+
+/** What two names are compared on, so "Denham ISD" and "denham  isd" are the same name. */
+export function nameKey(name: string): string {
+  return tidyName(name).toLowerCase();
 }
 
 type SearchParts = { name: string; instagramHandle?: string | undefined; facebookPageName?: string | undefined; frcTeamNumber?: string | undefined };

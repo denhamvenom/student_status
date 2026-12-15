@@ -20,20 +20,23 @@ const loaders = {
 
 export type RouteId = keyof typeof loaders;
 
-export type RouteInfo = { id: RouteId; path: string; title: string; phoneTitle: string; audience: Audience; hideNewPost: boolean };
+/** New post in the top bar: "show" is the gold button (and the phone button), "quiet" a plain button on desktop only (the screen has its own gold action), "hide" none. */
+export type NewPost = "show" | "quiet" | "hide";
+
+export type RouteInfo = { id: RouteId; path: string; title: string; phoneTitle: string; audience: Audience; newPost: NewPost };
 
 /** Paths from IMPLEMENTATION.md section 2 (Router). `POST /share` is not a route; only a service worker answers it. */
 export const ROUTES: readonly RouteInfo[] = [
-  { id: "calendar", path: "calendar", title: pages.calendar.title, phoneTitle: pages.calendar.title, audience: EVERYONE, hideNewPost: false },
-  { id: "mine", path: "mine", title: pages.mine.title, phoneTitle: pages.mine.title, audience: ["editor"], hideNewPost: false },
-  { id: "compose", path: "compose", title: pages.compose.title, phoneTitle: pages.compose.title, audience: EVERYONE, hideNewPost: true },
-  { id: "composeShared", path: "compose/shared", title: pages.compose.title, phoneTitle: pages.compose.title, audience: EVERYONE, hideNewPost: true },
-  { id: "review", path: "review", title: pages.review.title, phoneTitle: pages.review.tab, audience: ["reviewer", "admin"], hideNewPost: false },
-  { id: "reviewPost", path: "review/:postId", title: pages.reviewPost.title, phoneTitle: pages.reviewPost.tab, audience: ["reviewer", "admin"], hideNewPost: true },
-  { id: "media", path: "media", title: pages.media.title, phoneTitle: pages.media.tab, audience: EVERYONE, hideNewPost: false },
-  { id: "directory", path: "directory", title: pages.directory.title, phoneTitle: pages.directory.title, audience: EVERYONE, hideNewPost: false },
-  { id: "templates", path: "templates", title: pages.templates.title, phoneTitle: pages.templates.title, audience: EVERYONE, hideNewPost: false },
-  { id: "settings", path: "settings", title: pages.settings.title, phoneTitle: pages.settings.title, audience: EVERYONE, hideNewPost: true },
+  { id: "calendar", path: "calendar", title: pages.calendar.title, phoneTitle: pages.calendar.title, audience: EVERYONE, newPost: "show" },
+  { id: "mine", path: "mine", title: pages.mine.title, phoneTitle: pages.mine.title, audience: ["editor"], newPost: "show" },
+  { id: "compose", path: "compose", title: pages.compose.title, phoneTitle: pages.compose.title, audience: EVERYONE, newPost: "hide" },
+  { id: "composeShared", path: "compose/shared", title: pages.compose.title, phoneTitle: pages.compose.title, audience: EVERYONE, newPost: "hide" },
+  { id: "review", path: "review", title: pages.review.title, phoneTitle: pages.review.tab, audience: ["reviewer", "admin"], newPost: "show" },
+  { id: "reviewPost", path: "review/:postId", title: pages.reviewPost.title, phoneTitle: pages.reviewPost.tab, audience: ["reviewer", "admin"], newPost: "hide" },
+  { id: "media", path: "media", title: pages.media.title, phoneTitle: pages.media.tab, audience: EVERYONE, newPost: "show" },
+  { id: "directory", path: "directory", title: pages.directory.title, phoneTitle: pages.directory.title, audience: EVERYONE, newPost: "quiet" },
+  { id: "templates", path: "templates", title: pages.templates.title, phoneTitle: pages.templates.title, audience: EVERYONE, newPost: "quiet" },
+  { id: "settings", path: "settings", title: pages.settings.title, phoneTitle: pages.settings.title, audience: EVERYONE, newPost: "hide" },
 ];
 
 export function loadRoute(id: RouteId) { return loaders[id](); }

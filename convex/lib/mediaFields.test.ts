@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { captionProblem, directorySearchText, fieldToken, formatHashtags, isNumericId, isTeamNumber, normalizeInstagramHandle, parseHashtags, splitCaption, verifiedTagTarget } from "./mediaFields";
+import { captionProblem, directorySearchText, fieldToken, formatHashtags, isNumericId, isTeamNumber, normalizeInstagramHandle, parseHashtags, splitCaption, verifiedTagTarget, searchTerms, hasHiddenCharacters, nameKey, tidyName, countHashtags, captionLengthWithHashtags } from "./mediaFields";
 
 describe("splitCaption", () => {
   it("splits plain text and known fields, in order", () => {
@@ -78,5 +78,56 @@ describe("verifiedTagTarget", () => {
   it("gives nothing for a verified entry that is archived or has no handle and no Page name", () => {
     expect(verifiedTagTarget({ ...base, verifiedAt: 1, archived: true })).toBeNull();
     expect(verifiedTagTarget({ archived: false, verifiedAt: 1, instagramUserId: "17841400000000001" })).toBeNull();
+  });
+});
+
+describe("hidden characters", () => {
+  it.each([
+    ["\u0080", true], ["\u009f", true], ["​", true], ["‏", true], [" ", true], [" ", true], ["‮", true], ["⁠", true], ["⁣", true], ["⁩", true], ["﻿", true],
+    ["plain text", false], ["Line\nbreak\r\nand\ttab", false], ["Café ñ — ’ “ ”", false], [" ", false], ["‐", false], ["⁪", false],
+  ])("%j is hidden: %s", (text, hidden) => {
+    expect(hasHiddenCharacters(`a${text}b`)).toBe(hidden);
+  });
+  it("gives captions their own problem, ahead of the control-character one", () => {
+    expect(captionProblem("Hello​there", { allowEmpty: false })).toBe("hiddenCharacters");
+    expect(captionProblem("Hello\nthere", { allowEmpty: false })).toBeNull();
+  });
+});
+
+describe("names", () => {
+  it("tidies spaces for display and lowercases them for comparing", () => {
+    expect(tidyName("  Denham   ISD\t")).toBe("Denham ISD");
+    expect(nameKey("  Denham   ISD\t")).toBe("denham isd");
+    expect(nameKey("DENHAM isd")).toBe(nameKey("denham  ISD"));
+  });
+});
+
+describe("searchTerms", () => {
+  it.each([
+    ["  @FRC118 ", "frc118"],
+    ["a b c d e f g h i j k l m n o p q r s", "a b c d e f g h i j k l m n o p"],
+    ["x".repeat(150), "x".repeat(100)],
+    ["one   two\tthree", "one two three"],
+    ["@", ""],
+    ["   ", ""],
+  ])("%j gives %j", (text, expected) => {
+    expect(searchTerms(text)).toBe(expected);
+  });
+  it("never gives more than 100 characters, and does not end on a space", () => {
+    const cut = searchTerms(`${"w".repeat(99)} next`);
+    expect(cut.length).toBeLessThanOrEqual(100);
+    expect(cut).toBe("w".repeat(99));
+  });
+});
+
+describe("caption hashtag counts and length", () => {
+  it("counts distinct hashtags in the text and on the line, ignoring case and # inside words", () => {
+    expect(countHashtags("Go #Venom and #venom! a#b #FRC8044", ["frc8044", "Extra"])).toBe(3);
+    expect(countHashtags("No tags here", [])).toBe(0);
+  });
+  it("adds the hashtags line (a blank line and the tags) to the text length", () => {
+    expect(captionLengthWithHashtags("Go Venom", [])).toBe(8);
+    expect(captionLengthWithHashtags("Go Venom", ["FRC8044", "DenhamVenom"])).toBe(8 + 2 + "#FRC8044 #DenhamVenom".length);
+    expect(captionLengthWithHashtags("  Go Venom  ", [])).toBe(8);
   });
 });

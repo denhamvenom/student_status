@@ -97,7 +97,8 @@ export function ChipField({ id, labelId, initial, placeholder, onChange, ref }: 
 }
 
 /** The Insert field menu: a button that opens the list of fields. Picking one adds its chip to the box. */
-export function InsertField({ onPick }: { onPick: (field: CaptionField) => void }) {
+/** `target` is the name of the text box it adds to, so each menu has its own name for a screen reader. */
+export function InsertField({ target, onPick }: { target: string; onPick: (field: CaptionField) => void }) {
   const menu = useRef<HTMLDetailsElement>(null);
   // Close on a click outside or Escape, as a menu should.
   useEffect(() => {
@@ -109,8 +110,8 @@ export function InsertField({ onPick }: { onPick: (field: CaptionField) => void 
   }, []);
   return (
     <details ref={menu} className="insfield">
-      <summary className="btn sm"><Plus aria-hidden="true" strokeWidth={1.75} />{templates.insertField}</summary>
-      <div className="ins-menu card" role="group" aria-label={templates.fieldGroup}>
+      <summary className="btn sm" aria-label={templates.insertFieldIn(target)}><Plus aria-hidden="true" strokeWidth={1.75} />{templates.insertField}</summary>
+      <div className="ins-menu card" role="group" aria-label={templates.insertFieldIn(target)}>
         {CAPTION_FIELDS.map(field => (
           <button key={field} type="button" onClick={() => { onPick(field); if (menu.current) menu.current.open = false; }}>{fieldNames[field]}</button>
         ))}

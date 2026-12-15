@@ -19,7 +19,7 @@ const RANK = { signedOut: 0, none: 1, editor: 2, studentEditor: 2, reviewer: 3, 
 type Persona = keyof typeof RANK;
 type MinPersona = Exclude<Persona, "studentEditor">;
 const PERSONAS = Object.keys(RANK) as Persona[];
-type Ids = { target: Id<"appUsers">; student: Id<"students">; org: Id<"directoryOrgs">; template: Id<"captionTemplates"> };
+type Ids = { target: Id<"appUsers">; student: Id<"students">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates"> };
 type Entry = { min: MinPersona; args: (ids: Ids) => Record<string, unknown> };
 
 /** The access refusals a caller can get: viewer() sign-in checks, requireRole and requireMediaRole. Anything else (such as a bad-arguments error) is not a refusal. */
@@ -43,12 +43,14 @@ const MATRIX: Record<string, Entry> = {
   "media/directory:search": { min: "editor", args: () => ({ text: "matrix" }) },
   "media/directory:upsert": { min: "reviewer", args: () => ({ category: "sponsors", name: "Matrix check sponsor" }) },
   "media/directory:archive": { min: "reviewer", args: ids => ({ orgId: ids.org, expectedRevision: 1 }) },
+  "media/directory:restore": { min: "reviewer", args: ids => ({ orgId: ids.archivedOrg, expectedRevision: 2 }) },
   "media/directory:verify": { min: "reviewer", args: ids => ({ orgId: ids.org, expectedRevision: 1, verified: true }) },
   "media/directory:toggleFavorite": { min: "editor", args: ids => ({ orgId: ids.org }) },
   "media/templates:list": { min: "editor", args: () => ({}) },
   "media/templates:get": { min: "editor", args: ids => ({ templateId: ids.template }) },
   "media/templates:save": { min: "reviewer", args: () => ({ name: "Matrix check", body: "Go Venom", hashtags: [] }) },
   "media/templates:archive": { min: "reviewer", args: ids => ({ templateId: ids.template, expectedRevision: 1 }) },
+  "media/templates:restore": { min: "reviewer", args: ids => ({ templateId: ids.archivedTemplate, expectedRevision: 2 }) },
 };
 
 type Registered = { isQuery?: boolean; isMutation?: boolean; isAction?: boolean; isPublic?: boolean; isInternal?: boolean };
@@ -86,10 +88,12 @@ async function seed() {
   const kid = await make("kid", "student");
   const kidRecord = await rosterRecord("kid", kid.userId);
   await t.run(ctx => ctx.db.insert("mediaAccess", { userId: kid.userId, role: "editor", studentId: kidRecord, seasonId: season, revision: 1, grantedBy: coach.userId, updatedAt: Date.now() }));
-  const org = await t.run(ctx => ctx.db.insert("directoryOrgs", { category: "teams", name: "Matrix check team", instagramHandle: "matrixteam", searchText: "matrix check team matrixteam", archived: false, revision: 1, updatedBy: coach.userId, updatedAt: Date.now() }));
-  const template = await t.run(ctx => ctx.db.insert("captionTemplates", { name: "Matrix check template", body: "Go Venom", hashtags: [], archived: false, revision: 1, updatedBy: coach.userId, updatedAt: Date.now() }));
+  const org = await t.run(ctx => ctx.db.insert("directoryOrgs", { category: "teams", name: "Matrix check team", nameKey: "matrix check team", instagramHandle: "matrixteam", searchText: "matrix check team matrixteam", archived: false, revision: 1, updatedBy: coach.userId, updatedAt: Date.now() }));
+  const template = await t.run(ctx => ctx.db.insert("captionTemplates", { name: "Matrix check template", nameKey: "matrix check template", body: "Go Venom", hashtags: [], archived: false, revision: 1, updatedBy: coach.userId, updatedAt: Date.now() }));
+  const archivedOrg = await t.run(ctx => ctx.db.insert("directoryOrgs", { category: "media", name: "Matrix archived entry", nameKey: "matrix archived entry", searchText: "matrix archived entry", archived: true, revision: 2, updatedBy: coach.userId, updatedAt: Date.now() }));
+  const archivedTemplate = await t.run(ctx => ctx.db.insert("captionTemplates", { name: "Matrix archived template", nameKey: "matrix archived template", body: "Go Venom", hashtags: [], archived: true, revision: 2, updatedBy: coach.userId, updatedAt: Date.now() }));
   const clients: Record<Persona, ReturnType<typeof t.withIdentity> | typeof t> = { signedOut: t, none: none.client, editor: editor.client, studentEditor: kid.client, reviewer: reviewer.client, admin: admin.client, coach: coach.client };
-  return { t, clients, ids: { target: target.userId, student: pupilRecord, org, template } };
+  return { t, clients, ids: { target: target.userId, student: pupilRecord, org, template, archivedOrg, archivedTemplate } };
 }
 type Client = Record<"query" | "mutation" | "action", (ref: never, args: never) => Promise<unknown>>;
 const asClient = (client: unknown) => client as Client;

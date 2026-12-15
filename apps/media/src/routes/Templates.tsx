@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useOutletContext } from "react-router";
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
@@ -10,7 +10,7 @@ import type { Member } from "../accessRefusal";
 import { ChipField, InsertField, type ChipFieldHandle } from "../ChipField";
 import { EmptyState } from "../components";
 import { dialogs, fieldNames, templates as copy } from "../copy";
-import { Dialog } from "../Dialog";
+import { Dialog, type DialogHandle } from "../Dialog";
 import { templateArgs, type TemplateProblem } from "../drafts";
 import { messageFor } from "../errors";
 import { ScreenBoundary } from "../ScreenBoundary";
@@ -28,7 +28,7 @@ function CaptionText({ text }: { text: string }) {
 function Preview({ template, canEdit, onEdit, className }: { template: Template; canEdit: boolean; onEdit: () => void; className: string }) {
   return (
     <div className={`tp-prev ${className}`}>
-      <div className="tp-ph"><h3>{template.name}</h3></div>
+      <div className="tp-ph"><h2>{template.name}</h2></div>
       <p className="tp-text"><CaptionText text={template.body} /></p>
       {template.facebook ? <p className="tp-text"><span className="lbl">{copy.facebookLabel}</span> <CaptionText text={template.facebook} /></p> : null}
       {template.hashtags.length > 0 ? <p className="tp-tags">{formatHashtags(template.hashtags)}</p> : null}
@@ -44,7 +44,8 @@ type FormState = { status: "idle" } | { status: "saving" } | { status: "error"; 
 
 const problemMessage = { name: copy.nameMissing, body: copy.bodyMissing, hashtags: copy.hashtagsInvalid } as const satisfies Record<TemplateProblem, string>;
 
-function TemplateForm({ template, close, onSaved, onArchived }: { template: Template | null; close: () => void; onSaved: (id: Id<"captionTemplates">) => void; onArchived: (name: string) => void }) {
+function TemplateForm({ template, handle, onSaved, onArchived }: { template: Template | null; handle: DialogHandle; onSaved: (id: Id<"captionTemplates">) => void; onArchived: (template: Template, revision: number) => void }) {
+  const { close, attemptClose, setDirty } = handle;
   const save = useMutation(api.media.templates.save);
   const archive = useMutation(api.media.templates.archive);
   const [name, setName] = useState(template?.name ?? "");
@@ -55,6 +56,8 @@ function TemplateForm({ template, close, onSaved, onArchived }: { template: Temp
   const instagramBox = useRef<ChipFieldHandle>(null);
   const facebookBox = useRef<ChipFieldHandle>(null);
   const busy = state.status === "saving";
+  const dirty = name !== (template?.name ?? "") || body !== (template?.body ?? "") || facebook !== (template?.facebook ?? "") || hashtags !== (template ? formatHashtags(template.hashtags) : "");
+  useEffect(() => { setDirty(dirty); }, [dirty, setDirty]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -75,8 +78,8 @@ function TemplateForm({ template, close, onSaved, onArchived }: { template: Temp
     if (!template || busy) return;
     setState({ status: "saving" });
     try {
-      await archive({ templateId: template._id, expectedRevision: template.revision });
-      onArchived(template.name);
+      const revision = await archive({ templateId: template._id, expectedRevision: template.revision });
+      onArchived(template, revision);
       close();
     } catch (error) {
       setState({ status: "error", message: messageFor(error, copy.saveFailed) });
@@ -90,11 +93,11 @@ function TemplateForm({ template, close, onSaved, onArchived }: { template: Temp
         <input id="tf-name" className="inp" data-autofocus value={name} onChange={event => setName(event.target.value)} autoComplete="off" maxLength={60} />
       </div>
       <div className="field">
-        <div className="fhead"><span id="tf-ig-label" className="lbl">{copy.instagramText}</span><InsertField onPick={field => instagramBox.current?.insert(field)} /></div>
+        <div className="fhead"><span id="tf-ig-label" className="lbl">{copy.instagramText}</span><InsertField target={copy.instagramText} onPick={field => instagramBox.current?.insert(field)} /></div>
         <ChipField id="tf-ig" labelId="tf-ig-label" initial={body} placeholder={copy.captionPlaceholder} onChange={setBody} ref={instagramBox} />
       </div>
       <div className="field">
-        <div className="fhead"><span id="tf-fb-label" className="lbl">{copy.facebookText}</span><InsertField onPick={field => facebookBox.current?.insert(field)} /></div>
+        <div className="fhead"><span id="tf-fb-label" className="lbl">{copy.facebookText}</span><InsertField target={copy.facebookText} onPick={field => facebookBox.current?.insert(field)} /></div>
         <ChipField id="tf-fb" labelId="tf-fb-label" initial={facebook} placeholder={copy.facebookPlaceholder} onChange={setFacebook} ref={facebookBox} />
       </div>
       <div className="field">
@@ -102,11 +105,11 @@ function TemplateForm({ template, close, onSaved, onArchived }: { template: Temp
         <input id="tf-tags" className="inp" value={hashtags} onChange={event => setHashtags(event.target.value)} placeholder={copy.hashtagsPlaceholder} autoComplete="off" />
       </div>
       {state.status === "error" ? <p className="form-error" role="alert">{state.message}</p> : null}
-      <div className="row">
+      <div className="row actions">
         <button type="submit" className="btn primary" disabled={busy}>{busy ? dialogs.saving : copy.saveTemplate}</button>
-        <button type="button" className="btn" onClick={close}>{dialogs.cancel}</button>
-        {template ? <button type="button" className="btn quiet-danger" onClick={() => { void remove(); }} disabled={busy}>{copy.archive}</button> : null}
+        <button type="button" className="btn" onClick={attemptClose}>{dialogs.cancel}</button>
       </div>
+      {template ? <div className="danger-row"><button type="button" className="btn quiet-danger" onClick={() => { void remove(); }} disabled={busy}>{copy.archive}</button></div> : null}
     </form>
   );
 }
@@ -118,12 +121,17 @@ function TemplatesScreen() {
   const [selectedId, setSelectedId] = useState<Id<"captionTemplates"> | null>(null);
   const [dialog, setDialog] = useState<DialogState>({ kind: "closed" });
   const { show, region } = useToasts();
+  const restore = useMutation(api.media.templates.restore);
 
-  const newButton = canEdit ? <div className="row page-actions end"><button type="button" className="btn" onClick={() => setDialog({ kind: "form", template: null })}><Plus aria-hidden="true" strokeWidth={1.75} />{copy.newTemplate}</button></div> : null;
+  async function undo(template: Template, revision: number) {
+    try { await restore({ templateId: template._id, expectedRevision: revision }); show(copy.restored(template.name)); } catch (error) { show(messageFor(error, copy.saveFailed), "error"); }
+  }
+
+  const newTemplate = <button type="button" className="btn" onClick={() => setDialog({ kind: "form", template: null })}><Plus aria-hidden="true" strokeWidth={1.75} />{copy.newTemplate}</button>;
 
   let body;
   if (rows === undefined) body = <RowsSkeleton />;
-  else if (rows.length === 0) body = <EmptyState title={copy.empty} />;
+  else if (rows.length === 0) body = <EmptyState title={copy.empty}>{canEdit ? newTemplate : null}</EmptyState>;
   else {
     const selected = rows.find(row => row._id === selectedId) ?? rows[0];
     body = (
@@ -148,11 +156,11 @@ function TemplatesScreen() {
 
   return (
     <>
-      {newButton}
+      {canEdit && rows !== undefined && rows.length > 0 ? <div className="row page-actions">{newTemplate}</div> : null}
       {body}
       {dialog.kind === "form" ? (
         <Dialog title={dialog.template ? copy.editTitle : copy.newTitle} onClose={() => setDialog({ kind: "closed" })}>
-          {close => <TemplateForm template={dialog.template} close={close} onSaved={id => { setSelectedId(id); show(copy.saved); }} onArchived={name => show(copy.archived(name))} />}
+          {handle => <TemplateForm template={dialog.template} handle={handle} onSaved={id => { setSelectedId(id); show(copy.saved); }} onArchived={(template, revision) => show(copy.archived(template.name), "ok", { label: dialogs.undo, run: () => { void undo(template, revision); } })} />}
         </Dialog>
       ) : null}
       {region}

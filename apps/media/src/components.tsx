@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { brand } from "./copy";
 
@@ -12,12 +13,13 @@ function Wasp() {
 }
 
 /** A bold line, and at most one action (DESIGN.md section 5, "Empty states"). */
-export function EmptyState({ title, action }: { title: string; action?: { label: string; to: string } }) {
+export function EmptyState({ title, action, children }: { title: string; action?: { label: string; to: string }; children?: ReactNode }) {
   return (
     <div className="empty">
       <Wasp />
       <h2>{title}</h2>
       {action ? <Link className="btn" to={action.to}>{action.label}</Link> : null}
+      {children}
     </div>
   );
 }
