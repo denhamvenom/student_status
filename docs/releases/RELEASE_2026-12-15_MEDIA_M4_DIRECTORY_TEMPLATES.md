@@ -1,6 +1,6 @@
 # Release 2026-12-15: Venom Media M4 Directory and caption templates
 
-**Status: Pull request open, awaiting the owner’s merge.** Prepared on branch `feat/media-m4-stack` at head `84c90a3`, to be published as `feat/media-m4-directory-templates`. It is stacked on M3a (`feat/media-m3a-pwa`) and is retargeted to main after M3a merges. Not merged and not deployed. The merge commit, deploy time and checks are added after release.
+**Status: merged and deployed to production on 2026-12-15 ([PR #118](https://github.com/denhamvenom/student_status/pull/118), merge commit `7e2c3d2c616416864af0b521c9f11937f7b1bf4b`).** The owner approved the merge and the production Convex deploy. The PR was retargeted from the M3a branch to main before merge. The deploy to `amicable-eel-413` ran from the clean release worktree on main at `150d632`, 20:08:01 to 20:08:47 UTC.
 
 Commits since M3a (merge commits left out): `87d2cd0`, `11c02c2`, `29faa00`, `84c90a3`.
 
@@ -59,7 +59,7 @@ Results are from the work on the branch (round 4); they were not re-run for this
 - Dry run first from a clean `wt-release` equal to origin/main, per `docs/REPOSITORY.md` “Production releases”.
 - Student Status and VenomTime Google sign-in still work.
 - https://students.team8044.org and https://timeclock.team8044.org return 200.
-- Record the deploy time and the dry-run result here. Pending.
+- **Receipt, 2026-12-15:** merged as `7e2c3d2`. Checks on main at `150d632` before deploy: `bun run lint`, `bunx tsc --noEmit -p .` and `-p convex` exit 0; `bun run check:media` 225 tests, exit 0 (the build needed `VITE_CONVEX_URL` set to the production cloud URL for that one command); full suite `bunx vitest run --maxWorkers=4` 278 files and 4636 tests passed, exit 0. Deploy to `amicable-eel-413` ran 20:08:01 to 20:08:47 UTC. The dry run reported no indexes deleted and schema validation complete. The deploy added 10 indexes and removed none: `captionTemplates.by_archived_and_nameKey`; `directoryEventLinks.by_eventId` and `by_orgId`; `directoryFavorites.by_userId_and_orgId`; `directoryOrgs.by_archived_and_nameKey`, `by_category_and_archived_and_nameKey`, `by_facebookPageId_and_archived`, `by_instagramHandle_and_archived`, `by_instagramUserId_and_archived`, and the `search_text` text index. `MEDIA_SITE_URL` is still not set on production, so Venom Media sign-in stays off until the release milestone. https://students.team8044.org and https://timeclock.team8044.org both returned 200 with working entry files.
 
 ## Rollback
 Revert the merge commit on main and redeploy main from `wt-release`. The new tables are additive, so reverting is safe.
