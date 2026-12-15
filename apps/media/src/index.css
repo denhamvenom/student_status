@@ -192,3 +192,27 @@ button { font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer
   .fab { display: grid; place-items: center; position: fixed; right: 16px; bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 16px); z-index: 25; width: 56px; height: 56px; border-radius: 16px; background: var(--gold); color: #222; box-shadow: 0 8px 24px #461d7c55; }
   .fab svg { width: 28px; height: 28px; }
 }
+
+/* Install help (Settings) */
+.install { max-width: 480px; margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--line); }
+.install h2 { margin-bottom: 8px; }
+.install h3 { font-size: var(--fs-md); margin: 16px 0 8px; }
+.install .muted { color: var(--muted); margin-bottom: 16px; }
+.install p + p { margin-top: 12px; }
+.install .btn[aria-disabled="true"] { opacity: .7; cursor: default; }
+.install .steps { margin: 0; padding-left: 24px; list-style: decimal; display: flex; flex-direction: column; gap: 8px; }
+
+/* Update prompt: a quiet bar at the bottom left. Beside the sidebar inside the app; above the phone tabs and New post button when those are on screen. */
+.update-bar { position: fixed; z-index: 60; left: 24px; bottom: 24px; display: flex; align-items: center; gap: 12px 16px; flex-wrap: wrap; max-width: min(460px, calc(100vw - 32px)); padding: 12px 16px; background: var(--surface); color: var(--text); border: 1px solid var(--line2); border-radius: var(--r-card); box-shadow: var(--pop); }
+.update-bar p { flex: 1 1 14rem; font-weight: 500; }
+.update-bar .actions { display: flex; align-items: center; gap: 8px; }
+.update-bar .btn[aria-disabled="true"] { opacity: .7; cursor: default; }
+.update-bar .link { background: none; border: 0; padding: 0 8px; min-height: var(--ctl); color: var(--muted); font-size: 13px; text-decoration: underline; text-underline-offset: 2px; }
+body:has(.app) .update-bar { left: calc(var(--side) + 24px); }
+/* While the bar is up, the page can scroll far enough that it never hides the last row. */
+body:has(.update-bar) .content { padding-bottom: 180px; }
+@media (max-width: 860px) {
+  .update-bar { left: 12px; right: 12px; max-width: none; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); }
+  body:has(.tabbar) .update-bar { bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 84px); }
+  body:has(.update-bar) .content { padding-bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 230px); }
+}
