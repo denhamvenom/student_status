@@ -78,3 +78,47 @@ export const settings = {
 } as const;
 
 export const backToReview = "Back to Review queue";
+
+// ---- Install help and the update prompt (M3a, src/pwa) ----
+
+export const install = {
+  heading: "Install Venom Media",
+  intro: "Put it on your home screen to open it full screen, like any other app.",
+  button: "Install",
+  installing: "Installing…",
+  accepted: "Venom Media is installed. Open it from your home screen.",
+  dismissed: "The install was cancelled. Tap Install to try again.",
+  iosHeading: "Add to Home Screen",
+  iosSteps: ["Tap Share in Safari’s toolbar.", "Scroll down and tap Add to Home Screen.", "Tap Add."],
+  iosOtherBrowser: "Open this page in Safari to add it to your home screen.",
+  menu: {
+    chromium: "Open the browser menu, then choose Install Venom Media.",
+    android: "Open the browser menu, then tap Install app or Add to Home screen.",
+    safariMac: "In Safari, choose File, then Add to Dock.",
+    firefox: "Firefox on a computer can’t install apps. Open Venom Media in Chrome or Edge to install it.",
+  },
+} as const;
+
+export const update = {
+  message: "A new version of Venom Media is ready.",
+  button: "Update",
+  applying: "Updating…",
+  later: "Not now",
+} as const;
+
+// ---- Developer sign-in (M3a, src/DeveloperSignIn.tsx). Development builds only: this section is dropped from production builds,
+// and the build fails if any of it, or the panel, reaches one (devSignInGuard.ts). ----
+
+export const developerSignIn = {
+  heading: "Developer sign-in",
+  note: "Development only. Signs in as a fictional test account. No real student, parent or staff data.",
+  keyLabel: "Developer key",
+  accounts: "Fictional accounts",
+  signingIn: "Signing in…",
+  signingInAs: (name: string) => `Signing in as ${name}…`,
+  keyTooShort: (length: number) => `Enter the developer key first. It has at least ${length} characters.`,
+  slow: "Developer sign-in is taking too long. Check your connection, reload the page and try again.",
+  rejected: "That developer key was not accepted, or the fictional accounts have not been set up yet.",
+  stuck: "Signed in, but the app did not open. Reload the page.",
+  failed: "Developer sign-in failed. Check the key and try again.",
+} as const;
