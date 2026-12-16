@@ -10,7 +10,7 @@ const killSwitchSource = readFileSync(new URL("killSwitchSw.js", import.meta.url
 
 describe("precacheEntries", () => {
   it("lists the build's files as addresses, with the page as / and other pages without .html, and leaves out the worker, the headers and source maps", () => {
-    expect(precacheEntries(["index.html", "offline.html", "sw.js", "_headers", "assets/index-1a2b.js", "assets/index-1a2b.js.map", "icons\\icon-192.png", "manifest.webmanifest"])).toEqual([
+    expect(precacheEntries(["index.html", "offline.html", "sw.js", "_headers", "assets/index-1a2b.js", "assets/index-1a2b.js.map", join("icons", "icon-192.png"), "manifest.webmanifest"])).toEqual([
       "/", "/assets/index-1a2b.js", "/icons/icon-192.png", "/manifest.webmanifest", "/offline",
     ]);
   });

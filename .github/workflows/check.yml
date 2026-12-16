@@ -35,7 +35,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       # Student Status: lint, typecheck, full test suite and build.
-      # Known load-sensitive tests (feeBulk, wholeTeam, bulkInvites) may time out on busy machines; see the PR description.
+      # feeBulk, wholeTeam and bulkInvites can time out on a busy local machine; they passed on GitHub's runner.
       - name: Check Student Status
         run: bun run check
 
