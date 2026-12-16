@@ -1,6 +1,6 @@
 # Release 2026-12-15: Venom Media M3a installable app
 
-**Status: Pull request open, awaiting the owner’s merge.** Prepared on branch `feat/media-m3a-pwa` at head `52686ad` (commits `c2031e7`, `c527b03`, `52686ad`). Not merged and not deployed. The merge commit, deploy time and checks are added after release.
+**Status: merged to main on 2026-12-15 ([PR #114](https://github.com/denhamvenom/student_status/pull/114), merge commit `a69d491d966b9854a9b0c1242b2362b98ecc2742`).** The owner approved the merge. Front end only: no Convex change, and nothing is published because `apps/media` has no Cloudflare Worker yet. Main was released from `150d632`, the Convex production deploy to `amicable-eel-413` that day (see M4).
 
 | Item | Value |
 | --- | --- |
@@ -42,7 +42,7 @@ Results are from the work on the branch; they were not re-run for this note.
 - Dry run first from a clean `wt-release` equal to origin/main, per `docs/REPOSITORY.md` “Production releases”.
 - Student Status and VenomTime Google sign-in still work.
 - https://students.team8044.org and https://timeclock.team8044.org return 200.
-- Record the deploy time and the dry-run result here. Pending.
+- **Receipt, 2026-12-15:** merged as `a69d491`. Released from main at `150d632`. There is no Convex change in this note, so the deploy it rode with (20:08:01 to 20:08:47 UTC, see M4) changed nothing for M3a. Nothing is published for it, because `apps/media` has no Cloudflare Worker yet. https://students.team8044.org and https://timeclock.team8044.org both returned 200 with working entry files.
 
 ## Rollback
 Revert the merge commit on main, or ship the kill-switch build (`MEDIA_KILL_SWITCH=1`). There is no Convex change to undo.
