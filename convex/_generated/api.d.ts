@@ -179,6 +179,7 @@ import type * as lib_timeclock from "../lib/timeclock.js";
 import type * as lib_timeclockPin from "../lib/timeclockPin.js";
 import type * as lib_timeclockTransition from "../lib/timeclockTransition.js";
 import type * as lib_transportation from "../lib/transportation.js";
+import type * as lib_volunteerAudience from "../lib/volunteerAudience.js";
 import type * as lib_volunteerData from "../lib/volunteerData.js";
 import type * as lib_volunteerNotices from "../lib/volunteerNotices.js";
 import type * as lib_volunteerSlots from "../lib/volunteerSlots.js";
@@ -443,6 +444,7 @@ declare const fullApi: ApiFromModules<{
   "lib/timeclockPin": typeof lib_timeclockPin;
   "lib/timeclockTransition": typeof lib_timeclockTransition;
   "lib/transportation": typeof lib_transportation;
+  "lib/volunteerAudience": typeof lib_volunteerAudience;
   "lib/volunteerData": typeof lib_volunteerData;
   "lib/volunteerNotices": typeof lib_volunteerNotices;
   "lib/volunteerSlots": typeof lib_volunteerSlots;
