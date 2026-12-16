@@ -17,7 +17,7 @@ Write every new or changed user-facing string to this page. Rewrite screen by sc
 - Students are addressed in second person ("your events").
 - Parent screens use the student's name wherever possible ("Dev Student's profile", "Dev Student still needs…"). Never repeat the name twice in one sentence.
 - Every error says what happened and what to do next, following [ACTIONABLE_ERRORS.md](ACTIONABLE_ERRORS.md). If nothing can be done, say who to contact.
-- No engineering words reach people: revision, evidence, snapshot, transaction/retry/batch key, integrity check, SHA-256, hash, cursor, read budget, immutable, exact-cent, job, actor. Say what happened instead, e.g. "This changed since you opened it. Reload to see the latest, then try again."
+- No engineering words reach people: revision, evidence, snapshot, transaction/retry/batch key, integrity check, SHA-256, hash, cursor, read budget, immutable, exact-cent, job (except a volunteer job: "Add a job", "Cook dinner" is a job; owner decision December 16), actor. Say what happened instead, e.g. "This changed since you opened it. Reload to see the latest, then try again."
 - Show a PDF as "PDF" only when people download or print the copy.
 
 ## Roles
@@ -302,3 +302,125 @@ Coach screens that give people access to Venom Media: the Venom Media access col
 | While Venom Media access is checked, in the edit form | Checking Venom Media access… as plain muted text | An amber or red panel for something that is not a warning |
 | Coaches on Users & Roles | On the Mentors list: Coaches are listed separately. They always have full Venom Media access. Button: Show Coaches. On the Coaches list: Mentors and Travel Leads are listed separately. Button: Show Mentors and Travel Leads (the list holds both, so the button says both). The two hints share one form: "{Other group} are listed separately." | Hiding Coach rows behind Show role alone; "Showing Coaches." in front of the hint; a button named for fewer people than the list holds |
 | Who can have it | Mentors; Parents with staff access (Editor or Reviewer only); Students (Editor or Reviewer only, never Admin) | staff + student roles, user types |
+
+## Volunteering (December 16)
+
+Parents sign themselves up to help the team; Coaches and Travel Leads post the spots. The screens call it **Help needed**. A list is a Volunteer list (not tied to an event); an event can also carry jobs. Times are always America/Chicago. Strings live in `src/features/volunteer/parent/copy.ts` and `src/features/volunteer/staff/copy.ts`; the backend's own messages (convex/volunteer.ts, convex/volunteerStaff.ts, convex/lib/volunteerSlots.ts) use the same words.
+
+**Spot and slot.** One place in a list or job is a **spot** everywhere. Parents never see the word "slot", "shift" or "signup". Staff screens may say "slot" only in **Families per slot** (a list) and **time slot** (an event job's own time windows), and "spots" for everything else. The backend tables are called slots; that word does not reach people.
+
+### Words used everywhere
+
+| Idea | Use | Avoid |
+|---|---|---|
+| The Parent's section and the page's name | Help needed | Volunteer hub, Opportunities, Volunteering (as a page name; "Volunteering" is the notification category) |
+| The button that takes a spot | Sign up to help | Register, Claim, Book |
+| One place in a list or job | spot (see the note above) | shift (that is the student event shift), slot (to Parents), signup |
+| Parent's own spots | Your volunteer spots | My signups, Volunteer history |
+| How full a spot is (counts only, never names, to Parents) | {n} of {m} filled (for example "1 of 2 filled"); Full | Spots left: 1, Sold out, Waitlist |
+| A spot that covers a whole week | Week of {date} (for example "Week of Mon, Jan 12"; the family covers that whole week) | Wk of, Weekly slot |
+| A spot on one day, with a time window | {day} · {start} to {end} (for example "Tue, Jan 13 · 4:00 to 6:00 PM"; "10:00 AM to 2:00 PM" when the two ends differ in AM or PM) | 16:00, 4-6pm |
+| Cancel a spot | Cancel my spot | Drop, Withdraw (that is for event signups) |
+| Cancel is closed (shown on the spot and as the server's refusal) | This spot is less than 48 hours away. To cancel, ask a Coach or Travel Lead. | Cancellation window closed, You can no longer cancel |
+| Notification category, in Settings (Parents only; on by default, in the 5 PM summary, not urgent) | Volunteering. Description: New volunteer spots, a reminder the day before, and changes to spots you signed up for. | Volunteer alerts |
+| Staff list page and menu | Volunteer lists | Volunteer opportunities |
+| Staff button | New volunteer list | Create opportunity |
+| How a list repeats | Each week; On chosen days | Weekly, Custom, Recurring |
+| Spots per slot in a list | Families per slot | Capacity, Seats |
+| Staff view of who signed up (names only; Parents never see names) | Volunteers (also the event page section: Volunteers) | Roster, Attendees |
+| Adding a job to an event | Add a job (title, note, people needed, optional time slots; with no time slots it follows the event's own start and end) | Add a shift |
+| Adding someone by hand | Add a Parent (the search lists only linked Parents of current students, by name) | Add a volunteer by email, Invite |
+| Removing | Remove (a volunteer, a spot, a list or a job); the volunteers who lose a spot get a notice | Delete |
+| New event wizard step | Help needed from families | Volunteers, Parent jobs |
+
+### Notices
+
+Generic text: the job's title, the day and the place only, never a person's name. Every Parent notice opens Parent Home at its volunteer section (`/#volunteer`). A notice about a Parent's own spot says to see **Your volunteer spots** on Home; only a notice about new spots says **Help needed**.
+
+| Notice | Words | Avoid |
+|---|---|---|
+| New spots posted (to linked Parents of current students) | Title: New volunteer spots (a list) or Help needed: {event} (an event job). Body: Families can sign up to help: {job title}. Open Help needed to sign up. | Slot, shift, signup |
+| The day before (once) | Title: Volunteering tomorrow: {job title}. Body: {day or week} at {place}. See Your volunteer spots on Home. | |
+| A spot, a job or a list was removed (only a spot that had not started) | Volunteer spot removed: Your volunteer spot for {job title} on {day} was removed. See Your volunteer spots on Home. Volunteer list removed / Volunteer job removed: The volunteer list {title} was removed, so your spots are canceled. See Your volunteer spots on Home. You are no longer included (a Parent who is still a current Parent, when the event stops including their student or becomes Mentors-only): Your volunteer spot for {job title} on {day} was removed because this event is no longer open to your student. See Your volunteer spots on Home. | Deleted |
+| A Coach or Travel Lead added or removed you | You were added to a volunteer spot: A Coach or Travel Lead added you to {job title} on {day}. See Your volunteer spots on Home. Removing uses Volunteer spot removed, "…was removed by a Coach or Travel Lead." | |
+| The event was canceled, moved or changed place (volunteers on that event's jobs; none once it has ended) | Canceled: {event}: {event} on {day} is canceled, so your volunteer spot is not needed. See Your volunteer spots on Home. Back on: {event}: {event} is back on for {day} at {time}, and you are still signed up. See Your volunteer spots on Home. Time changed: {event}: {event} is now {day} at {time} at {place}. Your volunteer spots move with it. See Your volunteer spots on Home. Place changed: {event}: {event} is now at {place}. See Your volunteer spots on Home. | |
+| The 5 PM summary | Volunteering: new volunteer spots, {n} volunteer reminders, {n} changes to volunteer spots (new spots are never counted, because several posts join into one line). Body: Open Home to see them. | |
+| To the person who made the job, or every Coach and Travel Lead when they no longer are one (Staff category; opens the list's page, or the event for an event job) | A Parent canceled: {job title}. A family canceled a volunteer spot for {day}. Open the job to see who is still signed up. Volunteer spots freed: {job title}. {n} volunteer(s) were taken off {job title} because they no longer qualify for it. Open the job to see who is still signed up. | The Parent's name |
+
+### Parent Home: Help needed and Your volunteer spots
+
+| Place | Words | Avoid |
+|---|---|---|
+| Help needed card | Help needed; The team needs a hand. Pick a job and the days that work for you.; Sign up to help; Sign up to help with {job title} (the button's accessible name); {n} spot open / {n} spots open; {n} week open / {n} weeks open; {n} day open / {n} days open; {n} time open / {n} times open (the count of what is open, by what the job offers); Show all {n} jobs; Show fewer | slot |
+| When it can't load | Help needed could not load. Try again. If it keeps happening, contact a Coach.; Try again (this card also shows, in place of the Help needed card, when the check of whether the account may volunteer fails) | |
+| Your volunteer spots | Your volunteer spots; Cancel my spot; You can cancel until {when}.; This event was canceled.; A Coach or Travel Lead added you.; Your volunteer spots could not load. Try again. If it keeps happening, contact a Coach. | My signups |
+| Cancel dialog | Cancel {what}?; Keep my spot; Yes, cancel my spot; Canceling…; Canceled: {what}.; Your spot was not canceled. Try again. If it keeps happening, contact a Coach.; This spot is less than 48 hours away. To cancel, ask a Coach or Travel Lead. | |
+
+### Parent sign-up steps
+
+A short wizard: choose spots, then check and sign up, then a done screen.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Every step | Step {n} of {m}; Close; Back; Continue; Loading… | |
+| Step 1 | Choose your spots; Tap each one you can do. You can choose more than one.; Picked; You're signed up; Choose at least one spot, then tap Continue.; That's {n} spots, the most at one time. Tap one to remove it first.; A spot you picked is no longer open, so it was removed from your choices.; This job is no longer open. Close this and pick another. | slot, shift |
+| Step 2 | Check and sign up; You are signing up to help with:; When; Where; Event; Details; You can cancel a spot yourself until 48 hours before it starts. After that, ask a Coach or Travel Lead.; Sign up to help; Signing up…; Your spots did not save. Try again. If it keeps happening, contact a Coach. | |
+| Done | You're signed up; Thank you! You are signed up for this spot. / Thank you! You are signed up for these {n} spots.; You can see your spots, and cancel them, under Your volunteer spots on Home.; Done | |
+
+### Staff: Volunteer lists page and the New volunteer list wizard
+
+| Place | Words | Avoid |
+|---|---|---|
+| Page | Volunteer lists; Post what Parents can help with, like snacks for the build site. Parents see how many spots are filled, never who signed up.; New volunteer list; Loading volunteer lists…; Volunteer lists did not load. Reload the page to try again. If it keeps happening, contact a Coach. | |
+| Empty | No volunteer lists yet; Make one for snacks, drinks or anything else families can bring or do each week. | |
+| Each list's card | Next: {day}; No upcoming spots; {n} of {m} filled; At {place}; Open {title} (accessible name of the button Open) | |
+| Wizard steps (three, one screen each) | New volunteer list; What do you need?; When is it needed?; Review and post | |
+| What | Title (For example: Snacks and drinks); Place (optional) (For example: The build site); Note for Parents (optional) (What to bring, where to drop it off, allergies to avoid.) | |
+| When | Start date; End date; How often; Each week (One family covers a whole week.); On chosen days (One spot on each day you pick, between the two dates.); First week starts on (each week; A week runs from this day to the same day the next week.); How many weeks (Change this or the end date. The other follows.); The list ends {date}, when this season ends. (shown when the number of weeks reaches the season's end); Days of the week (Sun to Sat); Start time (optional); End time (optional); Leave both empty if the spot covers the whole day.; This makes {n} spot(s); No spots yet; Fix the problem above, then continue. | |
+| Families per slot | Families per slot; How many families can sign up for each spot. You can raise it later. | |
+| Review and post | Review; Title; Place; Note; How often; Dates ({start} to {end}, with the year, for example Sat, Dec 19, 2026 to Fri, Jan 29, 2027); Times; Spots; Families per slot; None; All day; On chosen days: {days}; Continue; Post list; Posting…; {title} is posted with {n} spot(s). Parents will see it under Help needed. | |
+| Errors | Add a title. Parents need it to know what to do.; The title is {n} characters. Shorten it to 80 or fewer and try again. (place: 120, note: 500); Choose a start date.; Choose an end date.; Choose at least one day of the week.; Families per slot must be a whole number from 1 to 20. Change it and try again.; Give both a start time and an end time, or leave both empty for all day.; The end time must be after the start time. Change it and try again.; How many weeks must be a whole number from 1 to 60. Change it and try again.; No spots fall between those dates. Change the dates or the days you chose and try again.; The list was not posted. Check the answers and press Post list again. If it keeps happening, contact a Coach. (when posting fails) | |
+
+### Staff: list detail
+
+| Place | Words | Avoid |
+|---|---|---|
+| Page | Volunteer lists (back link); Loading this list…; This list was removed or is not part of this season. Go back to Volunteer lists to see what is current.; {n} family/families per slot; First week starts on; Each week; On chosen days: {days}; {n} week(s)|day(s) · {k} family|families each · {m} signed up (under the title, with Each week · {start} to {end}); {n} week(s)|day(s) removed (when a spot was taken out of the dates); Posted by {name}; Spots; Past (tag on a spot that already started); Edit | |
+| Volunteers on a spot | Volunteers; Nobody has signed up yet.; Added by a Coach or Travel Lead; Add a Parent; Remove; This is the only spot left. To take it away, remove the whole list.; Raise {Families per slot|People needed} to add more. (on a full spot, in place of Add a Parent; a list says Families per slot, an event job says People needed) | |
+| Removing | Remove spot; Remove list; Remove {name}?; {name} is taken off this spot and gets a notice that a Coach or Travel Lead removed it.; Remove {label}?; Nobody has signed up for it yet. The spot goes away. / {n} family/families signed up. Their volunteer spot(s) is/are canceled and they will be told.; Remove {title}?; Every spot in the list goes away. Nobody has signed up yet. / Every spot in the list goes away. {n} family/families will be told their spots were removed. | Delete |
+| After an action | {title} was removed.; The spot was removed.; {name} was removed.; {name} was added and will be told.; Saved. | |
+| Edit list | Edit list; Save changes; Saving…; Cancel; To change the dates or days, remove the list and make a new one. To drop one week, use Remove spot. | |
+| Add a Parent | Add a Parent; {Parent} · Parent of {Student} (each row of the picker; the search matches the Parent's name or a student's name); Search by name; Only linked Parents of current students are listed.; Searching…; No linked Parent matches that name. Check the spelling, or ask the Parent to link their account first.; Add; Close; This spot is full. Raise Families per slot first, or remove a volunteer.; For {spot} | |
+
+### Staff: the Volunteers section of an event
+
+An event's page has a Volunteers section (staff only). Jobs are added to an upcoming, not canceled, not Mentors-only event.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Section | Volunteers; No jobs yet / {n} job(s) / {n} job(s) · {x} of {y} filled; Jobs for Parents to sign up for at this event. Parents see how many spots are filled, never who signed up.; Loading volunteer jobs…; Volunteer jobs did not load. Reload the page to try again. If it keeps happening, contact a Coach.; No jobs yet. Add one if you need families to help at this event. | |
+| A job | Follows the event's own start and end; The whole event (the one spot of a job without time slots); {n} person needed for each time slot / {n} people needed for each time slot; Edit job; Remove job; Add a job; Add another job; Add a time slot; Add a time slot to {title}; The time slot was added.; Adding a time slot replaces "follows the event's own start and end", unless a family already signed up for the whole event. | spot (for a time window; an event job's own windows are time slots) |
+| Removing and saving | Remove {title}?; The job and its spots go away. Nobody has signed up yet. / The job and its spots go away. {n} family/families will be told their spots were removed.; {title} was removed.; {title} was added. Parents will see it under Help needed.; Saved. | |
+| When it can't take jobs (shown in place of Add a job; volunteers can still be removed) | This meeting repeats. For help at every meeting, make a [Volunteer list]. (the last two words are a link to Volunteer lists); This event is over, so jobs can’t be added or changed. You can still remove volunteers.; This event is canceled, so jobs can’t be added or changed. You can still remove volunteers.; This event is in Past events, so jobs can’t be added or changed. You can still remove volunteers.; The server's refusals: This event is canceled, archived or over, so it can’t take volunteer jobs. Choose an upcoming event.; This event is for Mentors only, so Parents can’t see it. Choose another event. | |
+| Job form | Add a job; Edit job; Title (For example: Cook dinner, Field Build Day helper); Note (optional) (What to bring or do, and who to ask for.); People needed (How many Parents can sign up for each time. From 1 to 20.); Time slots (optional) (Leave this empty and the job follows the event's own start and end.); Day; Start; End; Time slot {n}; Add a time slot; Remove time slot {n}; Add job; Save changes; Saving…; Cancel | |
+| Job form errors | Add a title. Parents need it to know what to do.; The title is {n} characters. Shorten it to 80 or fewer and try again. (note: 500); People needed must be a whole number from 1 to 20. Change it and try again.; Time slot {n} needs a day, a start time and an end time.; Time slot {n}: the end time must be after the start time. Change it and try again.; Time slot {n} has already passed. Choose a time in the future.; Time slot {n} is longer than 24 hours. Shorten it, or add a second slot.; A job can have at most 30 time slots. Remove some, or add a second job.; When one time slot is added to an existing job, the error says "This time slot" in place of "Time slot 1". | |
+
+### Staff: the New event step
+
+| Place | Words | Avoid |
+|---|---|---|
+| Step | Help needed from families (step name and heading); Optional. Ask Parents to bring food, cook or help at this event. You can also add jobs later on the event page.; Skip; Skip this step if no one needs to help.; Add a job; Add another job; Remove; Edit; Done; Job {n}; {job title} · {n} person/people · {k} time slot(s) or follows the event’s times (each drafted job's summary; Untitled job when it has no title) | Volunteers, Parent jobs |
+| Review | Help needed; None; {n} job(s) | |
+| The choice that adds this step on the New event page | Help needed from families; Ask Parents to bring food or help at this event | |
+| Leaving the step | Skip this step?; The job you entered will not be added. / The {n} jobs you entered will not be added.; Finish or remove the job you are editing before you continue.; Not added: this event repeats. For help at every meeting, make a Volunteer list. The jobs you entered stay here if you change your mind.; Not added: this event is for Mentors only, so Parents can’t see it. The jobs you entered stay here if you change your mind. | |
+| After the event is created but a job failed | The event was created, but "{title}" could not be added. Open the event and add it under Volunteers.; The event was created, but {n} volunteer jobs could not be added. Open the event and add them under Volunteers. | |
+
+### Refusals from the server
+
+What happened, then what to do (see [ACTIONABLE_ERRORS.md](ACTIONABLE_ERRORS.md)).
+
+| Place | Words |
+|---|---|
+| Who can sign up or manage | Only a Parent of a current student can sign up to help. If you are a Parent, ask a Coach or Travel Lead to check that your account is linked to your student.; Only a Coach or Travel Lead can do this. Ask a Coach or Travel Lead for help. |
+| Sign-up | {title} ({week or day}) is full. Go back and choose another one, or ask a Coach or Travel Lead if you can still help.; You are already signed up for {title} ({week or day}).; {title} ({week or day}) has already started. Go back and choose a later one.; This event is canceled or over, so it no longer needs volunteers. Go back and choose another one.; Choose at least one spot to sign up for.; Choose up to 20 spots at a time, then sign up again for the rest.; This event isn’t open to your student, so you can’t sign up for it. Go back and choose another one.; One of these spots was removed. / This job was removed. / This spot is no longer available. Go back and choose another one.; This spot is less than 48 hours away. To cancel, ask a Coach or Travel Lead. |
+| Posting | The title is {n} characters. Shorten it to 80 or fewer and try again.; Families per slot must be a whole number from 1 to 20. Change it and try again.; That makes {n} spots, and a list can have at most 60. Choose fewer days or a nearer end date.; {n} families are already signed up for {week or day}. Choose {n} or more, or remove a volunteer first.; This is the last spot of {title}. Remove the list instead. (or: Remove the job instead.); The end date is after this season ends on {date}. Choose an end date on or before then.; The first week would already have started. Choose a start date from tomorrow on. (chosen days: The first day would already have started. Choose a start date from tomorrow on. / The first spot would already have started. Choose a start date from tomorrow on, or a later start time.); On {day} the clocks move forward, so {time} to {time} doesn’t exist that day. Choose different times, or leave that day out.; This meeting repeats. For help at every meeting, make a Volunteer list.; This event is for Mentors only, so Parents can’t see it. Choose another event.; This event isn’t open to that Parent’s student, so they can’t volunteer for it. Choose another Parent.; That Parent is already signed up for {title} ({week or day}). |

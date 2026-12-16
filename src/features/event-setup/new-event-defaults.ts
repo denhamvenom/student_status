@@ -144,12 +144,17 @@ export function stepChecks(step: number): number[] {
   return step === EXTRAS_STEP ? [3, 7, 8] : [step]
 }
 
+/** The optional "Help needed from families" step (Coaches and Travel Leads): jobs Parents can sign up for. Last before Review. */
+export const VOLUNTEER_STEP = 10
+
 /**
  * Wizard step ids in the order shown. Every event is Basics, Who's going, Costs and Review, with Time slots only when students pick shifts and Travel only
  * for "Somewhere else". Extras is counted for other events; a Team meeting's Extras is optional and only joins once asked for.
+ * "Help needed from families" (`volunteers`) comes last before Review when the event can take volunteer jobs.
  */
-export function newEventStepOrder(choices: { shifts: boolean; noTravel: boolean; team: boolean; extras: boolean }): number[] {
+export function newEventStepOrder(choices: { shifts: boolean; noTravel: boolean; team: boolean; extras: boolean; volunteers?: boolean }): number[] {
   const slots = choices.shifts ? [6] : []
-  if (choices.team) return [0, 1, ...slots, 2, ...(choices.extras ? [EXTRAS_STEP] : []), ...(choices.noTravel ? [] : [4]), 5]
-  return [0, 1, ...slots, 2, EXTRAS_STEP, ...(choices.noTravel ? [] : [4]), 5]
+  const help = choices.volunteers ? [VOLUNTEER_STEP] : []
+  if (choices.team) return [0, 1, ...slots, 2, ...(choices.extras ? [EXTRAS_STEP] : []), ...(choices.noTravel ? [] : [4]), ...help, 5]
+  return [0, 1, ...slots, 2, EXTRAS_STEP, ...(choices.noTravel ? [] : [4]), ...help, 5]
 }

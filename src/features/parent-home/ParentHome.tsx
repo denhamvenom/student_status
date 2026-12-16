@@ -13,6 +13,7 @@ import { ParentHomeView, type ParentHomeSource } from './ParentHomeView'
 import { FinishSetupCard } from './FinishSetupCard'
 import { ParentRoomStatus } from './ParentRoomStatus'
 import { setupOpen, type SetupNext } from './logic'
+import { ParentVolunteer } from '@/features/volunteer/parent/ParentVolunteer'
 
 type Loadable<T> = T | Error | undefined
 const none: ReadonlySet<ParentHomeSource> = new Set()
@@ -58,7 +59,7 @@ export function ParentHome({ studentId, studentName, email }: { studentId: Id<'s
   const setupIsOpen = setupOpen(setupNext)
   return <div className="flex min-w-0 flex-col gap-3 md:mx-auto md:max-w-[720px] lg:max-w-none">
     {setupIsOpen && setupNext && <FinishSetupCard studentName={studentName} next={setupNext} onOpen={() => openSetup()} />}
-    <TaskSheetEmailContext.Provider value={email}><ParentHomeView studentName={studentName} now={now} summary={results.summary as Loadable<ParentHomeSummary>} announcements={results.announcements as Loadable<ParentPinnedAnnouncement[]>} finance={results.finance as Loadable<ParentHomeFinance>} events={events} retry={retry} setupOpen={setupIsOpen} setupNext={setupNext} firstLinkReady={firstLinkReady} onOpenSetup={openSetup} renderRoomStatus={eventId => <ParentRoomStatus eventId={eventId as Id<'events'>} studentId={studentId} studentName={studentName} />} /></TaskSheetEmailContext.Provider>
+    <TaskSheetEmailContext.Provider value={email}><ParentHomeView studentName={studentName} now={now} summary={results.summary as Loadable<ParentHomeSummary>} announcements={results.announcements as Loadable<ParentPinnedAnnouncement[]>} finance={results.finance as Loadable<ParentHomeFinance>} events={events} retry={retry} setupOpen={setupIsOpen} setupNext={setupNext} firstLinkReady={firstLinkReady} onOpenSetup={openSetup} renderRoomStatus={eventId => <ParentRoomStatus eventId={eventId as Id<'events'>} studentId={studentId} studentName={studentName} />} volunteer={<ParentVolunteer now={now} />} /></TaskSheetEmailContext.Provider>
     <div><AskCoachButton email={email} /></div>
   </div>
 }

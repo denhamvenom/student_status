@@ -23,6 +23,7 @@ const convexUrl = import.meta.env.VITE_CONVEX_URL
 const StudentHomePreview = import.meta.env.DEV ? lazy(() => import('./features/student-home/preview/StudentHomePreview')) : null
 const ParentHomePreview = import.meta.env.DEV ? lazy(() => import('./features/parent-home/preview/ParentHomePreview')) : null
 const MentorHomePreview = import.meta.env.DEV ? lazy(() => import('./features/mentor-home/preview/MentorHomePreview')) : null
+const VolunteerStaffPreview = import.meta.env.DEV ? lazy(() => import('./features/volunteer/staff/preview/VolunteerStaffPreview')) : null
 // next-themes renders an inline <script> for server-rendered pages; in this client-only app React never runs it and logs
 // "Encountered a script tag while rendering React component". Marking it a data block silences that; the theme is still
 // applied by ThemeProvider itself.
@@ -41,6 +42,7 @@ const router = createBrowserRouter([
   ...(StudentHomePreview?[{path:'/__student-home-preview',element:<AppErrorBoundary><Suspense fallback={null}><StudentHomePreview /></Suspense></AppErrorBoundary>}]:[]),
   ...(ParentHomePreview?[{path:'/__parent-home-preview',element:<AppErrorBoundary><Suspense fallback={null}><ParentHomePreview /></Suspense></AppErrorBoundary>}]:[]),
   ...(MentorHomePreview?[{path:'/__mentor-home-preview',element:<AppErrorBoundary><Suspense fallback={null}><MentorHomePreview /></Suspense></AppErrorBoundary>}]:[]),
+  ...(VolunteerStaffPreview?[{path:'/__volunteer-staff-preview',element:<AppErrorBoundary><Suspense fallback={null}><VolunteerStaffPreview /></Suspense></AppErrorBoundary>}]:[]),
   {path:'*',element:<AppErrorBoundary>{app}</AppErrorBoundary>},
 ])
 captureInstallPrompt()

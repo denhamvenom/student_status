@@ -1,10 +1,10 @@
 import { v } from "convex/values";
 
-export const NOTIFICATION_CATEGORIES = ["schedule", "announcements", "forms", "events", "money", "travel", "staff", "mentorEvents"] as const;
+export const NOTIFICATION_CATEGORIES = ["schedule", "announcements", "forms", "events", "money", "travel", "staff", "mentorEvents", "volunteer"] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
 export const notificationCategoryValidator = v.union(
-  v.literal("schedule"), v.literal("announcements"), v.literal("forms"), v.literal("events"), v.literal("money"), v.literal("travel"), v.literal("staff"), v.literal("mentorEvents"),
+  v.literal("schedule"), v.literal("announcements"), v.literal("forms"), v.literal("events"), v.literal("money"), v.literal("travel"), v.literal("staff"), v.literal("mentorEvents"), v.literal("volunteer"),
 );
 
 /**
@@ -23,6 +23,8 @@ export const NOTIFICATION_CATEGORY_INFO: Record<NotificationCategory, { label: s
   travel: { label: "Travel", description: "Rooming, transportation and departure details.", audiences: ["student", "parent", "staff"], urgentByDefault: false },
   staff: { label: "Staff", description: "Coach, Mentor and Travel Lead work items.", audiences: ["staff", "mentor"], urgentByDefault: false },
   // Mentors only (M4 new events they can sign up for, M5 activity on meetings they created), in the 5 PM summary. On by default.
+  // Parents only: new volunteer spots, the day-before reminder and changes to spots they signed up for. In the 5 PM summary, never urgent, on by default.
+  volunteer: { label: "Volunteering", description: "New volunteer spots, a reminder the day before, and changes to spots you signed up for.", audiences: ["parent"], urgentByDefault: false },
   mentorEvents: { label: "Meetings and events", description: "New meetings and events you can sign up for, and sign-ups on meetings you created. Sent in one summary at 5 PM.", audiences: ["mentor"], urgentByDefault: false },
 };
 
