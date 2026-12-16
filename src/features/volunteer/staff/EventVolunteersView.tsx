@@ -8,7 +8,7 @@ import { Link } from 'react-router'
 import { formatCounts } from '../format'
 import { volunteerStaffCopy } from './copy'
 import { JobFields } from './JobFields'
-import { blankJob, jobArgs, jobIssue, parseCount, slotWindow, suggestNextSlot, type JobDraft, type JobSlotDraft } from './logic'
+import { blankJob, jobArgs, jobIssue, parseCount, slotDraftOf, slotWindow, suggestNextSlot, type JobDraft, type JobSlotDraft } from './logic'
 import { StaffConfirm } from './StaffConfirm'
 import { StaffSlotRow } from './StaffSlots'
 import type { EventJob, EventJobs, SlotActions } from './types'
@@ -41,7 +41,8 @@ function JobEditor({ initial, withSlots, event, saveLabel, onSave, onCancel }: {
 
 function AddTimeSlot({ job, event, onAdd, onCancel }: { job: EventJob; event: { startsAt: number; endsAt: number }; onAdd: (window: { startsAt: number; endsAt: number }) => Promise<void>; onCancel: () => void }) {
   const fields = volunteerStaffCopy.jobForm
-  const [slot, setSlot] = useState<JobSlotDraft>(() => suggestNextSlot(event, []))
+  // One hour from the event's start, or the next one after the job's last time slot, the same length, stopping at the event's end.
+  const [slot, setSlot] = useState<JobSlotDraft>(() => suggestNextSlot(event, job.slots.filter(item => item.kind === 'time' && item.startsAt !== null && item.endsAt !== null).sort((a, b) => a.startsAt! - b.startsAt!).map(item => slotDraftOf(item.startsAt!, item.endsAt!))))
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
   async function save() {
@@ -75,7 +76,7 @@ function JobCard({ job, event, now, slotActions, jobActions, onDone, editable, c
       <span className="text-sm font-bold text-muted-foreground">{formatCounts({ filled, capacity: needed })}</span>
     </div>
     {job.note && <p className="m-0 whitespace-pre-line text-sm">{job.note}</p>}
-    <ul aria-label={`${volunteerStaffCopy.detail.spots}, ${job.title}`} className="m-0 grid list-none gap-3 p-0">{job.slots.map(slot => <StaffSlotRow key={slot.slotId} slot={slot} now={now} actions={rowActions} onDone={onDone} canAdd={canAdd} />)}</ul>
+    <ul aria-label={`${volunteerStaffCopy.detail.spots}, ${job.title}`} className="m-0 grid list-none gap-3 p-0">{job.slots.map(slot => <StaffSlotRow key={slot.slotId} slot={slot} now={now} actions={rowActions} onDone={onDone} canAdd={canAdd} raiseLabel={volunteerStaffCopy.jobForm.people} />)}</ul>
     {mode === 'edit' && <JobEditor initial={{ id: job.jobId, title: job.title, note: job.note ?? '', people: String(job.peopleNeeded), slots: [] }} withSlots={false} event={event} saveLabel={volunteerStaffCopy.jobForm.saveEdit} onCancel={() => setMode(null)}
       onSave={async draft => { await jobActions.updateJob(job.jobId, { title: draft.title, note: draft.note, peopleNeeded: parseCount(draft.people) ?? 1 }); setMode(null); onDone(copy.jobSaved) }} />}
     {mode === 'slot' && <AddTimeSlot job={job} event={event} onCancel={() => setMode(null)} onAdd={async window => { await jobActions.addTimeSlot(job.jobId, window); setMode(null); onDone(copy.slotAdded) }} />}
@@ -112,9 +113,9 @@ export function EventVolunteersView({ data, now, slotActions, jobActions, onDone
       {data === undefined && <p role="status">{copy.loading}</p>}
       {data instanceof Error && <p role="alert" className="open-text">{userFacingError(data, copy.loadFailed)}</p>}
       {ready && <>
-        {reason === 'series' && <p role="status" className="m-0 rounded-lg border border-border bg-muted/40 p-3 text-sm font-semibold">{copy.blocked.series} <Link to="/volunteer-lists/new">{copy.openList}</Link></p>}
+        {reason === 'series' && <p role="status" className="m-0 rounded-lg border border-border bg-muted/40 p-3 text-sm font-semibold">{copy.blocked.seriesBefore}<Link to="/volunteer-lists/new">{copy.blocked.seriesLink}</Link>{copy.blocked.seriesAfter}</p>}
         {closed && <p role="status" className="m-0 rounded-lg border border-border bg-muted/40 p-3 text-sm font-semibold">{copy.blocked[reason]}</p>}
-        {ready.jobs.length === 0 && !adding && <p className="m-0">{copy.none}</p>}
+        {ready.jobs.length === 0 && !adding && canAddJob && <p className="m-0">{copy.none}</p>}
         {ready.jobs.map(job => <JobCard key={job.jobId} job={job} event={ready.event} now={now} slotActions={slotActions} jobActions={jobActions} onDone={onDone} editable={!closed} canAdd={!closed} />)}
         {adding && <JobEditor initial={blankJob()} withSlots event={ready.event} saveLabel={volunteerStaffCopy.jobForm.save} onCancel={() => setAdding(false)}
           onSave={async draft => { await jobActions.addJob(jobArgs(draft)); setAdding(false); onDone(copy.jobAdded(draft.title.trim())) }} />}

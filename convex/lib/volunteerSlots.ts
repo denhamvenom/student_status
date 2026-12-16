@@ -73,19 +73,34 @@ function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
 }
 
-function checkRange(startDate: string, endDate: string, todayKey: string) {
+function checkRange(startDate: string, endDate: string, todayKey: string, seasonEndsAt?: number, seasonEndDate?: string) {
   if (!isDateKey(startDate) || !isDateKey(endDate)) fail("Choose a real start date and end date, then try again.");
   if (endDate < startDate) fail("The end date is before the start date. Choose an end date on or after the start date.");
   if (startDate < todayKey) fail("The start date has already passed. Choose today or a later date.");
+  checkWithinSeason(endDate, seasonEndsAt, seasonEndDate);
   if (daysBetween(startDate, endDate) > MAX_LIST_DAYS) fail(`A list can cover at most ${MAX_LIST_DAYS} days. Choose a nearer end date, or make a second list.`);
 }
 
 const longDate = (key: string) => new Date(`${key}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" });
 
-/** A list can't run past the end of the current season. `seasonEndsAt` is the season's end, when it has one. */
-export function checkWithinSeason(endDate: string, seasonEndsAt: number | undefined): void {
-  if (seasonEndsAt === undefined) return;
-  const seasonEnd = chicagoDateString(seasonEndsAt);
+/**
+ * The season's last day as "YYYY-MM-DD": the stored end (a season end is saved as that calendar date at 23:59:59 UTC, the same
+ * reading the repeating-meeting end date uses), or, when the season has none, the next May 31 on or after `todayKey` (the
+ * competition season ends in May; the same default as the + Team meeting fast path).
+ */
+export function effectiveSeasonEndDate(seasonEndsAt: number | undefined, todayKey: string): string {
+  if (seasonEndsAt !== undefined) return new Date(seasonEndsAt).toISOString().slice(0, 10);
+  const year = Number(todayKey.slice(0, 4)), month = Number(todayKey.slice(5, 7));
+  return `${month >= 6 ? year + 1 : year}-05-31`;
+}
+
+/**
+ * A list can't run past the end of the current season. Pass the season's stored end (`seasonEndsAt`) or an already worked-out
+ * `seasonEndDate` (see effectiveSeasonEndDate); with neither there is no limit.
+ */
+export function checkWithinSeason(endDate: string, seasonEndsAt: number | undefined, seasonEndDate?: string): void {
+  const seasonEnd = seasonEndDate ?? (seasonEndsAt === undefined ? undefined : effectiveSeasonEndDate(seasonEndsAt, endDate));
+  if (seasonEnd === undefined) return;
   if (endDate > seasonEnd) fail(`The end date is after this season ends on ${longDate(seasonEnd)}. Choose an end date on or before then.`);
 }
 
@@ -95,9 +110,8 @@ function checkSlotCount(count: number) {
 }
 
 /** "Each week": one slot per 7 days from the start date, each covering that whole week (Chicago midnight to midnight, 167 to 169 hours across DST). */
-export function weeklySlots(args: { startDate: string; endDate: string; todayKey: string; now?: number; seasonEndsAt?: number }): GeneratedSlot[] {
-  checkRange(args.startDate, args.endDate, args.todayKey);
-  checkWithinSeason(args.endDate, args.seasonEndsAt);
+export function weeklySlots(args: { startDate: string; endDate: string; todayKey: string; now?: number; seasonEndsAt?: number; seasonEndDate?: string }): GeneratedSlot[] {
+  checkRange(args.startDate, args.endDate, args.todayKey, args.seasonEndsAt, args.seasonEndDate);
   const slots: GeneratedSlot[] = [];
   for (let weekStart = args.startDate; weekStart <= args.endDate; weekStart = addDays(weekStart, 7)) {
     slots.push({ kind: "week", startsAt: chicagoMidnight(weekStart), endsAt: chicagoMidnight(addDays(weekStart, 7)), allDay: true });
@@ -114,9 +128,8 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const clock = (time: string) => { const [h, m] = time.split(":").map(Number); return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
 
 /** "On chosen days": one slot per chosen weekday (0 = Sunday) between the dates, inclusive; all day unless a time window is given. */
-export function chosenDaySlots(args: { startDate: string; endDate: string; weekdays: number[]; startTime?: string | null; endTime?: string | null; todayKey: string; now?: number; seasonEndsAt?: number }): GeneratedSlot[] {
-  checkRange(args.startDate, args.endDate, args.todayKey);
-  checkWithinSeason(args.endDate, args.seasonEndsAt);
+export function chosenDaySlots(args: { startDate: string; endDate: string; weekdays: number[]; startTime?: string | null; endTime?: string | null; todayKey: string; now?: number; seasonEndsAt?: number; seasonEndDate?: string }): GeneratedSlot[] {
+  checkRange(args.startDate, args.endDate, args.todayKey, args.seasonEndsAt, args.seasonEndDate);
   const weekdays = new Set(args.weekdays);
   if (!weekdays.size || args.weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6)) fail("Choose at least one day of the week.");
   const hasTime = !!args.startTime || !!args.endTime;

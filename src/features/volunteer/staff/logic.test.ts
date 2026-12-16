@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { zonedWallTimeToUtc } from '../../../../shared/chicago-time'
-import { blankJob, effectiveEndDate, effectiveStartDate, emptyListDraft, familiesIssue, jobArgs, jobIssue, listCreateArgs, listStepIssue, nextMondayKey, parseCount, previewListSlots, type JobDraft, type ListContext, type ListDraft } from './logic'
+import { blankJob, dateRangeLabel, effectiveEndDate, effectiveStartDate, emptyListDraft, endForWeeks, endIsCapped, expectedSpotCount, familiesIssue, jobArgs, jobIssue, listCreateArgs, listStepIssue, listStepProblems, nextMondayKey, parseCount, parseWeeks, previewListSlots, suggestNextSlot, weeksBetween, weeksShown, type JobDraft, type ListContext, type ListDraft } from './logic'
 
 // Tuesday, January 5, 2027, 9:00 AM in Chicago.
 const now = zonedWallTimeToUtc('2027-01-05', '09:00')
@@ -31,12 +31,47 @@ describe('default dates', () => {
   ] as const)('start: %s', (_name, change, expected) => expect(effectiveStartDate(draft(change as Partial<ListDraft>), ctx)).toBe(expected))
 
   it.each([
-    ['nine weeks after the first week', ctx, {}, '2027-03-15'],
-    ['follows a picked start date', ctx, { startDate: '2027-02-01' }, '2027-04-05'],
-    ['never after the season end', { now, seasonEndsAt: zonedWallTimeToUtc('2027-02-28', '12:00') }, {}, '2027-02-28'],
-    ['the season end does not shorten an earlier end', { now, seasonEndsAt: zonedWallTimeToUtc('2027-06-30', '12:00') }, {}, '2027-03-15'],
-    ['a picked end date is kept even past the season (the server refuses it)', { now, seasonEndsAt: zonedWallTimeToUtc('2027-02-28', '12:00') }, { endDate: '2027-05-01' }, '2027-05-01'],
+    ['ten weeks end on the Sunday of the tenth week', ctx, {}, '2027-03-21'],
+    ['follows a picked start date', ctx, { startDate: '2027-02-01' }, '2027-04-11'],
+    ['follows How many weeks', ctx, { weeks: '8' }, '2027-03-07'],
+    ['falls back to ten weeks while How many weeks is not a number', ctx, { weeks: '' }, '2027-03-21'],
+    ['never after the season end', { now, seasonEndDate: '2027-02-28' }, {}, '2027-02-28'],
+    ['the season end does not shorten an earlier end', { now, seasonEndDate: '2027-06-30' }, {}, '2027-03-21'],
+    ['a typed end date is kept even past the season (the server refuses it)', { now, seasonEndDate: '2027-02-28' }, { endDate: '2027-05-01' }, '2027-05-01'],
   ] as const)('end: %s', (_name, context, change, expected) => expect(effectiveEndDate(draft(change as Partial<ListDraft>), context)).toBe(expected))
+
+  it.each([
+    ['inside the season', { now, seasonEndDate: '2027-06-30' }, {}, false],
+    ['past the season end', { now, seasonEndDate: '2027-02-28' }, {}, true],
+    ['a typed end date is never "capped"', { now, seasonEndDate: '2027-02-28' }, { endDate: '2027-05-01' }, false],
+    ['no season end known', ctx, { weeks: '60' }, false],
+  ] as const)('capped: %s', (_name, context, change, expected) => expect(endIsCapped(draft(change as Partial<ListDraft>), context)).toBe(expected))
+})
+
+describe('How many weeks and the end date follow each other', () => {
+  it.each([
+    ['one week', '2027-01-11', 1, '2027-01-17'],
+    ['eight weeks', '2026-12-21', 8, '2027-02-14'],
+    ['sixty weeks', '2027-01-11', 60, '2028-03-05'],
+  ])('%s from %s', (_name, start, weeks, end) => {
+    expect(endForWeeks(start, weeks)).toBe(end)
+    expect(weeksBetween(start, end)).toBe(weeks)
+  })
+
+  it.each([
+    ['a part week counts as a week', '2027-01-11', '2027-01-18', 2],
+    ['the same day is one week', '2027-01-11', '2027-01-11', 1],
+    ['an end before the start is none', '2027-01-11', '2027-01-10', 0],
+    ['a missing date is none', '2027-01-11', '', 0],
+  ])('%s', (_name, start, end, weeks) => expect(weeksBetween(start, end)).toBe(weeks))
+
+  it.each([['8', 8], ['60', 60], ['0', null], ['61', null], ['', null], ['2.5', null]])('parseWeeks %j', (text, expected) => expect(parseWeeks(text)).toBe(expected))
+
+  it('shows what was typed, or the weeks a typed end date covers', () => {
+    expect(weeksShown(draft({ weeks: '8' }), ctx)).toBe('8')
+    expect(weeksShown(draft({ endDate: '2027-02-14', startDate: '2026-12-21' }), ctx)).toBe('8')
+    expect(weeksShown(draft({ endDate: '' }), ctx)).toBe('')
+  })
 })
 
 describe('previewListSlots', () => {
@@ -47,8 +82,14 @@ describe('previewListSlots', () => {
     expect(preview.ok && preview.labels[9]).toBe('Week of Mon, Mar 15')
   })
 
+  it('makes as many weekly spots as How many weeks asks for', () => {
+    const preview = previewListSlots(draft({ weeks: '8' }), ctx)
+    expect(preview.ok && preview.labels).toHaveLength(8)
+    expect(preview.ok && preview.labels[7]).toBe('Week of Mon, Mar 1')
+  })
+
   it('stops at the season end', () => {
-    const preview = previewListSlots(draft(), { now, seasonEndsAt: zonedWallTimeToUtc('2027-02-07', '12:00') })
+    const preview = previewListSlots(draft(), { now, seasonEndDate: '2027-02-07' })
     expect(preview.ok && preview.labels).toEqual(['Week of Mon, Jan 11', 'Week of Mon, Jan 18', 'Week of Mon, Jan 25', 'Week of Mon, Feb 1'])
   })
 
@@ -63,18 +104,39 @@ describe('previewListSlots', () => {
   })
 
   it.each([
-    ['no days chosen', { repeat: 'chosenDays', weekdays: [] }, ctx, 'Choose at least one day of the week.'],
-    ['an end date before the start', { endDate: '2027-01-04' }, ctx, 'The end date is before the start date. Choose an end date on or after the start date.'],
-    ['a start in the past', { startDate: '2027-01-04', endDate: '2027-02-01' }, ctx, 'The start date has already passed. Choose today or a later date.'],
-    ['no spot between the dates', { repeat: 'chosenDays', weekdays: [1], startDate: '2027-01-06', endDate: '2027-01-08' }, ctx, 'No spots fall between those dates. Change the dates or the days you chose and try again.'],
-    ['a first week that has already started', { startDate: '2027-01-05' }, ctx, 'The first week would already have started. Choose a start date from tomorrow on.'],
-  ] as const)('says what to change for %s', (_name, change, context, message) => {
-    expect(previewListSlots(draft(change as Partial<ListDraft>), context)).toEqual({ ok: false, message })
+    ['no days chosen', { repeat: 'chosenDays', weekdays: [] }, ctx, 'Choose at least one day of the week.', 'days'],
+    ['an end date before the start', { endDate: '2027-01-04' }, ctx, 'The end date is before the start date. Choose an end date on or after the start date.', 'endDate'],
+    ['a start in the past', { startDate: '2027-01-04', endDate: '2027-02-01' }, ctx, 'The start date has already passed. Choose today or a later date.', 'startDate'],
+    ['no spot between the dates', { repeat: 'chosenDays', weekdays: [1], startDate: '2027-01-06', endDate: '2027-01-08' }, ctx, 'No spots fall between those dates. Change the dates or the days you chose and try again.', 'days'],
+    ['a first week that has already started', { startDate: '2027-01-05' }, ctx, 'The first week would already have started. Choose a start date from tomorrow on.', 'startDate'],
+  ] as const)('says what to change for %s, and which field it is about', (_name, change, context, message, field) => {
+    expect(previewListSlots(draft(change as Partial<ListDraft>), context)).toEqual({ ok: false, message, field })
   })
 
   it('refuses an end date after the season ends', () => {
-    const preview = previewListSlots(draft({ endDate: '2027-05-03' }), { now, seasonEndsAt: zonedWallTimeToUtc('2027-02-28', '12:00') })
+    const preview = previewListSlots(draft({ endDate: '2027-05-03' }), { now, seasonEndDate: '2027-02-28' })
+    expect(!preview.ok && preview.field).toBe('endDate')
     expect(!preview.ok && preview.message).toMatch(/^The end date is after this season ends on February 28, 2027\./)
+  })
+})
+
+describe('listStepProblems', () => {
+  const fields = (step: 'what' | 'when', change: Partial<ListDraft>) => listStepProblems(step, draft(change), ctx).map(problem => problem.field)
+
+  it.each([
+    ['What: title, place and note at once', 'what', { title: ' ', place: 'y'.repeat(121), note: 'n'.repeat(501) }, ['title', 'place', 'note']],
+    ['What: only the title', 'what', { title: '' }, ['title']],
+    ['When: How many weeks and Families per slot at once', 'when', { weeks: '0', families: '0' }, ['weeks', 'families']],
+    ['When: no days and half a time window', 'when', { repeat: 'chosenDays', weekdays: [], startTime: '16:00' }, ['days', 'times']],
+    ['When: a refused date is listed once, with the field it is about', 'when', { startDate: '2027-01-05' }, ['startDate']],
+    ['When: a refused date plus Families per slot', 'when', { startDate: '2027-01-05', families: '99' }, ['startDate', 'families']],
+    ['When: an emptied end date is not also run through the preview', 'when', { endDate: '' }, ['endDate']],
+    ['When: all good', 'when', {}, []],
+  ] as const)('%s', (_name, step, change, expected) => expect(fields(step, change as Partial<ListDraft>)).toEqual(expected))
+
+  it('never lists the same message twice', () => {
+    const messages = listStepProblems('when', draft({ repeat: 'chosenDays', weekdays: [], startTime: '18:00', endTime: '16:00', families: '0', weeks: 'x' }), ctx).map(problem => problem.message)
+    expect(new Set(messages).size).toBe(messages.length)
   })
 })
 
@@ -88,8 +150,8 @@ describe('listStepIssue', () => {
     ['when', { repeat: 'chosenDays', weekdays: [1], startTime: '18:00', endTime: '16:00' }, 'The end time must be after the start time. Change it and try again.'],
     ['when', { startDate: '' }, 'Choose a start date.'],
     ['when', { endDate: '' }, 'Choose an end date.'],
+    ['when', { weeks: '61' }, 'How many weeks must be a whole number from 1 to 60. Change it and try again.'],
     ['when', { families: '0' }, 'Families per slot must be a whole number from 1 to 20. Change it and try again.'],
-    ['when', { startDate: '2027-01-05' }, 'The first week would already have started. Choose a start date from tomorrow on.'],
   ] as const)('%s: %o', (step, change, message) => expect(listStepIssue(step, draft(change as Partial<ListDraft>), ctx)).toBe(message))
 
   it.each([['what', {}], ['when', {}], ['when', { families: '3' }], ['review', {}]] as const)('accepts a good %s step', (step, change) => {
@@ -102,10 +164,28 @@ describe('listStepIssue', () => {
   })
 })
 
+describe('expectedSpotCount', () => {
+  it.each([
+    ['weekly, ten weeks', { repeat: 'weekly', weekdays: [], startDate: '2026-12-21', endDate: '2027-02-28' }, 10],
+    ['weekly, one week', { repeat: 'weekly', weekdays: [], startDate: '2027-01-11', endDate: '2027-01-17' }, 1],
+    ['chosen days', { repeat: 'chosenDays', weekdays: [2, 4], startDate: '2027-01-12', endDate: '2027-01-21' }, 4],
+    ['an end before the start', { repeat: 'weekly', weekdays: [], startDate: '2027-01-12', endDate: '2027-01-01' }, null],
+    ['missing dates', { repeat: 'weekly', weekdays: [], startDate: null, endDate: null }, null],
+  ] as const)('%s', (_name, list, expected) => expect(expectedSpotCount({ ...list, weekdays: [...list.weekdays] })).toBe(expected))
+})
+
+describe('date ranges', () => {
+  it.each([
+    ['inside one year, no year', '2027-01-12', '2027-03-16', false, 'Tue, Jan 12 to Tue, Mar 16'],
+    ['across a year end, both years', '2026-12-21', '2027-02-14', false, 'Mon, Dec 21, 2026 to Sun, Feb 14, 2027'],
+    ['always with the year on Review', '2027-01-12', '2027-03-16', true, 'Tue, Jan 12, 2027 to Tue, Mar 16, 2027'],
+  ])('%s', (_name, start, end, always, expected) => expect(dateRangeLabel(start, end, always)).toBe(expected))
+})
+
 describe('listCreateArgs', () => {
   it('sends the defaulted dates and only what the server needs for an Each week list', () => {
     expect(listCreateArgs(draft({ title: '  Snacks   and drinks ', place: 'The build site', families: '2' }), ctx)).toEqual({
-      title: 'Snacks and drinks', place: 'The build site', startDate: '2027-01-11', endDate: '2027-03-15', repeat: 'weekly', familiesPerSlot: 2,
+      title: 'Snacks and drinks', place: 'The build site', startDate: '2027-01-11', endDate: '2027-03-21', repeat: 'weekly', familiesPerSlot: 2,
     })
   })
 
@@ -142,4 +222,33 @@ describe('event jobs', () => {
       { startsAt: zonedWallTimeToUtc('2027-01-09', '13:00'), endsAt: zonedWallTimeToUtc('2027-01-09', '15:00') },
     ])
   })
+})
+
+describe('suggestNextSlot', () => {
+  const event = { startsAt: zonedWallTimeToUtc('2027-01-06', '10:00'), endsAt: zonedWallTimeToUtc('2027-01-06', '15:00') }
+  const slot = (start: string, end: string, date = '2027-01-06') => ({ id: 's', date, start, end })
+  const times = (suggested: { date: string; start: string; end: string }) => [suggested.date, suggested.start, suggested.end]
+
+  it.each([
+    ['the first slot is one hour from the event start', [], ['2027-01-06', '10:00', '11:00']],
+    ['the next starts where the last ended, same length', [slot('10:00', '11:00')], ['2027-01-06', '11:00', '12:00']],
+    ['it keeps a longer length', [slot('10:00', '11:30')], ['2027-01-06', '11:30', '13:00']],
+    ['it uses the last slot, not the first', [slot('10:00', '11:00'), slot('12:00', '13:00')], ['2027-01-06', '13:00', '14:00']],
+    ['it stops at the event end', [slot('13:30', '14:30')], ['2027-01-06', '14:30', '15:00']],
+    ['with no time left it comes back empty to fill in', [slot('14:00', '15:00')], ['2027-01-06', '', '']],
+    ['an unfinished slot is skipped', [slot('10:00', '11:00'), slot('', '')], ['2027-01-06', '11:00', '12:00']],
+  ])('%s', (_name, slots, expected) => expect(times(suggestNextSlot(event, slots))).toEqual(expected))
+
+  it('stops at midnight on a night event and carries on the next day', () => {
+    const night = { startsAt: zonedWallTimeToUtc('2027-01-06', '22:00'), endsAt: zonedWallTimeToUtc('2027-01-07', '08:00') }
+    const first = suggestNextSlot(night, [])
+    expect(times(first)).toEqual(['2027-01-06', '22:00', '23:00'])
+    expect(times(suggestNextSlot(night, [first]))).toEqual(['2027-01-06', '23:00', '23:59'])
+  })
+
+  it('is one hour or the whole event, whichever is shorter', () => {
+    expect(times(suggestNextSlot({ startsAt: zonedWallTimeToUtc('2027-01-06', '10:00'), endsAt: zonedWallTimeToUtc('2027-01-06', '10:30') }, []))).toEqual(['2027-01-06', '10:00', '10:30'])
+  })
+
+  it('is empty when the event is not known', () => expect(times(suggestNextSlot(null, []))).toEqual(['', '', '']))
 })

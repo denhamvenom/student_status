@@ -38,13 +38,15 @@ function NewVolunteerListPage() {
   const create = useMutation(api.volunteerStaff.createList)
   const navigate = useNavigate()
   const now = useStartedAt()
+  // The wizard waits for the season's last day, so its default end date never runs past it.
+  const season = useQuery(api.volunteerStaff.seasonEnd, { asOf: now })
   return <div className="grid gap-4">
     <PageHead title={volunteerStaffCopy.wizard.title} />
-    <div className="card">
-      <NewVolunteerListWizard now={now} onCancel={() => navigate(LISTS_PATH)}
+    {season === undefined ? <p role="status">{volunteerStaffCopy.wizard.loading}</p> : <div className="card">
+      <NewVolunteerListWizard now={now} seasonEndDate={season.seasonEndDate} onCancel={() => navigate(LISTS_PATH)}
         onCreate={args => create(args)}
         onPosted={(title, count, jobId) => { toast.success(volunteerStaffCopy.wizard.posted(title, count)); navigate(`${LISTS_PATH}/${jobId}`) }} />
-    </div>
+    </div>}
   </div>
 }
 

@@ -2,7 +2,6 @@ import { makeFunctionReference } from "convex/server";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
-import { eventVisibleToStudents } from "./lib/eventAudience";
 import { parentUserIdsForStudents } from "./lib/notify";
 import { chicagoDayWindow, chicagoParts } from "./lib/reminderSchedule";
 import { currentStudentsOfParent, deleteSignup, eventIsForParent, eventOpenForVolunteers, labelFor, liveSlots, notifyJobStaff, slotTimes } from "./lib/volunteerData";
@@ -24,6 +23,7 @@ type JobKind = "list" | "eventJob";
 const announceRef = makeFunctionReference<"mutation", { jobId: Id<"volunteerJobs">; cursor: string | null }, null>("volunteerNotices:announceNew");
 const remindSlotsRef = makeFunctionReference<"mutation", { now: number; cursor: string | null }, null>("volunteerNotices:remindSlots");
 const sweepRef = makeFunctionReference<"mutation", { now: number; kind: JobKind; cursor: string | null; remind: boolean }, null>("volunteerNotices:sweepEligibility");
+const remindRunRef = makeFunctionReference<"mutation", { now: number }, null>("volunteerNotices:remindRun");
 
 async function activeSeasonOrNull(ctx: MutationCtx) {
   return await ctx.db.query("seasons").withIndex("by_status", q => q.eq("status", "active")).unique();
@@ -42,7 +42,7 @@ export const announceNew = internalMutation({
     if (job.eventId && (!event || event.cancelled || event.archived || event.audienceKind === "mentorsOnly")) return null;
     const page = await ctx.db.query("students").withIndex("by_seasonId_and_active", q => q.eq("seasonId", job.seasonId).eq("active", true)).paginate({ numItems: STUDENTS_PER_PAGE, cursor: args.cursor });
     const students = event ? [] as Doc<"students">[] : page.page;
-    if (event) for (const student of page.page) if (await eventVisibleToStudents(ctx, event, [student], new Set())) students.push(student);
+    if (event) for (const student of page.page) if (await eventIsForParent(ctx, event, [student])) students.push(student);
     const userIds = await parentUserIdsForStudents(ctx, students.map(student => student._id));
     if (userIds.length) {
       // No count in the text: new spots from several jobs coalesce into one summary line.
@@ -56,18 +56,39 @@ export const announceNew = internalMutation({
   },
 });
 
+/** How long after the 4 PM start the reminders run on their own if the sweep has not reached them (still well before the 5 PM summary). */
+const REMINDER_FALLBACK_MS = 20 * 60_000;
+
 /**
  * Hourly cron. Every hour it starts the eligibility sweep; in the 4 PM Chicago hour (DST-safe) the sweep ends by queuing
- * tomorrow's reminders, so reminders never go to a Parent who no longer qualifies.
+ * tomorrow's reminders, so reminders normally never go to a Parent who no longer qualifies. A reminder run is also scheduled on its own
+ * 20 minutes later: if a sweep page failed, the chain stops, and without this that day's reminders would be lost. Reminders are
+ * idempotent (`reminderSentAt`), so the two runs never send twice.
  */
 export const hourly = internalMutation({
   args: {}, returns: v.null(),
   handler: async ctx => {
     const now = Date.now();
-    await ctx.scheduler.runAfter(0, sweepRef, { now, kind: "list", cursor: null, remind: chicagoParts(now).hour === REMINDER_HOUR });
+    const remind = chicagoParts(now).hour === REMINDER_HOUR;
+    await ctx.scheduler.runAfter(0, sweepRef, { now, kind: "list", cursor: null, remind });
+    if (remind) await ctx.scheduler.runAfter(REMINDER_FALLBACK_MS, remindRunRef, { now });
     return null;
   },
 });
+
+/** Queues tomorrow's reminders (the sweep's last step, or the fallback after it). Safe to run twice. */
+export const remindRun = internalMutation({
+  args: { now: v.number() }, returns: v.null(),
+  handler: async (ctx, args) => {
+    await queueReminders(ctx, args.now);
+    return null;
+  },
+});
+
+async function queueReminders(ctx: MutationCtx, now: number): Promise<void> {
+  await ctx.scheduler.runAfter(0, remindSlotsRef, { now, cursor: null });
+  await remindEventSlots(ctx, now);
+}
 
 /**
  * Frees future spots held by a Parent who no longer qualifies: no longer a linked Parent of an active current-season student
@@ -109,10 +130,7 @@ export const sweepEligibility = internalMutation({
     }
     if (!page.isDone) await ctx.scheduler.runAfter(0, sweepRef, { ...args, cursor: page.continueCursor });
     else if (args.kind === "list") await ctx.scheduler.runAfter(0, sweepRef, { ...args, kind: "eventJob", cursor: null });
-    else if (args.remind) {
-      await ctx.scheduler.runAfter(0, remindSlotsRef, { now: args.now, cursor: null });
-      await remindEventSlots(ctx, args.now);
-    }
+    else if (args.remind) await queueReminders(ctx, args.now);
     return null;
   },
 });

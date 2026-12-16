@@ -24,24 +24,25 @@ const NAMES = ['Alex Rivera', 'Sam Okafor', 'Jordan Lee', 'Priya Natarajan', 'Ca
 const STUDENTS = [['Jamie Rivera'], ['Quinn Okafor', 'Avery Okafor'], ['Rowan Lee'], ['Dev Natarajan'], ['Sky Moreau'], ['Parker Brooks'], ['Emery Ellis'], ['Finley Chen']]
 const parents: ParentOption[] = NAMES.map((name, index) => ({ userId: `parent-${index}` as Id<'appUsers'>, name, studentNames: STUDENTS[index] }))
 
-const WEEKS = ['2027-01-12', '2027-01-19', '2027-01-26', '2027-02-02', '2027-02-09', '2027-02-16', '2027-02-23', '2027-03-02', '2027-03-09', '2027-03-16']
+const WEEKS = ['2026-12-21', '2026-12-28', '2027-01-04', '2027-01-11', '2027-01-18', '2027-01-25', '2027-02-01', '2027-02-08', '2027-02-15', '2027-02-22']
 const slotFor = (index: number, kind: StaffSlot['kind'], startsAt: number, endsAt: number, allDay: boolean, capacity: number, names: string[]): StaffSlot => ({
   slotId: `slot-${kind}-${index}` as Id<'volunteerSlots'>, kind, startsAt, endsAt, allDay, filled: names.length, capacity, spotsLeft: Math.max(0, capacity - names.length), full: names.length >= capacity,
   volunteers: names.map((name, n) => ({ signupId: `signup-${kind}-${index}-${n}` as Id<'volunteerSignups'>, userId: `parent-${NAMES.indexOf(name)}` as Id<'appUsers'>, name, addedByStaff: n === 1 && index === 2 })),
 })
-const weekSlots = (): StaffSlot[] => WEEKS.map((week, index) => slotFor(index, 'week', day(week, '00:00'), day(WEEKS[index + 1] ?? '2027-03-23', '00:00'), true, 2, index === 0 ? [NAMES[0], NAMES[1]] : index === 1 ? [NAMES[2]] : index === 2 ? [NAMES[3], NAMES[4]] : []))
+// The week of Jan 25 was removed (spring break stand-in), so the dates cover ten weeks but the list has nine spots.
+const weekSlots = (): StaffSlot[] => WEEKS.map((week, index) => slotFor(index, 'week', day(week, '00:00'), day(WEEKS[index + 1] ?? '2027-03-01', '00:00'), true, 2, index === 0 ? [NAMES[0], NAMES[1]] : index === 1 ? [NAMES[2]] : index === 2 ? [NAMES[3], NAMES[4]] : [])).filter((_slot, index) => index !== 5)
 
-const listBase = { place: 'The build site', note: 'Individually wrapped snacks and water, please. No nuts. Drop off at the front door by 4 PM.', repeat: 'weekly' as const, weekdays: [], startDate: '2027-01-12', endDate: '2027-03-16', startTime: null, endTime: null }
+const listBase = { place: 'The build site', note: 'Individually wrapped snacks and water, please. No nuts. Drop off at the front door by 4 PM.', repeat: 'weekly' as const, weekdays: [], startDate: '2026-12-21', endDate: '2027-02-28', startTime: null, endTime: null, seasonEndDate: '2027-05-31' }
 const detailFixture = (): ListDetail => ({ list: { jobId: jobIdOf('list-1'), title: 'Snacks and drinks', familiesPerSlot: 2, createdByName: 'Coach Dana', createdAt: day('2026-12-16'), ...listBase }, slots: weekSlots() })
 const summaries = (): ListSummary[] => [
-  { jobId: jobIdOf('list-1'), title: 'Snacks and drinks', ...listBase, familiesPerSlot: 2, slotCount: 10, upcomingSlotCount: 10, upcomingFilled: 5, upcomingCapacity: 20, nextSlotStartsAt: day('2027-01-12', '00:00'), lastSlotEndsAt: day('2027-03-23', '00:00'), createdByName: 'Coach Dana', createdAt: day('2026-12-16') },
-  { jobId: jobIdOf('list-2'), title: 'Field Build Day lunch', place: 'Shop', note: null, repeat: 'chosenDays', weekdays: [6], startDate: '2027-01-09', endDate: '2027-02-06', startTime: '11:00', endTime: '13:00', familiesPerSlot: 3, slotCount: 5, upcomingSlotCount: 5, upcomingFilled: 15, upcomingCapacity: 15, nextSlotStartsAt: day('2027-01-09', '11:00'), lastSlotEndsAt: day('2027-02-06', '13:00'), createdByName: 'Coach Dana', createdAt: day('2026-12-14') },
+  { jobId: jobIdOf('list-1'), title: 'Snacks and drinks', ...listBase, familiesPerSlot: 2, slotCount: 9, upcomingSlotCount: 9, upcomingFilled: 5, upcomingCapacity: 18, nextSlotStartsAt: day('2026-12-21', '00:00'), lastSlotEndsAt: day('2027-03-01', '00:00'), createdByName: 'Coach Dana', createdAt: day('2026-12-16') },
+  { jobId: jobIdOf('list-2'), title: 'Field Build Day lunch', place: 'Shop', note: null, repeat: 'chosenDays', weekdays: [6], startDate: '2027-01-09', endDate: '2027-02-06', startTime: '11:00', endTime: '13:00', seasonEndDate: '2027-05-31', familiesPerSlot: 3, slotCount: 5, upcomingSlotCount: 5, upcomingFilled: 15, upcomingCapacity: 15, nextSlotStartsAt: day('2027-01-09', '11:00'), lastSlotEndsAt: day('2027-02-06', '13:00'), createdByName: 'Coach Dana', createdAt: day('2026-12-14') },
 ]
 
 const eventWindow = { eventId: 'event-1' as Id<'events'>, name: 'Regional Qualifier', startsAt: day('2027-03-04', '07:30'), endsAt: day('2027-03-06', '17:00'), place: 'Convention Center', canceled: false, jobsBlockedReason: null as EventJobs['event']['jobsBlockedReason'] }
-const eventFixture = (reason: EventJobs['event']['jobsBlockedReason'] = null): EventJobs => ({
+const eventFixture = (reason: EventJobs['event']['jobsBlockedReason'] = null, empty = false): EventJobs => ({
   event: { ...eventWindow, jobsBlockedReason: reason, ...(reason === 'series' ? { name: 'Tuesday build meeting' } : reason === 'ended' ? { name: 'Fall Kickoff Cookout' } : {}) },
-  jobs: [
+  jobs: empty ? [] : [
     { jobId: jobIdOf('job-1'), title: 'Cook dinner for the pit crew', note: 'Feeds about 25. Bring it hot to the pit area by 5:30 PM.', peopleNeeded: 1, followsEvent: false, slots: [
       slotFor(10, 'time', day('2027-03-04', '16:30'), day('2027-03-04', '19:00'), false, 1, [NAMES[5]]), slotFor(11, 'time', day('2027-03-05', '16:30'), day('2027-03-05', '19:00'), false, 1, [])] },
     { jobId: jobIdOf('job-2'), title: 'Chaperone at the hotel', note: null, peopleNeeded: 2, followsEvent: true, slots: [slotFor(12, 'event', eventWindow.startsAt, eventWindow.endsAt, false, 2, [NAMES[6]])] },
@@ -49,9 +50,9 @@ const eventFixture = (reason: EventJobs['event']['jobsBlockedReason'] = null): E
 })
 
 let counter = 0
-function useDemo(reason: EventJobs['event']['jobsBlockedReason']) {
+function useDemo(reason: EventJobs['event']['jobsBlockedReason'], empty: boolean) {
   const [detail, setDetail] = useState(detailFixture)
-  const [event, setEvent] = useState(() => eventFixture(reason))
+  const [event, setEvent] = useState(() => eventFixture(reason, empty))
   const mapSlots = (change: (slot: StaffSlot) => StaffSlot) => {
     setDetail(prior => ({ ...prior, slots: prior.slots.map(change) }))
     setEvent(prior => ({ ...prior, jobs: prior.jobs.map(job => ({ ...job, slots: job.slots.map(change) })) }))
@@ -85,7 +86,7 @@ function useDemo(reason: EventJobs['event']['jobsBlockedReason']) {
 }
 
 const views = ['lists', 'new', 'detail', 'event', 'newEvent'] as const
-const variants = ['normal', 'series', 'ended'] as const
+const variants = ['normal', 'series', 'seriesEmpty', 'ended'] as const
 type View = typeof views[number]
 
 export default function VolunteerStaffPreview() {
@@ -96,7 +97,7 @@ export default function VolunteerStaffPreview() {
   const { setTheme } = useTheme()
   useEffect(() => { setTheme(theme) }, [setTheme, theme])
   const variant = variants.includes(params.get('variant') as typeof variants[number]) ? params.get('variant') as typeof variants[number] : 'normal'
-  const demo = useDemo(variant === 'series' ? 'series' : variant === 'ended' ? 'ended' : null)
+  const demo = useDemo(variant === 'series' || variant === 'seriesEmpty' ? 'series' : variant === 'ended' ? 'ended' : null, variant === 'seriesEmpty')
   const now = useMemo(() => Date.now(), [])
   const [drafts, setDrafts] = useState<JobDraft[]>([])
   const useFictionalParents = (search: string) => parents.filter(parent => parent.name.toLowerCase().includes(search.toLowerCase()))
@@ -107,7 +108,7 @@ export default function VolunteerStaffPreview() {
   return <ParentSearchContext.Provider value={useFictionalParents}>
     <main className="app-content" style={{ padding: 14, maxWidth: 960, margin: '0 auto' }}>
       {view === 'lists' && <VolunteerListsView lists={summaries()} />}
-      {view === 'new' && <div className="grid gap-4"><h1>{volunteerStaffCopy.wizard.title}</h1><div className="card"><NewVolunteerListWizard now={now} onCancel={() => toast('Cancel pressed')} onCreate={async args => { await new Promise(resolve => window.setTimeout(resolve, 300)); return { slotCount: args.repeat === 'weekly' ? 10 : 4, jobId: 'list-1' } }} onPosted={(title, count) => toast.success(volunteerStaffCopy.wizard.posted(title, count))} /></div></div>}
+      {view === 'new' && <div className="grid gap-4"><h1>{volunteerStaffCopy.wizard.title}</h1><div className="card"><NewVolunteerListWizard now={now} seasonEndDate={params.get('season') ?? '2027-05-31'} onCancel={() => toast('Cancel pressed')} onCreate={async args => { await new Promise(resolve => window.setTimeout(resolve, 300)); return { slotCount: args.repeat === 'weekly' ? 10 : 4, jobId: 'list-1' } }} onPosted={(title, count) => toast.success(volunteerStaffCopy.wizard.posted(title, count))} /></div></div>}
       {view === 'detail' && <VolunteerListDetailView detail={demo.detail} now={now} actions={demo.slotActions} onDone={message => { toast.success(message) }} onEdit={async () => undefined} onRemoveList={async () => { toast.success('Removed (preview only)') }} />}
       {view === 'event' && <div className="grid gap-4"><h1>{demo.event.event.name}</h1><EventVolunteersView data={demo.event} now={now} slotActions={demo.slotActions} jobActions={demo.jobActions} onDone={message => { toast.success(message) }} /></div>}
       {view === 'newEvent' && <div className="grid gap-4"><h1>{volunteerStaffCopy.newEvent.heading}</h1><div className="card"><NewEventHelpStep jobs={drafts} onJobs={setDrafts} event={{ startsAt: eventWindow.startsAt, endsAt: eventWindow.endsAt }} onSkip={() => { setDrafts([]); toast('Skipped') }} /><p className="muted" style={{ marginTop: 12 }}>{drafts.length ? `${drafts.length} to add: ${JSON.stringify(drafts.map(job => jobArgs(job).title))}` : ''}</p></div></div>}

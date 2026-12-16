@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { chicagoMidnight } from "../../shared/chicago-time";
 import {
-  canCancel, cancelDeadline, checkCapacity, chosenDaySlots, cleanNote, cleanText, countsLabel, slotCounts, slotLabel, todayKeyAt, weeklySlots, HOUR_MS, MAX_NOTE, MAX_SLOTS_PER_LIST, MAX_TITLE,
+  canCancel, cancelDeadline, checkCapacity, chosenDaySlots, cleanNote, cleanText, countsLabel, effectiveSeasonEndDate, slotCounts, slotLabel, todayKeyAt, weeklySlots, HOUR_MS, MAX_NOTE, MAX_SLOTS_PER_LIST, MAX_TITLE,
 } from "./volunteerSlots";
 
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 16) + "Z";
@@ -140,4 +140,18 @@ describe("the season’s end", () => {
     else expect(run).toThrow("after this season ends on May 31, 2027. Choose an end date on or before then.");
   });
   it("has no limit when the season has no end date", () => expect(weeklySlots({ startDate: "2027-05-03", endDate: "2027-12-31", todayKey: "2027-05-01" })).not.toHaveLength(0));
+});
+
+describe("the season's last day", () => {
+  it.each([
+    ["a stored end (saved as that day at 23:59:59 UTC)", Date.parse("2027-05-31T23:59:59Z"), "2026-12-16", "2027-05-31"],
+    ["no stored end, in December", undefined, "2026-12-16", "2027-05-31"],
+    ["no stored end, in April", undefined, "2027-04-10", "2027-05-31"],
+    ["no stored end, on May 31", undefined, "2027-05-31", "2027-05-31"],
+    ["no stored end, in June", undefined, "2027-06-01", "2028-05-31"],
+  ])("%s", (_name, endsAt, today, expected) => expect(effectiveSeasonEndDate(endsAt, today)).toBe(expected));
+  it("refuses a list past the worked-out date", () => {
+    expect(() => weeklySlots({ startDate: "2027-05-03", endDate: "2027-06-07", todayKey: "2027-05-01", seasonEndDate: "2027-05-31" })).toThrow("after this season ends on May 31, 2027");
+    expect(weeklySlots({ startDate: "2027-05-03", endDate: "2027-05-31", todayKey: "2027-05-01", seasonEndDate: "2027-05-31" })).toHaveLength(5);
+  });
 });

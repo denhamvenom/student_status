@@ -2,10 +2,12 @@ import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { activeSeason, isCoachOrTravelLead, viewer, type AppUser } from "./access";
-import { eventVisibleToStudents } from "./eventAudience";
 import { plausibleAsOf } from "./mentorMeetings";
+import { currentStudentsOfParent, eventIsForParent } from "./volunteerAudience";
 import { coachAndTravelLeadUserIds, notifyUsers } from "./notify";
 import { cancelDeadline, canCancel, SIGNUPS_PER_SLOT_READ, slotCounts, slotLabel, type SlotKind } from "./volunteerSlots";
+
+export { currentStudentsOfParent, eventIsForParent };
 
 type Ctx = QueryCtx | MutationCtx;
 export type Job = Doc<"volunteerJobs">;
@@ -35,28 +37,6 @@ export async function isCurrentParent(ctx: Ctx, userId: Id<"appUsers">, season: 
     if (student?.active && student.seasonId === season._id) return true;
   }
   return false;
-}
-
-/** The active students on this season's roster that an active Parent is linked to (empty when the account is not an active Parent). */
-export async function currentStudentsOfParent(ctx: Ctx, userId: Id<"appUsers">, season: Season): Promise<Doc<"students">[]> {
-  const stored = await ctx.db.get(userId);
-  if (!stored?.active || stored.role !== "parent") return [];
-  const students: Doc<"students">[] = [];
-  for (const link of await ctx.db.query("familyLinks").withIndex("by_parentUserId", q => q.eq("parentUserId", userId)).take(100)) {
-    if (!link.active || link.seasonId !== undefined && link.seasonId !== season._id) continue;
-    const student = await ctx.db.get(link.studentId);
-    if (student?.active && student.seasonId === season._id && !students.some(row => row._id === student._id)) students.push(student);
-  }
-  return students;
-}
-
-/**
- * Whether an event's volunteer jobs are for this Parent: the event is not Mentors-only and its audience includes one of the
- * Parent's students (the same family audience rule as the event lists: eventVisibleToStudents). Whole-team events reach every current Parent.
- */
-export async function eventIsForParent(ctx: Ctx, event: Doc<"events">, students: Doc<"students">[]): Promise<boolean> {
-  if (event.audienceKind === "mentorsOnly" || !students.length) return false;
-  return await eventVisibleToStudents(ctx, event, students, new Set());
 }
 
 /**

@@ -10,7 +10,7 @@ import {
 } from "./lib/volunteerData";
 import { noticeVolunteers } from "./lib/volunteerNotices";
 import {
-  checkCapacity, checkTimeWindow, chosenDaySlots, cleanNote, cleanText, MAX_JOBS_PER_EVENT, MAX_SLOTS_PER_JOB, todayKeyAt, weeklySlots, type GeneratedSlot,
+  checkCapacity, checkTimeWindow, chosenDaySlots, cleanNote, cleanText, effectiveSeasonEndDate, MAX_JOBS_PER_EVENT, MAX_SLOTS_PER_JOB, todayKeyAt, weeklySlots, type GeneratedSlot,
 } from "./lib/volunteerSlots";
 
 /**
@@ -106,9 +106,10 @@ export const createList = mutation({
     const title = cleanText(args.title, "title", true)!, place = cleanText(args.place, "place"), note = cleanNote(args.note);
     const capacity = checkCapacity(args.familiesPerSlot);
     const todayKey = todayKeyAt(now);
+    const seasonEndDate = effectiveSeasonEndDate(season.endsAt, todayKey);
     const slots: GeneratedSlot[] = args.repeat === "weekly"
-      ? weeklySlots({ startDate: args.startDate, endDate: args.endDate, todayKey, now, seasonEndsAt: season.endsAt })
-      : chosenDaySlots({ startDate: args.startDate, endDate: args.endDate, weekdays: args.weekdays ?? [], startTime: args.startTime, endTime: args.endTime, todayKey, now, seasonEndsAt: season.endsAt });
+      ? weeklySlots({ startDate: args.startDate, endDate: args.endDate, todayKey, now, seasonEndDate })
+      : chosenDaySlots({ startDate: args.startDate, endDate: args.endDate, weekdays: args.weekdays ?? [], startTime: args.startTime, endTime: args.endTime, todayKey, now, seasonEndDate });
     const weekdays = args.repeat === "chosenDays" ? [...new Set(args.weekdays)].sort((a, b) => a - b) : undefined;
     const jobId = await ctx.db.insert("volunteerJobs", {
       seasonId: season._id, kind: "list", title, capacity, repeat: args.repeat, startDate: args.startDate, endDate: args.endDate, createdBy: user._id, createdAt: now,
@@ -198,6 +199,8 @@ const listSummary = v.object({
   repeat: v.union(repeatValidator, v.null()), weekdays: v.array(v.number()), startDate: v.union(v.string(), v.null()), endDate: v.union(v.string(), v.null()), startTime: v.union(v.string(), v.null()), endTime: v.union(v.string(), v.null()),
   familiesPerSlot: v.number(), slotCount: v.number(), upcomingSlotCount: v.number(), upcomingFilled: v.number(), upcomingCapacity: v.number(), nextSlotStartsAt: v.union(v.number(), v.null()), lastSlotEndsAt: v.union(v.number(), v.null()),
   createdByName: v.string(), createdAt: v.number(),
+  /** The last day a list may run to ("YYYY-MM-DD"): the season's end, or the next May 31 when the season has none. */
+  seasonEndDate: v.union(v.string(), v.null()),
 });
 
 /** Every Volunteer list this season with fill counts, newest first. `upcoming` counts slots that have not started as of `asOf`. */
@@ -207,6 +210,7 @@ export const listLists = query({
     const user = await requireVolunteerStaff(ctx);
     const season = await activeSeason(ctx);
     const now = volunteerNow(args.asOf, season, user);
+    const seasonEndDate = effectiveSeasonEndDate(season.endsAt, todayKeyAt(now));
     const jobs = await ctx.db.query("volunteerJobs").withIndex("by_seasonId_and_kind_and_removedAt", q => q.eq("seasonId", season._id).eq("kind", "list").eq("removedAt", undefined)).order("desc").take(MAX_LISTS);
     const rows = [];
     for (const job of jobs) {
@@ -216,10 +220,20 @@ export const listLists = query({
       rows.push({
         jobId: job._id, title: job.title, place: job.place ?? null, note: job.note ?? null, repeat: job.repeat ?? null, weekdays: job.weekdays ?? [], startDate: job.startDate ?? null, endDate: job.endDate ?? null, startTime: job.startTime ?? null, endTime: job.endTime ?? null,
         familiesPerSlot: job.capacity, slotCount: slots.length, upcomingSlotCount: upcoming.length, upcomingFilled: upcoming.reduce((n, s) => n + s.filled, 0), upcomingCapacity: upcoming.reduce((n, s) => n + s.capacity, 0),
-        nextSlotStartsAt: upcoming[0]?.startsAt ?? null, lastSlotEndsAt: slots.length ? Math.max(...slots.map(s => s.endsAt!)) : null, createdByName: creator?.name?.trim() || "A staff member", createdAt: job.createdAt,
+        nextSlotStartsAt: upcoming[0]?.startsAt ?? null, lastSlotEndsAt: slots.length ? Math.max(...slots.map(s => s.endsAt!)) : null, createdByName: creator?.name?.trim() || "A staff member", createdAt: job.createdAt, seasonEndDate,
       });
     }
     return rows;
+  },
+});
+
+/** The last day a new list may run to, for the wizard when there are no lists to read it from. `seasonEndDate` is "YYYY-MM-DD". */
+export const seasonEnd = query({
+  args: { asOf: v.number() }, returns: v.object({ seasonEndDate: v.string() }),
+  handler: async (ctx, args) => {
+    const user = await requireVolunteerStaff(ctx);
+    const season = await activeSeason(ctx);
+    return { seasonEndDate: effectiveSeasonEndDate(season.endsAt, todayKeyAt(volunteerNow(args.asOf, season, user))) };
   },
 });
 
@@ -236,7 +250,7 @@ export const getList = query({
     const views = [];
     for (const slot of slots) views.push(await staffSlotView(ctx, slot, slotTimes(slot, null)));
     return {
-      list: { jobId: job._id, title: job.title, place: job.place ?? null, note: job.note ?? null, repeat: job.repeat ?? null, weekdays: job.weekdays ?? [], startDate: job.startDate ?? null, endDate: job.endDate ?? null, startTime: job.startTime ?? null, endTime: job.endTime ?? null, familiesPerSlot: job.capacity, createdByName: creator?.name?.trim() || "A staff member", createdAt: job.createdAt },
+      list: { jobId: job._id, title: job.title, place: job.place ?? null, note: job.note ?? null, repeat: job.repeat ?? null, weekdays: job.weekdays ?? [], startDate: job.startDate ?? null, endDate: job.endDate ?? null, startTime: job.startTime ?? null, endTime: job.endTime ?? null, familiesPerSlot: job.capacity, createdByName: creator?.name?.trim() || "A staff member", createdAt: job.createdAt, seasonEndDate: effectiveSeasonEndDate(season.endsAt, todayKeyAt(Date.now())) },
       slots: views,
     };
   },

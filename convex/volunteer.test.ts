@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTest } from "../testUtils";
 import { zonedWallTimeToUtc } from "../shared/chicago-time";
 import { api, internal } from "./_generated/api";
@@ -34,7 +34,8 @@ async function fixture() {
       parentOther: await account("Parent Other", "parent"), staffParent: await account("Parent Staffer", "parent", { parentStaffAccess: "mentor" }),
       leadParent: await account("Parent Leader", "parent", { parentStaffAccess: "travelLead" }), unlinked: await account("Parent Unlinked", "parent"),
     };
-    const season = await ctx.db.insert("seasons", { name: "Synthetic", year: 2026, status: "active", startsAt: 0, permissionVersion: "DRAFT", createdBy: coach.user });
+    // A stored season end well ahead, so lists in these tests never meet the end of May.
+    const season = await ctx.db.insert("seasons", { name: "Synthetic", year: 2026, status: "active", startsAt: 0, endsAt: Date.now() + 400 * DAY, permissionVersion: "DRAFT", createdBy: coach.user });
     const oldSeason = await ctx.db.insert("seasons", { name: "Old", year: 2025, status: "archived", startsAt: 0, permissionVersion: "DRAFT", createdBy: coach.user });
     const student = async (name: string, seasonId: Id<"seasons">, active = true, userId?: Id<"appUsers">) => await ctx.db.insert("students", { seasonId, ...(userId ? { userId } : {}), legalName: name, preferredName: name, email: `${name.replace(/ /g, "")}@synthetic.test`, subteam: "Other", active, travelTeam: false, roomCategoryLocked: false, allergies: { state: "none" }, medications: { state: "none" } });
     const link = async (parent: { user: Id<"appUsers"> }, studentId: Id<"students">) => await ctx.db.insert("familyLinks", { parentUserId: parent.user, studentId, seasonId: (await ctx.db.get(studentId))!.seasonId, active: true, createdBy: coach.user });
@@ -858,5 +859,157 @@ describe("reminders and the summary", () => {
     const item = (kind: string) => ({ category: "volunteer", kind, url: "/#volunteer" }) as never;
     expect(digestSummary("volunteer", [item("volunteerNew")])).toEqual({ title: "Volunteering: new volunteer spots", body: "Open Home to see them.", url: "/#volunteer" });
     expect(digestSummary("volunteer", [item("volunteerNew"), item("volunteerReminder"), item("volunteerReminder"), item("volunteerChange")]).title).toBe("Volunteering: new volunteer spots, 2 volunteer reminders, 1 change to a volunteer spot");
+  });
+});
+
+// ---------- Round 3 ----------
+
+afterEach(() => { vi.useRealTimers(); });
+
+describe("an event the student is already on stays theirs", () => {
+  it("keeps a Parent's volunteer spot, and tells them about new spots, after the student changes subteam", async () => {
+    const f = await fixture();
+    const sam = await studentIdOf(f, "Student Sam");
+    await f.t.run(async ctx => { await ctx.db.patch(sam, { subteam: "Build" }); });
+    const subteamEvent = async (name: string, signedUp: boolean) => {
+      const eventId = await f.addEvent({ name, audienceKind: "subteams", audienceSubteams: ["Build"], mandatory: false });
+      if (signedUp) await f.t.run(async ctx => { await ctx.db.insert("participants", { eventId, studentId: sam, status: "confirmed", createdAt: Date.now(), updatedAt: Date.now() }); });
+      const { jobId } = await f.who.coach.mutation(api.volunteerStaff.addEventJob, { eventId, title: `Cook for ${name}`, peopleNeeded: 3 });
+      const [slotId] = (await f.who.coach.query(api.volunteerStaff.eventJobs, { eventId })).jobs[0].slots.map(s => s.slotId);
+      await f.who.parentA.mutation(api.volunteer.signUp, { slotIds: [slotId] });
+      return { eventId, jobId, slotId };
+    };
+    const onIt = await subteamEvent("Signed up before", true);
+    const notOnIt = await subteamEvent("Never signed up", false);
+    // The student moves to another subteam: the first event still shows on Home (they are on it); the second is no longer theirs.
+    await f.t.run(async ctx => { await ctx.db.patch(sam, { subteam: "Other" }); });
+    await sweep(f);
+    const filled = async (eventId: Id<"events">) => (await f.who.coach.query(api.volunteerStaff.eventJobs, { eventId })).jobs[0].slots[0].filled;
+    expect([await filled(onIt.eventId), await filled(notOnIt.eventId)]).toEqual([1, 0]);
+    expect((await f.who.parentA.query(api.volunteer.openJobs, { asOf: f.asOf() })).events.map(e => e.event.name)).toEqual(["Signed up before"]);
+    // New spots on that event still reach the Parent, and staff can still add them to another job there.
+    const more = await f.who.coach.mutation(api.volunteerStaff.addEventJob, { eventId: onIt.eventId, title: "Clean up", peopleNeeded: 2 });
+    await f.t.mutation(internal.volunteerNotices.announceNew, { jobId: more.jobId, cursor: null });
+    expect((await f.notices(f.ids.parentA.user, true)).map(n => n.title)).toContain("Help needed: Signed up before");
+    expect(await titlesOf(f, f.ids.parentB.user, true)).toEqual([]);
+    const second = (await f.who.coach.query(api.volunteerStaff.eventJobs, { eventId: onIt.eventId })).jobs.find(j => j.title === "Clean up")!.slots[0].slotId;
+    await f.who.coach.mutation(api.volunteerStaff.addVolunteer, { slotId: second, userId: f.ids.parentA.user });
+    await f.who.parentA.mutation(api.volunteer.cancelMySignup, { signupId: await f.t.run(async ctx => (await ctx.db.query("volunteerSignups").withIndex("by_slotId_and_userId", q => q.eq("slotId", onIt.slotId).eq("userId", f.ids.parentA.user)).unique())!._id) });
+  });
+});
+
+describe("the hourly run", () => {
+  /** Tomorrow: a list spot, a time slot on one event and a job that follows another event; Parent A holds all three. */
+  async function tomorrowsSpots() {
+    vi.useFakeTimers();
+    const today = todayKeyAt(Date.now());
+    vi.setSystemTime(zonedWallTimeToUtc(today, "16:00"));
+    const f = await fixture();
+    const tomorrow = addDays(today, 1);
+    const { jobId } = await f.makeList(2, f.who.lead, "Snacks");
+    const listSlot = (await f.slotsOf(jobId))[0].slotId;
+    const followEvent = await f.addEvent({ name: "Morning event", startsAt: zonedWallTimeToUtc(tomorrow, "10:00"), endsAt: zonedWallTimeToUtc(tomorrow, "12:00") });
+    await f.who.coach.mutation(api.volunteerStaff.addEventJob, { eventId: followEvent, title: "Greet", peopleNeeded: 2 });
+    const followSlot = (await f.who.coach.query(api.volunteerStaff.eventJobs, { eventId: followEvent })).jobs[0].slots[0].slotId;
+    const timedEvent = await f.addEvent({ name: "Later event", startsAt: Date.now() + 9 * DAY, endsAt: Date.now() + 9 * DAY + 4 * HOUR });
+    await f.who.coach.mutation(api.volunteerStaff.addEventJob, { eventId: timedEvent, title: "Set up", peopleNeeded: 2, timeSlots: [{ startsAt: zonedWallTimeToUtc(tomorrow, "14:00"), endsAt: zonedWallTimeToUtc(tomorrow, "16:00") }] });
+    const timedSlot = (await f.who.coach.query(api.volunteerStaff.eventJobs, { eventId: timedEvent })).jobs[0].slots[0].slotId;
+    await f.who.parentA.mutation(api.volunteer.signUp, { slotIds: [listSlot, followSlot, timedSlot] });
+    return f;
+  }
+  const reminders = async (f: Fixture) => (await titlesOf(f, f.ids.parentA.user)).filter(t => t.startsWith("Volunteering tomorrow")).sort();
+  const wanted = ["Volunteering tomorrow: Greet", "Volunteering tomorrow: Set up", "Volunteering tomorrow: Snacks"];
+
+  it("sweeps, then queues each reminder once: a list spot, a time slot and a job that follows its event", async () => {
+    const f = await tomorrowsSpots();
+    await f.t.mutation(internal.volunteerNotices.hourly, {});
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await reminders(f)).toEqual(wanted);
+    expect(await reminders({ ...f, notices: f.notices } as Fixture)).toEqual(wanted);
+    expect(await titlesOf(f, f.ids.parentB.user)).toEqual([]);
+    // The separate reminder run that backs it up sends nothing twice.
+    await f.t.mutation(internal.volunteerNotices.remindRun, { now: Date.now() });
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await reminders(f)).toEqual(wanted);
+  });
+
+  it("queues the reminders on their own too, so a sweep that stops partway can't cost a day of reminders", async () => {
+    const f = await tomorrowsSpots();
+    await f.t.mutation(internal.volunteerNotices.remindRun, { now: Date.now() });
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await reminders(f)).toEqual(wanted);
+  });
+
+  it("does nothing outside the 4 PM hour but the sweep", async () => {
+    const f = await tomorrowsSpots();
+    vi.setSystemTime(zonedWallTimeToUtc(todayKeyAt(Date.now()), "11:00"));
+    await f.t.mutation(internal.volunteerNotices.hourly, {});
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await reminders(f)).toEqual([]);
+  });
+});
+
+describe("a list can't run past the season", () => {
+  it("uses the next May 31 when the season has no end date", async () => {
+    const f = await fixture();
+    await f.t.run(async ctx => { await ctx.db.patch(f.ids.season, { endsAt: undefined }); });
+    const today = todayKeyAt(Date.now());
+    const year = Number(today.slice(0, 4)), may31 = `${Number(today.slice(5, 7)) >= 6 ? year + 1 : year}-05-31`;
+    const post = (endDate: string) => f.who.coach.mutation(api.volunteerStaff.createList, { title: "Snacks", startDate: addDays(today, 1), endDate, repeat: "weekly", familiesPerSlot: 1 });
+    await expect(post(addDays(may31, 1))).rejects.toThrow(`after this season ends on May 31, ${may31.slice(0, 4)}`);
+    await expect(post("2031-12-31")).rejects.toThrow("after this season ends");
+    expect((await post(may31)).slotCount).toBeGreaterThan(0);
+  });
+
+  it("tells staff the last day, in every list and from a query for an empty page", async () => {
+    const f = await fixture();
+    const today = todayKeyAt(Date.now());
+    const { jobId } = await f.makeList(1);
+    const stored = new Date(Date.now() + 400 * DAY).toISOString().slice(0, 10);
+    expect((await f.who.coach.query(api.volunteerStaff.listLists, { asOf: f.asOf() }))[0].seasonEndDate).toBe(stored);
+    expect((await f.who.coach.query(api.volunteerStaff.getList, { jobId })).list.seasonEndDate).toBe(stored);
+    expect(await f.who.lead.query(api.volunteerStaff.seasonEnd, { asOf: f.asOf() })).toEqual({ seasonEndDate: stored });
+    await f.t.run(async ctx => { await ctx.db.patch(f.ids.season, { endsAt: undefined }); });
+    const year = Number(today.slice(0, 4)), may31 = `${Number(today.slice(5, 7)) >= 6 ? year + 1 : year}-05-31`;
+    expect((await f.who.coach.query(api.volunteerStaff.listLists, { asOf: f.asOf() }))[0].seasonEndDate).toBe(may31);
+    await expect(f.who.mentor.query(api.volunteerStaff.seasonEnd, { asOf: f.asOf() })).rejects.toThrow("Only a Coach or Travel Lead");
+  });
+});
+
+describe("moving an event across a DST change", () => {
+  it("keeps each time slot at the same local time on the same relative day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-03-01T18:00:00Z"));
+    const f = await fixture();
+    const startsAt = zonedWallTimeToUtc("2027-03-12", "18:00"), endsAt = zonedWallTimeToUtc("2027-03-13", "02:00");
+    const eventId = await f.addEvent({ startsAt, endsAt });
+    const t = (date: string, time: string) => zonedWallTimeToUtc(date, time);
+    await f.who.coach.mutation(api.volunteerStaff.addEventJob, { eventId, title: "Set up", peopleNeeded: 1, timeSlots: [{ startsAt: t("2027-03-12", "18:00"), endsAt: t("2027-03-12", "20:00") }, { startsAt: t("2027-03-13", "11:00"), endsAt: t("2027-03-13", "12:30") }] });
+    // Daylight saving starts Sunday, March 14: three days later is one hour fewer in the way.
+    await editEvent(f, eventId, { startsAt: t("2027-03-15", "18:00"), endsAt: t("2027-03-16", "02:00") });
+    const times = (await f.who.coach.query(api.volunteerStaff.eventJobs, { eventId })).jobs[0].slots.map(s => [s.startsAt, s.endsAt]);
+    expect(times).toEqual([[t("2027-03-15", "18:00"), t("2027-03-15", "20:00")], [t("2027-03-16", "11:00"), t("2027-03-16", "12:30")]]);
+    // And back again.
+    await editEvent(f, eventId, { startsAt, endsAt });
+    expect((await f.who.coach.query(api.volunteerStaff.eventJobs, { eventId })).jobs[0].slots.map(s => [s.startsAt, s.endsAt])).toEqual([[t("2027-03-12", "18:00"), t("2027-03-12", "20:00")], [t("2027-03-13", "11:00"), t("2027-03-13", "12:30")]]);
+  });
+});
+
+describe("notices about a change reach only volunteers who still qualify", () => {
+  it("skips a Parent whose student was taken off the event, for a time change and for a restore", async () => {
+    const f = await fixture();
+    const eventId = await restrictedEvent(f, ["Student Sam", "Student Bea"]);
+    await f.who.lead.mutation(api.volunteerStaff.addEventJob, { eventId, title: "Cook", peopleNeeded: 3 });
+    const [slotId] = (await f.who.lead.query(api.volunteerStaff.eventJobs, { eventId })).jobs[0].slots.map(s => s.slotId);
+    await f.who.parentA.mutation(api.volunteer.signUp, { slotIds: [slotId] });
+    await f.who.parentB.mutation(api.volunteer.signUp, { slotIds: [slotId] });
+    await f.who.coach.mutation(api.eventAudienceEdit.change, { eventId, add: [], remove: [await studentIdOf(f, "Student Sam")] });
+    const event = await f.t.run(async ctx => (await ctx.db.get(eventId))!);
+    await editEvent(f, eventId, { startsAt: event.startsAt + DAY, endsAt: event.endsAt + DAY });
+    await editEvent(f, eventId, { cancelled: true });
+    await editEvent(f, eventId, { cancelled: false });
+    expect((await titlesOf(f, f.ids.parentB.user)).sort()).toEqual(["Back on: Field Build Day", "Canceled: Field Build Day", "Time changed: Field Build Day"]);
+    // The Parent who no longer qualifies hears only that it was canceled; the spot goes at the next sweep, with a notice.
+    expect(await titlesOf(f, f.ids.parentA.user)).toEqual(["Canceled: Field Build Day"]);
   });
 });

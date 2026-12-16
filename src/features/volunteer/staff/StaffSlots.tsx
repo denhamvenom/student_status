@@ -17,12 +17,12 @@ export function slotLabelOf(slot: StaffSlot): string {
  * An empty spot that hasn't started is one compact line, so a ten-week list stays short. `canAdd` is false on a closed event:
  * volunteers can still be removed, nobody can be added.
  */
-export function StaffSlotRow({ slot, now, actions, onDone, canAdd = true }: { slot: StaffSlot; now: number; actions: SlotActions; onDone: (message: string) => void; canAdd?: boolean }) {
+export function StaffSlotRow({ slot, now, actions, onDone, canAdd = true, raiseLabel = 'Families per slot' }: { slot: StaffSlot; now: number; actions: SlotActions; onDone: (message: string) => void; canAdd?: boolean; /** The field that raises the number of spots: Families per slot on a list, People needed on an event job. */ raiseLabel?: string }) {
   const [adding, setAdding] = useState(false)
   const label = slotLabelOf(slot)
   const ended = slot.endsAt !== null && slot.endsAt <= now
   const counts = <span className={`text-sm font-bold ${slot.full ? 'text-[var(--go-dot)]' : 'text-muted-foreground'}`}>{formatCounts(slot)}</span>
-  const addButton = canAdd && !ended && !adding && <Button type="button" variant="outline" onClick={() => setAdding(true)}>{copy.addParent}<span className="sr-only"> to {label}</span></Button>
+  const addButton = canAdd && !ended && !adding && !slot.full && <Button type="button" variant="outline" onClick={() => setAdding(true)}>{copy.addParent}<span className="sr-only"> to {label}</span></Button>
   const removeSpot = actions.removeSlot && <StaffConfirm title={copy.removeSpotTitle(label)} description={copy.removeSpotBody(slot.filled)} confirmLabel={copy.removeSpot} onConfirm={async () => { await actions.removeSlot!(slot.slotId); onDone(copy.spotRemoved) }}>{copy.removeSpot}<span className="sr-only"> {label}</span></StaffConfirm>
   const picker = adding && <ParentPicker spotLabel={label} full={slot.full} onClose={() => setAdding(false)} onAdd={async parent => { await actions.addVolunteer(slot.slotId, parent); onDone(copy.volunteerAdded(parent.name)) }} />
   if (slot.volunteers.length === 0 && !ended) {
@@ -45,6 +45,7 @@ export function StaffSlotRow({ slot, now, actions, onDone, canAdd = true }: { sl
         <span className="min-w-0 break-words font-semibold">{person.name}{person.addedByStaff && <span className="block text-xs font-normal text-muted-foreground">{copy.addedByStaff}</span>}</span>
         <StaffConfirm variant="outline" title={copy.removeVolunteerTitle(person.name)} description={copy.removeVolunteerBody(person.name)} confirmLabel={copy.remove} onConfirm={async () => { await actions.removeVolunteer(person.signupId, person.name); onDone(copy.volunteerRemoved(person.name)) }}>{copy.remove}<span className="sr-only"> {person.name}</span></StaffConfirm>
       </li>)}</ul>}
+    {canAdd && !ended && slot.full && <p className="m-0 text-sm text-muted-foreground">{copy.fullHint(raiseLabel)}</p>}
     <div className="flex flex-wrap gap-2">{addButton}{removeSpot}</div>
     {picker}
   </li>
