@@ -16,6 +16,7 @@ Read this only when the owner requests backlog work or the current task relates 
 
 Accepted deferrals are listed in [KNOWN_GAPS.md](KNOWN_GAPS.md); consult them only when asked.
 
+- Parent volunteering retention (owner, December 16, 2026): delete volunteer signups, and removed volunteer jobs and slots, one year after the season they belong to is archived. Not built. A daily cleanup in the style of `adultBulkInvites.purgeOldBatches` would do it; fold it into the yearly retention review in [DECISIONS.md](DECISIONS.md#retention).
 - Assistant keys: hide student names from the assistant (codes instead of names; local spreadsheet matching in the connector; approval cards keep real names). Owner pinned 2026-12-03.
 - Fee due dates (owner, October 27): let a Coach set a due date on a fee so Highlights can flag a payment as past due before the event starts. Until then "past due" means unpaid after the event start. This is a money change; read DECISIONS.md first.
 - Student Home release prerequisites: before kickoff (January 9, 2027), and with owner approval, run Recalculate attendance on production so the new build-hours totals fill in, and set each season's build-hours target on the Season page.

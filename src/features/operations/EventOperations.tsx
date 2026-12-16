@@ -21,6 +21,7 @@ import { chicagoInputTime, parseChicagoInput } from '../../lib/chicago-time'
 import { HelpToggle } from './HelpToggle'
 import { ReviewRow, StepWizard } from '../../components/StepWizard'
 import { RadioChoice } from '../event-setup/audience/RadioChoice'
+import { EventVolunteers } from '../volunteer/staff/EventVolunteers'
 
 type Row = { participantId: string; studentId: Id<"students">; name: string; status: string; signedUpAt: number; active: boolean };
 type WithdrawnRow = Row & { moneyDecision: boolean; inReview: boolean; offList?: boolean; removedByCoach?: { feeCancel: "canceled" | "canceling" | null } | null };
@@ -107,6 +108,7 @@ export function EventOperations({ eventId, coach=false }: { eventId: Id<"events"
     </CardContent></Card></div></details>
     <EventMentorsSection eventId={eventId} open={!event.archived && !event.cancelled}/>
     <EventAudienceOperations event={event} editable={!event.archived && !event.cancelled && (canEdit || event.signupMode !== "assigned")}/>
+    {(event as { audienceKind?: string }).audienceKind !== "mentorsOnly" && <EventVolunteers eventId={eventId}/>}
     <EventCalendarOperations eventId={eventId} coach={canEdit} event={event}/>
     {showSettings && <details className={styles.disclosure}><summary><strong>{operationsCopy.event.eventSettings}</strong>{settingsSummary && <span>{settingsSummary}</span>}</summary><div className={styles.disclosureBody}><Card><CardContent><form className="form-grid" onSubmit={submitSettings}>
       {canEdit && event.signupMode !== "assigned" && <><label>{operationsCopy.event.capacityNoLimit} <Input type="number" min="1" max="500" value={capacityValue} onChange={e => setCapacity(e.target.value)} /></label><label>{operationsCopy.event.signupClosesLocal} <Input type="datetime-local" value={signupValue} onChange={e => setSignupDeadline(e.target.value)} /></label></>}

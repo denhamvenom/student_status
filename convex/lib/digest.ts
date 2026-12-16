@@ -8,8 +8,8 @@ import { MAX_BODY, MAX_TITLE, parentUserIdsForStudents } from "./notify";
  * Digest updates: the inbox row is written right away (pushStatus "digest", no push), and one push per category
  * goes out with the daily 5 PM flush (convex/notificationDigest.ts). Same PII rule as notifyUsers: generic text only.
  */
-export type DigestCategory = "money" | "travel" | "staff" | "mentorEvents";
-export type DigestKind = "payment" | "charge" | "transport" | "withdrawalRequest" | "signupPending" | "joinRequest" | "profileCorrection";
+export type DigestCategory = "money" | "travel" | "staff" | "mentorEvents" | "volunteer";
+export type DigestKind = "payment" | "charge" | "transport" | "withdrawalRequest" | "signupPending" | "joinRequest" | "profileCorrection" | "volunteerNew" | "volunteerReminder" | "volunteerChange";
 
 export type QueueDigestArgs = {
   userIds: Id<"appUsers">[];
@@ -20,6 +20,8 @@ export type QueueDigestArgs = {
   inboxBody: string;
   /** Skip a user who already has an unflushed item of this kind and url (e.g. repeated transport edits). */
   coalesce?: boolean;
+  /** Skips a user who already has an inbox row with this key (stored as `${userId}:${key}`, like notifyUsers), so a repeated trigger never queues twice. */
+  dedupeKey?: string;
 };
 
 /** Most recipients one queueDigestItem call accepts; callers with larger audiences chunk (see notificationDigest.queueTravel). */
@@ -37,13 +39,15 @@ export async function queueDigestItem(ctx: MutationCtx, args: QueueDigestArgs): 
   for (const userId of userIds) {
     const user = await ctx.db.get(userId);
     if (!user?.active) continue;
+    const dedupeKey = args.dedupeKey === undefined ? undefined : `${userId}:${args.dedupeKey}`;
+    if (dedupeKey && await ctx.db.query("notifications").withIndex("by_dedupeKey", q => q.eq("dedupeKey", dedupeKey)).first()) continue;
     if (args.coalesce) {
       const open = await ctx.db.query("notificationDigestItems").withIndex("by_userId_and_kind_and_url_and_flushedAt", q => q.eq("userId", userId).eq("kind", args.kind).eq("url", args.url).eq("flushedAt", undefined)).first();
       if (open) continue;
     }
     const prefs = await ctx.db.query("notificationPreferences").withIndex("by_userId", q => q.eq("userId", userId)).unique();
     const disabled = prefs?.disabledCategories.includes(args.category) ?? false;
-    const notificationId = await ctx.db.insert("notifications", { userId, title, body, url: args.url, category: args.category, urgent: false, createdAt: now, pushStatus: disabled ? "skipped" : "digest" });
+    const notificationId = await ctx.db.insert("notifications", { userId, title, body, url: args.url, category: args.category, urgent: false, createdAt: now, pushStatus: disabled ? "skipped" : "digest", ...(dedupeKey ? { dedupeKey } : {}) });
     if (disabled) continue;
     await ctx.db.insert("notificationDigestItems", { userId, category: args.category, kind: args.kind, url: args.url, notificationId, createdAt: now });
     queued++;
