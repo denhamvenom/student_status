@@ -283,6 +283,33 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     .index("by_eventId_and_startsAt", ["eventId", "startsAt"]),
   shiftSignups: defineTable({ eventId: v.id("events"), shiftId: v.id("eventShifts"), studentId: v.id("students"), createdAt: v.number() })
     .index("by_shiftId", ["shiftId"]).index("by_eventId_and_studentId", ["eventId", "studentId"]).index("by_shiftId_and_studentId", ["shiftId", "studentId"]),
+  // Parent volunteering. A job is a Volunteer list (standalone) or a job on an event; each job has dated slots with a number of
+  // spots; a signup is one Parent in one slot. Separate from eventShifts/shiftSignups, which are student requirements.
+  volunteerJobs: defineTable({
+    seasonId: v.id("seasons"), kind: v.union(v.literal("list"), v.literal("eventJob")), eventId: v.optional(v.id("events")),
+    title: v.string(), note: v.optional(v.string()), place: v.optional(v.string()),
+    /** Spots (families or people) per slot. */
+    capacity: v.number(),
+    /** Lists only: how the slots were made, kept so the screen can describe the list. */
+    repeat: v.optional(v.union(v.literal("weekly"), v.literal("chosenDays"))), weekdays: v.optional(v.array(v.number())),
+    startDate: v.optional(v.string()), endDate: v.optional(v.string()), startTime: v.optional(v.string()), endTime: v.optional(v.string()),
+    createdBy: v.id("appUsers"), createdAt: v.number(), updatedAt: v.optional(v.number()), removedAt: v.optional(v.number()), removedBy: v.optional(v.id("appUsers")),
+  }).index("by_seasonId_and_kind_and_removedAt", ["seasonId", "kind", "removedAt"]).index("by_eventId_and_removedAt", ["eventId", "removedAt"]),
+  volunteerSlots: defineTable({
+    jobId: v.id("volunteerJobs"), seasonId: v.id("seasons"), eventId: v.optional(v.id("events")),
+    /** "week" and "day" belong to lists, "time" and "event" to event jobs. An "event" slot has no times of its own: it follows the event's start and end, read when needed. */
+    kind: v.union(v.literal("week"), v.literal("day"), v.literal("time"), v.literal("event")),
+    startsAt: v.optional(v.number()), endsAt: v.optional(v.number()), allDay: v.boolean(),
+    capacity: v.number(),
+    /** Number of signups, kept in step by lib/volunteerData.ts so counts never scan signups. */
+    filled: v.number(),
+    removedAt: v.optional(v.number()), removedBy: v.optional(v.id("appUsers")),
+  }).index("by_jobId_and_removedAt", ["jobId", "removedAt"]).index("by_removedAt_and_startsAt", ["removedAt", "startsAt"]),
+  volunteerSignups: defineTable({
+    slotId: v.id("volunteerSlots"), jobId: v.id("volunteerJobs"), userId: v.id("appUsers"), createdAt: v.number(),
+    /** Set when a Coach or Travel Lead added this Parent by hand. */
+    addedBy: v.optional(v.id("appUsers")), reminderSentAt: v.optional(v.number()),
+  }).index("by_slotId", ["slotId"]).index("by_slotId_and_userId", ["slotId", "userId"]).index("by_userId_and_createdAt", ["userId", "createdAt"]),
   eventEnrollmentMembers: defineTable({ jobId: v.id("eventEnrollmentJobs"), studentId: v.id("students") }).index("by_jobId", ["jobId"]),
   eventCalendarClaims: defineTable({ calendarEventId: v.string(), eventId: v.id("events") }).index("by_calendarEventId", ["calendarEventId"]).index("by_eventId", ["eventId"]),
   eventEnrollmentJobs: defineTable({ requiredFinancialProjectionVersion: v.optional(v.literal(4)), ...assistantJobFields, eventId: v.id("events"), actorId: v.id("appUsers"), state: v.union(v.literal("running"), v.literal("failed"), v.literal("complete"), v.literal("cancelled")), cursor: v.union(v.string(), v.null()), processed: v.number(), lastError: v.optional(v.string()), startedAt: v.number(), updatedAt: v.number() }).index("by_eventId", ["eventId"]),
@@ -392,7 +419,7 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   notifications: defineTable({ userId: v.id("appUsers"), title: v.string(), body: v.string(), url: v.string(), category: notificationCategoryValidator, urgent: v.boolean(), createdAt: v.number(), readAt: v.optional(v.number()), pushStatus: v.union(v.literal("pending"), v.literal("deferred"), v.literal("sent"), v.literal("skipped"), v.literal("failed"), v.literal("digest")), pushedAt: v.optional(v.number()), deliverAfter: v.optional(v.number()), dedupeKey: v.optional(v.string()) })
     .index("by_userId_and_createdAt", ["userId", "createdAt"]).index("by_userId_and_readAt", ["userId", "readAt"]).index("by_dedupeKey", ["dedupeKey"]),
   // One row per user per queued digest update; the 5 PM flush sends one push per category and stamps flushedAt.
-  notificationDigestItems: defineTable({ userId: v.id("appUsers"), category: v.union(v.literal("money"), v.literal("travel"), v.literal("staff"), v.literal("mentorEvents")), kind: v.string(), url: v.string(), notificationId: v.optional(v.id("notifications")), createdAt: v.number(), flushedAt: v.optional(v.number()) })
+  notificationDigestItems: defineTable({ userId: v.id("appUsers"), category: v.union(v.literal("money"), v.literal("travel"), v.literal("staff"), v.literal("mentorEvents"), v.literal("volunteer")), kind: v.string(), url: v.string(), notificationId: v.optional(v.id("notifications")), createdAt: v.number(), flushedAt: v.optional(v.number()) })
     .index("by_userId_and_flushedAt", ["userId", "flushedAt"]).index("by_flushedAt_and_userId", ["flushedAt", "userId"]).index("by_userId_and_kind_and_url_and_flushedAt", ["userId", "kind", "url", "flushedAt"]),
   notificationPreferences: defineTable({ userId: v.id("appUsers"), disabledCategories: v.array(notificationCategoryValidator), updatedAt: v.number() })
     .index("by_userId", ["userId"]),
