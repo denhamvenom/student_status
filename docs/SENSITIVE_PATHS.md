@@ -1,0 +1,145 @@
+# Sensitive paths (Tier 3)
+
+Changes to these paths take a Tier 3 review: an Opus correctness review plus an Opus Reviewer security review, plus the Sonnet wording/UX pass when screens change (see CLAUDE.md "Delivery, design and review"). Read [SECURITY.md](SECURITY.md) first. Env var values are never listed here, only names.
+
+Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files excluded). Later merges on main were docs only (PR #122, #124). Re-check a row before relying on a line number. Convex code reads env only through the typed `env` import from `./_generated/server`; `convex/convex.config.ts` declares every name.
+
+## 1 Sign-in and auth (19)
+| Path | What it does | Evidence |
+|---|---|---|
+| `convex/auth.config.ts` | Convex auth provider domain | `process.env.CONVEX_SITE_URL` :2 (one of only 3 `process.env` reads: also `tools/assistant-mcp/src/index.ts:12`, `apps/media/vite.config.ts:30`) |
+| `convex/auth.ts` | Convex Auth: `parentEmail` + `developer` ConvexCredentials, Google (verified email required), redirect allow-list incl. Timeclock and Media origins | providers :11-40, `allowedAuthRedirect` :53 |
+| `convex/lib/authRedirect.ts` | Allowed post-sign-in redirect origins (student, timeclock, media) | `allowedAuthRedirect` |
+| `convex/http.ts` | HTTP router: `auth.addHttpRoutes`, assistant API `/assistant/v1/*`, MCP endpoint, OAuth `/register` `/authorize` `/token` `/revoke`, well-known metadata | :9-25 |
+| `convex/developerSignIn.ts` | Developer persona sign-in (`available`, `consume`, `ensurePersonas`) | :21, :27, :77 |
+| `convex/lib/developerSignIn.ts` | Keeps dev sign-in off prod: needs CONVEX_CLOUD_URL == hard-coded dev URL AND `DEVELOPER_SIGN_IN_ENABLED=="true"` AND key length >= min; hashed key compare | `DEVELOPER_SIGN_IN_CLOUD_URL` :6, `developerSignInEnabled` :38-42, `developerKeyMatches` :44 |
+| `src/DeveloperSignIn.tsx`, `src/SignIn.tsx` | Main app sign-in UI; dev panel only under `import.meta.env.DEV` | DeveloperSignIn.tsx:10, SignIn.tsx:14-15 |
+| `src/lib/authReturn.ts`, `src/LiveEntry.tsx` | OAuth return handling, code stripping, sign-in intent storage | `AUTH_RETURN_GRACE_MS` authReturn.ts:167 |
+| `src/notifications/useSignOut.ts` | Sign-out clears `__convexAuth*` storage | :12, :56 |
+| `convex/parentEmailAuth.ts` | Parent email invite-token and code sign-in; sends code via Resend | `consumeInvite` :98, `consumeCode` :154, `requestCode` :186, fetch :197 |
+| `convex/parentInvites.ts`, `convex/lib/invitationCodes.ts`, `convex/lib/invitationIdentity.ts` | Parent invite tokens/codes and identity matching | - |
+| `convex/mentorInvites.ts`, `convex/lib/adultInvitations.ts`, `convex/adultBulkInvites.ts`, `convex/bulkInvites.ts` | Mentor/adult invitations and bulk invite uploads | crons.ts:11 purge |
+| `convex/lib/maintenanceAccess.ts` | Sign-in maintenance gate restricted to one configured coach email | `SIGN_IN_MAINTENANCE_COACH_EMAIL` :6; used by 7 files |
+| `convex/accounts.ts` | Account / profile linking after sign-in | - |
+| `convex/bootstrap.ts`, `convex/developerScenarios.ts`, `convex/developmentRehearsal.ts`, `convex/consentRehearsal.ts`, `convex/consentPdfRehearsal.ts`, `convex/reviewerRehearsal.ts`, `convex/syntheticRehearsalCleanup.ts` | Dev-only seed/rehearsal internal mutations, each guarded by CONVEX_CLOUD_URL == dev URL (cleanup also by `SYNTHETIC_REHEARSAL_CLEANUP_*`) | bootstrap.ts:14,41,71,94; developerScenarios.ts:115; syntheticRehearsalCleanup.ts:39-42 |
+| `apps/media/src/SignIn.tsx`, `apps/media/src/DeveloperSignIn.tsx`, `apps/media/src/session.ts`, `apps/media/src/Gate.tsx` | Venom Media sign-in, dev panel (DEV only), session storage clearing, access gate | SignIn.tsx:8, DeveloperSignIn.tsx:10, session.ts:8 |
+| `apps/media/devSignInGuard.ts`, `apps/media/vite.config.ts` | Build fails if developer sign-in code reaches the Media prod bundle | `excludeDeveloperSignIn`, `assertNoDeveloperSignInInOutput` vite.config.ts:30 |
+| `apps/timeclock/src/main.tsx`, `convex/lib/timeclockPin.ts`, `convex/timeclockPinControl.ts` | Timeclock kiosk operator PIN check | `TIMECLOCK_OPERATOR_PIN` timeclockPin.ts:23; `authorizeSignOutControl` :7 |
+| `scripts/setup-dev-auth.mjs` | Sets dev Convex Auth keys (JWT_PRIVATE_KEY etc.) | :12 |
+
+## 2 Roles, permissions and backend access rules (13)
+| Path | What it does | Evidence |
+|---|---|---|
+| `convex/lib/access.ts` | Core role/identity/per-record access | Importers: `viewer` 87 files, `audit` 74, `activeSeason` 70, `requireRole` 40, `isCoachOrTravelLead` 32, `AppUser` 29, `studentAccess` 17, `ownStudent` 10, `timeclockOperator` 4, `privateStudent` 4, `requireSeasonProfileWritable` 4, `publicStudent` 3, `identity` 2, `linkedStudents` 2; 1 each: `maybeViewer`, `operatingRole`, `grantedBackgroundActor`, `mentorStudent`, `mentorEvent`, `studentGroups`, `availableRoles`, `maybeTimeclockOperator`; `requireCoachOrTravelLead` 0 |
+| `convex/lib/staffRule.ts` | `isCoachOrTravelLead` source | 3 importers |
+| `convex/lib/eventVisibility.ts` | Student/parent event visibility | `requireStudentOrParentCanSeeEvent` 3, `eventVisibleFor` 2, `parentLinkedStudentsOrNull` 2 |
+| `convex/lib/eventAudience.ts`, `convex/lib/eventAudienceRules.ts` | Event audience eligibility | `studentCanAccessEvent` 3; `resolveAudience` 9, `studentInAudience` 4 |
+| `convex/lib/archivedEventAccess.ts` | Family access to archived events | `requireFamilyEventAccess` 3 |
+| `convex/lib/volunteerAudience.ts` | Parent-to-volunteer-event access | `eventIsForParent` 2, `currentStudentsOfParent` 2 |
+| `convex/lib/mediaAccess.ts`, `convex/mediaAccess.ts`, `convex/media/access.ts` | Media role grant (coach) and Media role checks | `requireMediaRole` 3; `setMediaRoleForAdult` :52, `setMediaRoleForStudent` :82; `me` :7 |
+| `convex/lib/permissionSigningMode.ts` | Gates real consent signing to one configured deployment | `PERMISSION_REAL_SIGNING_*` :33-34; `permissionSigningPaused` 3 |
+| `convex/lib/assistantOpKit.ts`, `convex/lib/assistantRun.ts` | Assistant key switch and key/scope authorization | `assistantKeysEnabled` 4 (`ASSISTANT_KEYS_ENABLED` :52); `authorizeAssistantKey` 2 |
+| `convex/lib/wholeTeam.ts`, `convex/membershipSync.ts` | Whole-team membership sync (group membership drives access) | `syncWholeTeamMembership` 4 |
+| `convex/lib/subteamEnrollment.ts`, `convex/studentSubteams.ts` | Subteam membership used by audience rules | - |
+| `convex/lib/publicErrors.ts` | Error text returned to clients (leak surface) | - |
+| `apps/media/src/access.ts`, `apps/media/src/accessRefusal.ts`, `apps/media/src/NoAccess.tsx` | Media client-side role routing (UI only, backend enforces) | - |
+
+## 3 Secrets and env, names only (20)
+| Path | What it does | Evidence |
+|---|---|---|
+| `convex/convex.config.ts` | Single declaration of every deployment env var | :6-41 |
+| `convex/lib/developerSignIn.ts` | `DEVELOPER_SIGN_IN_ENABLED`, `DEVELOPER_SIGN_IN_KEY` (secret), `CONVEX_CLOUD_URL` | :39-41, :45 |
+| `convex/calendar.ts`, `convex/calendarState.ts`, `convex/eventCalendar.ts` | `TIMECLOCK_CALENDAR_ID`, `TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_EMAIL`, `TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_PRIVATE_KEY` (secret); `STUDENT_STATUS_CALENDAR_WRITE_ENABLED` | calendar.ts:11-13, calendarState.ts:59, eventCalendar.ts:62,63,68,70,114 |
+| `convex/sheetExports.ts`, `convex/sheetExportActions.ts`, `convex/sheetArchiveActions.ts` | `GOOGLE_SHEETS_EXPORT_ENABLED`; `GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL` / `_PRIVATE_KEY` (secret) | sheetExports.ts:28,29,516, sheetExportActions.ts:48,156, sheetArchiveActions.ts:22 |
+| `convex/lib/parentInviteEmail.ts` | `PARENT_INVITE_EMAIL_ENABLED`, `RESEND_API_KEY` (secret), `PARENT_INVITE_EMAIL_FROM`, `PARENT_INVITE_EMAIL_REPLY_TO`, `PARENT_INVITE_APP_ORIGIN`, `SITE_URL` | :7-11, :18 |
+| `convex/zeffy.ts`, `convex/zeffyActions.ts` | `ZEFFY_API_KEY` (secret) | zeffy.ts:19,32,47,64; zeffyActions.ts:40 |
+| `convex/push.ts`, `convex/pushNode.ts` | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (secret), `VAPID_SUBJECT` | push.ts:17,104; pushNode.ts:22 |
+| `convex/lib/timeclockPin.ts` | `TIMECLOCK_OPERATOR_PIN` (secret) | :23 |
+| `convex/lib/maintenanceAccess.ts` | `SIGN_IN_MAINTENANCE_COACH_EMAIL` | :6 |
+| `convex/lib/permissionSigningMode.ts` | `PERMISSION_REAL_SIGNING_ENABLED`, `PERMISSION_REAL_SIGNING_CLOUD_URL`, `CONVEX_CLOUD_URL` | :32-34 |
+| `convex/syntheticRehearsalCleanup.ts` | `SYNTHETIC_REHEARSAL_CLEANUP_ENABLED`, `_CLOUD_URL`, `CONVEX_CLOUD_URL` | :39, :41, :42 |
+| `convex/auth.ts` | `SITE_URL`, `TIMECLOCK_SITE_URL`, `MEDIA_SITE_URL` | :51, :53 |
+| `convex/assistantMcp.ts`, `convex/assistantOAuthHttp.ts`, `convex/lib/assistantOpKit.ts`, `convex/lib/assistantRun.ts` | `SITE_URL` + `CONVEX_SITE_URL`; `ASSISTANT_KEYS_ENABLED`; `CONVEX_CLOUD_URL` | assistantMcp.ts:104; assistantOAuthHttp.ts:22,128; assistantOpKit.ts:52; assistantRun.ts:75 |
+| `convex/bootstrap.ts`, `convex/developerScenarios.ts`, `convex/developmentRehearsal.ts`, `convex/consentRehearsal.ts`, `convex/consentPdfRehearsal.ts`, `convex/reviewerRehearsal.ts`, `convex/permissions.ts` | `CONVEX_CLOUD_URL` dev/prod guards | bootstrap.ts:14,41,71,94; developerScenarios.ts:115; developmentRehearsal.ts:32,92; consentRehearsal.ts:17,64; consentPdfRehearsal.ts:15; reviewerRehearsal.ts:21; permissions.ts:51 |
+| (declared, never read) | `PRODUCTION_BOOTSTRAP_ENABLED`, `PRODUCTION_BOOTSTRAP_CLOUD_URL` are declared but no code in `convex/` reads them | convex.config.ts:11-12; grep: 0 reads |
+| (library-read, not in repo code) | `@convex-dev/auth` and the Google provider read `JWT_PRIVATE_KEY`, `JWKS`, `AUTH_GOOGLE_*` from the deployment; only `JWT_PRIVATE_KEY` is named in the repo | scripts/setup-dev-auth.mjs:12 |
+| `tools/assistant-mcp/src/client.ts`, `tools/assistant-mcp/src/index.ts` | `VENOM_STATUS_URL`, `VENOM_STATUS_ASSISTANT_KEY` (secret, `vsk_` + 64 hex) | client.ts:17-18; `readConfig(process.env)` index.ts:12 |
+| `src/main.tsx`, `src/App.tsx`, `apps/timeclock/src/main.tsx`, `apps/media/src/main.tsx` | `VITE_CONVEX_URL` is the only `VITE_` var (no secret-looking name exists). Other `import.meta.env` reads are DEV/PROD only | src/main.tsx:21,23-26; src/App.tsx:127,129; AppShell.tsx:113; DeveloperSignIn.tsx:10; SignIn.tsx:14-15; StudentShell.tsx:71; StudentHomePreview.tsx:16; VolunteerStaffPreview.tsx:18; pwa/register.ts:9; timeclock main.tsx:46,363,365; media main.tsx:14, devSignInGuard.ts:8, DeveloperSignIn.tsx:10, SignIn.tsx:8, pwa/register.ts:27 |
+| `apps/media/vite.config.ts` | Build-time `VITE_CONVEX_URL`, `MEDIA_R2_HOST` (CSP header pin), `MEDIA_KILL_SWITCH` | :26, :30 |
+| `.gitignore`, `.env.example`, `apps/media/.env.example`, `apps/timeclock/.env.example` | Secret ignore rules; templates list only `VITE_CONVEX_URL`, `CONVEX_DEPLOYMENT`, `MEDIA_R*` | - |
+
+## 4 Money (7)
+| Path | What it does | Evidence |
+|---|---|---|
+| `convex/finance.ts`, `convex/financeOperations.ts`, `convex/financialSources.ts`, `convex/lib/money.ts` | Core ledger, sources, money math | - |
+| `convex/feeDefinitions.ts`, `convex/feePayments.ts`, `convex/chargeAdmin.ts` | Fees, payments, charges | - |
+| `convex/zeffy.ts`, `convex/zeffyActions.ts`, `convex/lib/zeffy.ts` | Zeffy donation import (`https://api.zeffy.com/api/v1`) | zeffyActions.ts:7,45; cron crons.ts:8 |
+| `convex/financeAdmin.ts`, `financeDetails.ts`, `financeExport.ts`, `financeChangeBackfill.ts`, `financeReportMaintenance.ts`, `financialAllocation.ts`, `financialOperationsWorker.ts`, `paymentAdministration.ts`, `feeBulk.ts`, `feeBulkWorker.ts`, `feeMappingWorker.ts`, `feePriorities.ts`, `feePriorityWorker.ts`, `historicalFinancialCorrections.ts`, `withdrawals.ts` (all under `convex/`) | Finance admin, export, allocation, bulk fee workers, payment admin, historical corrections, withdrawal refunds | - |
+| `convex/fundraisers.ts`, `convex/fundraiserLinks.ts`, `convex/fundraiserPosting.ts`, `convex/lib/fundraisingMath.ts` | Fundraisers and team money lines | `src/TeamMoney.tsx` uses `api.fundraisers` |
+| `convex/lib/` money helpers: financeChanges, financeRow, financeRows, financeSummaries, financialAllocation, financialSources, financialWithdrawal, feeBulkMoney, feeDefinitions, chargeCorrection, chargeObligation, seasonFinance, seasonTransitionFinance | Money helpers | - |
+| `src/TeamMoney.tsx`, `PaymentAdministration.tsx`, `ChargeAdministration.tsx`, `FinanceExport.tsx`, `FeePaymentImport.tsx`, `FundraiserLinks.tsx`, `Fundraising.tsx`, `HistoricalFinancialCorrections.tsx`, `WithdrawnEventFee.tsx`, `CoachFinanceTable.tsx` (all under `src/`) | Money UIs | - |
+
+## 5 Personal data: minors, contact, health, emergency, parent links, exports (12)
+| Path | What it does | Evidence |
+|---|---|---|
+| `convex/schema.ts` | All PII tables (students, appUsers, consent profiles, permission drafts) | - |
+| `convex/permissions.ts`, `permissionsV2.ts`, `consentProfileV2Schema.ts`, `lib/consentSnapshot.ts`, `lib/consentSnapshotV2.ts`, `permissionVersions.ts` (under `convex/`) | Consent forms incl. medical/emergency fields | grep medical/allerg/emergency hits |
+| `convex/lib/healthRows.ts`, `convex/sheetData/health.ts`, `convex/sheetKinds/health.ts`, `convex/sheetData/eventTravelEmergency.ts`, `convex/sheetKinds/eventTravelEmergency.ts` | Health / travel-emergency rows for exports (gated by the `healthExport` flag on AppUser) | access.ts:36,46,105 |
+| `convex/sheetData/` studentRoster, adultRoster, drivers, shirtSizes, readiness, attendance, event, eventFees, money (+ matching `convex/sheetKinds/*`) | Roster/contact/driver exports to Google Sheets (directory: every file qualifies) | - |
+| `convex/coachRoster.ts`, `historicalRoster.ts`, `profileSetup.ts`, `adultProfile.ts`, `coachProfileEdit.ts`, `lib/profileCorrections.ts`, `lib/contactEntry.ts`, `lib/contactValidation.ts`, `shared/contact-format.ts` | Student/adult profile and contact data | - |
+| `convex/seasonFamilyLinks.ts`, `convex/lib/seasonFamilyLinks.ts`, `convex/familyLinkSeasonMigration.ts` | Parent-student links per season | - |
+| `convex/travel.ts`, `convex/rooms.ts`, `convex/lib/transportation.ts` | Travel, rooming, drivers (minors' locations) | - |
+| `convex/setupWizard.ts`, `firstRegistration.ts`, `studentHome.ts`, `app.ts`, `workflowSummaries.ts`, `admin.ts` (under `convex/`) | Wizards and home queries returning PII | medical/emergency grep hits |
+| `convex/retentionReview.ts`, `convex/retentionSchema.ts`, `convex/lib/retention.ts` | Data-retention review / deletion | - |
+| `convex/volunteer.ts`, `convex/volunteerStaff.ts`, `convex/lib/volunteerData.ts`, `convex/lib/volunteerSlots.ts` | Volunteer sign-ups (parent names/contact) | `src/features/volunteer` uses `api.volunteer`, `api.volunteerStaff` |
+| `convex/media/directory.ts` | Media contact directory (`list`, `search`, `upsert`, `archive`, `verify`) | :59-287 |
+| `src/lib/field-trip-pdf.ts`, `src/ConsentProfileV2Form.tsx`, `src/CoachStudentRecord.tsx`, `src/lib/adult-invite-csv.ts`, `shared/adult-invite-rows.ts` | Client PII rendering, consent PDF, CSV import | - |
+
+## 6 Uploads and file storage (6)
+| Path | What it does | Evidence |
+|---|---|---|
+| `convex/permissionsV2Pdf.ts` | Stores/reads consent PDFs in Convex storage with SHA-256 | `ctx.storage.store` :24, `.get` :50,65,77 |
+| `convex/permissionsV2.ts` | PDF storage IDs + access validator | :19, :100 |
+| `convex/firstRegistration.ts`, `src/FirstRegistration.tsx` | FIRST QR image upload URL + storage URL | `createQrUploadUrl` :76, `ctx.storage.getUrl` :74 |
+| `src/SecurePermissionPdf.tsx` | Client PDF fetch/display | - |
+| `convex/adultBulkInvites.ts` | CSV upload batch records (purged daily) | crons.ts:11 |
+| `convex/lib/r2.ts`, `r2Env.ts`, `mediaUpload.ts`, `videoCheck.ts`, `videoObjectCheck.ts`, `convex/media/uploads.ts`, `uploadCheck.ts`, `apps/media/src/upload/multipart.ts` (pending PR #117, not on main; branch `feat/media-m4a-r2`) | Private R2 video upload; env `MEDIA_R2_ACCOUNT_ID`, `MEDIA_R2_BUCKET`, `MEDIA_R2_ACCESS_KEY_ID`, `MEDIA_R2_SECRET_ACCESS_KEY` (secret), `MEDIA_R2_CLOUD_URL` | branch convex.config.ts:26-31 |
+
+## 7 External publishing and outbound (7)
+| Path | What it does | Evidence |
+|---|---|---|
+| `convex/lib/googleAuth.ts`, `convex/lib/calendarAuth.ts` | Google service-account token exchange | googleAuth.ts:31; `serviceToken` 2 importers |
+| `convex/eventCalendar.ts`, `calendar.ts`, `eventSeries.ts`, `eventSeriesCalendar.ts` (under `convex/`) | Google Calendar read/write (write only on prod + flag) | eventCalendar.ts:63 `writeEnabled`; fetch eventCalendar.ts:171-504, eventSeriesCalendar.ts:46-409, eventSeries.ts:724,780 |
+| `convex/lib/googleSheets.ts`, `sheetExports.ts`, `sheetExportActions.ts`, `sheetExportData.ts`, `sheetArchive.ts`, `sheetArchiveActions.ts`, `lib/sheet*.ts`, `lib/driveLinks.ts` | Google Sheets/Drive team reports (hourly) | googleSheets.ts:45; crons.ts:18 |
+| `convex/parentEmailAuth.ts`, `parentInviteEmail.ts`, `adultInviteEmail.ts`, `adminContact.ts`, `coachContact.ts`, `lib/parentInviteEmail.ts` | Resend email (`https://api.resend.com/emails`) | parentEmailAuth.ts:197, parentInviteEmail.ts:88, adultInviteEmail.ts:104, adminContact.ts:120, coachContact.ts:124 |
+| `convex/pushNode.ts`, `push.ts`, `lib/pushEndpoint.ts`, `lib/notify.ts` | Web push (`web-push`, node action) | pushNode.ts:1-2,42 |
+| `convex/zeffyActions.ts` | Zeffy API pull | :7, :45 |
+| `wrangler.jsonc`, `apps/timeclock/wrangler.jsonc`, `apps/media/wrangler.jsonc`, `public/_headers`, `apps/timeclock/public/_headers`, `apps/media/headers.ts` | Cloudflare deploy config and security headers/CSP | - |
+
+## 8 Service workers and PWA (4)
+| Path | What it does | Evidence |
+|---|---|---|
+| `public/sw.js`, `public/manifest.webmanifest`, `public/offline.html` | Main app service worker | registered src/pwa/register.ts:15 |
+| `src/pwa/` (all files) | Registration, update prompt, install | register.ts:9 PROD only |
+| `apps/media/public/sw.js`, `killSwitchSw.js`, `pwaBuild.ts`, `apps/media/src/pwa/` (all files), `apps/media/public/manifest.webmanifest` | Media service worker, kill switch build | vite.config.ts:30 `MEDIA_KILL_SWITCH` |
+| `apps/timeclock/public/manifest.webmanifest` | Timeclock manifest (no service worker on main) | - |
+
+## 9 Crons, scheduled jobs and internal mutations on sensitive data (4)
+| Path | What it does | Evidence |
+|---|---|---|
+| `convex/crons.ts` | 14 jobs: event archive (1 min), calendar refresh, Zeffy sync, series extend, notification purge, adult-invite purge, digest/reminders/volunteer reminders (hourly), Sheets update (hourly), 4 assistant jobs (expiry reminders, expire requests, unusual-use check, connection cleanup) | :6-25 |
+| `convex/eventArchive.ts`, `notificationDigest.ts`, `notificationReminders.ts`, `volunteerNotices.ts`, `notifications.ts` (under `convex/`) | Scheduled targets (archive, notification sends) | crons.ts:6,10,13,14,16 |
+| `convex/feeBulkWorker.ts`, `feeMappingWorker.ts`, `feePriorityWorker.ts`, `financialOperationsWorker.ts` (under `convex/`) | Scheduled money workers | - |
+| `convex/seasonTransition.ts`, `seasonTransitionReview.ts`, `seasonConfirmation.ts`, `subteamMigration.ts`, `historicalCorrections.ts`, `timeclockHistoryImport.ts` (under `convex/`) | Bulk data migrations / transitions | - |
+
+## 10 Assistant and connector surfaces (8)
+| Path | What it does | Evidence |
+|---|---|---|
+| `convex/assistantHttp.ts` | Bearer-key HTTP API `/assistant/v1/{whoami,operations,run,requests/}` | http.ts:11-14 |
+| `convex/assistantMcp.ts` | Hosted MCP endpoint (POST only; origin check) | http.ts:16-18; :104 |
+| `convex/assistantOAuth.ts`, `convex/assistantOAuthHttp.ts` | OAuth for the Claude connector: register, authorize/consent, token (`vsa_`/`vsr_`), revoke, redirect allow-list | http.ts:19-25; assistantOAuth.ts:40-41,69,102-426 |
+| `convex/assistantKeys.ts` | Coach key create/renew/revoke/pause, approval queue, `runRead`/`runWrite`/`executeApproved` | :155-809 |
+| `convex/lib/assistant*.ts` (Alerts, Audit, EventOps, FeesOps, FundsOps, History, KeyValidators, ListOps, OpKit, Operations, Refs, RosterOps, Run, Times) | Operation registry, scopes, audit, alerts; FeesOps/FundsOps touch money, RosterOps touches PII | - |
+| `shared/assistant-keys.ts` | Contract: API prefix, `vsk_` format, categories, levels, sensitive categories, confirmation modes, limits | :58-144 |
+| `tools/assistant-mcp/` (all files) | Local stdio MCP client for the key API | client.ts:14-25 (https enforced) |
+| `src/features/assistant-keys/` | Coach UI for keys and approvals | - |

@@ -2,6 +2,8 @@
 
 **Status: prepared on branch `feat/event-sheet-attendance` (from origin/main `d3e06db`); not merged and not deployed.** Production needs the owner's approval. The merge commit, deploy time and production checks go in the PR and HANDOFF.md after release.
 
+(Update 2026-12-17: merged as PR #100, `2af25cb`, 2026-11-29. The deploy time and production checks were not recorded here or in HANDOFF.md; production state not recorded; VERIFY.)
+
 | Item | Value |
 | --- | --- |
 | Commits | Recorded in the PR |

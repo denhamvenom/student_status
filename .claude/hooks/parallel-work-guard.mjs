@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Claude Code PreToolUse guard for parallel sessions (Bash and PowerShell tools).
-// Rules: AGENTS.md "Git and releases"; how-to: docs/REPOSITORY.md "Parallel sessions".
+// Rules: CLAUDE.md "Git and releases"; how-to: docs/REPOSITORY.md "Parallel sessions".
 // Exit 2 blocks the tool call and shows stderr to Claude (Convex deploy and sync checks).
 // Shared-checkout Git rewrites ask the owner instead: exit 0 with permissionDecision "ask"
 // JSON on stdout. Set STUDENT_STATUS_GUARD_NO_ASK=1 to block those too (for harnesses
@@ -23,7 +23,7 @@ const LIST_BUDGET_MS = 20000; // the hook itself times out at 30s
 // In these modes an ask may be auto-approved without the owner seeing it, so block instead.
 const NO_PROMPT_MODES = new Set(['bypassPermissions', 'dontAsk']);
 let permissionMode = null;
-const RULES_REF = "See AGENTS.md 'Git and releases' and docs/REPOSITORY.md 'Parallel sessions'.";
+const RULES_REF = "See CLAUDE.md 'Git and releases' and docs/REPOSITORY.md 'Parallel sessions'.";
 
 const warn = (message) => process.stderr.write(`[parallel-work-guard] warning: ${message}\n`);
 

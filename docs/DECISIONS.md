@@ -2,6 +2,40 @@
 
 Read this before changing parent linking, consent/PDF, finance, rooms/waitlists or retention. These are carried-forward owner decisions, not claims that every operational safeguard is complete.
 
+(Update 2026-12-17: CLAUDE.md now says to read this file before changing roles, parent linking, consent, money, rooms or retention; the sections "Roles and standing OKs", "Delivery rules", "Review policy" and "Seasons" below hold owner decisions that earlier lived only in AGENTS.md, HANDOFF.md, GOAL_ACCEPTANCE.md or the owner's own notes. The operational wording stays in CLAUDE.md.)
+
+## Roles and standing OKs
+
+Owner decisions about who does what and what the lead may do without asking. The operational text lives in CLAUDE.md; this is the record of the decision, its date and its reason.
+
+- **Project lead (October 25, 2026).** The main Claude Code session is the project lead and integration owner. Codex and other sessions are helpers unless the owner says otherwise. Why: not recorded in the source text. Integration ownership grants no production, main-merge, publish or deploy authority.
+- **A PandaCode lead counts as the lead (December 16, 2026, owner).** Workers, subagents, Codex and other sessions are helpers. Helpers must not sync the backend or write to Git unless the owner says so.
+- **Standing OKs for the lead (December 16, 2026, owner).** Copied from the instructions as merged in PR #122: "Standing OKs for the lead (owner decision, December 16, 2026), no need to ask each time: create worktrees and branches from current origin/main and copy the ignored `.env.local` into the worktree; remove a worktree or branch only when it has no uncommitted or unpushed work and belongs to no other session; run `convex codegen`; commit and push feature branches and open pull requests; run announced development Convex syncs (`third-bandicoot-18`), one at a time, from a clean worktree whose branch includes current origin/main, and then `developerSignIn:ensurePersonas`. Pushing or merging to main, publishing and production deploys still need my explicit OK each time. Helpers never get these OKs." Why: not recorded in the source text.
+- **Signed-in production walkthroughs are the owner's routine (November 8, 2026, owner).** Do not list them, or the Timeclock console check, as open items or reminders. Many older receipts still say "No signed-in production walkthrough"; do not turn those lines into open items. Why: the owner does these checks on their own schedule.
+- **Guard hook asks instead of blocks (November 11, 2026, owner).** `.claude/hooks/parallel-work-guard.mjs` blocks unsafe Convex sync and deploy. Git rewrites in the shared checkout now prompt the owner for approval instead of being blocked; set `STUDENT_STATUS_GUARD_NO_ASK=1` to block them instead. See `docs/REPOSITORY.md` (Parallel sessions). Why: not recorded in the source text.
+- **Parallel-session rules (owner decisions, undated).** Each feature works in its own worktree (`wt-<feature>`). No branch switch, stash, reset, restore or clean in the shared `student-status-app` folder unless the owner approves the guard hook's prompt for that exact command. Development Convex sync runs only from a clean worktree that includes current origin/main, announced, one at a time; each sync replaces the last. Production needs the owner's explicit approval each time, one feature at a time from an up-to-date main (merge the PR, pull main, deploy main, notify); never deploy a feature branch to production. After a production deploy, other sessions rebase or merge origin/main before their next development sync. Retarget stacked PRs to main before deleting their base branch, or GitHub closes them. `convex codegen` prints "Uploading functions to Convex" but deploys nothing; check a deployment with `bunx convex function-spec`. Stage explicit paths only. Why: not recorded in one place; the November 8 stacked-PR incident is in docs/releases/RELEASE_2026-11-08_AUDIT_CLEANUP.md.
+- **Privacy and authorization (standing owner rules).** No real student, health or financial data, signed forms, exports, snapshots, credentials, tokens, PINs or account-specific browser evidence in Git or GitHub, private repositories, PRs and CI artifacts included; fixtures, tests and docs use synthetic data. Identity, role and per-record access are enforced on the server with minimized projections; hiding a control is not authorization. No domain, health or finance data in browser persistence or Zustand. Secrets live in server configuration, never in frontend VITE variables, and are never printed. Announce and verify the exact deployment before any sync; production needs explicit authorization each time and release receipts grant none.
+- **Visual reference (owner).** The owner's visual reference is https://denhamvenom.github.io/student_status/. Do not assume sibling checkouts or design archives exist, and do not open them without scope authorization. This wins over the "immutable sibling design-reference" wording in GOAL_ACCEPTANCE.md.
+
+## Delivery rules
+
+- **Multi-question flows are step-by-step wizards (November 6, 2026, owner).** A flow that asks several questions is a wizard; reuse `src/components/StepWizard.tsx`, the event sign-up wizard (`src/features/event-signup/SignupWizard.tsx`) and the New Event steps (`src/features/event-setup/NewEventSteps.tsx`). Why: parents are non-technical and students are phone-first. The one approved exception is the `+ Team meeting` sheet (November 9, 2026), see [Mentor Home and Mentor meetings](#mentor-home-and-mentor-meetings). Date taken from the owner's recorded preference; the repo text gives no date.
+
+## Review policy
+
+- **Proportional reviews, Tiers 1 to 3 (December 16, 2026, owner).** Review effort scales with risk.
+  - Tier 1, screens, copy, docs and tests: one Sonnet review.
+  - Tier 2, data and logic: an Opus correctness review (plus a Sonnet wording review only if many user-facing strings change).
+  - Tier 3, sensitive areas (sign-in, roles and permissions, secrets, money, personal data, uploads, publishing, service workers, access): an Opus correctness review plus an Opus Reviewer security review, plus a Sonnet wording review when screens change. Re-check only High and security findings.
+  - Big user-facing changes add an Opus Reviewer senior-overall seat (Opus, extra-high reasoning).
+  - Fable is not used.
+- Why: Fable needs separately bought tokens, so the Opus Reviewer profile takes its seats (security when Opus holds correctness; senior overall on big releases). The Fable line and the senior-overall seat are in CLAUDE.md; the Tier rules come from the owner's instructions of December 16, 2026 and are recorded here (whether they belong in other repo docs is the owner's call).
+- The operative wording is in CLAUDE.md §Delivery, design and review; Venom Media's own tiers (venom-media/CLAUDE.md) set "many" at about 20 strings.
+
+## Seasons
+
+- **`seasons.startsAt` is the Team Season start, not Build Season kickoff (November 19, 2026, owner).** `startsAt` is the Team Season start (August or September). Build Season kickoff, build hours and required meetings come from the verified kickoff table (`convex/lib/seasonCalendar.ts`). Production's 2026-2027 `startsAt` had been set to the kickoff date by mistake; it was corrected to 2026-09-01 Chicago (`1788238800000`) on 2026-11-19 (see docs/releases/RELEASE_2026-11-19_ATTENDANCE_REPORT_MONTHS.md). Why: a future `startsAt` silently breaks month navigation and progress bars. Open: season setup stores start dates as UTC midnight (`convex/seasonTransition.ts`), so a start date can display as the previous day in Chicago.
+
 ## Parent linking
 
 - Invitations are seven-day, single-use, and tied to the matching email.
@@ -35,6 +69,7 @@ Read this before changing parent linking, consent/PDF, finance, rooms/waitlists 
 - Fundraising credits cannot be paid to a family.
 - Coach-reviewed departing personal funds may move to team with explicit source, amount, reason and audit. A separate family authorization is not required; archival/season close never sweeps funds automatically.
 - November 9, 2026 owner decisions (usability audit, branch `feat/usability-audit`, not yet released):
+  - (Update 2026-12-17: merged and released as PR #88, `fe73423`, 2026-11-11; see [receipt](releases/RELEASE_2026-11-10_USABILITY_AUDIT.md).)
   - **Edit payment.** A Coach, or a Travel Lead with Money editing access (checked on the server), can edit a recorded payment's amount, method, check/receipt number or student, with a required reason. The original is never overwritten. An amount change is a recorded correction re-applied in fee order. Moving a payment to another student zeroes the original and records it on the new student. Setting the amount to $0 undoes a mistaken payment. Every edit keeps who, when, why, before and after, and shows in Recent changes. Carried-over payments and payments already moved can't be edited. A move records the payment on the new student only after the original is corrected to $0, in the same step. If an edit stops partway, the payment shows that it stopped, with Try again and Cancel this move (Cancel this edit when the student isn't changing) for a Coach or a Travel Lead with Money editing access. Cancelling needs a reason. It keeps the payment at its original amount on the original student, puts any money already released back on that student's fees in order, and unlocks the account. The cancel shows in the payment's changes and Recent changes with who, when and why. Each edit adds one line in Recent changes per student it touches.
   - **Overpayment check.** Recording a payment asks for confirmation when it would leave a student $1,000 or more over Balance due. Cash payments and cash money returned need no check/receipt number.
   - **Fee payment order.** A new fee with no payment order goes after the existing fees.
@@ -42,6 +77,7 @@ Read this before changing parent linking, consent/PDF, finance, rooms/waitlists 
 - Available same-season fundraising transfers require Coach authority or Travel Lead plus the finance grant.
 - If original award credits are insufficient, hold a proposed reduction; do not silently create debt or claw credits back.
 - **Team money on fundraisers (December 3, 2026).** Money from sponsors, mentors or others that belongs to the team and never to a student is recorded on the fundraiser as lines (a name of 1 to 100 characters, an amount above $0 and an optional note; no payment records). It counts in the fundraiser's Raised and Team share, with the breakdown "Includes $X of team money". Coaches and Travel Leads see it; Mentors, Students and Parents never do. A Coach, a Travel Lead with Money editing, or an assistant key (always with the Coach's approval) can add (in the app the reason is optional and defaults to "Added: {name}"; the assistant must give one, and its lines show the key's name in the history); only a Coach or a Travel Lead with Money editing can remove or correct, with a reason of at least 8 characters, and the line stays in the history (a correction is a removal plus a new line). Not allowed on a closed fundraiser, or while amounts are posting or need review. It never changes student balances, the ledger, fee payments or the per-student totals. The Money spreadsheet has its own Team money section and total; the student tables are unchanged.
+  - (Update 2026-12-17: merged as PR #108, `535d80f`, 2026-12-03; no release receipt exists; production state not recorded; VERIFY.)
 
 ## Rooms/waitlists
 
@@ -71,6 +107,7 @@ Read this before changing parent linking, consent/PDF, finance, rooms/waitlists 
   - A change is also refused, with nothing written, while that student's money is still being updated.
 - Travel Team means students selected by mentors/Coaches through an application for out-of-state and local travel. It is distinct from Travel Lead and the event's team-transport requirement.
 - Canonical subteams are Build, Electrical, Machining, Programming and Business/Media. No Unassigned choice is offered; existing missing assignments stay missing. The owner deferred stored conversion: Mechanical maps to Build; Business, Outreach and superseded Business and Media map to Business/Media only through reviewed, authorized migration.
+- **Whole Team timing (October 13, 2026, owner; recorded in GOAL_ACCEPTANCE.md).** A Whole Team event includes every active member at creation. Later joiners are added to upcoming events only; started or past events do not gain joiners. Reactivation adds a missing membership while preserving participation and approved withdrawal history; conflicts need an explicit response, and approved withdrawals are never reversed. (The same day's retention decision, five years from the most recent archival including reactivate-then-archive, is under Retention.)
 
 ## Setup and FIRST
 
@@ -86,7 +123,9 @@ Read this before changing parent linking, consent/PDF, finance, rooms/waitlists 
 ## Redesign dashboards
 
 - October 25 owner decisions for the planned redesign. Mentors keep Profile as their landing page until the redesign, which gives them a small dashboard. A Parent with staff access who has switched to Mentor or Travel Lead sees a "{Student's name} needs you" badge when Parent-side items are waiting (needs a new query). Parents see signups as view-only ("{Student's name} can sign up until…"); only the student signs up or withdraws, which keeps that responsibility with the student.
+  - (Stale as of 2026-12-17: Mentor Home, a small dashboard for Mentors, was released 2026-11-07, PR #75, `b790a69`; see Mentor Home and Mentor meetings. Whether the "needs you" badge exists was not checked.)
 - October 26–27 owner decisions for Student Home (Claude Design "Student Home — chosen direction", October 26). The design's colors replace the old palette on Student screens first; other roles follow in their own redesigns. Phone and desktop light artboards differ and are kept as drawn; only small text that missed WCAG AA is adjusted. Brand: logo mark and "VENOM STATUS".
+  - (Update 2026-12-17: the header and palette part is superseded for the Student shell by Brand alignment below, which uses the dark bar instead of the purple gradient.)
 - Student Home tiles: Highlights (the swipeable card stack at the top), Open signups, What's left, Balance due and Participation. No Parents tile and no Your events tile.
 - Highlights (named October 27) leads with the most important things to do, at most three cards, in this order: Invite a parent (while none is connected; parent-side reminders fold into it), FIRST registration (remind your parent, or finish it yourself at 18+), an overdue fee (past the event start until fee due dates exist), a permission form your parent has not completed, other event forms you complete, then Room choice. Within a type the soonest due comes first; urgent styling only when overdue or due within 7 days. Everything stays in What's left too. After the to-do cards come up to five pinned announcements from a Coach or Travel Lead (newest pin first, optional show-until date), then the countdown: Kickoff before kickoff, the next Competition after it, in days and then hours inside 48 hours.
 - Signing up from Home opens a sheet with the fee, spots left (counts only, never names) and what happens next. "Fundraise" replaces "Pay now" on Home and opens the fundraiser section of Money; the Money page's fundraiser card keeps "Pay Now" (October 27: same link).
@@ -105,11 +144,14 @@ November 2026 sprint decisions (released November 4, 2026; behavior in [EVENT_AU
 - **Season end is May 31.** The `+ Team meeting` fast path defaults a repeating meeting to end on the next May 31 (`seasonEndDate`).
 - **Family event projection.** Students and Parents receive events only through the minimized family projection (`familyEvent` in `convex/lib/eventProjection.ts`); fields not meant for families are never returned to them.
 - **Travel Lead canonical rule.** Travel Lead authority means `role === "coach"` or (`role === "mentor"` and `travelLead`), evaluated on the session-resolved viewer (a Parent acts as a Travel Lead only in a session where that granted staff role is selected). A `travelLead` flag on any other account grants nothing. New code uses this rule; older loose checks are listed for tightening in HANDOFF.md.
+  - (Stale as of 2026-12-17: the last sentence is out of date. The older loose checks were fixed on 2026-11-08 by PR #83 (`08eb5e7`, one strict rule in `convex/lib/staffRule.ts`, see [KNOWN_GAPS.md](KNOWN_GAPS.md)) and HANDOFF.md holds no such list.)
 - **Mentor invitations on Coach-only events (current policy).** A Travel Lead can add or remove Mentor invitations on any current event, including Coach-only required events; revisit only if the owner asks (KNOWN_GAPS).
 
 ## Mentor Home and Mentor meetings
 
 November 6–7, 2026 owner decisions (release candidate `feat/mentor-home`, not yet released; behavior in [EVENT_AUDIENCES_AND_SERIES.md](EVENT_AUDIENCES_AND_SERIES.md)).
+
+(Update 2026-12-17: released 2026-11-07 as PR #75, `b790a69`; see [receipt](releases/RELEASE_2026-11-07_MENTOR_HOME.md).)
 
 - **All Mentors can create Team meetings** (November 6). Every Mentor, not only Travel Leads, can create one-time or repeating Team meetings, always optional: Everyone (open signup), Subteams, specific students or Mentors only. No required audiences, fees, travel, overnight, rooms, permission forms, Team Calendar or other event types; at most 12 hours long. Only the creator edits or cancels a Mentor meeting; Mentors cannot change events a Coach or Travel Lead created.
 - **Mentor self sign-up** (November 6). A Mentor can sign up for any upcoming current-season event of any type, except an event for specific subteams that include none of the Mentor's subteams. Fees, travel, overnight, rooming and permission forms do not make an event invite-only. The only questions are "Can you drive students?" (events with travel) and "Do you need a hotel room?" (overnight events). For a repeating series the Mentor chooses every meeting, just this one, or the next N meetings, and can skip one meeting or leave the series.
@@ -124,6 +166,8 @@ November 6–7, 2026 owner decisions (release candidate `feat/mentor-home`, not 
 
 November 9, 2026 owner decisions from the usability audit (branch `feat/usability-audit`, not merged or released).
 
+(Update 2026-12-17: merged and released as PR #88, `fe73423`, 2026-11-11; see [receipt](releases/RELEASE_2026-11-10_USABILITY_AUDIT.md).)
+
 - **Ask a Coach.** Signed-in Parents, Students and Mentors can send a short message (topic and message) to coach@team8044.org. The recipient is fixed on the server and Reply-To is the sender. The email includes the sender's name, role, sign-in email and the names of students they already have access to, never health or money data. Limits: 3 per hour and 10 per day per account. Messages are emailed and not kept in app tables; Convex keeps the send record (with the message) for about a week. Coaches and Travel Leads don't see it.
 - **Event Readiness** lists only events with requirements to complete (or team transport). Columns that don't apply are hidden. Permission form status shows only while signing is open. Shifts count toward readiness (changed November 10; this replaces the November 9 "shifts are information only" rule): a confirmed student below the event's minimum shifts is not ready, in Event readiness, the Team roster and the Parent and Student views. The page shows each student's signed-up count against the minimum and links to the signups. While signing is paused, an unsigned required form still keeps a student from being ready and keeps the event listed; the response carries only an event-level count for the "not marked ready" note, not a per-student reason. The list reads at most 100 events (25 requirements and 25 charges each), about 5,100 documents against Convex's 32,000 limit.
 - **Ask a Coach delivery failures.** The sender sees "Sent" once the message is queued. If the email service later rejects it, or retries run out, the failure is logged (account id and attempt only, never the message or contact details) and the message is not retried further. No status is shown to the sender. Surfacing failures in the app is a possible later change.
@@ -135,6 +179,8 @@ November 9, 2026 owner decisions from the usability audit (branch `feat/usabilit
 ## Usability audit follow-up (November 10, 2026)
 
 November 10, 2026 owner decisions, implemented on `feat/usability-audit` (not merged or released). Where they conflict with the November 9 lines above, these win.
+
+(Update 2026-12-17: merged and released as PR #88, `fe73423`, 2026-11-11. The rule that these November 10 lines win over the November 9 lines still applies.)
 
 - **Two kinds of custom event requirement.** "Something to know" is information only: it is never a task and never counts toward ready. "Checked off by a Coach or Travel Lead" is a requirement the staff member marks done (it can have a due date). Students and Parents never check requirements off. Existing requirements default to checked off. The New event and event page wizards ask for the kind first.
 - **Shifts count toward readiness.** A confirmed student below the event's minimum shifts is not ready, in Event readiness, the Team roster and the family views. Students pick shifts on the event page; Parents see them but cannot pick for the Student.
@@ -154,6 +200,7 @@ November 10, 2026 owner decisions, implemented on `feat/usability-audit` (not me
 - Outreach is a calendar title match or the Outreach event flag; Coach and Travel Lead can set it, and an explicit unmark wins over the title. Stored flags let a Coach change what counts later (no UI yet).
 - Build hours show on Attendance like Home once Build Season starts, listing every Build day (Attended/Missed, minutes). A Weekday vs Weekend split is kept for Travel Team decisions (Weekend = Saturday + Sunday, Build Season only).
 - The earlier-records tables were empty and unused; the earlier records page is removed.
+  - (Conflict noted 2026-12-17: [KNOWN_GAPS.md](KNOWN_GAPS.md) says a manual earlier-meetings entry screen remains (gap "Manual earlier-meetings entry screen remains"). Not resolved here; whether such a screen exists has not been checked.)
 
 ## Team spreadsheets (November 12, 2026)
 
@@ -172,6 +219,8 @@ November 10, 2026 owner decisions, implemented on `feat/usability-audit` (not me
 
 Owner decisions; design in [BRAND_ALIGNMENT.md](design/BRAND_ALIGNMENT.md). Branch `feat/brand-alignment`, not yet released.
 
+(Update 2026-12-17: merged as PR #102, `d7c9b0c`, 2026-11-30; see [receipt](releases/RELEASE_2026-11-30_BRAND_ALIGNMENT.md), whose status line still says not merged. It is a frontend-only change and production state is not recorded; VERIFY.)
+
 - Venom Status and VenomTime share the VenomFab look: dark `#0b0d10` page, `#111419` cards, `#292f38` borders in dark mode; theme choices (light, dark, system) and the default (system) are unchanged.
 - Purple (`#7650b7`) is the primary, selected and focus color. Gold `#f2c94c` is reserved for the wordmark suffix, warnings and counts; it is no longer used for buttons, links, current navigation or focus rings. In dark mode, links are light purple (`#c3aef2`).
 - Headings use Nasalization. It is not used for money, tables, buttons, chips, labels, small text or PDFs. Canaith and Anton are removed.
@@ -186,6 +235,8 @@ Owner decisions; design in [BRAND_ALIGNMENT.md](design/BRAND_ALIGNMENT.md). Bran
 
 Owner decisions; branch `feat/bulk-adult-invites`, not yet released. Behavior lives in `convex/adultBulkInvites.ts`, `convex/lib/adultInvitations.ts` and `shared/adult-invite-rows.ts`.
 
+(Update 2026-12-17: merged as PR #104, `ea962df`, 2026-12-01; the [receipt](releases/RELEASE_2026-12-01_BULK_ADULT_INVITES.md) records the production Convex deploy on 2026-12-01 and says the Student Status frontend build was not confirmed.)
+
 - **Coach-only, Mentor and Travel Lead only.** A Coach can invite many adults from a CSV on Users & Roles. The file can invite only Mentors and Travel Leads; Coaches are still invited one at a time with the existing form, and a Coach row is refused with a clear message. The server decides every rule again; the page's review is only a preview.
 - **Columns.** Name, Email, Role (Mentor or Travel Lead), Money editing (Yes or No), Health export (Yes or No). Money editing access and Health export access are for Travel Leads only: a row that asks for them without Travel Lead is flagged for fixing, never changed silently. Headings, case, spacing and Yes/No words are read forgivingly; a byte order mark, CRLF and Windows-1252 files work.
 - **Name.** The Name is stored on the invitation, shown in the pending list and used in the email greeting. A name is plain text only: no control, bidirectional or other invisible characters (zero-width joiners and non-joiners are allowed, for Persian and Indic names), no web or email addresses, at most 100 characters. When the invitation is accepted, the sign-in name wins; the invitation Name is used only when the account has no real name. An email-code sign-in names the account by its address, which counts as no name.
@@ -198,6 +249,8 @@ Owner decisions; branch `feat/bulk-adult-invites`, not yet released. Behavior li
 ## Assistant keys (December 2, 2026)
 
 Owner decisions for assistant keys (branch `feat/assistant-agent`, not yet released). Behavior lives in `convex/assistantKeys.ts`, `convex/lib/assistant*Ops.ts` and `shared/assistant-keys.ts`.
+
+(Update 2026-12-17: merged as PR #107, `e9b4a26`, 2026-12-03; no release receipt exists; production state not recorded; VERIFY.)
 
 - **Student data an assistant may receive.** Allowed: names, subteams and groups, event signups, fees, payments and funds, attendance, and FIRST and form status (received or not). Blocked: health details (only whether health information is complete), and phone numbers, emails and home addresses of students, parents, guardians and emergency contacts. Every read builds its answer from an explicit allow-list of fields; nothing from an app query is passed through whole.
 - **Never possible with any key:** creating, changing or revoking keys; roles, accounts and sign-in emails; linking parents; season transitions; permanent deletions or purges; signing as a parent or recording a signed or paper permission form (paper slips deferred by the owner); approving requests; Zeffy, Team Calendar or other connection settings; payouts and transfers out of a student's account; editing recorded payments; changing health information.
@@ -213,6 +266,8 @@ Owner decisions for assistant keys (branch `feat/assistant-agent`, not yet relea
 
 Owner decision (branch `feat/claude-connector`, not yet released). Code: `shared/assistant-keys.ts`, `convex/assistantKeys.ts`, `convex/assistantMcp.ts`, `convex/lib/assistantAudit.ts`, `src/features/assistant-keys/`.
 
+(Update 2026-12-17: merged as PR #109, `f7d8c20`, 2026-12-08; no release receipt exists; production state not recorded; VERIFY.)
+
 - **A third confirmation choice, "Approve in the assistant".** Keys and connected apps (Claude Duet through /mcp) now offer Confirm every change (still the default), Confirm sensitive changes only, and Approve in the assistant. Under the new choice every change the key's access allows runs right away, including money, roster, events, announcements and the other sensitive areas, because the Coach approves it inside the assistant's own chat first (Duet asks before any tool marked as changing things, as Gmail does). Venom Status does not ask the Coach again. The Coach can pick it when creating a key or connecting an app, and can switch to it later from Edit access. The connect screen never preselects it.
 - **This refines the December 2 decision, it does not reverse it.** December 2 removed "No confirmation" because it meant a key could change things with nobody asking. This is a different, explicit choice that relies on the assistant's own confirmation. It is stored as its own value (`assistant`); the retired stored value `none` is still read as "Confirm every change" and is never read as the new choice.
 - **What stays the same under the new choice.** Access levels, the areas that are see-only (health, attendance, Permission forms, rooms), list limits, hourly limits, the retry key (`requestKey`), pause, unusual-use alerts and the on/off switch all still apply, and everything on the never-possible list stays impossible. A change the app would refuse is refused as usual. Nothing was added to wait for an answer from the assistant ("no wait-for-my-answer tool"), and no separate account was created for Duet.
@@ -223,6 +278,8 @@ Owner decision (branch `feat/claude-connector`, not yet released). Code: `shared
 
 Owner decisions (branch `feat/claude-connector`, not yet released), from watching Claude Duet work on the development site. Code: `shared/assistant-keys.ts`, `convex/lib/assistantListOps.ts`, `convex/lib/assistantFundsOps.ts`, `convex/lib/assistantOperations.ts`, `convex/lib/assistantTimes.ts`.
 
+(Update 2026-12-17: merged as PR #109, `f7d8c20`, 2026-12-08; no release receipt exists; production state not recorded; VERIFY.)
+
 - **Team money an assistant added by mistake can be taken back, only by the same connection.** `fundraisers.teamLines` shows a fundraiser's team money lines (with history), and `fundraisers.removeTeamAmount` removes one, with a reason of at least 8 characters, through the app's own `removeTeamAmountFor` (so totals and history are identical; the line stays in the history). It works only for a line that was added through the same connection: new lines record the connection's id (`viaAssistantKeyId`, never sent to a client) and older lines have none, so they are refused, as are lines a person or another connection added, already at the preview so nothing waits for the Coach: "This assistant can only remove team money it added itself. Ask the Coach to remove this line on Money → Fundraisers." The removal is deliberately **not** sensitive: it follows the connection's own choice (waits under Confirm every change; runs right away under Confirm sensitive changes only and Approve in the assistant). Everything else in Student funds stays sensitive. Removing anything else, and deleting anything, is still never possible.
 - **Editing an announcement.** `announcements.update` changes the title, message, audience or Show until time of a posted announcement (the same changes the app's Edit allows; pinning and urgency are not changed). It is sensitive like posting one: it always waits for the Coach under both asking choices, and runs right away only under Approve in the assistant. The question is built from the records, names what changes (who sees it, or the title, message or Show until time), says when the announcement is pinned or urgent, and shows the old and the new text; people who already got it are not told again. An edit the app would refuse (a Show until in the past, an audience that would break the pin limit) is refused at the preview, before anything waits. The staff list shows "through {connection}" for the latest edit (a later edit by a person clears it). There is no delete.
 - **Fewer calls for the same answers.** Name search (`search`) on `roster.list` and `fundraisers.list`; team-wide lists `fees.whoOwes` (the app's Balance due summary per student), `permissions.missing` (confirmed signups whose form isn't accepted, with status only) and `health.incomplete` (name, studentId, complete-or-not only; never details), each under its own area's access; `requests.list` (this connection's own requests, never another key's, readable with any key whatever its areas); `hideZero` on `fundraisers.get`. All are bounded and paged; the allow-list rules of December 2 apply unchanged.
@@ -232,7 +289,9 @@ Owner decisions (branch `feat/claude-connector`, not yet released), from watchin
 
 ## Parent volunteering (December 16, 2026)
 
-Owner decisions for Parent volunteering, phase 1 (branch `feat/volunteer-signups`, not yet released). Code: `convex/volunteer.ts` (Parent), `convex/volunteerStaff.ts` (Coach and Travel Lead), `convex/volunteerNotices.ts`, `convex/lib/volunteerSlots.ts`, `convex/lib/volunteerData.ts`, `convex/lib/volunteerNotices.ts`; words in [LANGUAGE.md](LANGUAGE.md#volunteering-december-16).
+Owner decisions for Parent volunteering, phase 1 (branch `feat/volunteer-signups`, not yet released). Code: `convex/volunteer.ts` (Parent), `convex/volunteerStaff.ts` (Coach and Travel Lead), `convex/volunteerNotices.ts`, `convex/lib/volunteerSlots.ts`, `convex/lib/volunteerData.ts`, `convex/lib/volunteerNotices.ts`; words in [LANGUAGE_VOLUNTEERING.md](LANGUAGE_VOLUNTEERING.md#volunteering-december-16).
+
+(Update 2026-12-17: merged as PR #123, `2d691bc`, 2026-12-16; the [receipt](releases/RELEASE_2026-12-16_VOLUNTEER_SIGNUPS.md) records the production Convex deploy on 2026-12-16.)
 
 - **Goal.** Parents sign themselves up to help the team: bring snacks or drinks to the build site for chosen weeks, cook for an event, help at Field Build Day.
 - **Only Parents sign up.** The account must be a linked Parent of an active student on the current season's roster. A Parent with staff access counts as a Parent (judged on the stored account, not the role chosen for the session). Students and Mentors who are not Parents cannot sign up; neither can a Parent whose only students are inactive or on an earlier season.

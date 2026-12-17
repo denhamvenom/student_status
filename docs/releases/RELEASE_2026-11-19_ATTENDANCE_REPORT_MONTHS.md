@@ -2,6 +2,8 @@
 
 **Status: prepared on branch `fix/attendance-report-months`; not merged and not deployed.** Production needs the owner's approval. The merge commit, deploy time and production checks go in the PR and HANDOFF.md after release.
 
+(Update 2026-12-17: merged as PR #98, `bc941a9`, 2026-11-19. The deploy time and production checks were not recorded here or in HANDOFF.md; production state not recorded; VERIFY.)
+
 | Item | Value |
 | --- | --- |
 | Commits | Recorded in the PR |

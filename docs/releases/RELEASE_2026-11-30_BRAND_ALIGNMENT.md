@@ -2,6 +2,8 @@
 
 **Status: prepared on branch `feat/brand-alignment` (phases A-C committed as `9daf709`, `8e0bda6`, `f1643b8`; phase D wording and documents follow); not merged and not deployed.** Production needs the owner's approval. The merge commit and deploy time go in the PR and HANDOFF.md after release.
 
+(Update 2026-12-17: merged as PR #102, `d7c9b0c`, 2026-11-30. The deploy time and production checks were not recorded here or in HANDOFF.md; production state not recorded; VERIFY.)
+
 | Item | Value |
 | --- | --- |
 | Convex deploy | None needed: no `convex/` or schema change |
