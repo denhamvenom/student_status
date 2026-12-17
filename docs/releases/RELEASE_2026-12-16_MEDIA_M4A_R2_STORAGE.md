@@ -1,6 +1,6 @@
 # Release 2026-12-16: Venom Media M4a R2 video storage
 
-**Status: awaiting the owner's merge and production deploy ([PR #117](https://github.com/denhamvenom/student_status/pull/117), ready batch: #117 only).** Fill in the receipt below after the deploy.
+**Status: merged and deployed to production on 2026-12-17 ([PR #117](https://github.com/denhamvenom/student_status/pull/117), merge commit `b6a84dabb423030c6406fa9b5d11808bd1ce7513`).** The owner approved the merge and the production Convex deploy in a ready batch (#117 only). The deploy to `amicable-eel-413` ran from the clean release worktree on main at `b6a84da`, 16:45:57 to 16:46:42 UTC.
 
 Commits on the branch (merge commits left out): `ce05172`, `32ff86f`, `705fed8`, `7693b52`. Main was merged into the branch three times: `385042b` (M4 and others), `8bc0a8a` (CI and the access policy test) and `73e8ddb` (volunteer sign-ups #123). The only conflict was the generated `api.d.ts`, which codegen regenerated.
 
@@ -69,7 +69,7 @@ The server side of Venom Media video uploads to private Cloudflare R2 storage, w
 - Confirm the cron “abort expired media uploads” is listed and its runs do nothing.
 - Student Status and VenomTime Google sign-in still work.
 - https://students.team8044.org and https://timeclock.team8044.org return 200.
-- **Receipt:** to fill after the deploy (merge commit, checks on main, deploy time, indexes added).
+- **Receipt, 2026-12-17:** PR #117 was opened 2026-12-15 19:41 UTC, was a draft until Dec 16, and merged 2026-12-17 16:38:27 UTC as `b6a84da`. Production ran `2d691bc` (volunteer sign-ups) before the deploy; between `2d691bc` and `b6a84da` the only `convex/` changes were #117's. Checks on main `b6a84da`, run before the deploy: `bun install --frozen-lockfile` made no changes; lint, `tsc -p .` and `tsc -p convex` exit 0; `check:media` with the placeholder URL exit 0; full vitest passed 289 of 290 files and 5214 of 5216 tests. The 2 failures were timeouts in `convex/feeBulk.test.ts`, which is unrelated to Media; that file then passed alone, 9 of 9 (the same load timeout earlier receipts record). The dry run reported no deletions and six index additions: `mediaAssets` by_createdBy_and_createdAt, by_driveFileId_and_driveMd5, by_state_and_deleteAfter; `mediaSettings` by_key; `uploadSessions` by_state_and_sweepAt, by_userId_and_state. The deploy added the same six and removed none. https://students.team8044.org and https://timeclock.team8044.org returned 200 (the lead re-checked both). No `MEDIA_*` env names exist on production, so uploads refuse and the cron does nothing until M11. The function spec showed the media upload functions and the new tables. Not checked after the deploy: the cron listing (visible on the Convex dashboard's Schedules page) and Google sign-in; the deploy changed neither sign-in nor any existing function.
 
 ## Rollback
 Revert the merge commit on main and redeploy main from `wt-release`. The new tables are additive and hold no data in production, so reverting is safe.
