@@ -85,6 +85,15 @@ export const settings = {
 
 export const backToReview = "Back to Review queue";
 
+// Phone video upload (convex/media/uploads.ts). The server sends its own plain message with every refusal; these are the ones only the browser knows.
+export const upload = {
+  connectionLost: "The connection was lost. Choose the same video to pick up where it stopped.",
+  wrongFile: "This isn’t the video you started with. Choose the same video to pick up where it stopped.",
+  stopped: "The upload was stopped. Choose the video to start again.",
+  /** The same words as the server's `unknown` message (convex/lib/mediaUpload.ts); multipart.test.ts checks they match. */
+  failed: "The upload failed. Try again. If it keeps happening, contact a Coach.",
+} as const;
+
 /** What each placeholder in a caption template is called on screen. The stored text is never shown (DESIGN.md section 5, "Chip field"). Indexing it by CaptionField fails to compile when a field has no name. */
 export const fieldNames = {
   "event.name": "Event name",

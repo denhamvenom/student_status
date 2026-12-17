@@ -7,7 +7,7 @@ import { consentProfileV2Validator } from "./consentProfileV2Schema";
 import { adminContactTopicValidator } from "./lib/adminContact";
 import { answerValue, questionKind } from "./lib/eventSignupExtras";
 import { sheetFileKind, sheetFolder } from "./lib/sheetKinds";
-import { directoryCategoryValidator, mediaRoleValidator } from "./lib/mediaValidators";
+import { directoryCategoryValidator, mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaMimeTypeValidator, mediaRoleValidator, uploadSessionStateValidator } from "./lib/mediaValidators";
 import { assistantApprovalValidator, assistantJobFields, assistantRequestStatusValidator, assistantScopesValidator, assistantStoredModeValidator } from "./lib/assistantKeyValidators";
 
 const role = v.union(v.literal("coach"), v.literal("mentor"), v.literal("parent"), v.literal("student"));
@@ -491,6 +491,49 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   /** Venom Media grants, one row per user. studentId/seasonId: required on Student rows, and seasonId on Parent rows (the active season at grant time). grantedAtAccessRevision: Mentor and Parent rows (the account's appUsers.accessRevision at grant time). revision is 0 when no row exists. */
   mediaAccess: defineTable({ userId: v.id("appUsers"), role: mediaRoleValidator, studentId: v.optional(v.id("students")), seasonId: v.optional(v.id("seasons")), grantedAtAccessRevision: v.optional(v.number()), revision: v.number(), grantedBy: v.id("appUsers"), updatedAt: v.number() })
     .index("by_userId", ["userId"]).index("by_role", ["role"]),
+  /**
+   * Venom Media team settings, one row (IMPLEMENTATION.md 4). M4a only reads `phoneUpload` (Q24, enforced in `uploads.start`; no row means "editors").
+   * The Coach-only `settings.update` that writes it, with an audit row, comes in a later milestone.
+   */
+  mediaSettings: defineTable({
+    key: v.literal("team"),
+    flags: v.object({ fbMultiPhoto: v.boolean(), fbStories: v.boolean(), fbMentionLinks: v.boolean() }),
+    publishingPaused: v.boolean(), metaAppLive: v.boolean(),
+    phoneUpload: v.union(v.literal("editors"), v.literal("reviewers"), v.literal("adults")),
+    updatedBy: v.id("appUsers"), updatedAt: v.number(),
+  }).index("by_key", ["key"]),
+  /**
+   * Venom Media assets (IMPLEMENTATION.md 4). M4a creates only `source: "upload"` video rows in R2 (`backend: "r2"`).
+   * `r2Key` is server-only: never returned to a client, never logged, never in an audit row or an error.
+   * `sha256` is set by the server check, so it is unset until the asset is `ready`. `deleteAfter` is the time the sweeper acts on the row:
+   * an `uploading` asset past it (its session expired and was never closed) or a `checking` asset past it is failed and its object deleted; a `failed` asset that still has `r2Key` has its object deleted.
+   * A failed delete adds to `sweepFailures` and moves `deleteAfter` out with a growing wait. Every way an upload fails keeps `r2Key`
+   * (a finished object may exist even when R2's answer was lost) and sets `deleteAfter` to now, so the object is deleted, not orphaned.
+   */
+  mediaAssets: defineTable({
+    source: v.union(v.literal("drive"), v.literal("canvas"), v.literal("upload")),
+    uploadedVia: v.optional(v.union(v.literal("share_target"), v.literal("picker"))),
+    driveFileId: v.optional(v.string()), driveMd5: v.optional(v.string()),
+    name: v.string(), mimeType: mediaMimeTypeValidator, kind: v.union(v.literal("image"), v.literal("video")),
+    width: v.optional(v.number()), height: v.optional(v.number()), durationMs: v.optional(v.number()),
+    bytes: v.number(), sha256: v.optional(v.string()),
+    backend: v.union(v.literal("convex"), v.literal("r2")),
+    storageId: v.optional(v.id("_storage")), r2Key: v.optional(v.string()),
+    state: mediaAssetStateValidator, errorCode: v.optional(mediaAssetErrorCodeValidator),
+    createdBy: v.id("appUsers"), createdAt: v.number(), deleteAfter: v.optional(v.number()), sweepFailures: v.optional(v.number()),
+  }).index("by_createdBy_and_createdAt", ["createdBy", "createdAt"]).index("by_driveFileId_and_driveMd5", ["driveFileId", "driveMd5"]).index("by_state_and_deleteAfter", ["state", "deleteAfter"]),
+  /**
+   * One R2 multipart upload (IMPLEMENTATION.md 6.7). `r2Key` and `r2UploadId` are server-only. `parts` holds the ETags the browser reported, as a
+   * resume hint only: completion uses R2's own ListParts (A-H1). `sweepFailures` counts failed abort attempts by the sweeper.
+   * `sweepAt` is when the sweeper next looks at the session: `expiresAt` at first, then pushed out after a failed abort. (`expiresAt` itself
+   * never moves, so a session the sweeper is still retrying cannot be used again.)
+   */
+  uploadSessions: defineTable({
+    userId: v.id("appUsers"), assetId: v.id("mediaAssets"), r2Key: v.string(), r2UploadId: v.string(), mimeType: mediaMimeTypeValidator,
+    bytes: v.number(), partSize: v.number(), partCount: v.number(),
+    parts: v.array(v.object({ partNumber: v.number(), etag: v.string() })),
+    state: uploadSessionStateValidator, expiresAt: v.number(), sweepAt: v.number(), createdAt: v.number(), sweepFailures: v.optional(v.number()),
+  }).index("by_userId_and_state", ["userId", "state"]).index("by_state_and_sweepAt", ["state", "sweepAt"]),
   /** Venom Media caption templates (IMPLEMENTATION.md 4). Plain text. body is the Instagram text and the Facebook text unless `facebook` is set. hashtags are stored without the #. nameKey is the name lowercased with spaces collapsed (unique among live templates). */
   captionTemplates: defineTable({ name: v.string(), nameKey: v.string(), body: v.string(), facebook: v.optional(v.string()), hashtags: v.array(v.string()), archived: v.boolean(), revision: v.number(), updatedBy: v.id("appUsers"), updatedAt: v.number() })
     .index("by_archived_and_nameKey", ["archived", "nameKey"]),

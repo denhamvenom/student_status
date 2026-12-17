@@ -1,11 +1,14 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
+import rateLimiter from "@convex-dev/rate-limiter/test";
 import { makeFunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import * as mediaAccessModule from "./mediaAccess";
+import { api } from "./_generated/api";
+import { FAKE_R2_ENV, FakeR2 } from "../testR2Fake";
 
 // IMPLEMENTATION.md 3.5: every public function in convex/mediaAccess.ts and convex/media/**/*.ts must be in MATRIX. Each one is
 // called as every role below its minimum and must be refused with an access refusal, and called as its minimum role and must
@@ -19,7 +22,7 @@ const RANK = { signedOut: 0, none: 1, editor: 2, studentEditor: 2, reviewer: 3, 
 type Persona = keyof typeof RANK;
 type MinPersona = Exclude<Persona, "studentEditor">;
 const PERSONAS = Object.keys(RANK) as Persona[];
-type Ids = { target: Id<"appUsers">; student: Id<"students">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates"> };
+type Ids = { target: Id<"appUsers">; student: Id<"students">; session: Id<"uploadSessions">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates"> };
 type Entry = { min: MinPersona; args: (ids: Ids) => Record<string, unknown> };
 
 /** The access refusals a caller can get: viewer() sign-in checks, requireRole and requireMediaRole. Anything else (such as a bad-arguments error) is not a refusal. */
@@ -38,6 +41,12 @@ const MATRIX: Record<string, Entry> = {
   "mediaAccess:listForCoach": { min: "coach", args: () => page },
   "mediaAccess:statusForPeople": { min: "coach", args: ids => ({ userIds: [ids.target], studentIds: [ids.student] }) },
   "media/access:me": { min: "none", args: () => ({}) },
+  // Video upload (M4a). The sessions belong to the Editor persona; "own session only" for every persona above it is checked in the describe below.
+  "media/uploads:start": { min: "editor", args: () => ({ name: "clip.mp4", mimeType: "video/mp4", bytes: 1000 }) },
+  "media/uploads:partUrls": { min: "editor", args: ids => ({ sessionId: ids.session, partNumbers: [1] }) },
+  "media/uploads:recordPart": { min: "editor", args: ids => ({ sessionId: ids.session, partNumber: 1, etag: '"abc123"' }) },
+  "media/uploads:complete": { min: "editor", args: ids => ({ sessionId: ids.session }) },
+  "media/uploads:abort": { min: "editor", args: ids => ({ sessionId: ids.session }) },
   "media/directory:list": { min: "editor", args: () => page },
   "media/directory:favorites": { min: "editor", args: () => ({}) },
   "media/directory:search": { min: "editor", args: () => ({ text: "matrix" }) },
@@ -53,6 +62,17 @@ const MATRIX: Record<string, Entry> = {
   "media/templates:restore": { min: "reviewer", args: ids => ({ templateId: ids.archivedTemplate, expectedRevision: 2 }) },
 };
 
+// The upload functions call R2 once the role check passes, so the whole file runs against the in-memory fake and with fake settings.
+// Fake timers keep the check that `complete` schedules from running on its own.
+let fakeR2: FakeR2;
+beforeEach(() => {
+  vi.useFakeTimers();
+  fakeR2 = new FakeR2();
+  vi.stubGlobal("fetch", fakeR2.fetch);
+  for (const [name, value] of Object.entries(FAKE_R2_ENV)) vi.stubEnv(name, value);
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
 type Registered = { isQuery?: boolean; isMutation?: boolean; isAction?: boolean; isPublic?: boolean; isInternal?: boolean };
 function registeredExports(path: string, moduleExports: Record<string, unknown>) {
   return Object.entries(moduleExports).flatMap(([name, value]) => {
@@ -66,9 +86,11 @@ const loaded = [
   ...Object.entries(mediaModules).flatMap(([file, exports]) => registeredExports(file.replace(/^\.\//, "").replace(/\.ts$/, ""), exports)),
 ];
 const publicFunctions = loaded.filter(fn => fn.isPublic);
+const MATRIX_KIND: Record<string, "query" | "mutation" | "action"> = Object.fromEntries(publicFunctions.map(fn => [fn.key, fn.kind]));
 
 async function seed() {
   const t = convexTest(schema, modules);
+  rateLimiter.register(t);
   const make = async (key: string, role: "coach" | "mentor" | "student") => {
     const authUserId = await t.run(ctx => ctx.db.insert("users", { email: `${key}@example.invalid` }));
     const userId = await t.run(ctx => ctx.db.insert("appUsers", { authUserId, email: `${key}@example.invalid`, name: key, role, travelLead: false, financialEdit: false, active: true }));
@@ -93,7 +115,11 @@ async function seed() {
   const archivedOrg = await t.run(ctx => ctx.db.insert("directoryOrgs", { category: "media", name: "Matrix archived entry", nameKey: "matrix archived entry", searchText: "matrix archived entry", archived: true, revision: 2, updatedBy: coach.userId, updatedAt: Date.now() }));
   const archivedTemplate = await t.run(ctx => ctx.db.insert("captionTemplates", { name: "Matrix archived template", nameKey: "matrix archived template", body: "Go Venom", hashtags: [], archived: true, revision: 2, updatedBy: coach.userId, updatedAt: Date.now() }));
   const clients: Record<Persona, ReturnType<typeof t.withIdentity> | typeof t> = { signedOut: t, none: none.client, editor: editor.client, studentEditor: kid.client, reviewer: reviewer.client, admin: admin.client, coach: coach.client };
-  return { t, clients, ids: { target: target.userId, student: pupilRecord, org, template, archivedOrg, archivedTemplate } };
+  // An open upload for the Editor persona, with one part stored, for the functions that act on a session.
+  const started = await editor.client.action(api.media.uploads.start, { name: "seed.mp4", mimeType: "video/mp4", bytes: 1000 });
+  const { urls } = await editor.client.action(api.media.uploads.partUrls, { sessionId: started.sessionId, partNumbers: [1] });
+  await fakeR2.putPart(urls[0].url, new Uint8Array(1000));
+  return { t, clients, ids: { target: target.userId, student: pupilRecord, session: started.sessionId, org, template, archivedOrg, archivedTemplate } };
 }
 type Client = Record<"query" | "mutation" | "action", (ref: never, args: never) => Promise<unknown>>;
 const asClient = (client: unknown) => client as Client;
@@ -123,6 +149,21 @@ describe("Media authorization matrix", () => {
     expect(error).toBeInstanceOf(ConvexError);
     expect(REFUSALS).toContain((error as ConvexError<string>).data);
     expect(await t.run(async ctx => ({ grants: await ctx.db.query("mediaAccess").take(50), audits: await ctx.db.query("audit").take(50) }))).toEqual(before);
+  });
+
+  // A session belongs to the person who started it. Someone with a higher role, or another Editor, is refused it like a session that does not exist.
+  const ownSessionOnly = ["media/uploads:partUrls", "media/uploads:recordPart", "media/uploads:complete", "media/uploads:abort"];
+  const others = ["studentEditor", "reviewer", "admin", "coach"] as const;
+  it.each(ownSessionOnly.flatMap(key => others.map(persona => ({ key, persona }))))("$key refuses $persona on the Editor's session", async ({ key, persona }) => {
+    const { t, clients, ids } = await seed();
+    const kind = MATRIX_KIND[key];
+    const before = await t.run(ctx => ctx.db.get(ids.session));
+    const logged = fakeR2.log.length;
+    const error = await asClient(clients[persona])[kind](makeFunctionReference<typeof kind>(key) as never, MATRIX[key].args(ids) as never).then(() => null, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(ConvexError);
+    expect((error as ConvexError<{ code: string }>).data).toMatchObject({ code: "session_not_found" });
+    expect(await t.run(ctx => ctx.db.get(ids.session))).toEqual(before); // untouched
+    expect(fakeR2.log).toHaveLength(logged); // and R2 was not asked anything
   });
 
   // Every function also works at its lowest allowed role (each against a fresh seed, because mutations change it).
