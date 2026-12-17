@@ -8,9 +8,11 @@ import { EventVolunteersView, type JobActions } from '../EventVolunteersView'
 import { NewEventHelpStep } from '../NewEventHelpStep'
 import { NewVolunteerListWizard } from '../NewVolunteerListWizard'
 import { ParentSearchContext } from '../ParentPicker'
+import { OpenSpotsView, VolunteerHomeCardView } from '../OpenSpotsViews'
+import { countsByEvent, eventCountLine } from '../openSpots'
 import { VolunteerListDetailView, VolunteerListsView } from '../VolunteerListViews'
 import { volunteerStaffCopy } from '../copy'
-import type { EventJobs, ListDetail, ListSummary, ParentOption, SlotActions, StaffSlot } from '../types'
+import type { EventJobs, ListDetail, ListSummary, OpenSpot, OpenSpotsWindow, ParentOption, SlotActions, StaffSlot } from '../types'
 import { jobArgs, type JobDraft } from '../logic'
 
 /**
@@ -49,6 +51,31 @@ const eventFixture = (reason: EventJobs['event']['jobsBlockedReason'] = null, em
   ],
 })
 
+// Open spots fixtures. "Now" is fixed (Dec 17, 2026, 9 AM) so the Next 2 weeks filter always cuts in the same place.
+const PREVIEW_NOW = day('2026-12-17', '09:00')
+const openSpot = (id: string, spot: Partial<OpenSpot> & Pick<OpenSpot, 'jobTitle' | 'startsAt' | 'filled' | 'capacity'>): OpenSpot => ({
+  slotId: `open-${id}` as Id<'volunteerSlots'>, jobId: jobIdOf(`open-job-${id}`), jobKind: 'list', place: null, eventId: null, eventName: null, slotKind: 'week', endsAt: spot.startsAt === null ? null : spot.startsAt + 7 * 86_400_000, allDay: true, ...spot,
+})
+const OPEN_SPOTS: OpenSpot[] = [
+  openSpot('a', { jobTitle: 'Snacks and drinks', place: 'The build site', startsAt: day('2026-12-21', '00:00'), filled: 1, capacity: 2 }),
+  openSpot('b', { jobTitle: 'Cook dinner for the pit crew', jobKind: 'eventJob', eventId: 'event-1' as Id<'events'>, eventName: 'Regional Qualifier', slotKind: 'time', startsAt: day('2026-12-30', '16:30'), endsAt: day('2026-12-30', '19:00'), allDay: false, filled: 0, capacity: 1 }),
+  openSpot('c', { jobTitle: 'Snacks and drinks', place: 'The build site', startsAt: day('2026-12-28', '00:00'), filled: 0, capacity: 2 }),
+  openSpot('d', { jobTitle: 'Chaperone at the hotel', jobKind: 'eventJob', eventId: 'event-2' as Id<'events'>, eventName: 'A very long event name that wraps onto a second line on a phone screen', slotKind: 'event', startsAt: day('2027-01-08', '15:00'), endsAt: day('2027-01-10', '12:00'), allDay: false, filled: 1, capacity: 3 }),
+  openSpot('e', { jobTitle: 'Field Build Day lunch', place: 'Shop', slotKind: 'day', startsAt: day('2027-01-09', '11:00'), endsAt: day('2027-01-09', '13:00'), allDay: false, filled: 0, capacity: 2 }),
+  openSpot('f', { jobTitle: 'Snacks and drinks', place: 'The build site', startsAt: day('2027-01-18', '00:00'), filled: 0, capacity: 2 }),
+  openSpot('g', { jobTitle: 'Snacks and drinks', place: 'The build site', startsAt: day('2027-02-08', '00:00'), filled: 1, capacity: 2 }),
+]
+const FORTNIGHT = 14 * 86_400_000
+const previewOpenSpots = (window: OpenSpotsWindow, mode: string | null) => {
+  if (mode === 'empty') return { spots: [], openCount: 0, more: false }
+  const spots = OPEN_SPOTS.filter(spot => spot.startsAt !== null && spot.startsAt > PREVIEW_NOW && (window === 'upcoming' || spot.startsAt <= PREVIEW_NOW + FORTNIGHT))
+  return { spots, openCount: spots.reduce((total, spot) => total + spot.capacity - spot.filled, 0), more: mode === 'more' }
+}
+function PreviewOpenSpots({ mode }: { mode: string | null }) {
+  const [window, setWindow] = useState<OpenSpotsWindow>('twoWeeks')
+  return <OpenSpotsView result={mode === 'loading' ? undefined : previewOpenSpots(window, mode)} window={window} onWindow={setWindow} />
+}
+
 let counter = 0
 function useDemo(reason: EventJobs['event']['jobsBlockedReason'], empty: boolean) {
   const [detail, setDetail] = useState(detailFixture)
@@ -85,7 +112,7 @@ function useDemo(reason: EventJobs['event']['jobsBlockedReason'], empty: boolean
   return { detail, event, slotActions, jobActions }
 }
 
-const views = ['lists', 'new', 'detail', 'event', 'newEvent'] as const
+const views = ['lists', 'home', 'new', 'detail', 'event', 'newEvent'] as const
 const variants = ['normal', 'series', 'seriesEmpty', 'ended'] as const
 type View = typeof views[number]
 
@@ -107,7 +134,11 @@ export default function VolunteerStaffPreview() {
   const chip = 'inline-flex min-h-11 items-center rounded-full border border-border px-3 aria-[current=page]:bg-accent'
   return <ParentSearchContext.Provider value={useFictionalParents}>
     <main className="app-content" style={{ padding: 14, maxWidth: 960, margin: '0 auto' }}>
-      {view === 'lists' && <VolunteerListsView lists={summaries()} />}
+      {view === 'lists' && <VolunteerListsView lists={summaries()} openSpots={<PreviewOpenSpots mode={params.get('spots')} />} />}
+      {view === 'home' && <div className="grid gap-4"><h1>Home (staff)</h1>
+        <VolunteerHomeCardView summary={{ openCount: Number(params.get('n') ?? 6) }} />
+        <p className="muted">The card above is hidden at 0. Below: an Events list card with the new count line.</p>
+        <div className="card"><span className="eyebrow">Competition</span><h3>Regional Qualifier</h3><p>Thu, Mar 4 to Sat, Mar 6</p><p className="muted">Convention Center</p><p>{eventCountLine(countsByEvent([{ eventId: 'event-1' as Id<'events'>, filled: 1, capacity: 4 }]), 'event-1')}</p></div></div>}
       {view === 'new' && <div className="grid gap-4"><h1>{volunteerStaffCopy.wizard.title}</h1><div className="card"><NewVolunteerListWizard now={now} seasonEndDate={params.get('season') ?? '2027-05-31'} onCancel={() => toast('Cancel pressed')} onCreate={async args => { await new Promise(resolve => window.setTimeout(resolve, 300)); return { slotCount: args.repeat === 'weekly' ? 10 : 4, jobId: 'list-1' } }} onPosted={(title, count) => toast.success(volunteerStaffCopy.wizard.posted(title, count))} /></div></div>}
       {view === 'detail' && <VolunteerListDetailView detail={demo.detail} now={now} actions={demo.slotActions} onDone={message => { toast.success(message) }} onEdit={async () => undefined} onRemoveList={async () => { toast.success('Removed (preview only)') }} />}
       {view === 'event' && <div className="grid gap-4"><h1>{demo.event.event.name}</h1><EventVolunteersView data={demo.event} now={now} slotActions={demo.slotActions} jobActions={demo.jobActions} onDone={message => { toast.success(message) }} /></div>}

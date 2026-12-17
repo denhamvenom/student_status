@@ -52,7 +52,7 @@ This is a separate service account from the Calendar one (`TIMECLOCK_CALENDAR_*`
 
 | Folder | Once per season | Once per qualifying event |
 | --- | --- | --- |
-| **General** | Student roster, Shirt sizes, Adult roster, Drivers, Readiness, Attendance | |
+| **General** | Student roster, Shirt sizes, Adult roster, Drivers, Readiness, Attendance, Volunteers | |
 | **Money** | Money (balances, fees, fundraising) | Event fees |
 | **Health** | Health (students' and adults' emergency contacts and health information) | Travel emergency |
 | **Events** | | Event spreadsheet (who's going, question answers, Mentors, rooming, rides, shifts, attendance) |
@@ -105,6 +105,7 @@ Tab and column names are in `docs/LANGUAGE_SPREADSHEETS.md` ("Team spreadsheets 
 - **Drivers** (General): Drivers tab with seats, vehicle, Can tow, Approved, Active.
 - **Readiness** (General): one row per active student with the same readiness as the Team roster.
 - **Attendance** (General): Summary, By subteam and Weekly hours. Throws a plain message while the season's attendance reports are updating.
+- **Volunteers** (General, owner decision December 17, 2026): Spots and Families tabs. Every live volunteer spot this season (Volunteer lists and event jobs, past ones included; removed jobs and spots are left out) and the Parents who signed up. Names only: Parent names and their current students, never a phone number, email or address. Status is Open, Full, Started, Past, Event canceled or No date. There is no per-event Volunteers file. Read by `sheetData/volunteers.ts` (a page of job ids, then one query per job).
 - **Money** (Money): Balances, Fees and Fundraising tabs. Same readiness gate as the finance CSV export.
 - **Health** (Health): Students and Adults tabs.
 - **Event** (Events): Summary, Who's going and, when they apply, Question answers, Mentors, Rooming, Rides, Shifts, Attendance. Fees are never shown ("See the Money folder"). When the event has clock-ins, Who's going adds Showed up (1 hour or more) (Yes at 1 hour or more clocked in all of the event's sessions, overlapping clock-ins counted once; blank while still clocked in under an hour), First clock-in and Last clock-out ("Still clocked in" while a clock-in is open); the Summary has Clocked in (any time) and Showed up (1 hour or more).
@@ -131,6 +132,7 @@ New queries change `convex/_generated/api.d.ts`. Run `bunx convex codegen` when 
 | `drivers` | team | General | `convex/sheetKinds/drivers.ts`, `convex/sheetData/drivers.ts` |
 | `readiness` | team | General | `convex/sheetKinds/readiness.ts`, `convex/sheetData/readiness.ts` |
 | `attendance` | team | General | `convex/sheetKinds/attendance.ts`, `convex/sheetData/attendance.ts` |
+| `volunteers` | team | General | `convex/sheetKinds/volunteers.ts`, `convex/sheetData/volunteers.ts` |
 | `money` | team | Money | `convex/sheetKinds/money.ts`, `convex/sheetData/money.ts` |
 | `health` | team | Health | `convex/sheetKinds/health.ts`, `convex/sheetData/health.ts` |
 | `event` | event | Events | `convex/sheetKinds/event.ts`, `convex/sheetData/event.ts` |

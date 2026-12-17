@@ -90,6 +90,12 @@ async function seedSeason() {
       feeCents: 5000, signupMode: "open", allowWithdrawal: true, permissionRequired: true, firstRequired: false, archived: false,
     });
     await ctx.db.insert("eventVehicles", { eventId: event, driverId: driver, seats: 4 });
+    // Volunteering: one Volunteer list week with a Parent signed up, and one event job with an open spot.
+    const list = await ctx.db.insert("volunteerJobs", { seasonId: season, kind: "list", title: "Concessions", place: "Synthetic Gym", capacity: 2, createdBy: coach.app, createdAt: 1 });
+    const week = await ctx.db.insert("volunteerSlots", { jobId: list, seasonId: season, kind: "week", startsAt: NOW + 3 * DAY, endsAt: NOW + 10 * DAY, allDay: true, capacity: 2, filled: 1 });
+    await ctx.db.insert("volunteerSignups", { slotId: week, jobId: list, userId: parent.app, createdAt: 2 });
+    const pitJob = await ctx.db.insert("volunteerJobs", { seasonId: season, kind: "eventJob", eventId: event, title: "Pit help", capacity: 1, createdBy: coach.app, createdAt: 1 });
+    await ctx.db.insert("volunteerSlots", { jobId: pitJob, seasonId: season, eventId: event, kind: "event", allDay: false, capacity: 1, filled: 0 });
     for (const [i, studentId] of students.slice(0, 4).entries()) await ctx.db.insert("participants", { eventId: event, studentId, status: i === 3 ? "waitlist" : "confirmed", createdAt: 1, updatedAt: 1 });
     const question = await ctx.db.insert("eventQuestions", { eventId: event, order: 0, kind: "singleChoice", prompt: "Meal choice", options: ["Chicken", "Veggie"], required: true });
     await ctx.db.insert("eventQuestionAnswers", { eventId: event, studentId: students[0], questionId: question, value: "Veggie", answeredBy: coach.app, updatedAt: 1 });
@@ -139,7 +145,7 @@ describe("a full update with every kind", () => {
     const f = await seedSeason();
     expect(await f.coach.mutation(api.sheetExports.requestUpdate, {})).toEqual({ status: "started" });
     const run = (await f.t.run(ctx => ctx.db.query("sheetExportRuns").withIndex("by_startedAt").order("desc").first()))!;
-    expect(run.total).toBe(11);
+    expect(run.total).toBe(12);
     for (let i = 0; i < run.total; i++) await f.t.action(internal.sheetExportActions.runOne, { runId: run._id });
     const finished = (await f.t.run(ctx => ctx.db.get(run._id)))!;
     // A kind that fails shows its plain message here instead of just a count.
@@ -148,7 +154,7 @@ describe("a full update with every kind", () => {
     const stored = await f.t.run(ctx => ctx.db.query("sheetExportFiles").collect());
     const folderOf = Object.fromEntries(stored.map(file => [file.kind, file.folderId]));
     expect(folderOf).toEqual({
-      studentRoster: FOLDERS.general, shirtSizes: FOLDERS.general, adultRoster: FOLDERS.general, drivers: FOLDERS.general, readiness: FOLDERS.general, attendance: FOLDERS.general,
+      studentRoster: FOLDERS.general, shirtSizes: FOLDERS.general, adultRoster: FOLDERS.general, drivers: FOLDERS.general, readiness: FOLDERS.general, attendance: FOLDERS.general, volunteers: FOLDERS.general,
       money: FOLDERS.money, eventFees: FOLDERS.money, health: FOLDERS.health, eventTravelEmergency: FOLDERS.health, event: FOLDERS.events,
     });
     // Each file was made in its folder in Drive and got at least one tab of content.
@@ -156,7 +162,13 @@ describe("a full update with every kind", () => {
       expect(google.files.get(file.spreadsheetId)!.parents).toEqual([file.folderId]);
       expect(tabTitles(google.written.get(file.spreadsheetId) ?? []).length).toBeGreaterThan(0);
     }
-    expect(google.files.size).toBe(11);
+    expect(google.files.size).toBe(12);
+    // The Volunteers file has its two tabs and names only: the Parent and their student, never the Parent's email.
+    const volunteers = JSON.stringify(google.written.get(stored.find(file => file.kind === "volunteers")!.spreadsheetId));
+    expect(tabTitles(JSON.parse(volunteers))).toEqual(["Spots", "Families"]);
+    expect(volunteers).toContain("Pat Parent (Student 0 Synthetic)");
+    expect(volunteers).toContain("Synthetic Arena");
+    expect(volunteers).not.toContain("parent@example.invalid");
     expect(stored.filter(file => file.kind === "event" || file.kind === "eventFees" || file.kind === "eventTravelEmergency").every(file => file.eventId === f.ids.event)).toBe(true);
   });
 

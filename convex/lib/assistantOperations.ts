@@ -22,6 +22,7 @@ import { FEES_OPERATIONS } from "./assistantFeesOps";
 import { ROSTER_OPERATIONS } from "./assistantRosterOps";
 import { EVENT_OPERATIONS } from "./assistantEventOps";
 import { LIST_OPERATIONS, scanActiveStudents, searchTerms, studentMatches } from "./assistantListOps";
+import { VOLUNTEER_OPERATIONS } from "./assistantVolunteerOps";
 
 export { assistantError, type WriteOperation } from "./assistantOpKit";
 
@@ -159,7 +160,7 @@ async function announcementChange(ctx: QueryCtx, args: Args) {
  * form status. Never health details (only complete or not), and never phone numbers, emails or home addresses of
  * students, parents, guardians or emergency contacts. Nothing from an app query is passed through whole.
  */
-const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fundraisers.get" | "fundraisers.teamLines" | keyof typeof LIST_OPERATIONS>> = {
+const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fundraisers.get" | "fundraisers.teamLines" | keyof typeof LIST_OPERATIONS | keyof typeof VOLUNTEER_OPERATIONS>> = {
   "roster.list": {
     run: async ({ ctx, actor, args }) => {
       const item = (row: Awaited<ReturnType<typeof directoryRowFor>>) => ({
@@ -416,7 +417,7 @@ const OLDER_WRITES: Pick<Registry, "first.verify" | "events.updateSettings" | "a
   },
 };
 
-export const ASSISTANT_REGISTRY: Registry = { ...READ_OPERATIONS, ...LIST_OPERATIONS, ...OLDER_WRITES, ...FUNDS_OPERATIONS, ...FEES_OPERATIONS, ...ROSTER_OPERATIONS, ...EVENT_OPERATIONS };
+export const ASSISTANT_REGISTRY: Registry = { ...READ_OPERATIONS, ...LIST_OPERATIONS, ...VOLUNTEER_OPERATIONS, ...OLDER_WRITES, ...FUNDS_OPERATIONS, ...FEES_OPERATIONS, ...ROSTER_OPERATIONS, ...EVENT_OPERATIONS };
 
 export function isReadOperation(name: AssistantOperationName) {
   return ASSISTANT_OPERATIONS[name].access === "read";

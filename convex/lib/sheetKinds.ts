@@ -14,7 +14,7 @@ export type SheetFolder = "general" | "money" | "health" | "events";
  * `convex/sheetData/<kind>.ts` (how its data is read); `convex/lib/sheetRegistry.ts` lists them all.
  */
 export const sheetFileKind = v.union(
-  v.literal("studentRoster"), v.literal("shirtSizes"), v.literal("adultRoster"), v.literal("drivers"), v.literal("readiness"), v.literal("attendance"),
+  v.literal("studentRoster"), v.literal("shirtSizes"), v.literal("adultRoster"), v.literal("drivers"), v.literal("readiness"), v.literal("attendance"), v.literal("volunteers"),
   v.literal("money"), v.literal("health"), v.literal("event"), v.literal("eventFees"), v.literal("eventTravelEmergency"),
 );
 export type SheetFileKind = Infer<typeof sheetFileKind>;

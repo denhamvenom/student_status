@@ -66,7 +66,7 @@ export function AppShell({ children, viewer, familyContext, role = "coach", prof
   if (role === 'travelLead') { groups[nav.money].push(['Money tools', '/money-tools']); delete groups[nav.admin]; groups[uiCopy.navigation.account] = [[navigationCopy.labels.myProfile, '/myprofile'], [nav.settings, '/settings']] }
   // A Travel Lead is a Mentor too: their own Schedule (/invited) sits in the Events group, and under More on a phone.
   const baseMenu = role === 'mentor' ? mentorMenu : role === 'travelLead' ? [...menu.travelLead, [mentorHomeCopy.nav.schedule, '/invited'] as [string, string]] : menu[role] ?? mentorMenu
-  // Volunteer lists (Parents sign up to help): Coaches and Travel Leads only, next to Events.
+  // Volunteers (open spots and the Volunteer lists Parents sign up for): Coaches and Travel Leads only, next to Events.
   const withVolunteerLists: [string, string][] = role === 'coach' || role === 'travelLead' ? [...baseMenu, [volunteerStaffCopy.nav, '/volunteer-lists']] : baseMenu
   const allowed = role === 'parent' && profileLabel ? withVolunteerLists.map(([label, path]): [string, string] => [path === '/profile' ? profileLabel : label, path]) : withVolunteerLists
   const staff = role === 'coach' || role === 'travelLead'

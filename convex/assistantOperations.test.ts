@@ -621,6 +621,8 @@ describe("assistant operations: what reads send (owner decision, December 2, 202
     ["funds.balance", f => ({ studentId: f.ids.ava })], ["health.status", f => ({ studentId: f.ids.ava })], ["announcements.list", () => ({})],
     ["fundraisers.list", () => ({})], ["fundraisers.get", f => ({ fundraiserId: f.ids.fundraiser })],
     ["fees.whoOwes", () => ({})], ["permissions.missing", () => ({})], ["health.incomplete", () => ({})], ["requests.list", () => ({})], ["fundraisers.teamLines", f => ({ fundraiserId: f.ids.fundraiser })],
+    // Volunteering has its own fixtures and checks in assistantVolunteerOps.test.ts; here only that no contact or health text leaks.
+    ["volunteering.openSpots", () => ({})], ["volunteering.signups", () => ({ search: "demo" })], ["volunteering.family", () => ({ search: "Pat" })],
   ];
 
   it("covers every read operation", () => {

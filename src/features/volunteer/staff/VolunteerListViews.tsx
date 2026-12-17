@@ -31,8 +31,8 @@ const repeatLine = (list: Shape, liveSpots?: number) => {
   return [how, dates, removed].filter(Boolean).join(' · ')
 }
 
-/** Volunteer lists: every list this season with how full it is. Coaches and Travel Leads only. */
-export function VolunteerListsView({ lists }: { lists: ListSummary[] | undefined | Error }) {
+/** Volunteers: Open spots first (`openSpots`), then every Volunteer list this season with how full it is. Coaches and Travel Leads only. */
+export function VolunteerListsView({ lists, openSpots }: { lists: ListSummary[] | undefined | Error; openSpots?: ReactNode }) {
   const text = copy.list
   let body: ReactNode
   if (lists === undefined) body = <p role="status">{text.loading}</p>
@@ -47,6 +47,8 @@ export function VolunteerListsView({ lists }: { lists: ListSummary[] | undefined
     </Link></li>)}</ul>
   return <div className="grid gap-4">
     <PageHead title={text.title} description={text.description} />
+    {openSpots}
+    <h2 className="m-0 pt-4">{text.listsHeading}</h2>
     {lists && !(lists instanceof Error) && lists.length > 0 && <div><Button render={<Link to={`${LISTS_PATH}/new`} />} nativeButton={false}>{text.newButton}</Button></div>}
     {body}
   </div>

@@ -41,5 +41,24 @@ describe('formatCounts', () => {
 })
 
 describe('formatCancelBy', () => {
-  it('names the day and time in Chicago', () => expect(formatCancelBy(at('2027-01-10', '16:00'))).toBe('Sun, Jan 10 at 4:00 PM'))
+  it.each([
+    ['4 PM', at('2027-01-10', '16:00'), 'Sun, Jan 10 at 4:00 PM'],
+    ['11 AM', at('2027-01-10', '11:00'), 'Sun, Jan 10 at 11:00 AM'],
+    ['noon', at('2027-01-09', '12:00'), 'Sat, Jan 9 at 12:00 PM'],
+    ['one minute after midnight', at('2027-01-09', '00:01'), 'Sat, Jan 9 at 12:01 AM'],
+    ['one minute before midnight', at('2027-01-08', '23:59'), 'Fri, Jan 8 at 11:59 PM'],
+    ['a second after midnight', at('2027-01-09', '00:00') + 1000, 'Sat, Jan 9 at 12:00 AM'],
+    ['exactly midnight', at('2027-01-09', '00:00'), 'the end of Fri, Jan 8'],
+    ['exactly midnight at the start of a month', at('2027-02-01', '00:00'), 'the end of Sun, Jan 31'],
+    ['exactly midnight at the start of a year', at('2027-01-01', '00:00'), 'the end of Thu, Dec 31'],
+    ['midnight on the day clocks spring forward (Mar 14)', at('2027-03-14', '00:00'), 'the end of Sat, Mar 13'],
+    ['the evening after clocks spring forward', at('2027-03-14', '19:00'), 'Sun, Mar 14 at 7:00 PM'],
+    ['midnight on the day clocks fall back (Nov 7)', at('2027-11-07', '00:00'), 'the end of Sat, Nov 6'],
+    ['midnight the day after clocks fall back', at('2027-11-08', '00:00'), 'the end of Sun, Nov 7'],
+    ['the repeated hour on fall-back day', at('2027-11-07', '01:30'), 'Sun, Nov 7 at 1:30 AM'],
+  ])('%s reads %s', (_name, when, expected) => expect(formatCancelBy(when)).toBe(expected))
+
+  it('reads the Chicago clock, not the viewer\'s: 6 AM UTC in winter is midnight in Chicago', () => {
+    expect(formatCancelBy(Date.UTC(2027, 0, 9, 6, 0))).toBe('the end of Fri, Jan 8')
+  })
 })

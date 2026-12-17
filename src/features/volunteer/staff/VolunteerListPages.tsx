@@ -6,6 +6,7 @@ import type { Id } from '../../../../convex/_generated/dataModel'
 import { api } from '../../../../convex/_generated/api'
 import { volunteerStaffCopy } from './copy'
 import { NewVolunteerListWizard } from './NewVolunteerListWizard'
+import { OpenSpotsSection } from './OpenSpotsViews'
 import { LISTS_PATH, PageHead, VolunteerListDetailView, VolunteerListsView } from './VolunteerListViews'
 import type { SlotActions } from './types'
 
@@ -26,11 +27,11 @@ export function useSlotActions(withRemoveSlot = true): SlotActions {
 
 const say = (message: string) => { toast.success(message) }
 
-/** /volunteer-lists */
+/** /volunteer-lists, shown as "Volunteers": Open spots, then the lists. */
 function VolunteerListsPage() {
   const asOf = useStartedAt()
   const lists = useQuery(api.volunteerStaff.listLists, { asOf })
-  return <VolunteerListsView lists={lists} />
+  return <VolunteerListsView lists={lists} openSpots={<OpenSpotsSection />} />
 }
 
 /** /volunteer-lists/new */
