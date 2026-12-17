@@ -18,7 +18,7 @@ December 17, 2026 | main `bd8b3fd`
 
 ## In progress
 
-- Active checkout: feature work happens in `wt-*` worktrees made from origin/main (docs/REPOSITORY.md); the shared `student-status-app` checkout is stale and is left alone. Open PRs: #95, #96 (state machines), #110 (Zeffy skip unlinked), #117 (Media M4a R2 storage). This docs refactor is on branch `docs/agent-docs-refactor` (PR not opened yet; it supersedes #91 and #106).
+- Active checkout: feature work happens in `wt-*` worktrees made from origin/main (docs/REPOSITORY.md); the shared `student-status-app` checkout is stale and is left alone. Open PRs: #95, #96 (state machines), #110 (Zeffy skip unlinked), #117 (Media M4a R2 storage). This docs refactor is PR #125 (branch `docs/agent-docs-refactor`; it supersedes #91 and #106, both closed).
 
 ## Owner decisions
 
