@@ -19,7 +19,7 @@ const HOUR = 3_600_000, DAY = 24 * HOUR;
 const PRIVATE = ["555-0142", "555-0100", "555-0199", "avery.synthetic@example.invalid", "blake.synthetic@example.invalid", "guardian@example.invalid", "Synthetic peanut allergy", "Synthetic inhaler", "1 Synthetic Street"];
 
 beforeEach(() => { vi.stubEnv("ASSISTANT_KEYS_ENABLED", "true"); });
-afterEach(() => { vi.unstubAllEnvs(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 /**
  * Synthetic team. Parent Avery (students Sam and Sia) and Parent Blake (student Bea) are current Parents; Parent Earlier is linked only to
@@ -99,6 +99,22 @@ type Fixture = Awaited<ReturnType<typeof fixture>>;
 type RunBody = { error?: { code: string; message: string }; scopes?: Record<string, string>; operations?: { name: string; access: string }[]; result?: unknown };
 /** A spot as a look-up returns it (only the fields these tests read). */
 type SpotRow = { slotId: string; jobTitle: string; eventName: string | null; filled: number; capacity: number; spotsLeft: number; started?: boolean; startsAtLocal: string; volunteers: { parentName: string; students: string[] }[]; [field: string]: unknown };
+/** A current Parent with one student, optionally signed up for a slot. `name` is what is stored (an email address, for a Parent who signed in by email code). */
+async function addParent(f: Fixture, parent: { name: string; email: string; student: string; slotId?: Id<"volunteerSlots">; jobId?: Id<"volunteerJobs"> }) {
+  return await f.t.run(async ctx => {
+    const user = await ctx.db.insert("users", { email: parent.email });
+    const app = await ctx.db.insert("appUsers", { authUserId: user, email: parent.email, name: parent.name, role: "parent", active: true, travelLead: false, financialEdit: false });
+    const student = await ctx.db.insert("students", { seasonId: f.ids.season, legalName: parent.student, preferredName: parent.student.split(" ")[0], email: `${parent.student.replace(" ", ".").toLowerCase()}@example.invalid`, subteam: "Build", active: true, travelTeam: false, roomCategoryLocked: false, allergies: { state: "none" }, medications: { state: "none" } });
+    await ctx.db.insert("familyLinks", { parentUserId: app, studentId: student, seasonId: f.ids.season, active: true, createdBy: f.ids.coach.app });
+    if (parent.slotId && parent.jobId) {
+      await ctx.db.insert("volunteerSignups", { slotId: parent.slotId, jobId: parent.jobId, userId: app, createdAt: 9 });
+      const slot = (await ctx.db.get(parent.slotId))!;
+      await ctx.db.patch(parent.slotId, { filled: slot.filled + 1 });
+    }
+    return app;
+  });
+}
+
 const noPrivateText = (value: unknown) => { const text = JSON.stringify(value); for (const secret of PRIVATE) expect(text).not.toContain(secret); };
 
 const OPERATIONS: [string, Record<string, unknown>][] = [
@@ -283,7 +299,7 @@ describe("assistant volunteering look-ups: one family", () => {
 
   it("leaves out a Parent who is only linked to an earlier season's student, and says when nobody matches", async () => {
     const f = await fixture();
-    expect(await family(f, "Earlier")).toMatchObject({ items: [], note: expect.stringContaining("No Parent or student") });
+    expect(await family(f, "Earlier")).toMatchObject({ items: [], note: expect.stringContaining("No family") });
     expect(await family(f, "nobody")).toMatchObject({ items: [] });
     // "Synthetic" is in every name, so both current families come back, one page of one at a time.
     const first = await family(f, "synthetic", { limit: 1 });
@@ -299,7 +315,110 @@ describe("assistant volunteering look-ups: one family", () => {
       await ctx.db.patch(f.ids.day1, { removedAt: Date.now(), filled: 0 });
       await ctx.db.patch(f.ids.snacks, { removedAt: Date.now() });
     });
-    expect((await family(f, "avery")).items[0].spots).toEqual([]);
+    // A family with no live spot left is not listed at all.
+    expect((await family(f, "avery")).items).toEqual([]);
     expect((await family(f, "bea")).items[0].spots.map(spot => spot.slotId)).toEqual([f.ids.buildSlot]);
+  });
+});
+
+describe("assistant volunteering look-ups: a Parent whose stored name is their email", () => {
+  const EMAIL = "casey.parent@example.invalid";
+
+  it("shows \"Parent\" for the name, never the email, and a search cannot find an email-shaped name", async () => {
+    const f = await fixture();
+    await addParent(f, { name: EMAIL, email: EMAIL, student: "Cal Student", slotId: f.ids.day3, jobId: f.ids.snacks });
+    const token = await f.newKey({ volunteering: "read" });
+    const signups = (await f.run(token, "volunteering.signups", { jobId: f.ids.snacks })).body.result as { items: SpotRow[] };
+    expect(signups.items.find(item => item.slotId === f.ids.day3)!.volunteers).toEqual([{ parentName: "Parent", students: ["Cal Student"] }]);
+    expect(JSON.stringify(signups)).not.toContain("casey.parent");
+    for (const search of ["@", "gmail", "example", "casey", "parent@", "invalid"]) {
+      const { status, body } = await f.run(token, "volunteering.family", { search });
+      expect(status).toBe(200);
+      expect((body.result as { items: unknown[] }).items, search).toEqual([]);
+    }
+    // Their student's name still finds the family, shown as "Parent".
+    const byStudent = (await f.run(token, "volunteering.family", { search: "Cal" })).body.result as { items: { parentName: string; students: string[]; spots: SpotRow[] }[] };
+    expect(byStudent.items.map(item => [item.parentName, item.students, item.spots.map(spot => spot.slotId)])).toEqual([["Parent", ["Cal Student"], [f.ids.day3]]]);
+    expect(JSON.stringify(byStudent)).not.toContain("casey.parent");
+  });
+
+  it("shows \"Parent\" for an empty name too, and keeps a real name as it is", async () => {
+    const f = await fixture();
+    await addParent(f, { name: "  ", email: "blank@example.invalid", student: "Bo Student", slotId: f.ids.day3, jobId: f.ids.snacks });
+    const token = await f.newKey({ volunteering: "read" });
+    const day3 = ((await f.run(token, "volunteering.signups", { jobId: f.ids.snacks })).body.result as { items: SpotRow[] }).items.find(item => item.slotId === f.ids.day3)!;
+    expect(day3.volunteers).toEqual([{ parentName: "Parent", students: ["Bo Student"] }]);
+    const day2 = ((await f.run(token, "volunteering.signups", { jobId: f.ids.snacks })).body.result as { items: SpotRow[] }).items.find(item => item.slotId === f.ids.day2)!;
+    expect(day2.volunteers.map(volunteer => volunteer.parentName)).toEqual(["Avery Synthetic", "Blake Synthetic"]);
+  });
+});
+
+describe("assistant volunteering look-ups: families that never signed up", () => {
+  it("lists only families with a volunteer spot this season, even for a search that matches everyone", async () => {
+    const f = await fixture();
+    await addParent(f, { name: "Dana Synthetic", email: "dana@example.invalid", student: "Dina Student" });
+    const token = await f.newKey({ volunteering: "read" });
+    const names = async (search: string) => ((await f.run(token, "volunteering.family", { search })).body.result as { items: { parentName: string }[] }).items.map(item => item.parentName);
+    expect(await names("synthetic")).toEqual(["Avery Synthetic", "Blake Synthetic"]);
+    expect(await names("dana")).toEqual([]);
+    expect(await names("dina")).toEqual([]);
+    expect(await names("a")).toEqual(["Avery Synthetic", "Blake Synthetic"]);
+    expect(await names("student")).toEqual(["Avery Synthetic", "Blake Synthetic"]);
+    expect((await f.run(token, "volunteering.family", { search: "dana" })).body.result).toMatchObject({ note: expect.stringContaining("signed up") });
+  });
+});
+
+describe("assistant volunteering look-ups: a long range and paging", () => {
+  it("stops where the list is complete when the timed read is cut, instead of skipping earlier spots", async () => {
+    const f = await fixture();
+    // 401 open timed spots before everything else: the read of 400 is cut, so whole-event and later spots are not shown.
+    await f.t.run(async ctx => {
+      const job = await ctx.db.insert("volunteerJobs", { seasonId: f.ids.season, kind: "list", title: "Bulk helpers", capacity: 2, createdBy: f.ids.coach.app, createdAt: 1 });
+      for (let i = 0; i < 401; i++) await ctx.db.insert("volunteerSlots", { jobId: job, seasonId: f.ids.season, kind: "time", allDay: false, capacity: 2, filled: 0, startsAt: f.now + 6 * HOUR + i * 60_000, endsAt: f.now + 6 * HOUR + i * 60_000 + 30_000 });
+    });
+    const token = await f.newKey({ volunteering: "read" });
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 12; page++) {
+      const { body } = await f.run(token, "volunteering.openSpots", { limit: 50, ...(cursor ? { cursor } : {}) });
+      const result = body.result as { items: SpotRow[]; nextCursor: string | null; note?: string };
+      expect(result.note).toContain("more spots");
+      seen.push(...result.items.map(item => item.slotId));
+      cursor = result.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seen).toHaveLength(400);
+    expect(new Set(seen).size).toBe(400);
+    for (const later of [f.ids.day1, f.ids.day3, f.ids.buildSlot]) expect(seen).not.toContain(later);
+  });
+
+  it("keeps one range and one clock across pages while time moves on", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ volunteering: "read" });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(f.now);
+    const first = (await f.run(token, "volunteering.openSpots", { limit: 1 })).body.result as { items: SpotRow[]; nextCursor: string };
+    expect(first.items.map(item => item.slotId)).toEqual([f.ids.day1]);
+    // A day and a half later the first spot has started; the next page still continues from where the first one stopped.
+    vi.setSystemTime(f.now + 1.5 * DAY);
+    const second = (await f.run(token, "volunteering.openSpots", { limit: 1, cursor: first.nextCursor })).body.result as { items: SpotRow[]; nextCursor: string; rangeStart: number };
+    expect(second.items.map(item => item.slotId)).toEqual([f.ids.day3]);
+    expect(second.rangeStart).toBe(f.now);
+    const third = (await f.run(token, "volunteering.openSpots", { limit: 1, cursor: second.nextCursor })).body.result as { items: SpotRow[]; nextCursor: string | null };
+    expect(third.items.map(item => item.slotId)).toEqual([f.ids.buildSlot]);
+    expect(third.nextCursor).toBeNull();
+  });
+
+  it("does the same for who signed up, whose dates default to the next 14 days", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ volunteering: "read" });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(f.now);
+    const one = (await f.run(token, "volunteering.signups", { jobId: f.ids.snacks, limit: 1 })).body.result as { items: SpotRow[]; nextCursor: string };
+    vi.setSystemTime(f.now + 1.5 * DAY);
+    const two = (await f.run(token, "volunteering.signups", { jobId: f.ids.snacks, limit: 1, cursor: one.nextCursor })).body.result as { items: SpotRow[]; nextCursor: string };
+    const three = (await f.run(token, "volunteering.signups", { jobId: f.ids.snacks, limit: 1, cursor: two.nextCursor })).body.result as { items: SpotRow[]; nextCursor: string | null };
+    expect([one, two, three].map(page => page.items.map(item => item.slotId))).toEqual([[f.ids.day1], [f.ids.day2], [f.ids.day3]]);
+    expect(three.nextCursor).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { zonedWallTimeToUtc } from '../../../../shared/chicago-time'
-import { countsByEvent, eventCountLine, OPEN_SPOT_WINDOWS, openSpotFilled, openSpotOwner, openSpotPath, openSpotWhen, showHomeCard } from './openSpots'
+import { chunkEventIds, countsByEvent, eventCountLine, markedSlotId, mergeCounts, OPEN_SPOT_WINDOWS, openSpotFilled, openSpotOwner, openSpotPath, openSpotsSummary, openSpotWhen, paramForWindow, showHomeCard, windowFromParam } from './openSpots'
 import { volunteerStaffCopy } from './copy'
 import type { EventCount, OpenSpot } from './types'
 
@@ -18,9 +18,9 @@ describe('the filter', () => {
 
 describe('openSpotPath', () => {
   it.each([
-    ['a Volunteer list goes to its page', spot(), '/volunteer-lists/job-1'],
-    ['an event job goes to its event', spot({ jobKind: 'eventJob', eventId: 'event-9' as unknown as OpenSpot['eventId'], eventName: 'Kickoff' }), '/events/event-9'],
-    ['an event job without an event falls back to its list page', spot({ jobKind: 'eventJob', eventId: null }), '/volunteer-lists/job-1'],
+    ['a Volunteer list goes to its page with the spot named', spot(), '/volunteer-lists/job-1?spot=slot-1'],
+    ['an event job goes to its event, Volunteers section open', spot({ jobKind: 'eventJob', eventId: 'event-9' as unknown as OpenSpot['eventId'], eventName: 'Kickoff' }), '/events/event-9#event-volunteers'],
+    ['an event job without an event falls back to its list page', spot({ jobKind: 'eventJob', eventId: null }), '/volunteer-lists/job-1?spot=slot-1'],
   ])('%s', (_name, input, expected) => expect(openSpotPath(input)).toBe(expected))
 })
 
@@ -63,12 +63,73 @@ describe('the Home card', () => {
   it.each([
     ['still loading', undefined, false],
     ['not staff', null, false],
-    ['nothing open', { openCount: 0 }, false],
-    ['one place open', { openCount: 1 }, true],
-    ['many open', { openCount: 12 }, true],
+    ['nothing open', { spotCount: 0 }, false],
+    ['one spot open', { spotCount: 1 }, true],
+    ['many open', { spotCount: 12 }, true],
   ])('shows when %s: %s', (_name, summary, shown) => expect(showHomeCard(summary)).toBe(shown))
 
   it.each([[1, '1 volunteer spot open in the next 2 weeks'], [2, '2 volunteer spots open in the next 2 weeks'], [14, '14 volunteer spots open in the next 2 weeks']])('%i reads %s', (count, text) => {
     expect(volunteerStaffCopy.homeCard.text(count)).toBe(text)
+  })
+})
+
+it('counts the rows of Open spots, not the open places: one row with 2 places open says 1', () => {
+  // The server sends { openCount: 2, spotCount: 1 } for one "0 of 2 filled" spot; the card reads spotCount.
+  const summary = { openCount: 2, spotCount: 1 }
+  expect(showHomeCard(summary)).toBe(true)
+  expect(volunteerStaffCopy.homeCard.text(summary.spotCount)).toBe('1 volunteer spot open in the next 2 weeks')
+})
+
+describe('the summary line under the filter', () => {
+  const rows = (count: number, more = false) => ({ spots: Array.from({ length: count }, () => ({})), more })
+  it.each([
+    ['Next 2 weeks, several', rows(3), 'twoWeeks', '3 open spots in the next 2 weeks'],
+    ['Next 2 weeks, one', rows(1), 'twoWeeks', '1 open spot in the next 2 weeks'],
+    ['All upcoming, several', rows(10), 'upcoming', '10 open spots coming up'],
+    ['All upcoming, one', rows(1), 'upcoming', '1 open spot coming up'],
+    ['more than shown, Next 2 weeks', rows(100, true), 'twoWeeks', 'More than 100 open spots in the next 2 weeks'],
+    ['more than shown, All upcoming', rows(100, true), 'upcoming', 'More than 100 open spots coming up'],
+    ['nothing open (the empty state speaks)', rows(0), 'twoWeeks', null],
+    ['still loading', undefined, 'twoWeeks', null],
+  ] as const)('%s', (_name, result, window, expected) => expect(openSpotsSummary(result, window)).toBe(expected))
+})
+
+describe('the filter in the address', () => {
+  it.each([
+    ['nothing', null, 'twoWeeks'],
+    ['show=all', 'all', 'upcoming'],
+    ['something else', 'everything', 'twoWeeks'],
+    ['empty', '', 'twoWeeks'],
+    ['capitals are not "all"', 'ALL', 'twoWeeks'],
+  ])('%s reads %s', (_name, value, expected) => expect(windowFromParam(value)).toBe(expected))
+  it('writes nothing for the default and "all" for All upcoming, and reads back what it wrote', () => {
+    expect(paramForWindow('twoWeeks')).toBeNull()
+    expect(paramForWindow('upcoming')).toBe('all')
+    for (const window of ['twoWeeks', 'upcoming'] as const) expect(windowFromParam(paramForWindow(window))).toBe(window)
+  })
+})
+
+describe('the spot to mark on a list page', () => {
+  const ids = ['slot-a', 'slot-b']
+  it.each([
+    ['one of the list\'s spots', 'slot-b', 'slot-b'],
+    ['a spot that is not in this list (removed, or another list)', 'slot-z', null],
+    ['no parameter', null, null],
+    ['an empty parameter', '', null],
+  ])('%s', (_name, param, expected) => expect(markedSlotId(param, ids)).toBe(expected))
+})
+
+describe('asking for event counts in chunks of 100', () => {
+  const ids = (count: number) => Array.from({ length: count }, (_, index) => `event-${index}`)
+  it.each([
+    [0, []], [1, [1]], [100, [100]], [101, [100, 1]], [230, [100, 100, 30]],
+  ])('%i events make requests of %j', (count, sizes) => expect(chunkEventIds(ids(count)).map(chunk => chunk.length)).toEqual(sizes))
+  it('keeps the order and asks for each event once', () => {
+    expect(chunkEventIds(['a', 'b', 'a', 'c'], 2)).toEqual([['a', 'b'], ['c']])
+  })
+  it('puts every request together, and a request that is loading or failed adds nothing', () => {
+    const one = { eventId: 'event-1', filled: 1, capacity: 4 }, two = { eventId: 'event-150', filled: 0, capacity: 2 }
+    expect(mergeCounts([[one], undefined, new Error('boom'), [two]] as never)).toEqual([one, two])
+    expect(eventCountLine(countsByEvent(mergeCounts([[one], [two]] as never)), 'event-150')).toBe('Volunteers 0 of 2')
   })
 })

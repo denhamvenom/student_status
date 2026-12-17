@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createTest } from "../testUtils";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import { eventVolunteerCounts, TIMED_SLOT_SCAN } from "./lib/volunteerOverview";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -155,6 +156,25 @@ describe("open spots", () => {
     expect(result.spots[99].startsAt).toBe(f.NOW + DAY + 99 * HOUR);
   });
 
+  it("stays soonest first when the timed read is cut: nothing after its last slot is listed, and more is true", async () => {
+    const f = await fixture();
+    const job = await f.addJob({ title: "Full lists" });
+    // The timed read takes the first TIMED_SLOT_SCAN slots by start. All are full except the first, so they use up the read.
+    await f.t.run(async ctx => {
+      for (let i = 1; i <= TIMED_SLOT_SCAN; i++) await ctx.db.insert("volunteerSlots", { jobId: job, seasonId: f.base.season, kind: "day", allDay: false, capacity: 1, filled: i === 1 ? 0 : 1, startsAt: f.NOW + i * HOUR, endsAt: f.NOW + i * HOUR + HOUR });
+    });
+    const lastRead = f.NOW + TIMED_SLOT_SCAN * HOUR;
+    const unread = await f.addSlot(await f.addJob({ title: "Unread" }), { startsAt: lastRead + DAY });
+    const before = await f.addEvent({ startsAt: f.NOW + 2 * DAY, endsAt: f.NOW + 3 * DAY, name: "Before the cut" });
+    const after = await f.addEvent({ startsAt: lastRead + 5 * DAY, endsAt: lastRead + 6 * DAY, name: "After the cut" });
+    await f.addSlot(await f.addJob({ eventId: before, title: "Early event spot" }), {});
+    await f.addSlot(await f.addJob({ eventId: after, title: "Late event spot" }), {});
+    const result = await f.open();
+    expect(result.spots.map(s => s.jobTitle)).toEqual(["Full lists", "Early event spot"]);
+    expect(result.spots.map(s => s.slotId)).not.toContain(unread);
+    expect(result.more).toBe(true);
+  });
+
   it("shows the Home count over all spots in 14 days even when the overview is cut at 100", async () => {
     const f = await fixture();
     const job = await f.addJob();
@@ -187,6 +207,22 @@ describe("event counts", () => {
     await f.addSlot(await f.addJob({ eventId: otherSeason, seasonId: f.base.oldSeason }), { seasonId: f.base.oldSeason });
     const counts = await f.who.coach.query(api.volunteerStaff.eventCounts, { eventIds: [busy, noJobs, onlyRemoved, otherSeason, busy] });
     expect(counts).toEqual([{ eventId: busy, filled: 4, capacity: 8 }]);
+  });
+
+  it("stops starting new events once the slot read limit is reached and leaves the rest out", async () => {
+    const f = await fixture();
+    const events = [await f.addEvent(), await f.addEvent(), await f.addEvent()];
+    for (const event of events) {
+      const job = await f.addJob({ eventId: event });
+      await f.addSlot(job, { capacity: 2, filled: 1 });
+      await f.addSlot(job, { startsAt: f.NOW + DAY, eventId: event, capacity: 2, filled: 1 });
+    }
+    const counts = async (limit: number) => await f.t.run(async ctx => await eventVolunteerCounts(ctx, (await ctx.db.get(f.base.season))!, events, limit));
+    // Each event reads 2 slots: a limit of 3 lets the second event start (2 < 3) and stops before the third (4 >= 3).
+    expect((await counts(3)).map(row => row.eventId)).toEqual([events[0], events[1]]);
+    expect((await counts(2)).map(row => row.eventId)).toEqual([events[0]]);
+    expect((await counts(100)).map(row => row.eventId)).toEqual(events);
+    expect((await counts(100))[0]).toEqual({ eventId: events[0], filled: 2, capacity: 4 });
   });
 
   it("takes at most 100 events", async () => {

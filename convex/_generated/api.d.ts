@@ -147,6 +147,7 @@ import type * as lib_notificationDigestRules from "../lib/notificationDigestRule
 import type * as lib_notificationReminderRules from "../lib/notificationReminderRules.js";
 import type * as lib_notificationTriggers from "../lib/notificationTriggers.js";
 import type * as lib_notify from "../lib/notify.js";
+import type * as lib_parentDisplayName from "../lib/parentDisplayName.js";
 import type * as lib_parentInviteEmail from "../lib/parentInviteEmail.js";
 import type * as lib_permissionCoverage from "../lib/permissionCoverage.js";
 import type * as lib_permissionSigningMode from "../lib/permissionSigningMode.js";
@@ -423,6 +424,7 @@ declare const fullApi: ApiFromModules<{
   "lib/notificationReminderRules": typeof lib_notificationReminderRules;
   "lib/notificationTriggers": typeof lib_notificationTriggers;
   "lib/notify": typeof lib_notify;
+  "lib/parentDisplayName": typeof lib_parentDisplayName;
   "lib/parentInviteEmail": typeof lib_parentInviteEmail;
   "lib/permissionCoverage": typeof lib_permissionCoverage;
   "lib/permissionSigningMode": typeof lib_permissionSigningMode;

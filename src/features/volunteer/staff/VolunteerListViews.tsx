@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { userFacingError } from '@/lib/error-message'
 import { Button } from '../../../components/ui/button'
@@ -7,6 +7,7 @@ import { Textarea } from '../../../components/ui/textarea'
 import { formatCounts, formatDay } from '../format'
 import { volunteerStaffCopy } from './copy'
 import { invalidField, LIMITS } from './fieldStyles'
+import { spotElementId } from './openSpots'
 import { dateRangeLabel, expectedSpotCount, familiesIssue, listStepProblems, parseCount, weekdayList, type ListDraft, type ListField } from './logic'
 import { StaffConfirm } from './StaffConfirm'
 import { StaffSlotRow } from './StaffSlots'
@@ -87,10 +88,18 @@ function EditListForm({ list, onSave, onCancel }: { list: ListDetail['list']; on
 }
 
 /** One list: its details, every spot with filled/needed and the volunteers' names, and Edit / Remove list. */
-export function VolunteerListDetailView({ detail, now, actions, onEdit, onRemoveList, onDone }: { detail: ListDetail | undefined; now: number; actions: SlotActions; onEdit: (args: ListEditArgs) => Promise<void>; onRemoveList: () => Promise<void>; onDone: (message: string) => void }) {
+export function VolunteerListDetailView({ detail, now, actions, onEdit, onRemoveList, onDone, markedSlotId = null }: { markedSlotId?: string | null; detail: ListDetail | undefined; now: number; actions: SlotActions; onEdit: (args: ListEditArgs) => Promise<void>; onRemoveList: () => Promise<void>; onDone: (message: string) => void }) {
   const text = copy.detail
   const [editing, setEditing] = useState(false)
   const back = <Link className="back" to={LISTS_PATH}>{text.back}</Link>
+  // Coming from Open spots: bring the named spot into view and move focus to it (once the list has loaded).
+  const loaded = detail !== undefined
+  useEffect(() => {
+    if (!loaded || !markedSlotId) return
+    const row = document.getElementById(spotElementId(markedSlotId))
+    row?.scrollIntoView({ block: 'center' })
+    row?.focus({ preventScroll: true })
+  }, [loaded, markedSlotId])
   if (detail === undefined) return <>{back}<p role="status">{text.loading}</p></>
   const { list, slots } = detail
   const volunteerCount = slots.reduce((total, slot) => total + slot.filled, 0)
@@ -107,6 +116,6 @@ export function VolunteerListDetailView({ detail, now, actions, onEdit, onRemove
     </div>
     {editing && <EditListForm list={list} onCancel={() => setEditing(false)} onSave={async args => { await onEdit(args); setEditing(false); onDone(text.saved) }} />}
     {slots.length === 1 && <p className="m-0 text-sm text-muted-foreground">{text.lastSpotHint}</p>}
-    <ul aria-label={text.spots} className="m-0 grid list-none gap-3 p-0">{slots.map(slot => <StaffSlotRow key={slot.slotId} slot={slot} now={now} actions={rowActions()} onDone={onDone} />)}</ul>
+    <ul aria-label={text.spots} className="m-0 grid list-none gap-3 p-0">{slots.map(slot => <StaffSlotRow key={slot.slotId} slot={slot} now={now} actions={rowActions()} onDone={onDone} marked={slot.slotId === markedSlotId} />)}</ul>
   </div>
 }

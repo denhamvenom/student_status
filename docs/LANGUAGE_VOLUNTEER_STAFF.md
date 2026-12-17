@@ -52,12 +52,14 @@ Coaches and Travel Leads only. Open spots sits first on the Volunteers page (/vo
 
 | Place | Words | Avoid |
 |---|---|---|
-| Open spots section | Open spots; Show open spots (name of the filter group); Next 2 weeks (the default); All upcoming; Loading open spots… | Vacancies, Unfilled, Next 14 days |
-| A row | {job title}; {n} of {m} filled; Volunteer list · At {place} (a list) or the event's name (an event job); {when}, for example Week of Mon, Dec 21 or Wed, Dec 30 · 4:30 to 7:00 PM; accessible name Open {job title}, {when}. A row opens its list's page, or the event's page for an event job. | |
+| Open spots section | Open spots; Show open spots (name of the filter group); Next 2 weeks (the default); All upcoming; Loading open spots… The filter is kept in the address (?show=all for All upcoming) so Back and reload keep it. |
+| Summary line (under the filter; counts rows; says nothing while loading or when nothing is open) | {n} open spots in the next 2 weeks / {n} open spots coming up ({n}=1: 1 open spot …); More than {n} open spots in the next 2 weeks / More than {n} open spots coming up (when there are more than the list shows) | Showing {n} results, Total | Vacancies, Unfilled, Next 14 days |
+| A row | {job title}; {n} of {m} filled; Volunteer list · At {place} (a list) or the event's name (an event job); {when}, for example Week of Mon, Dec 21 or Wed, Dec 30 · 4:30 to 7:00 PM; a › at the end of each row says it opens; the owner and when lines are in normal weight, the job and "{n} of {m} filled" in bold; accessible name Open {job title}, {list or event}, {when}. A row opens its list's page with that spot marked, or the event's page with its Volunteers section open. |
+| The marked spot (list page, from an Open spots row) | This spot (a tag next to the spot's date, with an outline, so it does not rely on colour; the page scrolls to it) | Selected, Highlighted | |
 | Nothing open | Nothing is open in the next 2 weeks / Every spot that starts in the next 2 weeks is full. Choose All upcoming to look further ahead.; Nothing is open right now / Every upcoming spot is full. | |
 | More than shown (at most 100 are listed) | There are more open spots than shown here. Open a list or an event to see the rest. | |
 | It could not load (the lists below still work) | Open spots did not load. Try again. If it keeps happening, contact a Coach.; Try again | |
-| Home card (Coach and Travel Lead; only when something is open; says nothing while loading or if it fails) | {n} volunteer spots open in the next 2 weeks ({n}=1: 1 volunteer spot open in the next 2 weeks); See open spots (a link to Volunteers) | Vacancies |
+| Home card (Coach and Travel Lead; only when something is open; says nothing while loading or if it fails) | {n} volunteer spots open in the next 2 weeks ({n}=1: 1 volunteer spot open in the next 2 weeks); {n} is the number of rows in Open spots (Next 2 weeks), not the number of places left; See open spots (a link to Volunteers) | Vacancies |
 | Events list card (Coach and Travel Lead; only an event with jobs) | Volunteers {filled} of {needed} | Shifts filled |
 
 ### Staff: the Volunteers section of an event

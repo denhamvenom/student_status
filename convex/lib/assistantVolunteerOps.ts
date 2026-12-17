@@ -3,7 +3,8 @@ import type { QueryCtx } from "../_generated/server";
 import { activeSeason } from "./access";
 import { assistantError, nameOf, oneLine, plural, type Args } from "./assistantOpKit";
 import { offsetOf, searchTerms, studentMatches } from "./assistantListOps";
-import { currentStudentsOfParent, eventLoader, liveSlots, parentNames, slotTimes, type Job, type Slot } from "./volunteerData";
+import { currentStudentsOfParent, eventLoader, liveSlots, slotTimes, type Job, type Slot } from "./volunteerData";
+import { parentDisplayName, usableParentName } from "./parentDisplayName";
 import { SIGNUPS_PER_SLOT_READ } from "./volunteerSlots";
 import type { RegistryPart } from "./assistantOperations";
 
@@ -29,6 +30,8 @@ const PARENT_SCAN = 1000;
 const STUDENT_SCAN = 1000;
 const FAMILY_SPOTS_MAX = 100;
 const SIGNUPS_PER_PARENT_READ = 200;
+/** Families whose spots are checked in one family look-up; a broader search says so and asks for more of the name. */
+const FAMILY_CANDIDATES_MAX = 300;
 
 const pageSize = (args: Args, fallback = 25, max = PAGE_MAX) => typeof args.limit === "number" ? Math.min(args.limit, max) : fallback;
 
@@ -65,7 +68,34 @@ async function resolveSpot(load: Loaders, slot: Slot, now: number | null): Promi
   return { slot, job, event, ...times };
 }
 
-const byStart = (a: Spot, b: Spot) => a.startsAt - b.startsAt || a.job.title.localeCompare(b.job.title) || a.slot._id.localeCompare(b.slot._id);
+/** Spots are ordered by time, then id, so a position in the order is a (time, id) pair that stays put when other spots come and go. */
+const byStart = (a: Spot, b: Spot) => a.startsAt - b.startsAt || a.slot._id.localeCompare(b.slot._id);
+
+const badCursor = () => assistantError("bad_request", "That cursor isn't from this list.", "Start again without a cursor, then use the nextCursor each page returns.");
+
+/**
+ * The dates and the clock one list of spots is read with. The first page fixes them and every nextCursor carries them, with the last
+ * spot shown, so page 2 reads the same dates and the same "now" as page 1 and a spot that starts in between never shifts the pages.
+ */
+type Window = { asOf: number; from: number; to: number; after: { startsAt: number; slotId: string } | null };
+const NUMBER = "(\\d+(?:\\.\\d+)?)";
+const CURSOR = new RegExp(`^s:${NUMBER}:${NUMBER}:${NUMBER}:${NUMBER}:([A-Za-z0-9]+)$`);
+
+function readWindow(args: Args, now: number, open: boolean): Window {
+  if (args.cursor === undefined || args.cursor === null) return { asOf: now, ...dateRange(args, now, open), after: null };
+  const match = typeof args.cursor === "string" ? CURSOR.exec(args.cursor) : null;
+  if (!match) throw badCursor();
+  return { asOf: Number(match[1]), from: Number(match[2]), to: Number(match[3]), after: { startsAt: Number(match[4]), slotId: match[5] } };
+}
+
+/** The next page of sorted spots, and the cursor for the one after it (null on the last page). */
+function pageOfSpots(spots: Spot[], window: Window, limit: number) {
+  const after = window.after;
+  const rest = after ? spots.filter(spot => (spot.startsAt - after.startsAt || spot.slot._id.localeCompare(after.slotId)) > 0) : spots;
+  const page = rest.slice(0, limit);
+  const last = page.at(-1);
+  return { page, nextCursor: rest.length > limit && last ? `s:${window.asOf}:${window.from}:${window.to}:${last.startsAt}:${last.slot._id}` : null };
+}
 
 /** One spot as an assistant sees it: when, which job, where, and filled of needed. */
 function spotFields({ slot, job, event, startsAt, endsAt }: Spot) {
@@ -85,13 +115,17 @@ function dateRange(args: Args, now: number, open: boolean) {
   return { from: open ? Math.max(asked, now) : asked, to };
 }
 
-/** The spots that start in the dates, from this season: timed spots by their own time, and whole-event spots by their event's time. */
+/**
+ * The spots that start in the dates, from this season: timed spots by their own time, and whole-event spots by their event's time.
+ * Each part is read in time order up to a limit. When a part was cut, the other part is cut at the same time too: nothing is shown
+ * after the point where the cut part stops being complete, so a page never skips an earlier spot.
+ */
 async function spotsInRange(ctx: QueryCtx, load: Loaders, from: number, to: number, now: number | null) {
-  const spots: Spot[] = [];
+  const found: Spot[] = [];
   const timed = await ctx.db.query("volunteerSlots").withIndex("by_removedAt_and_startsAt", q => q.eq("removedAt", undefined).gte("startsAt", from).lte("startsAt", to)).take(SLOT_SCAN + 1);
   for (const slot of timed.slice(0, SLOT_SCAN)) {
     const spot = await resolveSpot(load, slot, now);
-    if (spot) spots.push(spot);
+    if (spot) found.push(spot);
   }
   // A whole-event spot has no time of its own (it follows its event), so it is found through the events in the dates.
   const events = await ctx.db.query("events").withIndex("by_seasonId_and_startsAt", q => q.eq("seasonId", load.season._id).gte("startsAt", from).lte("startsAt", to)).take(EVENT_SCAN + 1);
@@ -100,15 +134,29 @@ async function spotsInRange(ctx: QueryCtx, load: Loaders, from: number, to: numb
       for (const slot of await liveSlots(ctx, job._id)) {
         if (slot.kind !== "event") continue;
         const spot = await resolveSpot(load, slot, now);
-        if (spot) spots.push(spot);
+        if (spot) found.push(spot);
       }
     }
   }
-  const truncated = timed.length > SLOT_SCAN || events.length > EVENT_SCAN;
+  const timedCutAt = timed.length > SLOT_SCAN ? timed[SLOT_SCAN - 1].startsAt ?? to : Infinity;
+  const eventsCutAt = events.length > EVENT_SCAN ? events[EVENT_SCAN - 1].startsAt : Infinity;
+  const completeUntil = Math.min(timedCutAt, eventsCutAt);
+  const truncated = completeUntil !== Infinity;
+  const spots = truncated ? found.filter(spot => spot.startsAt <= completeUntil) : found;
   return { spots: spots.sort(byStart), truncated };
 }
 
-const TRUNCATED_NOTE = "This range has more spots than one call looks at, so later ones may be missing. Ask again with from set to the last time shown, or a shorter range.";
+const TRUNCATED_NOTE = "This range has more spots than one call looks at, so the list stops where it is complete and later spots are not shown. Ask again with from set to the last time shown, or a shorter range.";
+
+/** Parents' names for a report: never an email address (a Parent who signed in by email code has their email saved as their name). */
+async function parentNamesFor(ctx: QueryCtx, userIds: Id<"appUsers">[]) {
+  const names = new Map<Id<"appUsers">, string>();
+  for (const id of new Set(userIds)) {
+    const user = await ctx.db.get(id);
+    names.set(id, oneLine(parentDisplayName(user?.name, user?.email)));
+  }
+  return names;
+}
 
 /** A student's name as the app shows it (legal name, else preferred), one line. */
 const studentNames = (students: Doc<"students">[]) => students.map(student => nameOf(student)).sort((a, b) => a.localeCompare(b));
@@ -117,19 +165,20 @@ export const VOLUNTEER_OPERATIONS: RegistryPart<"volunteering.openSpots" | "volu
   "volunteering.openSpots": {
     run: async ({ ctx, args, now }) => {
       const season = await activeSeason(ctx);
-      const { from, to } = dateRange(args, now, true);
+      const window = readWindow(args, now, true);
+      const { asOf, from, to } = window;
       if (to < from) return { items: [], nextCursor: null, rangeStart: from, rangeEnd: to, note: "These dates are already over, and a spot that has started is not open." };
-      const limit = pageSize(args), offset = offsetOf(args.cursor);
-      const { spots, truncated } = await spotsInRange(ctx, loaders(ctx, season), from, to, now);
-      const open = spots.filter(spot => spot.slot.filled < spot.slot.capacity);
-      const items = open.slice(offset, offset + limit).map(spotFields);
-      return { items, nextCursor: open.length > offset + limit ? `o:${offset + limit}` : null, rangeStart: from, rangeEnd: to, ...(truncated ? { note: TRUNCATED_NOTE } : {}) };
+      // Every page reads the dates and the clock the first page used (they ride in the cursor).
+      const { spots, truncated } = await spotsInRange(ctx, loaders(ctx, season), from, to, asOf);
+      const { page, nextCursor } = pageOfSpots(spots.filter(spot => spot.slot.filled < spot.slot.capacity), window, pageSize(args));
+      return { items: page.map(spotFields), nextCursor, rangeStart: from, rangeEnd: to, ...(truncated ? { note: TRUNCATED_NOTE } : {}) };
     },
   },
   "volunteering.signups": {
     run: async ({ ctx, args, now }) => {
       const season = await activeSeason(ctx);
-      const { from, to } = dateRange(args, now, false);
+      const window = readWindow(args, now, false);
+      const { from, to } = window;
       const terms = searchTerms(args.search);
       if (args.jobId !== undefined && terms) throw assistantError("bad_request", "Send jobId or search, not both.", "Use jobId when you know the job, or search with part of its name.");
       if (args.jobId === undefined && !terms) throw assistantError("bad_request", "Say which job: send jobId or search.", "Use volunteering.openSpots to find a job's id, or search with part of its name (for example snacks).");
@@ -162,21 +211,21 @@ export const VOLUNTEER_OPERATIONS: RegistryPart<"volunteering.openSpots" | "volu
       }
       spots.sort(byStart);
       if (!spots.length) notes.push("No spots for this job in these dates. Try other dates with from and to.");
-      const limit = pageSize(args), offset = offsetOf(args.cursor);
+      const { page, nextCursor } = pageOfSpots(spots, window, pageSize(args));
       const students = new Map<Id<"appUsers">, string[]>();
       const items = [];
-      for (const spot of spots.slice(offset, offset + limit)) {
+      for (const spot of page) {
         const signups = await ctx.db.query("volunteerSignups").withIndex("by_slotId", q => q.eq("slotId", spot.slot._id)).take(SIGNUPS_PER_SLOT_READ);
         signups.sort((a, b) => a.createdAt - b.createdAt);
-        const names = await parentNames(ctx, signups.map(signup => signup.userId));
+        const names = await parentNamesFor(ctx, signups.map(signup => signup.userId));
         const volunteers = [];
         for (const signup of signups) {
           if (!students.has(signup.userId)) students.set(signup.userId, studentNames(await currentStudentsOfParent(ctx, signup.userId, season)));
-          volunteers.push({ parentName: oneLine(names.get(signup.userId) ?? "Parent"), students: students.get(signup.userId) ?? [] });
+          volunteers.push({ parentName: names.get(signup.userId) ?? "Parent", students: students.get(signup.userId) ?? [] });
         }
         items.push({ ...spotFields(spot), volunteers });
       }
-      return { items, nextCursor: spots.length > offset + limit ? `o:${offset + limit}` : null, rangeStart: from, rangeEnd: to, ...(notes.length ? { note: notes.join(" ") } : {}) };
+      return { items, nextCursor, rangeStart: from, rangeEnd: to, ...(notes.length ? { note: notes.join(" ") } : {}) };
     },
   },
   "volunteering.family": {
@@ -190,7 +239,9 @@ export const VOLUNTEER_OPERATIONS: RegistryPart<"volunteering.openSpots" | "volu
       const parents = await ctx.db.query("appUsers").withIndex("by_role", q => q.eq("role", "parent")).take(PARENT_SCAN + 1);
       if (parents.length > PARENT_SCAN) notes.push("There are more Parent accounts than one call looks through, so a Parent may be missing. Search with more of the name.");
       for (const parent of parents.slice(0, PARENT_SCAN)) {
-        if (parent.active && terms.every(term => parent.name.toLocaleLowerCase("en-US").includes(term))) parentIds.add(parent._id);
+        // Only a real name can match: an email saved as a name is never searched (a search for "@" or "gmail" finds nothing).
+        const shown = usableParentName(parent.name, parent.email)?.toLocaleLowerCase("en-US");
+        if (parent.active && shown && terms.every(term => shown.includes(term))) parentIds.add(parent._id);
       }
       // By a student's name: the Parents linked to this season's matching students.
       const roster = await ctx.db.query("students").withIndex("by_seasonId_and_active", q => q.eq("seasonId", season._id).eq("active", true)).take(STUDENT_SCAN + 1);
@@ -201,27 +252,31 @@ export const VOLUNTEER_OPERATIONS: RegistryPart<"volunteering.openSpots" | "volu
           if (link.active && (link.seasonId === undefined || link.seasonId === season._id)) parentIds.add(link.parentUserId);
         }
       }
-      // Only current Parents (an active account linked to a current student), with the students' names.
-      const families: { id: Id<"appUsers">; name: string; students: string[] }[] = [];
-      for (const id of parentIds) {
+      // Only current Parents (an active account linked to a current student) who signed up for at least one spot this season.
+      // The roster is not a directory here: a family that never signed up is not listed, whatever the search.
+      if (parentIds.size > FAMILY_CANDIDATES_MAX) notes.push("That search matches a lot of families, so only some were checked. Search with more of the name.");
+      const load = loaders(ctx, season);
+      const families: { id: Id<"appUsers">; name: string; students: string[]; spots: Spot[] }[] = [];
+      for (const id of [...parentIds].slice(0, FAMILY_CANDIDATES_MAX)) {
         const students = await currentStudentsOfParent(ctx, id, season);
         if (!students.length) continue;
-        families.push({ id, name: oneLine((await ctx.db.get(id))?.name ?? "Parent"), students: studentNames(students) });
-      }
-      families.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-      if (!families.length) return { items: [], nextCursor: null, note: "No Parent or student this season has that in their name." };
-      const limit = pageSize(args, FAMILY_PAGE_DEFAULT, FAMILY_PAGE_MAX), offset = offsetOf(args.cursor);
-      const load = loaders(ctx, season);
-      const items = [];
-      for (const family of families.slice(offset, offset + limit)) {
         const spots: Spot[] = [];
-        for (const signup of await ctx.db.query("volunteerSignups").withIndex("by_userId_and_createdAt", q => q.eq("userId", family.id)).order("desc").take(SIGNUPS_PER_PARENT_READ)) {
+        for (const signup of await ctx.db.query("volunteerSignups").withIndex("by_userId_and_createdAt", q => q.eq("userId", id)).order("desc").take(SIGNUPS_PER_PARENT_READ)) {
           const slot = await ctx.db.get(signup.slotId);
           const spot = slot ? await resolveSpot(load, slot, null) : null;
           if (spot) spots.push(spot);
         }
+        if (!spots.length) continue;
+        const parent = await ctx.db.get(id);
+        families.push({ id, name: oneLine(parentDisplayName(parent?.name, parent?.email)), students: studentNames(students), spots });
+      }
+      families.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      if (!families.length) return { items: [], nextCursor: null, note: ["No family with a Parent or student by that name has signed up for a volunteer spot this season.", ...notes].join(" ") };
+      const limit = pageSize(args, FAMILY_PAGE_DEFAULT, FAMILY_PAGE_MAX), offset = offsetOf(args.cursor);
+      const items = [];
+      for (const family of families.slice(offset, offset + limit)) {
         // Spots still ahead first, soonest first; then the ones already started, newest first.
-        const ahead = spots.filter(spot => spot.startsAt > now).sort(byStart), past = spots.filter(spot => spot.startsAt <= now).sort((a, b) => byStart(b, a));
+        const ahead = family.spots.filter(spot => spot.startsAt > now).sort(byStart), past = family.spots.filter(spot => spot.startsAt <= now).sort((a, b) => byStart(b, a));
         const ordered = [...ahead, ...past];
         items.push({
           parentName: family.name, students: family.students,

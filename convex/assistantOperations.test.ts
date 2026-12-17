@@ -648,6 +648,15 @@ describe("assistant operations: what reads send (owner decision, December 2, 202
     expect((await f.runOp(await f.newKey({ health: "read" }, "all"), "health.status", { studentId: f.ids.ava })).body.result).toEqual({ status: "incomplete" });
   });
 
+  it("sends a parent whose stored name is their email as \"Parent\", never the email", async () => {
+    const f = await fixture();
+    await f.t.run(ctx => ctx.db.patch(f.ids.people.parent.app, { name: "pat.parent@example.invalid" }));
+    const token = await f.newKey({ roster: "read" }, "all");
+    const record = (await f.runOp(token, "roster.get", { studentId: f.ids.ava })).body.result as { parents: { name: string; linked: boolean }[] };
+    expect(record.parents).toEqual([{ name: "Parent", linked: true }]);
+    expect(JSON.stringify(record)).not.toContain("pat.parent@example.invalid");
+  });
+
   it("records a read only after it passed its checks, with short arguments", async () => {
     const f = await fixture();
     const token = await f.newKey({ roster: "read" }, "all");

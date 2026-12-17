@@ -6,6 +6,7 @@ import { internalQuery } from "../_generated/server";
 import type { SheetLoader } from "../lib/sheetKinds";
 import { SIGNUPS_PER_SLOT_READ } from "../lib/volunteerSlots";
 import { currentStudentsOfParent, liveSlots, slotTimes } from "../lib/volunteerData";
+import { parentDisplayName } from "../lib/parentDisplayName";
 import type { Data, VolunteerSpot } from "../sheetKinds/volunteers";
 
 /** Jobs per page of the job list, and jobs read at the same time. A job has at most 60 slots, so each job is read by its own query. */
@@ -51,7 +52,11 @@ export const spots = internalQuery({
       return studentNames.get(userId)!;
     };
     const nameOf = async (userId: Id<"appUsers">) => {
-      if (!parentName.has(userId)) parentName.set(userId, (await ctx.db.get(userId))?.name?.trim() || "Parent");
+      if (!parentName.has(userId)) {
+        // Names only, and never an email saved as a name (a Parent who signed in by email code has it until they save a name).
+        const user = await ctx.db.get(userId);
+        parentName.set(userId, parentDisplayName(user?.name, user?.email));
+      }
       return parentName.get(userId)!;
     };
     const rows: VolunteerSpot[] = [];

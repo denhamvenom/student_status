@@ -23,6 +23,7 @@ import { ROSTER_OPERATIONS } from "./assistantRosterOps";
 import { EVENT_OPERATIONS } from "./assistantEventOps";
 import { LIST_OPERATIONS, scanActiveStudents, searchTerms, studentMatches } from "./assistantListOps";
 import { VOLUNTEER_OPERATIONS } from "./assistantVolunteerOps";
+import { parentDisplayName } from "./parentDisplayName";
 
 export { assistantError, type WriteOperation } from "./assistantOpKit";
 
@@ -184,7 +185,7 @@ const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fu
         account: { linkage: detail.account.linkage, access: detail.account.access }, firstRegistrationState: detail.firstRegistrationState,
         permissionForm: { state: detail.permission.state, eventName: detail.permission.eventName },
         nextEvent: next ? { eventId: next.eventId, name: next.name, startsAt: next.startsAt, participation: next.participation, state: next.state, open: next.open } : null,
-        parents: detail.parents.map(parent => ({ name: parent.name, linked: parent.linked })),
+        parents: detail.parents.map(parent => ({ name: parentDisplayName(parent.name), linked: parent.linked })),
       };
     },
   },

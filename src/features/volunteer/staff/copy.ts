@@ -34,7 +34,12 @@ export const volunteerStaffCopy = {
     emptyUpcomingBody: 'Every upcoming spot is full.',
     list: 'Volunteer list',
     more: 'There are more open spots than shown here. Open a list or an event to see the rest.',
-    viewing: (job: string, when: string) => when ? `Open ${job}, ${when}` : `Open ${job}`,
+    /** What the filter is showing and how many rows: "3 open spots in the next 2 weeks", "More than 100 open spots coming up". */
+    summary: (count: number, window: 'twoWeeks' | 'upcoming', more: boolean) => {
+      const range = window === 'twoWeeks' ? 'in the next 2 weeks' : 'coming up'
+      return more ? `More than ${count} open spots ${range}` : `${count} open ${count === 1 ? 'spot' : 'spots'} ${range}`
+    },
+    viewing: (job: string, owner: string, when: string) => `Open ${[job, owner, when].filter(Boolean).join(', ')}`,
   },
   homeCard: {
     text: (count: number) => `${count} volunteer ${count === 1 ? 'spot' : 'spots'} open in the next 2 weeks`,
@@ -127,6 +132,7 @@ export const volunteerStaffCopy = {
     removeList: 'Remove list',
     edit: 'Edit',
     pastTag: 'Past',
+    thisSpot: 'This spot',
     addedByStaff: 'Added by a Coach or Travel Lead',
     removeVolunteerTitle: (name: string) => `Remove ${name}?`,
     removeVolunteerBody: (name: string) => `${name} is taken off this spot and gets a notice that a Coach or Travel Lead removed it.`,

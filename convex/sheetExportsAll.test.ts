@@ -172,6 +172,22 @@ describe("a full update with every kind", () => {
     expect(stored.filter(file => file.kind === "event" || file.kind === "eventFees" || file.kind === "eventTravelEmergency").every(file => file.eventId === f.ids.event)).toBe(true);
   });
 
+  it("writes \"Parent\" in the Volunteers file for a Parent whose stored name is their email", async () => {
+    const f = await seedSeason();
+    await f.t.run(async ctx => {
+      const parent = (await ctx.db.query("appUsers").withIndex("by_email", q => q.eq("email", "parent@example.invalid")).unique())!;
+      await ctx.db.patch(parent._id, { name: "Parent@Example.Invalid" });
+    });
+    expect(await f.coach.mutation(api.sheetExports.requestUpdate, {})).toEqual({ status: "started" });
+    const run = (await f.t.run(ctx => ctx.db.query("sheetExportRuns").withIndex("by_startedAt").order("desc").first()))!;
+    for (let i = 0; i < run.total; i++) await f.t.action(internal.sheetExportActions.runOne, { runId: run._id });
+    const stored = await f.t.run(ctx => ctx.db.query("sheetExportFiles").collect());
+    const volunteers = JSON.stringify(google.written.get(stored.find(file => file.kind === "volunteers")!.spreadsheetId));
+    expect(volunteers).toContain("Parent (Student 0 Synthetic)");
+    expect(volunteers).not.toContain("Pat Parent (Student 0");
+    expect(volunteers.toLowerCase()).not.toContain("parent@example.invalid");
+  });
+
   it("shows a plain owner-facing message, and keeps the old file, when Money is still updating", async () => {
     const f = await seedSeason();
     await f.t.run(ctx => ctx.db.insert("seasonFinanceControls", { seasonId: f.ids.season, revision: 1, state: "draining", updatedAt: 1 }));

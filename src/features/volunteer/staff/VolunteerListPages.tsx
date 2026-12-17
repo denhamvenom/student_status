@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from 'convex/react'
-import { useNavigate } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import type { Id } from '../../../../convex/_generated/dataModel'
 import { api } from '../../../../convex/_generated/api'
 import { volunteerStaffCopy } from './copy'
 import { NewVolunteerListWizard } from './NewVolunteerListWizard'
 import { OpenSpotsSection } from './OpenSpotsViews'
+import { markedSlotId, SPOT_PARAM } from './openSpots'
 import { LISTS_PATH, PageHead, VolunteerListDetailView, VolunteerListsView } from './VolunteerListViews'
 import type { SlotActions } from './types'
 
@@ -56,13 +57,16 @@ function VolunteerListDetailPage({ jobId }: { jobId: Id<'volunteerJobs'> }) {
   const navigate = useNavigate()
   const now = useStartedAt()
   const detail = useQuery(api.volunteerStaff.getList, { jobId })
+  // ?spot= (from Open spots) names the spot to mark; it counts only when it is one of this list's spots.
+  const [params] = useSearchParams()
+  const marked = detail ? markedSlotId(params.get(SPOT_PARAM), detail.slots.map(slot => slot.slotId)) : null
   const update = useMutation(api.volunteerStaff.updateList)
   const removeList = useMutation(api.volunteerStaff.removeList)
   const actions = useSlotActions()
   // Once the list is removed its query would throw; stop reading it first.
   const [leaving, setLeaving] = useState(false)
   if (leaving) return <p role="status">{volunteerStaffCopy.detail.loading}</p>
-  return <VolunteerListDetailView detail={detail} now={now} actions={actions} onDone={say}
+  return <VolunteerListDetailView detail={detail} now={now} actions={actions} onDone={say} markedSlotId={marked}
     onEdit={async args => { await update({ jobId, title: args.title, place: args.place, note: args.note, familiesPerSlot: args.familiesPerSlot }) }}
     onRemoveList={async () => {
       setLeaving(true)

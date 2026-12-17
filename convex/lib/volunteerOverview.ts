@@ -22,11 +22,13 @@ export const OPEN_SPOTS_LIMIT = 100;
 /** The most spots the Home count reads (so the count stays right when the overview is cut at 100). */
 export const OPEN_SPOTS_SUMMARY_LIMIT = 400;
 /** Timed slots read from the index in one query. */
-const TIMED_SLOT_SCAN = 500;
+export const TIMED_SLOT_SCAN = 500;
 /** Event jobs read for slots that follow their event (the newest this many of the season). */
 const EVENT_JOB_SCAN = 300;
 /** The most events one eventCounts call takes. */
 export const EVENT_COUNTS_MAX_EVENTS = 100;
+/** eventCounts stops starting new events once it has read this many slots (Convex limits the documents one query may read). */
+export const EVENT_COUNTS_SLOT_READ_LIMIT = 8000;
 export const TWO_WEEKS_MS = 14 * DAY_MS;
 
 /**
@@ -63,7 +65,10 @@ export async function collectOpenSpots(ctx: QueryCtx, season: Season, now: numbe
     const live = q.eq("removedAt", undefined);
     return horizon === null ? live.gt("startsAt", now) : live.gt("startsAt", now).lte("startsAt", horizon);
   }).take(TIMED_SLOT_SCAN);
-  if (timed.length === TIMED_SLOT_SCAN) bounded = true;
+  // When the timed read hit its limit, spots after its last slot may exist unread: nothing later than that is listed (an event spot
+  // there would jump ahead of an unread timed one), so the list stays soonest first.
+  const timedCutoff = timed.length === TIMED_SLOT_SCAN ? timed[timed.length - 1].startsAt ?? null : null;
+  if (timedCutoff !== null) bounded = true;
   for (const slot of timed) {
     if (slot.seasonId !== season._id || slot.filled >= slot.capacity) continue;
     const job = await loadJob(slot.jobId);
@@ -82,6 +87,7 @@ export async function collectOpenSpots(ctx: QueryCtx, season: Season, now: numbe
     for (const slot of await liveSlots(ctx, job._id)) if (slot.kind === "event") add(slot, job, event);
   }
 
+  if (timedCutoff !== null) for (let i = found.length - 1; i >= 0; i--) if (found[i].sortKey > timedCutoff) found.splice(i, 1);
   found.sort((a, b) => a.sortKey - b.sortKey || a.spot.jobTitle.localeCompare(b.spot.jobTitle) || (a.spot.slotId < b.spot.slotId ? -1 : 1));
   return { spots: found.slice(0, limit).map(f => f.spot), more: bounded || found.length > limit };
 }
@@ -89,16 +95,25 @@ export async function collectOpenSpots(ctx: QueryCtx, season: Season, now: numbe
 /** The number of open places in these spots. */
 export const openPlaces = (spots: OpenSpot[]): number => spots.reduce((n, spot) => n + (spot.capacity - spot.filled), 0);
 
-/** Filled and needed places across each event's live jobs, only for events of this season that have at least one live job. */
-export async function eventVolunteerCounts(ctx: QueryCtx, season: Season, eventIds: Id<"events">[]): Promise<{ eventId: Id<"events">; filled: number; capacity: number }[]> {
+/**
+ * Filled and needed places across each event's live jobs, only for events of this season that have at least one live job. Once
+ * `slotReadLimit` slots have been read, the remaining events are left out (no count), so the query stays under the read limit.
+ */
+export async function eventVolunteerCounts(ctx: QueryCtx, season: Season, eventIds: Id<"events">[], slotReadLimit = EVENT_COUNTS_SLOT_READ_LIMIT): Promise<{ eventId: Id<"events">; filled: number; capacity: number }[]> {
   const rows: { eventId: Id<"events">; filled: number; capacity: number }[] = [];
+  let slotReads = 0;
   for (const eventId of new Set(eventIds)) {
+    if (slotReads >= slotReadLimit) break;
     const event = await ctx.db.get(eventId);
     if (!event || event.seasonId !== season._id) continue;
     const eventJobs = await ctx.db.query("volunteerJobs").withIndex("by_eventId_and_removedAt", q => q.eq("eventId", eventId).eq("removedAt", undefined)).take(MAX_JOBS_PER_EVENT);
     if (!eventJobs.length) continue;
     let filled = 0, capacity = 0;
-    for (const job of eventJobs) for (const slot of await liveSlots(ctx, job._id)) { filled += slot.filled; capacity += slot.capacity; }
+    for (const job of eventJobs) {
+      const slots = await liveSlots(ctx, job._id);
+      slotReads += slots.length;
+      for (const slot of slots) { filled += slot.filled; capacity += slot.capacity; }
+    }
     rows.push({ eventId, filled, capacity });
   }
   return rows;
