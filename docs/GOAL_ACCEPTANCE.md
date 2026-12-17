@@ -1,3 +1,5 @@
+Historical (October 16, 2026). Current rules: CLAUDE.md and docs/DECISIONS.md.
+
 # Current G1–G7 acceptance disposition — October 16, 2026
 
 Owner requested closure of the development visual review cycle at application checkpoint 1f20ca8. G1–G7 implementation, representative evidence and delivery are retained; Parent/Student setup, season-wide FIRST, review corrections and reopened explanation are complete. Prior statements that the Parent batch is planned/not started or visual approval awaits that batch are superseded.
@@ -81,3 +83,13 @@ Coach roster → student record functional gap is now implemented and reviewed: 
 
 ## October 13 Reports milestone
 The reachable Coach/Travel Reports gap is implemented and development-synchronized at18:39:33. Astra cleared scoped backend/privacy/finance/coverage/CSV review and targeted fixes; integrated checks passed. Coach live filters/individual report and representative responsive presentation verified. Browser CSV file delivery and live Travel presentation remain evidence gaps; broader role journeys and visual queue remain open. No broad G1/G2/G4–G7 closure or production authorization follows.
+
+## Annotations (2026-12-17)
+
+This file is historical. Nothing above was changed; these notes mark lines that no longer match the repository.
+
+- G2 row, "BACKLOG.md VC-001..VC-022 is the only current visual queue": (Stale as of 2026-12-17: `docs/BACKLOG.md` no longer contains any VC-nnn rows, so the pointer is dead. The queue was closed with the October 16 disposition above.)
+- G1 row, "immutable sibling `student-status-operations/design-reference`": (Superseded 2026-12-17: the owner's visual reference is https://denhamvenom.github.io/student_status/, and sibling checkouts or design archives must not be assumed to exist; see CLAUDE.md and DECISIONS.md "Roles and standing OKs".)
+- "Decisions versus implementation defaults", items 1 and 3 (Whole Team timing; retention five years from the most recent archival): (Update 2026-12-17: both owner decisions of October 13, 2026 are now recorded in DECISIONS.md, under "Events and roster" and "Retention".)
+- "Safe integration sequence and ownership": (Stale as of 2026-12-17: the integration owner and Astra vocabulary predates October 25, 2026; the current roles are the lead and helpers, see DECISIONS.md "Roles and standing OKs".)
+- "October 13 integration architecture decisions in progress": (Update 2026-12-17: these were proposals; whether each was implemented was not checked.)

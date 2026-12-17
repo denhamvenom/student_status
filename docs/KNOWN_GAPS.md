@@ -19,3 +19,23 @@ Accepted gaps, consult only when asked. Owner decision (October 28, 2026): do no
 | No roster bulk edit; CAD and Leadership cannot be assigned from the roster subteam dropdown. | Roster | Deferred. | Add bulk edit and CAD/Leadership choices to the roster. | November 4, 2026 | Open |
 | Student Home wording: the Highlights carousel, FIRST registration and Consent & Release jargon, and open signups shown with a doubled "optional" label. | Student Home | Deferred wording pass. | Plain-language rewrite per LANGUAGE.md; show "optional" once. | November 4, 2026 | Open |
 | Full-suite runs time out under load in `feeBulk`, `bulkInvites`, `financeExport`, `wholeTeam` and others; each file passes alone. | Tests | Accepted known issue by the owner (November 4, 2026). | Raise per-test timeouts or split slow fixtures; never weaken assertions. | November 4, 2026 | Open |
+
+## Status annotations (2026-12-17)
+
+These notes annotate the rows above; the rows themselves are unchanged. Row names are the first words of the Gap column.
+
+- "Mentor Home is an interim stack": (Stale as of 2026-12-17: the designed Mentor Home page shipped 2026-11-07, PR #75, `b790a69`; see [receipt](releases/RELEASE_2026-11-07_MENTOR_HOME.md) and DECISIONS.md "Mentor Home and Mentor meetings". The row is not marked Closed here; closing it needs the owner's nod.)
+- "Manual earlier-meetings entry screen remains": (Conflict noted 2026-12-17: DECISIONS.md "Attendance breakdown" says the earlier records page is removed. Not resolved here; whether any such screen exists has not been checked. The conflicting line is annotated in DECISIONS.md too.)
+- "Attendance breakdown paging, Weekday/Weekend values and team Build columns have not been checked with real data": (Update 2026-12-17: the attendance breakdown was released 2026-10-28, PR #50; see [receipt](releases/RELEASE_2026-10-28_ATTENDANCE_BREAKDOWN.md). No receipt records the real-data check.)
+- "Coach Season page overflows at 390px": (Stale as of 2026-12-17: the redesign is no longer recorded in HANDOFF.md, so the pointer in "Why accepted" is dead; the gap itself was not rechecked.)
+- "About 20 pre-existing server checks accept a stored `travelLead` flag": (Update 2026-12-17: DECISIONS.md "Event audiences and recurring meetings" still says the loose checks are listed in HANDOFF.md; that sentence is annotated there.)
+
+## Gaps recorded in release receipts (added 2026-12-17)
+
+Gaps that were written only in release receipts. Sources are named so the owner can accept, schedule or drop each one. None was rechecked in code.
+
+| Gap | Area | Source | Status |
+| --- | --- | --- | --- |
+| In the bulk adult invitations flow, the "already has an account" check is case-sensitive on stored emails; invitation tokens are visible in scheduled-function arguments; long names can clip without hover text. Pre-existing, not changed by that release. | Bulk adult invitations | [receipt](releases/RELEASE_2026-12-01_BULK_ADULT_INVITES.md) | Open (owner to decide) |
+| The fail-closed withdrawal reader throws an "Ask a Coach" error when one student has more than 100 withdrawal rows for one event, which can block the Coach signups list or that student's Home. | Withdrawals | [automatic withdrawal receipt](releases/RELEASE_2026-11-06_AUTOMATIC_WITHDRAWAL.md), [withdrawals receipt](releases/RELEASE_2026-11-07_WITHDRAWALS.md) | Open (low) |
+| Receipt-recorded limitations: volunteer Phase 2 is not built (overview, spreadsheet tab, assistant look-ups); no Staff Home volunteer pointer; the daylight-saving fall-back hour is not handled for shifts; Parents cannot see signup answers; Mentor drive and hotel answers are not used by Transport or Rooming; there is no Coach team-wide Mentor overview. Volunteer retention is in [BACKLOG.md](BACKLOG.md#product). | Volunteering, signups, Mentor Home | [volunteer receipt](releases/RELEASE_2026-12-16_VOLUNTEER_SIGNUPS.md), [event signups receipt](releases/RELEASE_2026-10-30_EVENT_SIGNUPS.md), [Mentor Home receipt](releases/RELEASE_2026-11-07_MENTOR_HOME.md) | Open (owner chooses which belong here or in the backlog) |

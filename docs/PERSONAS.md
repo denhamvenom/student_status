@@ -1,6 +1,6 @@
 # Venom Status persona kit
 
-Persona runs find what a real person trips on; they do not prove correctness. Owner asked for this page on December 16, 2026. It is a guide for the lead; run it only when AGENTS.md or I ask.
+Persona runs find what a real person trips on; they do not prove correctness. Owner asked for this page on December 16, 2026. It is a guide for the lead; run it only when CLAUDE.md or I ask.
 
 ## 1. When
 
@@ -25,12 +25,12 @@ Persona runs find what a real person trips on; they do not prove correctness. Ow
 1. Use a fresh `wt-<name>` worktree of the branch under test that has `node_modules` and `.env.local`. Never the shared `student-status-app` checkout (it may be weeks old). Freeze the worktree during the runs.
 2. A worker scoped to that one file writes the folder name on the first line of `.pandacode/run-dir` in `C:\dev\denham-venom` (the folder that holds the worktrees). The lead never edits files.
 3. Start or restart PandaCode's Run terminal (it must restart after `run-dir` changes). The root `pandacode-run.sh` serves the app on 5173 and Timeclock on 5174.
-4. For a flow test, sync dev to that commit (announced, one at a time, per AGENTS.md) and run `developerSignIn:ensurePersonas`.
+4. For a flow test, sync dev to that commit (announced, one at a time, per CLAUDE.md) and run `developerSignIn:ensurePersonas`.
 5. Stop the server after the last report. **The lead starts and stops it. Persona workers never start, stop or restart a server.**
 
 Port 5173 uses `strictPort` (`vite.config.ts:26`): a second server fails instead of moving, so there is one server for all personas. The config binds `127.0.0.1`; DEVELOPMENT.md uses `localhost`. I have not confirmed that both reach the page, so the lead opens the URL once and names the working one in the brief.
 
-**Persona workers** run non-read-only with `files: []` and write only under `%TEMP%\<persona>\<round>\`. `files: []` reserves the checkout, so they run one at a time. Each uses chrome-devtools tools and **views every screenshot it cites** (a blank or 1-byte file is not evidence).
+**Persona workers** run non-read-only with `files: []` and write only under `<absolute temp folder>\<persona>\<round>\`, a full path the lead writes into the brief (never write the literal `%TEMP%`: it is cmd syntax, and Git Bash and PowerShell take it as text and create a folder named `%TEMP%`). `files: []` reserves the checkout, so they run one at a time. Each uses chrome-devtools tools and **views every screenshot it cites** (a blank or 1-byte file is not evidence).
 
 **Devices:** Student phone 390×844 touch, first. Parent phone. Coach desktop 1440×900. Mentor desktop, then phone. Travel Lead desktop, then phone.
 
@@ -56,7 +56,7 @@ The persona text is verbatim; the lead adds the mode, device, account and tasks.
 
 ## 5. Report
 
-One page, at `%TEMP%\<persona>\<round>\report.md` and as the final message. No code suggestions: say what you saw and did.
+One page, at `<absolute temp folder>\<persona>\<round>\report.md` (the folder from the brief) and as the final message. No code suggestions: say what you saw and did.
 
 ```
 Persona / role / device / build commit:
@@ -64,7 +64,7 @@ Task | Tried? | Taps or clicks | Result (done, stuck, gave up)
 Where I got stuck (screen, what I expected, what happened):
 What I could not find:
 Severity per item: High (cannot finish), Medium (slow or confused), Low (annoyed)
-Screenshots (full %TEMP% paths, each viewed: yes/no):
+Screenshots (full absolute paths, each viewed: yes/no):
 ```
 
 ## 6. Rules
@@ -74,3 +74,13 @@ Screenshots (full %TEMP% paths, each viewed: yes/no):
 - Change no roles or settings unless the brief says so.
 - A Sonnet builder checks every Haiku-reported problem by hand before anyone fixes it. Haiku reports have been wrong.
 - Quick-look findings about behavior are not findings: those screens cannot act.
+
+## 7. Added December 17, 2026
+
+- **Which personas to run:** the persona-to-screen matrix and the "changed area to personas to run" index are in [PERSONA_SCREENS.md](PERSONA_SCREENS.md).
+- **Test URL:** the Run terminal serves `http://localhost:5173` (Student Status) and `http://localhost:5174` (Timeclock). Sign in on `localhost`, not `127.0.0.1` (TIMECLOCK_BACKEND_HANDOFF.md, the sign-in origin note; DEVELOPMENT.md, the `?review=` line); the lead still opens the URL once, as section 3 says. Login is developer sign-in with the fictional accounts only; they use the reserved `developer.example.invalid` domain (DEVELOPMENT.md, "Developer sign-in").
+- `DEVELOPER_SIGN_IN_KEY` is a secret: the owner's OK is needed before anyone reads or rotates it; never print it; never set it on production.
+- The development deployment's Resend sends real email. Get the owner's OK before submitting Contact admin and similar forms on dev.
+- `?review=` screens are static and cannot test flows; use a developer sign-in run (the key OK goes in the brief).
+- PandaCode `readOnly` workers run in plan mode and cannot use the browser or write screenshots. A persona run needs a non-readOnly worker scoped to a screenshots folder.
+- Haiku persona runs misfire (loading screens, the wrong sign-in button, stray files). Brief tightly and stop after two runs, then ask the lead.

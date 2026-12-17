@@ -2,6 +2,8 @@
 
 > **Status:** prepared on branch `feat/timeclock-access` (based on main `dc92696`). The merge and production deploy outcome is recorded in the PR and HANDOFF.md after release.
 
+> (Update 2026-12-17: merged as PR #87, `d41b34b`, 2026-11-08. CHANGELOG.md calls it released, but neither this receipt nor HANDOFF.md records the Convex deploy time or production checks; production state not recorded; VERIFY.)
+
 ## Scope
 
 - **Timeclock operators are Coaches, Mentors and Travel Leads**, whether they sign in with Google or by email code. Timeclock has its own auth session and no Student Status role picker, so a Parent account with a current Mentor or Travel Lead grant (`parentStaffAccess`) is resolved server-side as a Mentor there (`timeclockOperatorActor` in `convex/lib/access.ts`). That actor has no Money edit and no health export. Parents without a grant, Students and inactive accounts are refused. Coach sessions keep Coach privileges. `convex/timeclock.ts`, `timeclockRoster.ts`, `timeclockPinControl.ts` and `calendarState.ts` use the new operator helper instead of `viewer` plus `requireRole`.

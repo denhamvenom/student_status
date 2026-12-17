@@ -16,7 +16,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   { languageOptions: { globals: { process: 'readonly', console: 'readonly', window: 'readonly', document: 'readonly', URL: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly' } }, rules: { '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }] } },
-  // Venom Media only (apps/media/AGENTS.md): type-aware rules, and no way to put HTML into the page. A caption, name or template
+  // Venom Media only (apps/media/CLAUDE.md): type-aware rules, and no way to put HTML into the page. A caption, name or template
   // is plain text, so an XSS bug cannot reach the signed-in Venom Status session (IMPLEMENTATION.md section 2, "XSS rules").
   {
     files: ['apps/media/**/*.{ts,tsx}'],
