@@ -1,8 +1,8 @@
 # Release 2026-12-16: Parent volunteer sign-ups (Phase 1)
 
-**Status: approved by the owner on 2026-12-16 for merge and production Convex deploy; PR open, not yet merged.**
+**Status: merged and deployed to production on 2026-12-16 ([PR #123](https://github.com/denhamvenom/student_status/pull/123), merge commit `2d691bc5a283a28aab90b4d19c943188c86a86fa`).** The owner approved the merge and the production Convex deploy. The deploy to `amicable-eel-413` ran from the clean release worktree on main at `2d691bc`, 16:24:51 to 16:25:37 UTC.
 
-Branch `feat/volunteer-signups`, based on origin/main `2752127`. Commits (merge commits left out): `11487f6`, `f336bf9`, `857c405`.
+Branch `feat/volunteer-signups`, based on origin/main `2752127`. Commits (merge commits left out): `11487f6`, `f336bf9`, `857c405`, `16ba6a7` (this release note).
 
 | Item | Value |
 | --- | --- |
@@ -73,7 +73,7 @@ Results are from the work on the branch (round 3); they were not re-run for this
 - https://students.team8044.org and https://timeclock.team8044.org return 200.
 - Google sign-in still works. (VERIFY, by the owner)
 - The first scheduled run of `volunteerNotices:hourly` completes on production. (VERIFY)
-- Receipt: (to be added after the deploy)
+- **Receipt, 2026-12-16:** merged as `2d691bc`. The PR's Check workflow passed on the PR head `16ba6a7` (3 min 29 s). The tree on main at `2d691bc` is identical to `16ba6a7`, so the application tests were not re-run locally on main. `bun run check:timeclock` passed on the branch. The dry run reported no indexes deleted and schema validation complete, with 7 indexes to add. The deploy added the 7 indexes listed under Scope and removed none. `function-spec` afterwards lists 703 functions, including all 25 volunteer functions (`volunteer`, `volunteerStaff`, `volunteerNotices`). Cloudflare Workers Builds for denham-venom-student-status and denham-venom-timeclock succeeded on `2d691bc`. https://students.team8044.org and https://timeclock.team8044.org returned 200, and the live Venom Status bundle contains the Volunteer lists screens. Not checked by the lead: Google sign-in after the deploy (VERIFY) and the first scheduled run of `volunteerNotices:hourly` (VERIFY).
 
 ## Rollback
 Revert the merge commit on main and redeploy main from `wt-release`. The tables are additive, so existing volunteer rows stay and are ignored. A revert also drops the cron and the notification category, so volunteers already told about spots would not get later notices.
