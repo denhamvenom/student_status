@@ -1,6 +1,6 @@
 # Handoff
 
-December 17, 2026 | main `bd8b3fd`
+December 18, 2026 | main `822a9c2`
 
 ## Student Status
 
@@ -20,6 +20,8 @@ December 17, 2026 | main `bd8b3fd`
 
 - Active checkout: feature work happens in `wt-*` worktrees made from origin/main (docs/REPOSITORY.md); the shared `student-status-app` checkout is stale and is left alone. Open PRs: #95, #96 (state machines), #110 (Zeffy skip unlinked), #117 (Media M4a R2 storage). This docs refactor is PR #125 (branch `docs/agent-docs-refactor`; it supersedes #91 and #106, both closed).
 
+- Efficiency Phase 1 is in open pull requests (owner go-ahead December 18, 2026 for Phase 1, P4-1 and P4-2; score, baseline and decisions D-1 to D-11: [docs/EFFICIENCY.md](docs/EFFICIENCY.md), [docs/DECISIONS.md](docs/DECISIONS.md#efficiency-audit-and-phase-1-december-18-2026)). #130 logo; #131 flaky tests; #132 dependency advisories (needs a production Convex deploy after merge); #133 attendance corrections paging; #134 calendar refresh per season; #135 leave notices paging and Dismiss all; #136 participation reads; #137 readiness and spreadsheet notices; #138 Home and Events 60-day window (stacked on #136: retarget to main before deleting its base). Open question for the owner: PRs #95 and #96 touch some of the same files (calendar, timeclock, schema, withdrawals); the owner decides the merge order. Convex deploys from main after each backend merge, each with the owner's OK. This docs PR also records D-1 to D-11 and the Timeclock roster wording (D-4).
+
 ## Owner decisions
 
 - Owner (November 8, 2026): signed-in production walkthroughs are the owner's own routine; do not list them as open items. More: docs/DECISIONS.md "Roles and standing OKs".
@@ -37,4 +39,7 @@ December 17, 2026 | main `bd8b3fd`
 
 ## Next
 
-- The owner picks the next work from docs/BACKLOG.md.
+- Efficiency Phase 2 awaits the owner's go-ahead (the D-8 production calibration goes with it). Phases 3 to 5 are not approved yet.
+- After the Phase 1 release, remove the four deprecated functions in a later PR: `attendanceOperations.workspace`, `withdrawals.wholeTeamLeaveNotices`, `app.readinessEvents`, `app.studentDashboard`.
+- Media package follow-up: move `@convex-dev/auth` in `apps/media` to ^0.0.100 (the root `overrides` entry covers it until then).
+- The owner picks other work from docs/BACKLOG.md.
