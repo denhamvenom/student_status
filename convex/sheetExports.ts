@@ -517,6 +517,8 @@ export const status = query({
           // This read runs even when no room is left (60 or more current events), so finished events with files still set `eventsMore`.
           const limit = Math.max(0, room) + currentIds.size;
           const rows = await ctx.db.query("sheetExportFiles").withIndex("by_seasonId_and_kind_and_updatedAt", q => q.eq("seasonId", season._id).eq("kind", definition.kind)).order("desc").take(limit + 1);
+          // A full read may hide more finished events behind archived or other rows it cannot list, so say more may be left.
+          if (rows.length > limit) eventsMore = true;
           for (const file of rows) if (file.eventId !== undefined && !file.archivedAt && !currentIds.has(file.eventId)) { byEvent.set(file.eventId, file); frozenIds.add(file.eventId); }
           stored.set(definition.kind, byEvent);
         }

@@ -1056,6 +1056,24 @@ describe("per-event spreadsheets", () => {
     expect(status.eventsMore).toBe(true);
   });
 
+  it("says more are left when newer archived files fill the read and push a finished event's file out of it", async () => {
+    enable(SHEET_REGISTRY.event.definition);
+    const f = await fixture();
+    await addEvent(f, "Synthetic Regional", 5);
+    const finished = await addEvent(f, "Finished event", -30, { archived: true });
+    await f.t.run(async ctx => {
+      await ctx.db.insert("sheetExportFiles", { seasonId: f.ids.season, kind: "event", eventId: finished, folder: "events", folderId: FOLDERS.events, name: "finished", spreadsheetId: "sheet-finished", tabs: [], frozen: true, updatedAt: 1000 });
+      // 61 archived files, all newer: the card's read of the newest files comes back full of rows it cannot list.
+      for (let index = 0; index < 61; index++) {
+        const eventId = await ctx.db.insert("events", { seasonId: f.ids.season, name: `Archived ${index}`, type: "Competition", startsAt: NOW - 90 * DAY, endsAt: NOW - 89 * DAY, destination: "Synthetic Arena", travel: "Charter Bus", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: true });
+        await ctx.db.insert("sheetExportFiles", { seasonId: f.ids.season, kind: "event", eventId, folder: "events", folderId: FOLDERS.events, name: `archived ${index}`, spreadsheetId: `sheet-archived-${index}`, tabs: [], frozen: true, updatedAt: 5000 + index, archivedAt: 6000 });
+      }
+    });
+    const status = await f.coach.query(api.sheetExports.status, {});
+    expect(status.events.map(event => event.eventName)).toEqual(["Synthetic Regional"]);
+    expect(status.eventsMore).toBe(true);
+  });
+
   it("lists every event and does not say more are left when few exist", async () => {
     enable(SHEET_REGISTRY.event.definition);
     const f = await fixture();
