@@ -23,7 +23,7 @@ import { ROSTER_OPERATIONS } from "./assistantRosterOps";
 import { EVENT_OPERATIONS } from "./assistantEventOps";
 import { LIST_OPERATIONS, scanActiveStudents, searchTerms, studentMatches } from "./assistantListOps";
 import { VOLUNTEER_OPERATIONS } from "./assistantVolunteerOps";
-import { parentDisplayName } from "./parentDisplayName";
+import { parentDisplayName, usableParentName } from "./parentDisplayName";
 
 export { assistantError, type WriteOperation } from "./assistantOpKit";
 
@@ -208,7 +208,7 @@ const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fu
       const rows = await listEventsFor(ctx, actor);
       return { items: rows.map(row => {
         const creator = "createdBy" in row ? row.createdBy : null;
-        return { ...eventSummary(row.event as Doc<"events">), createdBy: creator ? { name: creator.name, role: creator.roleLabel } : null };
+        return { ...eventSummary(row.event as Doc<"events">), createdBy: creator ? { name: usableParentName(creator.name) ?? creator.roleLabel, role: creator.roleLabel } : null };
       }) };
     },
   },

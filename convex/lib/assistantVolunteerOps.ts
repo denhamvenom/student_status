@@ -81,11 +81,24 @@ type Window = { asOf: number; from: number; to: number; after: { startsAt: numbe
 const NUMBER = "(\\d+(?:\\.\\d+)?)";
 const CURSOR = new RegExp(`^s:${NUMBER}:${NUMBER}:${NUMBER}:${NUMBER}:([A-Za-z0-9]+)$`);
 
+/** How long a cursor's clock stays good: a client has two days to ask for the next page; after that it starts again. */
+const CURSOR_MAX_AGE_MS = 2 * DAY_MS;
+/** Clock differences between servers and callers that are not a tampered cursor. */
+const CURSOR_CLOCK_SLACK_MS = 60_000;
+
 function readWindow(args: Args, now: number, open: boolean): Window {
   if (args.cursor === undefined || args.cursor === null) return { asOf: now, ...dateRange(args, now, open), after: null };
   const match = typeof args.cursor === "string" ? CURSOR.exec(args.cursor) : null;
   if (!match) throw badCursor();
-  return { asOf: Number(match[1]), from: Number(match[2]), to: Number(match[3]), after: { startsAt: Number(match[4]), slotId: match[5] } };
+  const window: Window = { asOf: Number(match[1]), from: Number(match[2]), to: Number(match[3]), after: { startsAt: Number(match[4]), slotId: match[5] } };
+  // A cursor is data the caller sends back, so it gets the checks fresh dates get: the clock is recent and not in the future,
+  // the range is in order and at most 92 days, an open-spots range does not start before its own clock, and the position is inside it.
+  const sane = window.asOf <= now + CURSOR_CLOCK_SLACK_MS && now - window.asOf <= CURSOR_MAX_AGE_MS
+    && window.to >= window.from && window.to - window.from <= MAX_RANGE_DAYS * DAY_MS
+    && (!open || window.from >= window.asOf)
+    && window.after!.startsAt >= window.from && window.after!.startsAt <= window.to;
+  if (!sane) throw badCursor();
+  return window;
 }
 
 /** The next page of sorted spots, and the cursor for the one after it (null on the last page). */

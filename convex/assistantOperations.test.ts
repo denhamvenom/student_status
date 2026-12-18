@@ -657,6 +657,27 @@ describe("assistant operations: what reads send (owner decision, December 2, 202
     expect(JSON.stringify(record)).not.toContain("pat.parent@example.invalid");
   });
 
+  it("sends an event creator whose stored name is empty or their email as their role, and a real creator name as it is", async () => {
+    const f = await fixture();
+    // A Parent with Mentor access who signed in by email code has their email saved as their name.
+    await f.t.run(async ctx => {
+      await ctx.db.patch(f.ids.people.parent.app, { name: "pat.parent@example.invalid", parentStaffAccess: "mentor" });
+      await ctx.db.patch(f.ids.event, { createdBy: f.ids.people.parent.app });
+      await ctx.db.patch(f.ids.everyone, { createdBy: f.ids.people.coach.app });
+    });
+    const token = await f.newKey({ events: "read" }, "all");
+    const creators = async () => {
+      const response = await f.runOp(token, "events.list", {});
+      expect(JSON.stringify(response.body.result)).not.toContain("pat.parent@example.invalid");
+      const items = (response.body.result as { items: { eventId: string; createdBy: { name: string; role: string } | null }[] }).items;
+      return [f.ids.event, f.ids.everyone].map(id => items.find(item => item.eventId === id)!.createdBy);
+    };
+    expect(await creators()).toEqual([{ name: "Mentor", role: "Mentor" }, { name: "Synthetic coach", role: "Coach" }]);
+    // A Coach with no name saved is shown by role too.
+    await f.t.run(ctx => ctx.db.patch(f.ids.people.coach.app, { name: "  " }));
+    expect(await creators()).toEqual([{ name: "Mentor", role: "Mentor" }, { name: "Coach", role: "Coach" }]);
+  });
+
   it("records a read only after it passed its checks, with short arguments", async () => {
     const f = await fixture();
     const token = await f.newKey({ roster: "read" }, "all");

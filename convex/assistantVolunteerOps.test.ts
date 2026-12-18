@@ -399,8 +399,8 @@ describe("assistant volunteering look-ups: a long range and paging", () => {
     vi.setSystemTime(f.now);
     const first = (await f.run(token, "volunteering.openSpots", { limit: 1 })).body.result as { items: SpotRow[]; nextCursor: string };
     expect(first.items.map(item => item.slotId)).toEqual([f.ids.day1]);
-    // A day and a half later the first spot has started; the next page still continues from where the first one stopped.
-    vi.setSystemTime(f.now + 1.5 * DAY);
+    // A day and a fifth later the first spot has started; the next page still continues from where the first one stopped.
+    vi.setSystemTime(f.now + 1.2 * DAY);
     const second = (await f.run(token, "volunteering.openSpots", { limit: 1, cursor: first.nextCursor })).body.result as { items: SpotRow[]; nextCursor: string; rangeStart: number };
     expect(second.items.map(item => item.slotId)).toEqual([f.ids.day3]);
     expect(second.rangeStart).toBe(f.now);
@@ -415,10 +415,32 @@ describe("assistant volunteering look-ups: a long range and paging", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(f.now);
     const one = (await f.run(token, "volunteering.signups", { jobId: f.ids.snacks, limit: 1 })).body.result as { items: SpotRow[]; nextCursor: string };
-    vi.setSystemTime(f.now + 1.5 * DAY);
+    vi.setSystemTime(f.now + 1.2 * DAY);
     const two = (await f.run(token, "volunteering.signups", { jobId: f.ids.snacks, limit: 1, cursor: one.nextCursor })).body.result as { items: SpotRow[]; nextCursor: string };
     const three = (await f.run(token, "volunteering.signups", { jobId: f.ids.snacks, limit: 1, cursor: two.nextCursor })).body.result as { items: SpotRow[]; nextCursor: string | null };
     expect([one, two, three].map(page => page.items.map(item => item.slotId))).toEqual([[f.ids.day1], [f.ids.day2], [f.ids.day3]]);
     expect(three.nextCursor).toBeNull();
+  });
+
+  it("refuses a made-up cursor, and still follows a real one", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ volunteering: "read" });
+    const real = (await f.run(token, "volunteering.openSpots", { limit: 1 })).body.result as { nextCursor: string };
+    expect((await f.run(token, "volunteering.openSpots", { limit: 1, cursor: real.nextCursor })).status).toBe(200);
+    const forged = (asOf: number, from: number, to: number, after: number) => `s:${asOf}:${from}:${to}:${after}:${f.ids.day1}`;
+    const now = f.now;
+    const cases: [string, string][] = [
+      ["a 200-day range", forged(now, now, now + 200 * DAY, now + DAY)],
+      ["an old clock that lets started spots in", forged(now - 3 * DAY, now - 3 * DAY, now + 10 * DAY, now - 2 * DAY)],
+      ["a range that starts before its own clock", forged(now, now - 5 * DAY, now + 10 * DAY, now + DAY)],
+      ["a clock in the future", forged(now + 5 * DAY, now + 5 * DAY, now + 10 * DAY, now + 6 * DAY)],
+      ["a range that ends before it starts", forged(now, now + 5 * DAY, now + DAY, now + 2 * DAY)],
+      ["a position outside its range", forged(now, now, now + 10 * DAY, now + 50 * DAY)],
+    ];
+    for (const [label, cursor] of cases) expect((await f.run(token, "volunteering.openSpots", { cursor })).status, label).toBe(400);
+    // Who signed up has no "not before now" rule, but the same range, clock and position rules.
+    for (const [label, cursor] of [cases[0], cases[1], cases[3], cases[4], cases[5]]) expect((await f.run(token, "volunteering.signups", { jobId: f.ids.snacks, cursor })).status, label).toBe(400);
+    const real2 = (await f.run(token, "volunteering.signups", { jobId: f.ids.snacks, limit: 1 })).body.result as { nextCursor: string };
+    expect((await f.run(token, "volunteering.signups", { jobId: f.ids.snacks, limit: 1, cursor: real2.nextCursor })).status).toBe(200);
   });
 });
