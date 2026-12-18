@@ -11,6 +11,7 @@ import { financeRow } from "./lib/financeRow";
 import { teamReportAttendanceGate, teamReportAttendanceRow } from "./lib/teamReportAttendance";
 import { studentReadiness } from "./lib/readModels";
 import { enrollmentPending } from "./lib/eventEnrollmentState";
+import { confirmedForShownStudents, participationByEvent } from "./lib/studentParticipation";
 
 const nullableNumber = v.union(v.number(), v.null());
 const attendanceCounts = v.object({offTuesday:v.number(),offThursday:v.number(),offOutreach:v.number(),buildWeekday:v.number(),buildSaturday:v.number(),buildSunday:v.number(),buildOutreach:v.number(),buildWeekdayHeld:v.number(),buildWeekendAttended:v.number(),buildWeekendHeld:v.number(),buildMinutes:v.number(),buildWeekdayMinutes:v.number(),buildWeekendMinutes:v.number()});
@@ -37,14 +38,15 @@ async function reportFinance(ctx: QueryCtx, studentId: Id<"students">) {
   return {...empty,paidCents:Number(paid),travelAccountCents:Number(available),raisedCents:summary.raisedComplete === true ? summary.knownRaisedCents ?? null : null};
 }
 
-async function reportRow(ctx: QueryCtx, student: Doc<"students">, attendance: Awaited<ReturnType<typeof teamReportAttendanceGate>>, event: Doc<"events"> | null, eventIds: Set<string> | null) {
+async function reportRow(ctx: QueryCtx, student: Doc<"students">, attendance: Awaited<ReturnType<typeof teamReportAttendanceGate>>, event: Doc<"events"> | null, eventIds: Id<"events">[] | null) {
   const [finance, participations, selectedEvent, counts] = await Promise.all([
     reportFinance(ctx, student._id),
-    ctx.db.query("participants").withIndex("by_studentId", q => q.eq("studentId", student._id)).take(101),
+    // One lookup per counted event (at most 50), and none when the count is unknown; never the student's whole history.
+    eventIds ? participationByEvent(ctx, student._id, eventIds) : null,
     event ? studentReadiness(ctx, event, student) : null,
     attendance.state === "ready" && attendance.kickoff ? teamReportAttendanceRow(ctx, student.seasonId, student._id, attendance.kickoff.at) : null,
   ]);
-  const eventsCount = eventIds && participations.length <= 100 ? participations.filter(p => p.status !== "withdrawn" && eventIds.has(p.eventId)).length : null;
+  const eventsCount = participations ? [...participations.values()].filter(p => p.status !== "withdrawn").length : null;
   let selected = null;
   if (event && selectedEvent) {
     const uncertain = enrollmentPending(event) || finance.state !== "ready" && selectedEvent.participation === "confirmed" || selectedEvent.open.some(item => item.includes("require review"));
@@ -85,17 +87,21 @@ export const list = query({
       ctx.db.query("events").withIndex("by_seasonId_and_startsAt",q=>q.eq("seasonId",season._id)).take(51),
     ]);
     if (page.page.length>10) throw new ConvexError("Too many students to show at once. Reload the report to see them 10 at a time.");
-    const eventIds=eventPage.length>50?null:new Set(eventPage.filter(e=>!e.archived).map(e=>String(e._id)));
+    const eventIds=eventPage.length>50?null:eventPage.filter(e=>!e.archived).map(e=>e._id);
     return {...page,page:await Promise.all(page.page.map(student=>reportRow(ctx,student,attendance,event,eventIds))),seasonId:season._id,attendance,event:event?{eventId:event._id,name:event.name,startsAt:event.startsAt,type:event.type}:null,eventsCoverage:eventIds?"complete" as const:"unknown" as const};
   },
 });
 
 /**
- * Worst case per shown student is 200 participant rows plus 500 attendance records (attendanceFor), 700 reads. Convex stops a
- * query at 32,000 documents read, and the query also reads up to 200 events and 500 meetings. 40 students x 700 = 28,000, plus
- * 700 shared = 28,700, which stays under the limit. One extra student is read to tell whether the list is complete.
+ * Read bound, for any roster size. Fixed reads: up to 601 students (one extra tells whether the list is complete), 200 events and
+ * 500 meetings (1,301), plus at most 500 attendance records per shown student (40 x 500 = 20,000). Sign-ups for the listed events
+ * (confirmedForShownStudents): when events x shown students is at most 2,000, one point lookup per pair (at most 2,000 documents,
+ * so 23,301 in all); otherwise one confirmed read per event that stops at whatever is left under Convex's 32,000-document limit
+ * minus MENTOR_REPORT_READ_RESERVE, and refuses with a plain message instead of failing. Nothing grows with the whole roster.
  */
 const MENTOR_REPORT_MAX_STUDENTS = 40;
+/** Documents kept free under Convex's read limit after the sign-up reads (nothing else is read after them). */
+const MENTOR_REPORT_READ_RESERVE = 500;
 /** Active students read to find the Mentor's own; student documents carry no per-student reads. */
 const MENTOR_REPORT_ROSTER_BOUND = 600;
 const mentorRow = v.object({studentId:v.id("students"),name:v.string(),subteam:v.string(),travelTeam:v.boolean(),requiredPercent:nullableNumber,thursdayAttended:v.number(),events:v.array(v.string())});
@@ -126,10 +132,13 @@ export const mentorList = query({
     // Sort by name before taking the cap so the first 40 are the first 40 alphabetically, not an arbitrary 40.
     const shown=[...matching].sort((a,b)=>(a.preferredName||a.legalName).localeCompare(b.preferredName||b.legalName)).slice(0,MENTOR_REPORT_MAX_STUDENTS);
     const current=events.filter(event=>!event.cancelled).sort((a,b)=>a.startsAt-b.startsAt);
-    const rows=await Promise.all(shown.map(async student=>{
-      const [participation,attendance]=await Promise.all([ctx.db.query("participants").withIndex("by_studentId",q=>q.eq("studentId",student._id)).take(200),attendanceFor(ctx,student,meetings)]);
-      return {studentId:student._id,name:student.preferredName||student.legalName,subteam:student.subteam,travelTeam:student.travelTeam,requiredPercent:attendance.tuesdayPercent,thursdayAttended:attendance.thursdayAttended,events:current.filter(event=>participation.some(p=>p.eventId===event._id&&p.status==="confirmed")).map(event=>event.name)};
-    }));
+    // Confirmed sign-ups are read once per listed event, not each student's whole participation history (which grows by one
+    // row per Whole Team meeting and was cut at 200, hiding current events).
+    // Attendance first, so the sign-up reads get whatever is left under Convex's read limit (see the bound above).
+    const attendance=await Promise.all(shown.map(student=>attendanceFor(ctx,student,meetings)));
+    const left=(await ctx.meta.getTransactionMetrics()).documentsRead.remaining-MENTOR_REPORT_READ_RESERVE;
+    const confirmed=await confirmedForShownStudents(ctx,current,shown,left);
+    const rows=shown.map((student,index)=>({studentId:student._id,name:student.preferredName||student.legalName,subteam:student.subteam,travelTeam:student.travelTeam,requiredPercent:attendance[index].tuesdayPercent,thursdayAttended:attendance[index].thursdayAttended,events:current.filter(event=>confirmed.get(event._id)?.has(student._id)).map(event=>event.name)}));
     return {subteams:mine,scope:args.allSubteams?"all" as const:"mine" as const,totalStudents:matching.length,studentsComplete,rows};
   },
 });

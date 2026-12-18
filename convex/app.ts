@@ -24,6 +24,7 @@ import { studentSetupCompleteFor } from "./setupWizard";
 import { operatingRole } from "./lib/access";
 import { queueJoinRequestDigest } from "./lib/notificationTriggers";
 import { clearJoinAttempts, codeLimiter, googleRequiredForStudents, joinAttemptsLocked, recordFailedJoinAttempt, usableTeamCode } from "./lib/invitationCodes";
+import { confirmedStudentsByEvent } from "./lib/studentParticipation";
 
 export const viewer = query({
   args: {}, returns: v.any(),
@@ -227,9 +228,11 @@ export const mentorReport = query({
     const events = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false)).take(200).then(rows => rows.sort((a, b) => a.startsAt - b.startsAt));
     const meetings = await ctx.db.query("attendanceMeetings").withIndex("by_seasonId_and_startsAt", q => q.eq("seasonId", season._id)).take(500);
     const report = [];
-    for (const student of students.filter(x => x.active)) {
-      const participation = await ctx.db.query("participants").withIndex("by_studentId", q => q.eq("studentId", student._id)).take(200);
-      report.push({ student: mentorStudent(student), attendance: await attendanceFor(ctx, student, meetings), events: events.filter(e => participation.some(p => p.eventId === e._id && p.status === "confirmed")).map(e => ({ id: e._id, name: e.name })) });
+    const active = students.filter(x => x.active);
+    // Confirmed sign-ups read once per listed event, not each student's whole (and cut) participation history.
+    const confirmed = await confirmedStudentsByEvent(ctx, events, active);
+    for (const student of active) {
+      report.push({ student: mentorStudent(student), attendance: await attendanceFor(ctx, student, meetings), events: events.filter(e => confirmed.get(e._id)?.has(student._id)).map(e => ({ id: e._id, name: e.name })) });
     }
     return report;
   },

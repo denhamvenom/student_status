@@ -7,7 +7,8 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { activeSeason, audit, privateStudent, studentAccess, viewer, isCoachOrTravelLead } from "./lib/access";
 import { verifiedParent, tokenHash } from "./lib/invitationIdentity";
 import { enrollmentPending } from "./lib/eventEnrollmentState";
-import { consentEventValidator, consentSnapshotValidator, correctionFieldValidator, expectedCoverageValidator, publicVersion, selectedEvents, boundedText, versionValidator } from "./lib/consentSnapshot";
+import { consentEventFrom, consentEventValidator, consentSnapshotValidator, correctionFieldValidator, expectedCoverageValidator, publicVersion, selectedEvents, boundedText, versionValidator } from "./lib/consentSnapshot";
+import { currentSeasonEvents, participationByEvent } from "./lib/studentParticipation";
 import { compareCoverage, controlledCoverage, coverageFor, sealedSnapshot } from "./lib/permissionCoverage";
 import { consentSnapshotV2Validator } from "./lib/consentSnapshotV2";
 import { sealedSnapshotV2 } from "./permissionsV2";
@@ -67,12 +68,16 @@ export const workspace = query({
 export async function permissionWorkspaceFor(ctx: QueryCtx, actor: Doc<"appUsers">, args: {studentId: Id<"students">}): Promise<Infer<typeof workspaceValidator>> {
     formAccess(actor); const student = await studentAccess(ctx, actor, args.studentId);
     const version = await ctx.db.get(student.seasonId).then(season => season?.activePermissionVersionId ? ctx.db.get(season.activePermissionVersionId) : null);
-    const participation = await ctx.db.query("participants").withIndex("by_studentId", q => q.eq("studentId", student._id)).take(501);
-    if (participation.length > 500) throw new ConvexError("Permission event list requires pagination.");
+    // Start from the season's current events and look the student up on each, so archived meetings in a long participation
+    // history are never read. The bound is far above a real season; past it, refuse rather than leave an event off consent.
+    const current = await currentSeasonEvents(ctx, student.seasonId);
+    if (!current.complete) throw new ConvexError("Permission event list requires pagination.");
+    const open = current.events.filter(event => !event.cancelled && !enrollmentPending(event));
+    const participation = await participationByEvent(ctx, student._id, open.map(event => event._id), { duplicates: "throw" });
     const events: Infer<typeof consentEventValidator>[] = [];
-    for (const participant of participation) {
-      const event = await ctx.db.get(participant.eventId);
-      if (participant.status === "confirmed" && event && !event.archived && !event.cancelled && event.seasonId === student.seasonId && !enrollmentPending(event)) events.push(...await selectedEvents(ctx, student, [event._id]));
+    for (const event of open) {
+      const participant = participation.get(event._id);
+      if (participant?.status === "confirmed") events.push(consentEventFrom(event, participant));
     }
     events.sort((a,b) => a.startsAt - b.startsAt || a.eventId.localeCompare(b.eventId));
     const coverage = await Promise.all(events.map(async event => {const row = await coverageFor(ctx, student._id, event.eventId); return {eventId: event.eventId, state: row?.state ?? "required" as const, revision: row?.revision ?? 0, submissionId: row?.latestSubmissionId ?? null, reviewId: row?.latestReviewId ?? null, reason: row?.reason ?? null, field: row?.correctionField ?? null, signatureRequestedAt: row?.signatureRequestedAt ?? null}}));

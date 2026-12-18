@@ -432,9 +432,10 @@ describe("Student Home summary", () => {
     });
     expect(sample.result.roomChoices).toHaveLength(3);
     expect(sample.result.roomChoices.map(room => room.invitations.length)).toEqual([0, 1, 1]);
-    // Measured at 108 documents and 71 queries, including one inviting-group read per pending invitation.
+    // Measured at 113 documents and 109 queries, including one inviting-group read per pending invitation and one participation
+    // lookup per shown event (40 here), which replaced one read of the Student's whole participation history.
     expect(sample.documentsRead).toBeLessThanOrEqual(160);
-    expect(sample.databaseQueries).toBeLessThanOrEqual(100);
+    expect(sample.databaseQueries).toBeLessThanOrEqual(120);
   });
 });
 
