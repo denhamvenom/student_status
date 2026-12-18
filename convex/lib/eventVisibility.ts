@@ -2,9 +2,11 @@ import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { linkedStudents, type AppUser } from "./access";
-import { studentCanAccessEvent } from "./eventAudience";
+import { eventVisibleToStudents, studentCanAccessEvent } from "./eventAudience";
 import { resolveAudience } from "./eventAudienceRules";
+import { familyEvent, type FamilyEvent } from "./eventProjection";
 import { currentSeasonLinkedStudentsPage } from "./seasonFamilyLinks";
+import { participationByEvent } from "./studentParticipation";
 
 /**
  * Which events a Student or Parent may see (event list, event detail, shifts, signup questions). One rule everywhere:
@@ -81,4 +83,122 @@ export async function studentOrParentCanSeeEvent(ctx: QueryCtx, user: AppUser, e
 
 export async function requireStudentOrParentCanSeeEvent(ctx: QueryCtx, user: AppUser, event: Doc<"events">, student: Doc<"students"> | null) {
   if (!await studentOrParentCanSeeEvent(ctx, user, event, student)) throw new ConvexError(EVENT_UNAVAILABLE);
+}
+
+/*
+ * Date-window reads for Student Home and the Student and Parent Events list (efficiency plan P1-5). They read only the events
+ * that end inside the range they show, so a new or changed event later in the season does not re-run those screens, and a long
+ * season of meetings never cuts the list silently: later events are one "Show more events" away.
+ */
+
+/** Home and the first page of the family Events list cover events ending within this many days of the browser's Chicago day. */
+export const EVENT_WINDOW_DAYS = 60;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Most events one window returns; a window that holds more says so (`complete: false`) and the Events list pages on. */
+export const EVENT_WINDOW_LIMIT = 200;
+/** Events per "Show more events" page after the window. */
+export const EVENT_PAGE_LIMIT = 50;
+/** Events that share the last end time of a full page are kept together, up to this many. */
+const EVENT_TIE_LIMIT = 200;
+
+/** Noon UTC on the browser's America/Chicago calendar day ("2026-10-27"), or null when the day is not a real date. */
+export function asOfFromChicagoDay(day: string): number | null {
+  const at = Date.parse(`${day}T12:00:00.000Z`); // noon UTC is the same calendar day in Chicago
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(at) || new Date(at).toISOString().slice(0, 10) !== day) return null;
+  return at;
+}
+
+/** The last end time (inclusive) of the window that starts on `asOf`. */
+export function eventWindowEnd(asOf: number) {
+  return asOf + EVENT_WINDOW_DAYS * DAY_MS;
+}
+
+type EventRange = { after?: number; through?: number };
+
+function currentEventsIn(ctx: QueryCtx, seasonId: Id<"seasons">, range: EventRange) {
+  const { after, through } = range;
+  return ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => {
+    const current = q.eq("seasonId", seasonId).eq("archived", false);
+    if (after !== undefined && through !== undefined) return current.gt("endsAt", after).lte("endsAt", through);
+    if (after !== undefined) return current.gt("endsAt", after);
+    if (through !== undefined) return current.lte("endsAt", through);
+    return current;
+  });
+}
+
+/**
+ * A season's current (not archived) events ending after `after` (exclusive) and through `through` (inclusive), soonest-ending
+ * first, at most `limit` of them plus any that share the last end time. Nothing outside that range is read, except one event
+ * after `through` when `checkLater` asks whether a later page exists.
+ *
+ * - `readThrough`: every current event ending at or before this time (and after `after`) is in `events`.
+ * - `complete`: the whole range was read (false when `limit` cut it).
+ * - `nextAfter`: where the next page starts (pass it as `after`), or null when no later event exists (or `checkLater` was off
+ *   and the range was complete).
+ * - `cut`: more than EVENT_TIE_LIMIT events share the page's last end time, so some of them are missing. Screens say so.
+ */
+export async function seasonEventRange(ctx: QueryCtx, seasonId: Id<"seasons">, options: EventRange & { limit: number; checkLater?: boolean }) {
+  const { after, through, limit } = options;
+  const rows = await currentEventsIn(ctx, seasonId, { after, through }).take(limit + 1);
+  if (rows.length <= limit) {
+    const readThrough = through ?? Number.POSITIVE_INFINITY;
+    const later = options.checkLater && through !== undefined ? await currentEventsIn(ctx, seasonId, { after: through }).first() : null;
+    return { events: rows, readThrough, complete: true, nextAfter: later ? through! : null, cut: false };
+  }
+  // A full page ends at the last kept end time; events that share it are read together, so the next page (after that time)
+  // cannot skip any of them.
+  const boundary = rows[limit - 1].endsAt;
+  if (rows[limit].endsAt !== boundary) return { events: rows.slice(0, limit), readThrough: boundary, complete: false, nextAfter: boundary, cut: false };
+  const ties = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", seasonId).eq("archived", false).eq("endsAt", boundary)).take(EVENT_TIE_LIMIT + 1);
+  const events = [...rows.slice(0, limit).filter(event => event.endsAt < boundary), ...ties.slice(0, EVENT_TIE_LIMIT)];
+  return { events, readThrough: boundary, complete: false, nextAfter: boundary, cut: ties.length > EVENT_TIE_LIMIT };
+}
+
+/** One student's view of some events: their participation row (any status) and whether the event is for them. */
+export type StudentEventView = { event: Doc<"events">; participation: Doc<"participants"> | null; forStudent: boolean };
+
+/**
+ * The one visible-events pass for a student, shared by Student Home and the Events list: a point lookup of the student's row
+ * on each event, then the unchanged audience rule (a legacy event, an event whose audience includes the student, or one the
+ * student has a row on, withdrawn included).
+ */
+export async function studentEventViews(ctx: QueryCtx, student: Doc<"students">, events: readonly Doc<"events">[]): Promise<StudentEventView[]> {
+  const participations = await participationByEvent(ctx, student._id, events.map(event => event._id));
+  const onEvent = new Set(participations.keys());
+  const views: StudentEventView[] = [];
+  for (const event of events) views.push({ event, participation: participations.get(event._id) ?? null, forStudent: await eventVisibleToStudents(ctx, event, [student], onEvent) });
+  return views;
+}
+
+export type FamilyEventRow = { event: FamilyEvent; participation: Doc<"participants">["status"] | null };
+
+/**
+ * A Student's event-list rows (app.listEvents' Student rule): events for them, except an assigned event they are not on (or
+ * withdrew from). Rows keep the input order.
+ */
+export function studentListRows(views: readonly StudentEventView[]): FamilyEventRow[] {
+  return views
+    .filter(view => !view.event.archived && view.forStudent && !(view.event.signupMode === "assigned" && !(view.participation && view.participation.status !== "withdrawn")))
+    .map(view => ({ event: familyEvent(view.event), participation: view.participation?.status ?? null }));
+}
+
+/**
+ * A Parent's event-list rows (app.listEvents' Parent rule), participation null: events for any linked student. While the
+ * Parent's Family links can't load, only legacy events and events a linked student is actually on (not withdrawn).
+ */
+export async function parentListRows(ctx: QueryCtx, parentUserId: Id<"appUsers">, seasonId: Id<"seasons">, events: readonly Doc<"events">[]): Promise<FamilyEventRow[]> {
+  const visible: FamilyEventRow[] = [];
+  const linked = await parentLinkedStudentsOrNull(ctx);
+  if (!linked) {
+    // Fail closed while Family links are being prepared or need review: only legacy events and events a linked student is
+    // actually on. Targeted, subteam and Mentors-only events are never shown on audience alone.
+    const fallback = await parentLinkedStudentsFallback(ctx, parentUserId, seasonId);
+    for (const event of events) {
+      if (event.archived) continue;
+      if (resolveAudience(event).legacy || await onEventFor(ctx, event, fallback, false)) visible.push({ event: familyEvent(event), participation: null });
+    }
+    return visible;
+  }
+  for (const event of events) if (!event.archived && await eventVisibleFor(ctx, event, linked, true)) visible.push({ event: familyEvent(event), participation: null });
+  return visible;
 }

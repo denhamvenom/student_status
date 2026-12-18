@@ -7,7 +7,8 @@ import type { ParentHomeSummary } from "../src/features/parent-home/contract";
 import { activeSeason, ownStudent, studentAccess, viewer, isCoachOrTravelLead } from "./lib/access";
 import { enrollmentPending } from "./lib/eventEnrollmentState";
 import { activeApprovedWithdrawal, withdrawalHistory } from "./lib/withdrawalState";
-import { eventVisibleToStudents } from "./lib/eventAudience";
+import { asOfFromChicagoDay, EVENT_WINDOW_LIMIT, eventWindowEnd, parentListRows, seasonEventRange, studentEventViews, studentListRows, type FamilyEventRow } from "./lib/eventVisibility";
+import { familyEventValidator, participationStatusValidator } from "./lib/eventProjection";
 import { coverageFor } from "./lib/permissionCoverage";
 import { permissionSigningPaused } from "./lib/permissionSigningMode";
 import { READINESS_PERMISSION, READINESS_SHIFTS, roomSelectionState, studentReadiness, type RoomSelectionState } from "./lib/readModels";
@@ -18,7 +19,6 @@ import { effectiveChargeCents } from "./lib/chargeObligation";
 import { effectiveChargeDueAt } from "./lib/feeDefinitions";
 import { age18, firstStatus } from "./firstRegistration";
 import { studentSetupCompleteFor } from "./setupWizard";
-import { participationByEvent } from "./lib/studentParticipation";
 
 const eventType = v.union(v.literal("Competition"), v.literal("Outreach"), v.literal("Team"), v.literal("Fundraiser"));
 const whatsLeftItem = v.object({
@@ -41,6 +41,14 @@ const roomChoice = v.object({
   memberNames: v.array(v.string()),
   invitations: v.array(v.object({ inviteId: v.id("roomInvites"), fromName: v.string(), initials: v.string() })),
 });
+/** One Home agenda row (Next up, This week, open signup places): the same shape and rule as an app.listEvents row. */
+const agendaRow = v.object({ event: familyEventValidator, participation: participationStatusValidator });
+/**
+ * Added for efficiency plan P1-5, optional so a browser that loaded before the backend changed still validates: `agenda` is the
+ * Home agenda (so Home no longer subscribes to app.listEvents) and `eventsCut` is true when more than EVENT_WINDOW_LIMIT events
+ * end in Home's window, so Home says it shows only some of them.
+ */
+const homeEventFields = { agenda: v.optional(v.array(agendaRow)), eventsCut: v.optional(v.boolean()) };
 const summaryResult = v.object({
   studentId: v.id("students"),
   greetingName: v.string(),
@@ -53,6 +61,7 @@ const summaryResult = v.object({
   openSignups: v.array(openSignup),
   roomChoices: v.array(roomChoice),
   competitions: v.array(v.object({ eventId: v.id("events"), name: v.string(), startsAt: v.number(), endsAt: v.number() })),
+  ...homeEventFields,
 });
 
 // Compile-time guard: the return validator and the shared screen contract must stay identical.
@@ -63,15 +72,16 @@ export type SummaryMatchesContract = Assert<Same<Infer<typeof summaryResult>, St
 type WhatsLeftItem = Infer<typeof whatsLeftItem>;
 type RoomChoice = Infer<typeof roomChoice>;
 
-const EVENT_LIMIT = 200;
+/** Competitions after Home's window that Home still reads (countdown, open signups, What's left); a season has a handful. */
+const LATER_COMPETITION_LIMIT = 50;
 const HOME_ERROR = "Home could not load. Reload the page and try again.";
 /** Readiness items that wait on Coach review of records rather than on the Student or a parent. */
 const STAFF_ITEMS = new Set(["Season fee maintenance is not complete", "Financial records require review or are updating", "Event financial records require review", "Event requirements require review", "Whole Team enrollment is not complete."]);
 
 /** The browser's America/Chicago calendar day; only the 18+ check uses it, so queries never read the clock. */
 function asOfFromDay(day: string) {
-  const at = Date.parse(`${day}T12:00:00.000Z`); // noon UTC is the same calendar day in Chicago
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(at) || new Date(at).toISOString().slice(0, 10) !== day) throw new ConvexError(HOME_ERROR);
+  const at = asOfFromChicagoDay(day);
+  if (at === null) throw new ConvexError(HOME_ERROR);
   return at;
 }
 
@@ -158,16 +168,32 @@ async function paymentItem(ctx: QueryCtx, student: Doc<"students">, event: Doc<"
   return dueAt === undefined ? { ...item, dateKind: "eventStart" } : item;
 }
 
-/** Shared projection; entry points authorize the student before reaching it. */
-async function buildSummary(ctx: QueryCtx, student: Doc<"students">, asOfDay: string): Promise<StudentHomeSummary> {
+/**
+ * Home's events (efficiency plan P1-5): the current events ending within EVENT_WINDOW_DAYS of the browser's day, plus later
+ * Competitions (so the countdown and a far Competition's signup and What's left items stay on Home). Nothing else after the
+ * window is read, so a change to a later meeting does not re-run Home; those events reach Home as the window moves, and the
+ * Events list pages to them.
+ */
+async function homeEvents(ctx: QueryCtx, seasonId: Id<"seasons">, asOf: number) {
+  const window = await seasonEventRange(ctx, seasonId, { through: eventWindowEnd(asOf), limit: EVENT_WINDOW_LIMIT });
+  const laterCompetitions = await ctx.db.query("events")
+    .withIndex("by_seasonId_and_type_and_archived_and_endsAt", q => q.eq("seasonId", seasonId).eq("type", "Competition").eq("archived", false).gt("endsAt", window.readThrough))
+    .take(LATER_COMPETITION_LIMIT);
+  return { events: [...window.events, ...laterCompetitions], cut: !window.complete };
+}
+
+/** Shared projection; entry points authorize the student before reaching it. Also returns the events read and the Student's agenda rows. */
+async function buildSummary(ctx: QueryCtx, student: Doc<"students">, asOfDay: string): Promise<{ home: StudentHomeSummary; listed: Doc<"events">[]; rows: FamilyEventRow[] }> {
     const asOf = asOfFromDay(asOfDay);
     const season = await activeSeason(ctx);
     const signingPaused = await permissionSigningPaused(ctx);
-    const events = (await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false)).take(EVENT_LIMIT))
-      .filter(event => !event.cancelled)
-      .sort((a, b) => a.startsAt - b.startsAt);
-    // Looked up per shown event, so a long history of Whole Team meetings can't push current events out of the map.
-    const participations = await participationByEvent(ctx, student._id, events.map(event => event._id));
+    const { events: listed, cut } = await homeEvents(ctx, season._id, asOf);
+    const shown = listed.filter(event => !event.cancelled).sort((a, b) => a.startsAt - b.startsAt);
+    // The one visible-events pass for this student: participation per shown event (so a long history of Whole Team meetings
+    // can't push current events out) and the audience rule. Home's agenda rows come from the same views.
+    const views = await studentEventViews(ctx, student, shown);
+    const events = views.map(view => view.event);
+    const participations = new Map(views.flatMap(view => view.participation ? [[view.event._id, view.participation] as const] : []));
 
     const whatsLeft: WhatsLeftItem[] = [];
     const linked = await parentLinked(ctx, student);
@@ -226,9 +252,7 @@ async function buildSummary(ctx: QueryCtx, student: Doc<"students">, asOfDay: st
     const uniqueItems = whatsLeft.filter(item => !seen.has(item.key) && !!seen.add(item.key));
 
     // Events not for this student (outside the saved audience, and not on them already) stay off Home; legacy events still show.
-    const onEvent = new Set(participations.keys());
-    const forStudent: Doc<"events">[] = [];
-    for (const event of events) if (await eventVisibleToStudents(ctx, event, [student], onEvent)) forStudent.push(event);
+    const forStudent = views.filter(view => view.forStudent).map(view => view.event);
 
     const openSignups: StudentHomeSummary["openSignups"] = [];
     for (const event of forStudent) {
@@ -262,7 +286,7 @@ async function buildSummary(ctx: QueryCtx, student: Doc<"students">, asOfDay: st
     }
 
     const kickoff = (() => { try { return kickoffBoundaryForCompetitionYear(season.year); } catch { return null; } })();
-    return {
+    const home: StudentHomeSummary = {
       studentId: student._id,
       ...ownNames(student),
       season: { name: season.name, startsAt: season.startsAt, kickoffAt: kickoff?.state === "verified" ? kickoff.kickoffAt : null },
@@ -274,17 +298,22 @@ async function buildSummary(ctx: QueryCtx, student: Doc<"students">, asOfDay: st
       roomChoices,
       // Every fetched Competition, so ones that ended but are not archived yet cannot push out the next one; the browser picks by time.
       competitions: forStudent.filter(event => event.type === "Competition").map(event => ({ eventId: event._id, name: event.name, startsAt: event.startsAt, endsAt: event.endsAt })),
+      ...(cut ? { eventsCut: true } : {}),
     };
+    return { home, listed, rows: studentListRows(views) };
 }
 
 /** The signed-in Student's own Home. */
 export const summary = query({
   args: { asOfDay: v.string() }, returns: summaryResult,
-  handler: async (ctx, args) => buildSummary(ctx, await ownStudent(ctx, await viewer(ctx)), args.asOfDay),
+  handler: async (ctx, args) => {
+    const { home, rows } = await buildSummary(ctx, await ownStudent(ctx, await viewer(ctx)), args.asOfDay);
+    return { ...home, agenda: rows };
+  },
 });
 
 const nextEvent = v.union(v.null(), v.object({ eventId: v.id("events"), name: v.string(), startsAt: v.number(), location: v.union(v.string(), v.null()), status: v.union(v.literal("pending"), v.literal("confirmed"), v.literal("waitlist")) }));
-const parentSummaryResult = v.object({ studentId: v.id("students"), whatsLeft: v.array(whatsLeftItem), nextEvent });
+const parentSummaryResult = v.object({ studentId: v.id("students"), whatsLeft: v.array(whatsLeftItem), nextEvent, ...homeEventFields });
 export type ParentSummaryMatchesContract = Assert<Same<Infer<typeof parentSummaryResult>, ParentHomeSummary>>;
 
 /** One linked student's Parent Home data. */
@@ -295,15 +324,18 @@ export const parentSummary = query({
     const user = await viewer(ctx);
     if (user.role !== "parent" && !isCoachOrTravelLead(user)) throw new ConvexError("Parent Home requires a linked parent or staff account.");
     const student = await studentAccess(ctx, user, args.studentId);
-    const home = await buildSummary(ctx, student, args.asOfDay);
+    const { home: built, listed } = await buildSummary(ctx, student, args.asOfDay);
+    // Parent Home's agenda: app.listEvents' Parent rule over the same events Home read, canceled ones left out as on Student Home
+    // (Parents only; staff get none).
+    const home = { whatsLeft: built.whatsLeft, ...(user.role === "parent" ? { agenda: await parentListRows(ctx, user._id, student.seasonId, listed.filter(event => !event.cancelled).sort((a, b) => a.startsAt - b.startsAt)) } : {}), ...(built.eventsCut ? { eventsCut: true } : {}) };
     // Walk future events in start order. A fixed slice of old participations can
     // hide the next event for a student with a long participation history.
     for await (const event of ctx.db.query("events").withIndex("by_seasonId_and_startsAt", q => q.eq("seasonId", student.seasonId).gte("startsAt", args.asOf))) {
       if (event.archived || event.cancelled) continue;
       const participation = await ctx.db.query("participants").withIndex("by_eventId_and_studentId", q => q.eq("eventId", event._id).eq("studentId", student._id)).unique();
       if (!participation || participation.status === "withdrawn") continue;
-      return { studentId: student._id, whatsLeft: home.whatsLeft, nextEvent: { eventId: event._id, name: event.name, startsAt: event.startsAt, location: event.destination || null, status: participation.status } };
+      return { studentId: student._id, ...home, nextEvent: { eventId: event._id, name: event.name, startsAt: event.startsAt, location: event.destination || null, status: participation.status } };
     }
-    return { studentId: student._id, whatsLeft: home.whatsLeft, nextEvent: null };
+    return { studentId: student._id, ...home, nextEvent: null };
   },
 });

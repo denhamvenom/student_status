@@ -4,9 +4,8 @@ import { ConvexError, v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { seriesProgress } from "./lib/seriesGenerate";
-import { eventVisibleFor, parentLinkedStudentsFallback, parentLinkedStudentsOrNull, participationOn, requireStudentOrParentCanSeeEvent } from "./lib/eventVisibility";
-import { resolveAudience } from "./lib/eventAudienceRules";
-import { eventDetailReturns, familyEvent, listEventsReturns } from "./lib/eventProjection";
+import { asOfFromChicagoDay, EVENT_PAGE_LIMIT, EVENT_WINDOW_LIMIT, eventWindowEnd, parentListRows, requireStudentOrParentCanSeeEvent, seasonEventRange, studentEventViews, studentListRows } from "./lib/eventVisibility";
+import { eventDetailReturns, familyEvent, familyEventValidator, listEventsReturns, participationStatusValidator } from "./lib/eventProjection";
 import { creatorCaches, eventCreatorFor } from "./lib/eventCreator";
 import { seriesOf } from "./lib/mentorMeetings";
 import { activeSeason, identity, linkedStudents, maybeViewer, mentorEvent, mentorStudent, privateStudent, publicStudent, studentGroups, requireRole, studentAccess, viewer as requireViewer, audit, isCoachOrTravelLead } from "./lib/access";
@@ -24,7 +23,7 @@ import { studentSetupCompleteFor } from "./setupWizard";
 import { operatingRole } from "./lib/access";
 import { queueJoinRequestDigest } from "./lib/notificationTriggers";
 import { clearJoinAttempts, codeLimiter, googleRequiredForStudents, joinAttemptsLocked, recordFailedJoinAttempt, usableTeamCode } from "./lib/invitationCodes";
-import { confirmedStudentsByEvent } from "./lib/studentParticipation";
+import { confirmedStudentsByEvent, participationByEvent } from "./lib/studentParticipation";
 
 export const viewer = query({
   args: {}, returns: v.any(),
@@ -67,39 +66,57 @@ export async function listEventsFor(ctx: QueryCtx, user: Doc<"appUsers">) {
     }
     // Students and Parents see only events for them: legacy events, events a student is on, or whose audience includes a student.
     // Participation is a point lookup per candidate event (by_eventId_and_studentId), so a long signup history can't hide events.
-    if (user.role === "parent") {
-      const linked = await parentLinkedStudentsOrNull(ctx);
-      if (!linked) {
-        // Fail closed while Family links are being prepared or need review: only legacy events and events a linked student is
-        // actually on. Targeted, subteam and Mentors-only events are never shown on audience alone.
-        const fallback = await parentLinkedStudentsFallback(ctx, user._id, season._id);
-        const visible = [];
-        for (const event of events) {
-          if (event.archived) continue;
-          if (resolveAudience(event).legacy) { visible.push({ event: familyEvent(event), participation: null }); continue; }
-          for (const student of fallback) {
-            const row = await participationOn(ctx, event._id, student._id);
-            if (row && row.status !== "withdrawn") { visible.push({ event: familyEvent(event), participation: null }); break; }
-          }
-        }
-        return visible;
-      }
-      const visible = [];
-      for (const event of events) if (!event.archived && await eventVisibleFor(ctx, event, linked, true)) visible.push({ event: familyEvent(event), participation: null });
-      return visible;
-    }
+    // Same helpers as the windowed familyEventsPage and Student Home, so the rule lives in one place (lib/eventVisibility).
+    if (user.role === "parent") return await parentListRows(ctx, user._id, season._id, events);
     const students = await linkedStudents(ctx, user);
     const student = students[0];
     if (!student) return [];
-    const visible = [];
-    for (const x of events) {
-      if (x.archived) continue;
-      const participation = await participationOn(ctx, x._id, student._id);
-      if (x.signupMode === "assigned" && !(participation && participation.status !== "withdrawn")) continue;
-      if (participation || await eventVisibleFor(ctx, x, [student], true)) visible.push({ event: familyEvent(x), participation: participation?.status ?? null });
-    }
-    return visible;
+    return studentListRows(await studentEventViews(ctx, student, events));
 }
+
+const familyEventsPageReturns = v.object({
+  rows: v.array(v.object({ event: familyEventValidator, participation: participationStatusValidator })),
+  /** Pass as `after` for the next page; null when no later event exists. */
+  nextAfter: v.union(v.number(), v.null()),
+  /** True only when too many events share one end time to return them all; the screen then says some are missing. */
+  cut: v.boolean(),
+});
+const EVENTS_PAGE_ERROR = "Events could not load. Reload the page and try again.";
+
+/**
+ * The Student and Parent Events list, one page at a time (efficiency plan P1-5). The first page (no `after`) holds the events
+ * ending within EVENT_WINDOW_DAYS of the browser's Chicago day; "Show more events" asks for the next page with `after` set to the
+ * previous page's `nextAfter`. Visibility is app.listEvents' rule. `participation` is the Student's own signup, or for a Parent
+ * the signup of `studentId` (a linked student), so the list no longer needs app.studentDashboard.
+ */
+export const familyEventsPage = query({
+  args: { asOfDay: v.string(), studentId: v.optional(v.id("students")), after: v.optional(v.number()) },
+  returns: familyEventsPageReturns,
+  handler: async (ctx, args) => {
+    const user = await requireViewer(ctx);
+    if (user.role !== "student" && user.role !== "parent") throw new ConvexError("This list is for Students and Parents. Reload the page to see the team's events.");
+    const asOf = asOfFromChicagoDay(args.asOfDay);
+    if (asOf === null || args.after !== undefined && !Number.isFinite(args.after)) throw new ConvexError(EVENTS_PAGE_ERROR);
+    const season = await activeSeason(ctx);
+    const page = args.after === undefined
+      ? await seasonEventRange(ctx, season._id, { through: eventWindowEnd(asOf), limit: EVENT_WINDOW_LIMIT, checkLater: true })
+      : await seasonEventRange(ctx, season._id, { after: args.after, limit: EVENT_PAGE_LIMIT });
+    const byStart = [...page.events].sort((a, b) => a.startsAt - b.startsAt);
+    let rows;
+    if (user.role === "parent") {
+      rows = await parentListRows(ctx, user._id, season._id, byStart);
+      if (args.studentId) {
+        const chosen = await studentAccess(ctx, user, args.studentId);
+        const statuses = await participationByEvent(ctx, chosen._id, rows.map(row => row.event._id));
+        rows = rows.map(row => ({ ...row, participation: statuses.get(row.event._id)?.status ?? null }));
+      }
+    } else {
+      const student = (await linkedStudents(ctx, user))[0];
+      rows = student ? studentListRows(await studentEventViews(ctx, student, byStart)) : [];
+    }
+    return { rows, nextAfter: page.nextAfter, cut: page.cut };
+  },
+});
 
 export const eventDetail = query({
   args: { eventId: v.id("events"), studentId: v.optional(v.id("students")) }, returns: eventDetailReturns,
@@ -148,6 +165,7 @@ export const studentFinances = query({
   },
 });
 
+/** @deprecated Kept unchanged for cached clients for one release; the Events list now reads participation from familyEventsPage. */
 export const studentDashboard = query({
   args: { studentId: v.id("students"), asOf: v.optional(v.number()) }, returns: v.any(),
   handler: async (ctx, args) => {
