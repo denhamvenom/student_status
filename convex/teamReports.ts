@@ -97,7 +97,8 @@ export const list = query({
  * 500 meetings (1,301), plus at most 500 attendance records per shown student (40 x 500 = 20,000). Sign-ups for the listed events
  * (confirmedForShownStudents): when events x shown students is at most 2,000, one point lookup per pair (at most 2,000 documents,
  * so 23,301 in all); otherwise one confirmed read per event that stops at whatever is left under Convex's 32,000-document limit
- * minus MENTOR_REPORT_READ_RESERVE, and refuses with a plain message instead of failing. Nothing grows with the whole roster.
+ * minus MENTOR_REPORT_READ_RESERVE, and refuses with a plain message instead of failing. On that path reads grow with the listed
+ * events' confirmed sign-ups across the team, but never past that remaining read budget.
  */
 const MENTOR_REPORT_MAX_STUDENTS = 40;
 /** Documents kept free under Convex's read limit after the sign-up reads (nothing else is read after them). */
