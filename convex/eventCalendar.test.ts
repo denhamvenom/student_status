@@ -13,6 +13,7 @@ const environmentKeys = ["TIMECLOCK_CALENDAR_ID", "TIMECLOCK_CALENDAR_SERVICE_AC
 const originalEnvironment = Object.fromEntries(environmentKeys.map(key => [key, process.env[key]])) as Record<(typeof environmentKeys)[number], string | undefined>;
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   for (const key of environmentKeys) {
     const original = originalEnvironment[key];
@@ -173,6 +174,9 @@ describe("Venom Status Calendar link", () => {
     process.env.TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_PRIVATE_KEY = await syntheticPrivateKey();
     process.env.STUDENT_STATUS_CALENDAR_WRITE_ENABLED = "true";
     process.env.CONVEX_CLOUD_URL = "https://amicable-eel-413.convex.cloud";
+    // The Coach's save below also schedules revision 2's own push. convex-test runs scheduled functions on real timers, so
+    // left alone that push races the explicit one this test makes. Fake timers hold it until the test drains it (restored in afterEach).
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const f = await fixture();
     await bindSyntheticCalendar(f.t);
     // Still ahead, so the end-time archive job never archives it mid-push.
@@ -217,6 +221,12 @@ describe("Venom Status Calendar link", () => {
     expect(patches).toEqual([]);
     expect(remote).toMatchObject({ summary: "Updated practice", location: "New arena", start: { dateTime: new Date(nextStart).toISOString() } });
     expect(await f.t.run(ctx => ctx.db.get(f.ids.event))).toMatchObject({ name: "Updated practice", calendarRevision: 2, calendarSyncState: "synced", calendarEtag: '"v1"' });
+    // Now let revision 2's own scheduled push run (the end-time archive job is days away and stays held). The entry is already
+    // synced at revision 2, so it finds nothing to push and makes no further Calendar request.
+    await f.t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(1));
+    expect(posts).toEqual(["Practice", "Updated practice"]);
+    expect(patches).toEqual([]);
+    expect(await f.t.run(ctx => ctx.db.get(f.ids.event))).toMatchObject({ calendarRevision: 2, calendarSyncState: "synced", calendarEtag: '"v1"' });
   });
   it("lists upcoming failed and conflicting Calendar updates for Coaches and Travel Leads only", async () => {
     process.env.TIMECLOCK_CALENDAR_ID = calendarId;
