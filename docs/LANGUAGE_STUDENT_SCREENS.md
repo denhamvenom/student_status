@@ -35,7 +35,7 @@ Students and Parents (efficiency plan P1-5, owner decision D-11). The Events lis
 |---|---|---|
 | Events list, more events | Show more events (button); Loading more events… (status line) | Load more, Older events, Next page |
 | Events list, more events failed | More events could not load. Reload the page and try again. | |
-| Events list, events missing (only when too many end at the same time) | Some events could not be shown because too many end at the same time. Ask a Coach for the full list. | |
+| Events list, events missing (only when too many start at the same time, or a loaded page no longer fits its events after changes) | Some events could not be shown here. Reload the page, or ask a Coach for the full list. | Some events could not be shown because too many end at the same time (replaced December 18) |
 | Home, events missing (only when more than 200 events start in the next 60 days, or more than 100 one-off events come after that) | Home shows only some upcoming events. Open Events to see them all. | Home shows only some events in the next 60 days (replaced December 18) |
 
 
