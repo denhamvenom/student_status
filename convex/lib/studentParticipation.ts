@@ -16,7 +16,7 @@ export const CURRENT_EVENT_BOUND = 1000;
 const CONFIRMED_PER_EVENT_BOUND = 600;
 /** Most (event, student) point lookups `confirmedForShownStudents` makes; each reads at most one document. */
 export const PAIR_LOOKUP_LIMIT = 2000;
-export const SHOWN_STUDENTS_TOO_BIG = "This report has too many events to show for this many students at once. Use Show only my subteams, or ask a Coach for the full list.";
+export const SHOWN_STUDENTS_TOO_BIG = "This report has too many events and students to show at once. Ask a Coach for the full list.";
 
 /**
  * A season's current (not archived) events, soonest-ending first. `complete` is false only above CURRENT_EVENT_BOUND; the list
