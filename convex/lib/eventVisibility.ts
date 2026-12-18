@@ -87,19 +87,21 @@ export async function requireStudentOrParentCanSeeEvent(ctx: QueryCtx, user: App
 
 /*
  * Date-window reads for Student Home and the Student and Parent Events list (efficiency plan P1-5). They read only the events
- * that end inside the range they show, so a new or changed event later in the season does not re-run those screens, and a long
+ * that start inside the range they show, so a new or changed event later in the season does not re-run those screens, and a long
  * season of meetings never cuts the list silently: later events are one "Show more events" away.
  */
 
-/** Home and the first page of the family Events list cover events ending within this many days of the browser's Chicago day. */
+/** Home and the first page of the family Events list cover current events starting within this many days of the browser's day. */
 export const EVENT_WINDOW_DAYS = 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Most events one window returns; a window that holds more says so (`complete: false`) and the Events list pages on. */
+/** Most events one window (or one fixed page) returns; a window that holds more says so (`complete: false`) and pages on. */
 export const EVENT_WINDOW_LIMIT = 200;
 /** Events per "Show more events" page after the window. */
 export const EVENT_PAGE_LIMIT = 50;
-/** Events that share the last end time of a full page are kept together, up to this many. */
+/** Events that share the last start time of a full page are kept together, up to this many. */
 const EVENT_TIE_LIMIT = 200;
+/** A browser day more than this far from the season start is treated as the nearest plausible day. */
+const PLAUSIBLE_SEASON_SPAN_MS = 2 * 366 * DAY_MS;
 
 /** Noon UTC on the browser's America/Chicago calendar day ("2026-10-27"), or null when the day is not a real date. */
 export function asOfFromChicagoDay(day: string): number | null {
@@ -108,34 +110,49 @@ export function asOfFromChicagoDay(day: string): number | null {
   return at;
 }
 
-/** The last end time (inclusive) of the window that starts on `asOf`. */
+/**
+ * The window's start, from the browser's day clamped to a plausible range (like plausibleAsOf): not before the season starts
+ * and not more than two years after it. A wrong client clock can only move the window within the season; it never changes
+ * which events a viewer may see.
+ */
+export function plausibleWindowStart(asOf: number, season: Pick<Doc<"seasons">, "startsAt">) {
+  return Math.min(Math.max(asOf, season.startsAt), season.startsAt + PLAUSIBLE_SEASON_SPAN_MS);
+}
+
+/** The last start time (inclusive) of the window that starts on `asOf`. */
 export function eventWindowEnd(asOf: number) {
   return asOf + EVENT_WINDOW_DAYS * DAY_MS;
 }
 
 type EventRange = { after?: number; through?: number };
 
+/** Current (not archived) events by start time. Not archived already means not ended (the archive sweep moves ended events). */
 function currentEventsIn(ctx: QueryCtx, seasonId: Id<"seasons">, range: EventRange) {
   const { after, through } = range;
-  return ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => {
+  return ctx.db.query("events").withIndex("by_seasonId_and_archived_and_startsAt", q => {
     const current = q.eq("seasonId", seasonId).eq("archived", false);
-    if (after !== undefined && through !== undefined) return current.gt("endsAt", after).lte("endsAt", through);
-    if (after !== undefined) return current.gt("endsAt", after);
-    if (through !== undefined) return current.lte("endsAt", through);
+    if (after !== undefined && through !== undefined) return current.gt("startsAt", after).lte("startsAt", through);
+    if (after !== undefined) return current.gt("startsAt", after);
+    if (through !== undefined) return current.lte("startsAt", through);
     return current;
   });
 }
 
 /**
- * A season's current (not archived) events ending after `after` (exclusive) and through `through` (inclusive), soonest-ending
- * first, at most `limit` of them plus any that share the last end time. Nothing outside that range is read, except one event
- * after `through` when `checkLater` asks whether a later page exists.
+ * A season's current (not archived) events starting after `after` (exclusive) and through `through` (inclusive), soonest
+ * first, at most `limit` of them plus any that share the last start time. An event under way (started, not yet archived) is
+ * in the first range. Nothing outside the range is read, except one event after `through` when `checkLater` asks whether a
+ * later page exists.
  *
- * - `readThrough`: every current event ending at or before this time (and after `after`) is in `events`.
+ * - `readThrough`: every current event starting at or before this time (and after `after`) is in `events`.
  * - `complete`: the whole range was read (false when `limit` cut it).
  * - `nextAfter`: where the next page starts (pass it as `after`), or null when no later event exists (or `checkLater` was off
  *   and the range was complete).
- * - `cut`: more than EVENT_TIE_LIMIT events share the page's last end time, so some of them are missing. Screens say so.
+ * - `cut`: more than EVENT_TIE_LIMIT events share the page's last start time, so some of them are missing. Screens say so.
+ *
+ * Paging positions (`nextAfter`, `complete`) are worked out before the audience filter, so a Student or Parent can tell that
+ * events they may not see exist and roughly when (a short page, or a page break at a start time none of their rows has). They
+ * never get the hidden events' names, ids or signups. Accepted in efficiency plan P1-5 (docs/SENSITIVE_PATHS.md).
  */
 export async function seasonEventRange(ctx: QueryCtx, seasonId: Id<"seasons">, options: EventRange & { limit: number; checkLater?: boolean }) {
   const { after, through, limit } = options;
@@ -145,12 +162,12 @@ export async function seasonEventRange(ctx: QueryCtx, seasonId: Id<"seasons">, o
     const later = options.checkLater && through !== undefined ? await currentEventsIn(ctx, seasonId, { after: through }).first() : null;
     return { events: rows, readThrough, complete: true, nextAfter: later ? through! : null, cut: false };
   }
-  // A full page ends at the last kept end time; events that share it are read together, so the next page (after that time)
+  // A full page ends at the last kept start time; events that share it are read together, so the next page (after that time)
   // cannot skip any of them.
-  const boundary = rows[limit - 1].endsAt;
-  if (rows[limit].endsAt !== boundary) return { events: rows.slice(0, limit), readThrough: boundary, complete: false, nextAfter: boundary, cut: false };
-  const ties = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", seasonId).eq("archived", false).eq("endsAt", boundary)).take(EVENT_TIE_LIMIT + 1);
-  const events = [...rows.slice(0, limit).filter(event => event.endsAt < boundary), ...ties.slice(0, EVENT_TIE_LIMIT)];
+  const boundary = rows[limit - 1].startsAt;
+  if (rows[limit].startsAt !== boundary) return { events: rows.slice(0, limit), readThrough: boundary, complete: false, nextAfter: boundary, cut: false };
+  const ties = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_startsAt", q => q.eq("seasonId", seasonId).eq("archived", false).eq("startsAt", boundary)).take(EVENT_TIE_LIMIT + 1);
+  const events = [...rows.slice(0, limit).filter(event => event.startsAt < boundary), ...ties.slice(0, EVENT_TIE_LIMIT)];
   return { events, readThrough: boundary, complete: false, nextAfter: boundary, cut: ties.length > EVENT_TIE_LIMIT };
 }
 

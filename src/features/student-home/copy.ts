@@ -36,8 +36,8 @@ export const homeCopy = {
     openEvent: (name: string) => `Open ${name}`,
     allEvents: 'All events',
     failed: 'Your events could not load.',
-    /** Shown only when more events end in Home's 60-day window than Home reads (efficiency plan P1-5). */
-    cut: 'Home shows only some events in the next 60 days. Open Events to see them all.',
+    /** Shown only when Home's capped event reads left events out (efficiency plan P1-5). */
+    cut: 'Home shows only some upcoming events. Open Events to see them all.',
   },
 
   room: {

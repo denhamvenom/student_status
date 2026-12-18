@@ -4,7 +4,7 @@ import { ConvexError, v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { seriesProgress } from "./lib/seriesGenerate";
-import { asOfFromChicagoDay, EVENT_PAGE_LIMIT, EVENT_WINDOW_LIMIT, eventWindowEnd, parentListRows, requireStudentOrParentCanSeeEvent, seasonEventRange, studentEventViews, studentListRows } from "./lib/eventVisibility";
+import { asOfFromChicagoDay, EVENT_PAGE_LIMIT, EVENT_WINDOW_LIMIT, eventWindowEnd, parentListRows, plausibleWindowStart, requireStudentOrParentCanSeeEvent, seasonEventRange, studentEventViews, studentListRows } from "./lib/eventVisibility";
 import { eventDetailReturns, familyEvent, familyEventValidator, listEventsReturns, participationStatusValidator } from "./lib/eventProjection";
 import { creatorCaches, eventCreatorFor } from "./lib/eventCreator";
 import { seriesOf } from "./lib/mentorMeetings";
@@ -84,37 +84,44 @@ const familyEventsPageReturns = v.object({
 const EVENTS_PAGE_ERROR = "Events could not load. Reload the page and try again.";
 
 /**
- * The Student and Parent Events list, one page at a time (efficiency plan P1-5). The first page (no `after`) holds the events
- * ending within EVENT_WINDOW_DAYS of the browser's Chicago day; "Show more events" asks for the next page with `after` set to the
- * previous page's `nextAfter`. Visibility is app.listEvents' rule. `participation` is the Student's own signup, or for a Parent
- * the signup of `studentId` (a linked student), so the list no longer needs app.studentDashboard.
+ * The Student and Parent Events list, one page at a time (efficiency plan P1-5). Pages follow start time. The first page (no
+ * `after`) holds the current events starting within EVENT_WINDOW_DAYS of the browser's Chicago day, events under way included;
+ * "Show more events" asks for the next page with `after` set to the previous page's `nextAfter`. Once a later page exists the
+ * browser also sends `through` (the next page's `after`), so every loaded page keeps fixed bounds: an event added or moved while
+ * the list is open lands on exactly one page. A fixed page that no longer fits EVENT_WINDOW_LIMIT events reports `cut`.
+ * Visibility is app.listEvents' rule. `participation` is the Student's own signup, or for a Parent the signup of `studentId`
+ * (a linked student), so the list no longer needs app.studentDashboard.
  */
 export const familyEventsPage = query({
-  args: { asOfDay: v.string(), studentId: v.optional(v.id("students")), after: v.optional(v.number()) },
+  args: { asOfDay: v.string(), studentId: v.optional(v.id("students")), after: v.optional(v.number()), through: v.optional(v.number()) },
   returns: familyEventsPageReturns,
   handler: async (ctx, args) => {
     const user = await requireViewer(ctx);
     if (user.role !== "student" && user.role !== "parent") throw new ConvexError("This list is for Students and Parents. Reload the page to see the team's events.");
-    const asOf = asOfFromChicagoDay(args.asOfDay);
-    if (asOf === null || args.after !== undefined && !Number.isFinite(args.after)) throw new ConvexError(EVENTS_PAGE_ERROR);
+    const day = asOfFromChicagoDay(args.asOfDay);
+    const bad = (value: number | undefined) => value !== undefined && !Number.isFinite(value);
+    if (day === null || bad(args.after) || bad(args.through) || args.after !== undefined && args.through !== undefined && args.through <= args.after) throw new ConvexError(EVENTS_PAGE_ERROR);
     const season = await activeSeason(ctx);
+    // A Parent's chosen student is authorized before any row is built.
+    const chosen = user.role === "parent" && args.studentId ? await studentAccess(ctx, user, args.studentId) : null;
+    const fixed = args.through !== undefined;
     const page = args.after === undefined
-      ? await seasonEventRange(ctx, season._id, { through: eventWindowEnd(asOf), limit: EVENT_WINDOW_LIMIT, checkLater: true })
-      : await seasonEventRange(ctx, season._id, { after: args.after, limit: EVENT_PAGE_LIMIT });
-    const byStart = [...page.events].sort((a, b) => a.startsAt - b.startsAt);
+      ? await seasonEventRange(ctx, season._id, { through: args.through ?? eventWindowEnd(plausibleWindowStart(day, season)), limit: EVENT_WINDOW_LIMIT, checkLater: true })
+      : await seasonEventRange(ctx, season._id, { after: args.after, through: args.through, limit: fixed ? EVENT_WINDOW_LIMIT : EVENT_PAGE_LIMIT, checkLater: fixed });
+    // A fixed page that no longer holds its whole range leaves events off every page: say so.
+    const cut = page.cut || fixed && !page.complete;
     let rows;
     if (user.role === "parent") {
-      rows = await parentListRows(ctx, user._id, season._id, byStart);
-      if (args.studentId) {
-        const chosen = await studentAccess(ctx, user, args.studentId);
+      rows = await parentListRows(ctx, user._id, season._id, page.events);
+      if (chosen) {
         const statuses = await participationByEvent(ctx, chosen._id, rows.map(row => row.event._id));
         rows = rows.map(row => ({ ...row, participation: statuses.get(row.event._id)?.status ?? null }));
       }
     } else {
       const student = (await linkedStudents(ctx, user))[0];
-      rows = student ? studentListRows(await studentEventViews(ctx, student, byStart)) : [];
+      rows = student ? studentListRows(await studentEventViews(ctx, student, page.events)) : [];
     }
-    return { rows, nextAfter: page.nextAfter, cut: page.cut };
+    return { rows, nextAfter: page.nextAfter, cut };
   },
 });
 
