@@ -1,6 +1,6 @@
 # Release 2026-12-17: Parent volunteer sign-ups, Phase 2 (team-wide views and reporting)
 
-**Status: prepared on 2026-12-17; PR open, not yet merged. Merge and the production Convex deploy need the owner's OK.**
+**Status: merged and deployed on 2026-12-18. PR #128 merged as `822a9c2` at 13:58 UTC; production Convex deploy from main `822a9c2`.**
 
 Branch `feat/volunteer-phase2`, based on origin/main `c0bb746`. Commits: `faec0d2` (Phase 2), `5e5663c` (review and walkthrough fixes), `d179028` (security re-check fixes) and `7199623` (merge of origin/main `2adda9e`, PR #127, a VenomTime fix that this release does not change). This release note is added after them. Phase 1 is [RELEASE_2026-12-16_VOLUNTEER_SIGNUPS.md](RELEASE_2026-12-16_VOLUNTEER_SIGNUPS.md). Owner decisions are in `docs/DECISIONS.md` (Parent volunteering, Phase 2, December 17).
 
@@ -69,7 +69,15 @@ Results are from the branch at `7199623`. Everything here was run before this no
 - https://students.team8044.org and https://timeclock.team8044.org return 200.
 - If spreadsheet updates are on in production (VERIFY), the next scheduled update (5 AM or 6 PM Central) creates the Volunteers file in the General folder, shared like the other General files. Check it afterwards.
 - Existing assistant keys and connections show Volunteering as off. (VERIFY)
-- **Receipt:** (to be added after the deploy)
+- **Receipt, 2026-12-18:**
+  - The deploy ran from the clean `wt-release` worktree on `main` with HEAD equal to origin/main `822a9c2`, target `prod:amicable-eel-413`.
+  - Dry run: no indexes deleted, no indexes added, schema validation complete. It also showed the blank "Change the server's version for Node.js actions" line seen in every dry run since 2026-10-28 (see docs/DEPLOYMENT.md).
+  - Deploy: 13:59:44 to 14:00:17 UTC, exit 0, "Deployed Convex functions".
+  - `function-spec` on production lists `volunteerStaff:openSpots`, `volunteerStaff:openSpotsSummary`, `volunteerStaff:eventCounts` and the sheet loaders `sheetData/volunteers:jobs` and `sheetData/volunteers:spots`.
+  - Cloudflare Workers Builds for `denham-venom-student-status` and `denham-venom-timeclock` succeeded on `822a9c2`. At 14:02 UTC the live Venom Status files contained the new Open spots and Home card wording.
+  - https://students.team8044.org and https://timeclock.team8044.org returned 200.
+  - The GitHub check on `822a9c2` passed. On the PR, the first run failed only on the flaky `eventCalendar` "409 race" test (older than this release; it also failed on main at `c0bb746` and `c47b536`) and passed on rerun.
+  - Still to confirm (VERIFY): the next scheduled production spreadsheet update creates the Volunteers file in the General folder; existing assistant keys and connections show Volunteering as off.
 
 ## Rollback
 Revert the merge commit on main and redeploy main from `wt-release`. The changes are additive, so existing data is unaffected. An existing Volunteers spreadsheet file stays in Drive and stops updating.
