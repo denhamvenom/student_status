@@ -621,6 +621,8 @@ describe("assistant operations: what reads send (owner decision, December 2, 202
     ["funds.balance", f => ({ studentId: f.ids.ava })], ["health.status", f => ({ studentId: f.ids.ava })], ["announcements.list", () => ({})],
     ["fundraisers.list", () => ({})], ["fundraisers.get", f => ({ fundraiserId: f.ids.fundraiser })],
     ["fees.whoOwes", () => ({})], ["permissions.missing", () => ({})], ["health.incomplete", () => ({})], ["requests.list", () => ({})], ["fundraisers.teamLines", f => ({ fundraiserId: f.ids.fundraiser })],
+    // Volunteering has its own fixtures and checks in assistantVolunteerOps.test.ts; here only that no contact or health text leaks.
+    ["volunteering.openSpots", () => ({})], ["volunteering.signups", () => ({ search: "demo" })], ["volunteering.family", () => ({ search: "Pat" })],
   ];
 
   it("covers every read operation", () => {
@@ -644,6 +646,36 @@ describe("assistant operations: what reads send (owner decision, December 2, 202
     expect(record).toMatchObject({ legalName: "Ava Synthetic", subteam: "Build", parents: [{ name: "Synthetic parent", linked: true }] });
     for (const field of ["email", "guardianPhone", "guardianEmail", "emergencyPhone", "allergies", "medications", "balance"]) expect(record).not.toHaveProperty(field);
     expect((await f.runOp(await f.newKey({ health: "read" }, "all"), "health.status", { studentId: f.ids.ava })).body.result).toEqual({ status: "incomplete" });
+  });
+
+  it("sends a parent whose stored name is their email as \"Parent\", never the email", async () => {
+    const f = await fixture();
+    await f.t.run(ctx => ctx.db.patch(f.ids.people.parent.app, { name: "pat.parent@example.invalid" }));
+    const token = await f.newKey({ roster: "read" }, "all");
+    const record = (await f.runOp(token, "roster.get", { studentId: f.ids.ava })).body.result as { parents: { name: string; linked: boolean }[] };
+    expect(record.parents).toEqual([{ name: "Parent", linked: true }]);
+    expect(JSON.stringify(record)).not.toContain("pat.parent@example.invalid");
+  });
+
+  it("sends an event creator whose stored name is empty or their email as their role, and a real creator name as it is", async () => {
+    const f = await fixture();
+    // A Parent with Mentor access who signed in by email code has their email saved as their name.
+    await f.t.run(async ctx => {
+      await ctx.db.patch(f.ids.people.parent.app, { name: "pat.parent@example.invalid", parentStaffAccess: "mentor" });
+      await ctx.db.patch(f.ids.event, { createdBy: f.ids.people.parent.app });
+      await ctx.db.patch(f.ids.everyone, { createdBy: f.ids.people.coach.app });
+    });
+    const token = await f.newKey({ events: "read" }, "all");
+    const creators = async () => {
+      const response = await f.runOp(token, "events.list", {});
+      expect(JSON.stringify(response.body.result)).not.toContain("pat.parent@example.invalid");
+      const items = (response.body.result as { items: { eventId: string; createdBy: { name: string; role: string } | null }[] }).items;
+      return [f.ids.event, f.ids.everyone].map(id => items.find(item => item.eventId === id)!.createdBy);
+    };
+    expect(await creators()).toEqual([{ name: "Mentor", role: "Mentor" }, { name: "Synthetic coach", role: "Coach" }]);
+    // A Coach with no name saved is shown by role too.
+    await f.t.run(ctx => ctx.db.patch(f.ids.people.coach.app, { name: "  " }));
+    expect(await creators()).toEqual([{ name: "Mentor", role: "Mentor" }, { name: "Coach", role: "Coach" }]);
   });
 
   it("records a read only after it passed its checks, with short arguments", async () => {

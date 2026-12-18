@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { userFacingError } from '@/lib/error-message'
 import { Button } from '../../../components/ui/button'
 import { Card, CardContent } from '../../../components/ui/card'
@@ -96,8 +96,14 @@ export type JobsBlockedReason = EventJobs['event']['jobsBlockedReason']
  * Remove, and edit or remove a job. The server says (`event.jobsBlockedReason`) when jobs can't be added: a meeting that repeats
  * points to Volunteer lists; an event that is over, canceled or in Past events is read-only, but volunteers can still be removed.
  */
-export function EventVolunteersView({ data, now, slotActions, jobActions, onDone }: { data: EventJobs | undefined | Error; now: number; slotActions: SlotActions; jobActions: JobActions; onDone: (message: string) => void }) {
+export function EventVolunteersView({ data, now, slotActions, jobActions, onDone, openOnLoad = false }: { /** True when the page was opened at #event-volunteers (from Open spots): the section opens and scrolls into view. */ openOnLoad?: boolean; data: EventJobs | undefined | Error; now: number; slotActions: SlotActions; jobActions: JobActions; onDone: (message: string) => void }) {
   const [adding, setAdding] = useState(false)
+  const section = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    if (!openOnLoad || !section.current) return
+    section.current.open = true
+    section.current.scrollIntoView({ block: 'start' })
+  }, [openOnLoad])
   const ready = data !== undefined && !(data instanceof Error) ? data : null
   const reason = ready?.event.jobsBlockedReason ?? null
   const closed = reason === 'ended' || reason === 'canceled' || reason === 'archived'
@@ -106,7 +112,7 @@ export function EventVolunteersView({ data, now, slotActions, jobActions, onDone
   const filled = ready?.jobs.reduce((total, job) => total + job.slots.reduce((sum, slot) => sum + slot.filled, 0), 0) ?? 0
   const needed = ready?.jobs.reduce((total, job) => total + job.slots.reduce((sum, slot) => sum + slot.capacity, 0), 0) ?? 0
   const summary = ready ? (jobCount ? copy.summaryFill(jobCount, filled, needed) : copy.summary(0)) : ''
-  return <details id="event-volunteers" className={operationsStyles.disclosure}>
+  return <details id="event-volunteers" ref={section} className={operationsStyles.disclosure}>
     <summary><strong>{copy.section}</strong><span>{summary}</span></summary>
     <div className={operationsStyles.disclosureBody}><Card><CardContent className="space-y-4">
       <p className="m-0 text-sm text-muted-foreground">{copy.intro}</p>

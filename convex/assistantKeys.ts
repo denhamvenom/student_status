@@ -6,12 +6,12 @@ import { internalMutation, internalQuery, mutation, query, type MutationCtx, typ
 import {
   ASSISTANT_BACKGROUND_OPERATIONS, ASSISTANT_CATEGORIES, ASSISTANT_CONNECTOR_RECONNECT, ASSISTANT_EXPIRY_DAYS, ASSISTANT_LIFETIME_DAYS, ASSISTANT_EXPIRY_REMINDER_DAYS, ASSISTANT_KEY_NAME_MAX, ASSISTANT_KEYS_PATH, ASSISTANT_KEYS_PER_COACH,
   ASSISTANT_MAX_LEVEL, ASSISTANT_OPERATIONS, ASSISTANT_PREVIEW_MAX_LINES, ASSISTANT_PREVIEW_NOTE_MAX, ASSISTANT_REQUEST_TTL_MS, ASSISTANT_TOKEN_PREFIX, ASSISTANT_TOKEN_VISIBLE_LENGTH, ASSISTANT_CATEGORY_INFO, DAY_MS,
-  effectiveConfirmationMode, isAssistantOperationName, isSensitiveOperation, levelAllows, levelWithinMax, operationNeedsApproval,
-  type AssistantApprovalKind, type AssistantArgsSpec, type AssistantOperationName, type AssistantPreview, type AssistantScopes,
+  effectiveConfirmationMode, effectiveScopes, isAssistantOperationName, isSensitiveOperation, levelAllows, levelWithinMax, operationNeedsApproval,
+  type AssistantApprovalKind, type AssistantArgsSpec, type AssistantOperationName, type AssistantPreview, type AssistantScopes, type StoredAssistantScopes,
 } from "../shared/assistant-keys";
 import { audit, requireRole, viewer, type AppUser } from "./lib/access";
 import { markAssistantRun } from "./lib/assistantAudit";
-import { assistantCategoryValidator, assistantExpiryValidator, assistantLifetimeValidator, assistantModeValidator, assistantRequestStatusValidator, assistantScopesValidator } from "./lib/assistantKeyValidators";
+import { assistantCategoryValidator, assistantExpiryValidator, assistantLifetimeValidator, assistantModeValidator, assistantRequestStatusValidator, assistantScopesOutValidator, assistantScopesValidator } from "./lib/assistantKeyValidators";
 import { assistantError, isReadOperation, parseAssistantArgs, readOperation, writeOperation, type WriteOperation } from "./lib/assistantOperations";
 import { ASSISTANT_KEYS_OFF, assistantKeysEnabled } from "./lib/assistantOpKit";
 import { newToken, tokenHash } from "./lib/invitationIdentity";
@@ -152,7 +152,7 @@ const pendingResponse = (request: Request) => ({ status: "pending" as const, ope
 // ---------- HTTP support (internal; called by convex/assistantHttp.ts) ----------
 
 export const authorizedKeyValidator = v.object({
-  keyId: v.id("assistantKeys"), keyName: v.string(), keyPrefix: v.string(), coachName: v.string(), scopes: assistantScopesValidator, confirmationMode: assistantModeValidator,
+  keyId: v.id("assistantKeys"), keyName: v.string(), keyPrefix: v.string(), coachName: v.string(), scopes: assistantScopesOutValidator, confirmationMode: assistantModeValidator,
   createdAt: v.number(), expiresAt: v.number(), lastUsedAt: v.union(v.number(), v.null()),
 });
 
@@ -165,7 +165,7 @@ export async function admitKey(ctx: MutationCtx, key: Key, coach: AppUser, now: 
     await noteUseAfterQuiet(ctx, key, coach, now);
     await ctx.db.patch(key._id, { lastUsedAt: now });
   }
-  return { keyId: key._id, keyName: key.name, keyPrefix: key.prefix, coachName: coach.name, scopes: key.scopes, confirmationMode: effectiveConfirmationMode(key.confirmationMode), createdAt: key.createdAt, expiresAt: key.expiresAt, lastUsedAt: key.lastUsedAt ?? null };
+  return { keyId: key._id, keyName: key.name, keyPrefix: key.prefix, coachName: coach.name, scopes: effectiveScopes(key.scopes), confirmationMode: effectiveConfirmationMode(key.confirmationMode), createdAt: key.createdAt, expiresAt: key.expiresAt, lastUsedAt: key.lastUsedAt ?? null };
 }
 
 /** Step 1 of every HTTP request: finds the key by hash, applies the rate limit and records use. Commits even if the operation later fails. */
@@ -189,7 +189,7 @@ export const runRead = internalQuery({
     if (!isReadOperation(operation)) throw assistantError("bad_request", `"${operation}" changes data, so it isn't a read.`, "Send it to POST /assistant/v1/run as a write.");
     requireScope(key, operation, "read");
     const parsed = parseAssistantArgs(ctx, ASSISTANT_OPERATIONS[operation].args, args.args);
-    const result = await readOperation(operation).run({ ctx, actor: coach, args: parsed, scopes: key.scopes, now: args.now, keyId: key._id });
+    const result = await readOperation(operation).run({ ctx, actor: coach, args: parsed, scopes: effectiveScopes(key.scopes), now: args.now, keyId: key._id });
     return { result, auditArgs: boundedArgs(parsed) };
   },
 });
@@ -375,7 +375,9 @@ export function cleanName(name: string) {
 }
 
 /** Owner rules for scopes: every category set, and none above its maximum (health and areas with no changes are read only). */
-export function cleanScopes(scopes: AssistantScopes): AssistantScopes {
+export function cleanScopes(input: StoredAssistantScopes): AssistantScopes {
+  // A screen that doesn't send Volunteering leaves it "none", so a new key or connection never starts with that access.
+  const scopes = effectiveScopes(input);
   for (const category of ASSISTANT_CATEGORIES) {
     if (!levelWithinMax(category, scopes[category])) throw new ConvexError(`${ASSISTANT_CATEGORY_INFO[category].label} can be ${ASSISTANT_MAX_LEVEL[category] === "read" ? "seen" : "changed"} at most. Choose a lower access level.`);
   }
@@ -392,7 +394,7 @@ export const featureState = query({
 });
 
 const keySummary = v.object({
-  keyId: v.id("assistantKeys"), name: v.string(), prefix: v.string(), scopes: assistantScopesValidator, confirmationMode: assistantModeValidator,
+  keyId: v.id("assistantKeys"), name: v.string(), prefix: v.string(), scopes: assistantScopesOutValidator, confirmationMode: assistantModeValidator,
   createdAt: v.number(), lastUsedAt: v.union(v.number(), v.null()), expiresAt: v.number(), revokedAt: v.union(v.number(), v.null()),
   state: v.union(v.literal("active"), v.literal("expired"), v.literal("revoked")),
   pausedAt: v.union(v.number(), v.null()), pausedBy: v.union(v.string(), v.null()), pausedReason: v.union(v.string(), v.null()),
@@ -411,7 +413,7 @@ export const listKeys = query({
       const working = key.revokedAt === undefined && key.expiresAt > args.now;
       const needsReconnect = key.source === "connector" && working && args.now - key.createdAt > CONNECTOR_SIGN_IN_WINDOW_MS && (await liveRefreshRows(ctx, key._id, args.now)).length === 0;
       out.push({
-        keyId: key._id, name: key.name, prefix: key.prefix, scopes: key.scopes, confirmationMode: effectiveConfirmationMode(key.confirmationMode), createdAt: key.createdAt, lastUsedAt: key.lastUsedAt ?? null,
+        keyId: key._id, name: key.name, prefix: key.prefix, scopes: effectiveScopes(key.scopes), confirmationMode: effectiveConfirmationMode(key.confirmationMode), createdAt: key.createdAt, lastUsedAt: key.lastUsedAt ?? null,
         expiresAt: key.expiresAt, revokedAt: key.revokedAt ?? null, state: key.revokedAt !== undefined ? "revoked" as const : key.expiresAt <= args.now ? "expired" as const : "active" as const,
         pausedAt: key.pausedAt ?? null, pausedBy, pausedReason: key.pausedReason ?? null, source: key.source ?? "key" as const, needsReconnect,
       });

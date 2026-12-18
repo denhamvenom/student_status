@@ -16,7 +16,7 @@ This file holds the global rules, Roles, Terms and the wordmark. Screen-by-scree
 | Team spreadsheets card, Connecting Google Drive, Drive states, file names and contents (were listed under "Attendance page"); Team spreadsheets — sheet names and headers | [LANGUAGE_SPREADSHEETS.md](LANGUAGE_SPREADSHEETS.md) |
 | Edit students on an event (November 30); Bulk adult invitations (November 30); Venom Media access (December 15) | [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md) |
 | Volunteering (December 16): intro, Spot and slot, Words used everywhere (Parent side), Notices, Parent Home: Help needed and Your volunteer spots, Parent sign-up steps | [LANGUAGE_VOLUNTEERING.md](LANGUAGE_VOLUNTEERING.md) |
-| Volunteering (December 16), staff side: Words used everywhere (staff), Volunteer lists page and wizard, list detail, the Volunteers section of an event, the New event step, Refusals from the server | [LANGUAGE_VOLUNTEER_STAFF.md](LANGUAGE_VOLUNTEER_STAFF.md) |
+| Volunteering (December 16), staff side: Words used everywhere (staff), Volunteer lists page and wizard, list detail, the Volunteers section of an event, the New event step, Refusals from the server; Open spots, Home card and Events list counts (December 17) | [LANGUAGE_VOLUNTEER_STAFF.md](LANGUAGE_VOLUNTEER_STAFF.md) |
 | Error standard (see Writing rules, the two lines on errors) and the mechanism behind it | [ACTIONABLE_ERRORS.md](ACTIONABLE_ERRORS.md) |
 | Phone and email input formats | [CONTACT_INPUT_FORMATS.md](CONTACT_INPUT_FORMATS.md) |
 

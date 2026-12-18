@@ -10,7 +10,8 @@ Area file of [LANGUAGE.md](LANGUAGE.md) (global rules, Roles and Terms live ther
 
 | Idea | Use | Avoid |
 |---|---|---|
-| Staff list page and menu | Volunteer lists | Volunteer opportunities |
+| Staff page and menu (December 17: was "Volunteer lists"; the address /volunteer-lists is unchanged) | Volunteers (Open spots first, then the Volunteer lists) | Volunteer opportunities, Volunteer lists (as the menu name) |
+| The unfilled spots across lists and events | Open spots | Vacancies, Openings, Unfilled shifts |
 | Staff button | New volunteer list | Create opportunity |
 | How a list repeats | Each week; On chosen days | Weekly, Custom, Recurring |
 | Spots per slot in a list | Families per slot | Capacity, Seats |
@@ -24,7 +25,7 @@ Area file of [LANGUAGE.md](LANGUAGE.md) (global rules, Roles and Terms live ther
 
 | Place | Words | Avoid |
 |---|---|---|
-| Page | Volunteer lists; Post what Parents can help with, like snacks for the build site. Parents see how many spots are filled, never who signed up.; New volunteer list; Loading volunteer lists…; Volunteer lists did not load. Reload the page to try again. If it keeps happening, contact a Coach. | |
+| Page | Volunteers (December 17; the menu item and the heading; was Volunteer lists); See what still needs families, then post what Parents can help with, like snacks for the build site. Parents see how many spots are filled, never who signed up.; Volunteer lists (heading above the lists, after Open spots); New volunteer list; Loading volunteer lists…; Volunteer lists did not load. Reload the page to try again. If it keeps happening, contact a Coach. | |
 | Empty | No volunteer lists yet; Make one for snacks, drinks or anything else families can bring or do each week. | |
 | Each list's card | Next: {day}; No upcoming spots; {n} of {m} filled; At {place}; Open {title} (accessible name of the button Open) | |
 | Wizard steps (three, one screen each) | New volunteer list; What do you need?; When is it needed?; Review and post | |
@@ -38,12 +39,28 @@ Area file of [LANGUAGE.md](LANGUAGE.md) (global rules, Roles and Terms live ther
 
 | Place | Words | Avoid |
 |---|---|---|
-| Page | Volunteer lists (back link); Loading this list…; This list was removed or is not part of this season. Go back to Volunteer lists to see what is current.; {n} family/families per slot; First week starts on; Each week; On chosen days: {days}; {n} week(s)|day(s) · {k} family|families each · {m} signed up (under the title, with Each week · {start} to {end}); {n} week(s)|day(s) removed (when a spot was taken out of the dates); Posted by {name}; Spots; Past (tag on a spot that already started); Edit | |
+| Page | Volunteers (back link; December 17, was Volunteer lists); Loading this list…; This list was removed or is not part of this season. Go back to Volunteers to see what is current.; {n} family/families per slot; First week starts on; Each week; On chosen days: {days}; {n} week(s)|day(s) · {k} family|families each · {m} signed up (under the title, with Each week · {start} to {end}); {n} week(s)|day(s) removed (when a spot was taken out of the dates); Posted by {name}; Spots; Past (tag on a spot that already started); Edit | |
 | Volunteers on a spot | Volunteers; Nobody has signed up yet.; Added by a Coach or Travel Lead; Add a Parent; Remove; This is the only spot left. To take it away, remove the whole list.; Raise {Families per slot|People needed} to add more. (on a full spot, in place of Add a Parent; a list says Families per slot, an event job says People needed) | |
 | Removing | Remove spot; Remove list; Remove {name}?; {name} is taken off this spot and gets a notice that a Coach or Travel Lead removed it.; Remove {label}?; Nobody has signed up for it yet. The spot goes away. / {n} family/families signed up. Their volunteer spot(s) is/are canceled and they will be told.; Remove {title}?; Every spot in the list goes away. Nobody has signed up yet. / Every spot in the list goes away. {n} family/families will be told their spots were removed. | Delete |
 | After an action | {title} was removed.; The spot was removed.; {name} was removed.; {name} was added and will be told.; Saved. | |
 | Edit list | Edit list; Save changes; Saving…; Cancel; To change the dates or days, remove the list and make a new one. To drop one week, use Remove spot. | |
 | Add a Parent | Add a Parent; {Parent} · Parent of {Student} (each row of the picker; the search matches the Parent's name or a student's name); Search by name; Only linked Parents of current students are listed.; Searching…; No linked Parent matches that name. Check the spelling, or ask the Parent to link their account first.; Add; Close; This spot is full. Raise Families per slot first, or remove a volunteer.; For {spot} | |
+
+### Staff: Open spots, Home card and Events list counts (December 17)
+
+Coaches and Travel Leads only. Open spots sits first on the Volunteers page (/volunteer-lists), above the Volunteer lists. It lists every spot with room left across lists and event jobs, soonest first, with names of lists and events only (no volunteers are named).
+
+| Place | Words | Avoid |
+|---|---|---|
+| Open spots section | Open spots; Show open spots (name of the filter group); Next 2 weeks (the default); All upcoming; Loading open spots… The filter is kept in the address (?show=all for All upcoming) so Back and reload keep it. |
+| Summary line (under the filter; counts rows; says nothing while loading or when nothing is open) | {n} open spots in the next 2 weeks / {n} open spots coming up ({n}=1: 1 open spot …); More than {n} open spots in the next 2 weeks / More than {n} open spots coming up (when there are more than the list shows) | Showing {n} results, Total | Vacancies, Unfilled, Next 14 days |
+| A row | {job title}; {n} of {m} filled; Volunteer list · At {place} (a list) or the event's name (an event job); {when}, for example Week of Mon, Dec 21 or Wed, Dec 30 · 4:30 to 7:00 PM; a › at the end of each row says it opens; the owner and when lines are in normal weight, the job and "{n} of {m} filled" in bold; accessible name Open {job title}, {list or event}, {when}. A row opens its list's page with that spot marked, or the event's page with its Volunteers section open. |
+| The marked spot (list page, from an Open spots row) | This spot (a tag next to the spot's date, with an outline, so it does not rely on colour; the page scrolls to it) | Selected, Highlighted | |
+| Nothing open | Nothing is open in the next 2 weeks / Every spot that starts in the next 2 weeks is full. Choose All upcoming to look further ahead.; Nothing is open right now / Every upcoming spot is full. | |
+| More than shown (at most 100 are listed) | There are more open spots than shown here. Open a list or an event to see the rest. | |
+| It could not load (the lists below still work) | Open spots did not load. Try again. If it keeps happening, contact a Coach.; Try again | |
+| Home card (Coach and Travel Lead; only when something is open; says nothing while loading or if it fails) | {n} volunteer spots open in the next 2 weeks ({n}=1: 1 volunteer spot open in the next 2 weeks); {n} is the number of rows in Open spots (Next 2 weeks), not the number of places left; See open spots (a link to Volunteers) | Vacancies |
+| Events list card (Coach and Travel Lead; only an event with jobs) | Volunteers {filled} of {needed} | Shifts filled |
 
 ### Staff: the Volunteers section of an event
 

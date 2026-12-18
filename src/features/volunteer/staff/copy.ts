@@ -3,10 +3,11 @@
  * A list is a "Volunteer list"; one place in it is a "spot" (staff may say "slot" only in "Families per slot", and "time slots" on an event job).
  */
 export const volunteerStaffCopy = {
-  nav: 'Volunteer lists',
+  nav: 'Volunteers',
   list: {
-    title: 'Volunteer lists',
-    description: 'Post what Parents can help with, like snacks for the build site. Parents see how many spots are filled, never who signed up.',
+    title: 'Volunteers',
+    description: 'See what still needs families, then post what Parents can help with, like snacks for the build site. Parents see how many spots are filled, never who signed up.',
+    listsHeading: 'Volunteer lists',
     newButton: 'New volunteer list',
     loading: 'Loading volunteer lists…',
     loadFailed: 'Volunteer lists did not load. Reload the page to try again. If it keeps happening, contact a Coach.',
@@ -18,6 +19,34 @@ export const volunteerStaffCopy = {
     open: 'Open',
     place: (place: string) => `At ${place}`,
     viewing: (title: string) => `Open ${title}`,
+  },
+  openSpots: {
+    heading: 'Open spots',
+    filterLabel: 'Show open spots',
+    twoWeeks: 'Next 2 weeks',
+    upcoming: 'All upcoming',
+    loading: 'Loading open spots…',
+    loadFailed: 'Open spots did not load. Try again. If it keeps happening, contact a Coach.',
+    retry: 'Try again',
+    emptyTwoWeeks: 'Nothing is open in the next 2 weeks',
+    emptyTwoWeeksBody: 'Every spot that starts in the next 2 weeks is full. Choose All upcoming to look further ahead.',
+    emptyUpcoming: 'Nothing is open right now',
+    emptyUpcomingBody: 'Every upcoming spot is full.',
+    list: 'Volunteer list',
+    more: 'There are more open spots than shown here. Open a list or an event to see the rest.',
+    /** What the filter is showing and how many rows: "3 open spots in the next 2 weeks", "More than 100 open spots coming up". */
+    summary: (count: number, window: 'twoWeeks' | 'upcoming', more: boolean) => {
+      const range = window === 'twoWeeks' ? 'in the next 2 weeks' : 'coming up'
+      return more ? `More than ${count} open spots ${range}` : `${count} open ${count === 1 ? 'spot' : 'spots'} ${range}`
+    },
+    viewing: (job: string, owner: string, when: string) => `Open ${[job, owner, when].filter(Boolean).join(', ')}`,
+  },
+  homeCard: {
+    text: (count: number) => `${count} volunteer ${count === 1 ? 'spot' : 'spots'} open in the next 2 weeks`,
+    link: 'See open spots',
+  },
+  eventCard: {
+    volunteers: (filled: number, needed: number) => `Volunteers ${filled} of ${needed}`,
   },
   wizard: {
     title: 'New volunteer list',
@@ -84,9 +113,9 @@ export const volunteerStaffCopy = {
     },
   },
   detail: {
-    back: 'Volunteer lists',
+    back: 'Volunteers',
     loading: 'Loading this list…',
-    missing: 'This list was removed or is not part of this season. Go back to Volunteer lists to see what is current.',
+    missing: 'This list was removed or is not part of this season. Go back to Volunteers to see what is current.',
     summary: (families: number) => `${families} ${families === 1 ? 'family' : 'families'} per slot`,
     repeatEach: 'Each week',
     repeatChosen: (days: string) => `On chosen days: ${days}`,
@@ -103,6 +132,7 @@ export const volunteerStaffCopy = {
     removeList: 'Remove list',
     edit: 'Edit',
     pastTag: 'Past',
+    thisSpot: 'This spot',
     addedByStaff: 'Added by a Coach or Travel Lead',
     removeVolunteerTitle: (name: string) => `Remove ${name}?`,
     removeVolunteerBody: (name: string) => `${name} is taken off this spot and gets a notice that a Coach or Travel Lead removed it.`,
