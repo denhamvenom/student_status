@@ -99,6 +99,41 @@ describe('event readiness list and columns', () => {
     expect(listed.map(e => e.startsAt)).toEqual([...listed.map(e => e.startsAt)].sort((a, b) => a - b))
   })
 
+  it('the old readinessEvents query still answers a plain array of the newest-ending 100 events', async () => {
+    const f = await fixture()
+    const season = (await f.t.run(ctx => ctx.db.get(f.ids.student)))!.seasonId
+    await f.t.run(async ctx => {
+      for (let n = 0; n < 120; n++) await ctx.db.insert('events', { ...plainMeeting, seasonId: season, name: `Upcoming ${n}`, feeCents: 100, startsAt: 10_000 + n * 10, endsAt: 10_005 + n * 10 })
+    })
+    const listed = await f.coach.query(api.app.readinessEvents, { asOf: 5_000 })
+    expect(Array.isArray(listed)).toBe(true)
+    // Newest-ending 100 of 121 events: the 20 soonest drop off, as before.
+    expect(listed.map(e => e.name)).toEqual(Array.from({ length: 100 }, (_, n) => `Upcoming ${n + 20}`))
+  })
+
+  it('readinessEventsList with more than 100 upcoming events lists the soonest 100 in order and says more are left', async () => {
+    const f = await fixture()
+    const season = (await f.t.run(ctx => ctx.db.get(f.ids.student)))!.seasonId
+    await f.t.run(async ctx => {
+      // Inserted newest first so storage order cannot hide an ordering bug.
+      for (let n = 119; n >= 0; n--) await ctx.db.insert('events', { ...plainMeeting, seasonId: season, name: `Upcoming ${n}`, feeCents: 100, startsAt: 10_000 + n * 10, endsAt: 10_005 + n * 10 })
+    })
+    const result = await f.coach.query(api.app.readinessEventsList, { asOf: 5_000 })
+    expect(result.events.map(e => e.name)).toEqual(Array.from({ length: 100 }, (_, n) => `Upcoming ${n}`))
+    expect(result.more).toBe(true)
+    // Exactly 100 left to list (the past Regional removed too): nothing is missing.
+    await f.t.run(async ctx => { for (const event of await ctx.db.query('events').collect()) if (event.name === 'Regional' || /^Upcoming (10\d|11\d)$/.test(event.name)) await ctx.db.delete(event._id) })
+    const fewer = await f.coach.query(api.app.readinessEventsList, { asOf: 5_000 })
+    expect(fewer.events).toHaveLength(100)
+    expect(fewer.more).toBe(false)
+  })
+
+  it('readinessEventsList keeps recent past events to fill what is left', async () => {
+    const f = await fixture()
+    const result = await f.coach.query(api.app.readinessEventsList, { asOf: 5_000 })
+    expect(result).toMatchObject({ more: false, events: [expect.objectContaining({ name: 'Regional', isPast: true })] })
+  })
+
   it('hides the permission column while signing is closed but still counts an unsigned form as not ready', async () => {
     const f = await fixture()
     const student = (await f.t.run(ctx => ctx.db.get(f.ids.student)))!

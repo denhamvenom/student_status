@@ -7,7 +7,7 @@ import { activeSeason, requireRole } from "./access";
 import { financeRow } from "./financeRow";
 import { directoryRowFor, rosterDetailFor, rosterDirectoryFor } from "../coachRoster";
 import { firstState, verifyFirstForActor } from "../firstRegistration";
-import { eventReadinessFor, listEventsFor, readinessEventsFor } from "../app";
+import { eventReadinessFor, listEventsFor, readinessEventsListFor } from "../app";
 import { eventWorkspaceForActor, updateEventSettingsForActor, type EventSettingsChange } from "../eventOperations";
 import { attendanceMonthFor } from "../attendanceReport";
 import { permissionWorkspaceFor } from "../permissions";
@@ -227,11 +227,15 @@ const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fu
     },
   },
   "events.readinessList": {
-    run: async ({ ctx, actor, args, now }) => ({
-      items: (await readinessEventsFor(ctx, actor, { asOf: typeof args.asOf === "number" ? args.asOf : now })).map(event => ({
-        eventId: event._id, name: event.name, type: event.type, startsAt: event.startsAt, endsAt: event.endsAt, requirements: event.requirements, isPast: event.isPast, hasStudents: event.hasStudents,
-      })),
-    }),
+    run: async ({ ctx, actor, args, now }) => {
+      const listed = await readinessEventsListFor(ctx, actor, { asOf: typeof args.asOf === "number" ? args.asOf : now });
+      return {
+        items: listed.events.map(event => ({
+          eventId: event._id, name: event.name, type: event.type, startsAt: event.startsAt, endsAt: event.endsAt, requirements: event.requirements, isPast: event.isPast, hasStudents: event.hasStudents,
+        })),
+        moreNotListed: listed.more,
+      };
+    },
   },
   "events.readiness": {
     run: async ({ ctx, actor, args, scopes }) => {

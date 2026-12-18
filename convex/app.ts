@@ -277,20 +277,56 @@ async function hasActiveShift(ctx: QueryCtx, eventId: Id<"events">) {
   return rows.some(shift => !shift.archived);
 }
 
-/** Events a Coach or Travel Lead has something to complete for: only those with at least one requirement or team transport. */
+const readinessListedEvent = v.object({ _id: v.id("events"), name: v.string(), type: v.string(), startsAt: v.number(), endsAt: v.number(), requirements: v.array(v.string()), isPast: v.boolean(), hasStudents: v.boolean() });
+
+/** Deprecated: kept for clients cached from the previous release (returns the plain array); remove in a later PR. Use `readinessEventsList`. */
 export const readinessEvents = query({
   args: { asOf: v.number() },
-  returns: v.array(v.object({ _id: v.id("events"), name: v.string(), type: v.string(), startsAt: v.number(), endsAt: v.number(), requirements: v.array(v.string()), isPast: v.boolean(), hasStudents: v.boolean() })),
+  returns: v.array(readinessListedEvent),
   handler: async (ctx, args) => readinessEventsFor(ctx, await requireViewer(ctx), args),
 });
 
-/** Events with readiness to complete, for this actor (the signed-in viewer, or an assistant key's Coach). */
+/**
+ * Events a Coach or Travel Lead has something to complete for: only those with at least one requirement or team transport. At most
+ * READINESS_LIST_EVENTS events are read: the ones ending soonest from `asOf` on come first, then the most recent past ones fill what is left.
+ * `more` is true when events were left out, so the screen can say so.
+ */
+export const readinessEventsList = query({
+  args: { asOf: v.number() },
+  returns: v.object({ events: v.array(readinessListedEvent), more: v.boolean() }),
+  handler: async (ctx, args) => readinessEventsListFor(ctx, await requireViewer(ctx), args),
+});
+
+/** Events with readiness to complete, for this actor (the signed-in viewer, or an assistant key's Coach). Old behavior: the newest-ending 100 events. */
 export async function readinessEventsFor(ctx: QueryCtx, user: Doc<"appUsers">, args: { asOf: number }) {
     if (!isCoachOrTravelLead(user)) throw new ConvexError("Only a Coach or Travel Lead can see event readiness.");
     const season = await activeSeason(ctx);
-    const signingOpen = !(await permissionSigningPaused(ctx));
     // Newest-ending first so a long season keeps its upcoming and recent events; the list is re-sorted oldest-first below.
     const events = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false)).order("desc").take(READINESS_LIST_EVENTS);
+    return readinessListed(ctx, events, args.asOf);
+}
+
+/** Same list, but the soonest events first, with a signal when events were left out. */
+export async function readinessEventsListFor(ctx: QueryCtx, user: Doc<"appUsers">, args: { asOf: number }) {
+    if (!isCoachOrTravelLead(user)) throw new ConvexError("Only a Coach or Travel Lead can see event readiness.");
+    const season = await activeSeason(ctx);
+    // Upcoming (and running) events soonest first, so a long season never pushes the next event off the list. Past events only fill what is left, newest first.
+    // One row past the limit tells whether any were left out.
+    const upcoming = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false).gte("endsAt", args.asOf)).take(READINESS_LIST_EVENTS + 1);
+    let more = upcoming.length > READINESS_LIST_EVENTS;
+    const events = upcoming.slice(0, READINESS_LIST_EVENTS);
+    if (!more) {
+      const room = READINESS_LIST_EVENTS - events.length;
+      const past = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false).lt("endsAt", args.asOf)).order("desc").take(room + 1);
+      if (past.length > room) more = true;
+      events.push(...past.slice(0, room));
+    }
+    return { events: await readinessListed(ctx, events, args.asOf), more };
+}
+
+/** The listed events (those with something to complete), oldest start first. */
+async function readinessListed(ctx: QueryCtx, events: Doc<"events">[], asOf: number) {
+    const signingOpen = !(await permissionSigningPaused(ctx));
     const listed = [];
     for (const event of events) {
       if (event.cancelled) continue;
@@ -302,7 +338,7 @@ export async function readinessEventsFor(ctx: QueryCtx, user: Doc<"appUsers">, a
       // While signing is paused the form column is hidden, but the page still counts an unsigned form against readiness, so the list keeps the event too.
       const formsNotOpen = event.permissionRequired && !signingOpen;
       if (!columns.length && !event.transportEnabled && !formsNotOpen) continue;
-      listed.push({ _id: event._id, name: event.name, type: event.type, startsAt: event.startsAt, endsAt: event.endsAt, requirements: [...columns.map(column => column.label), ...(formsNotOpen ? ["Permission form (not open yet)"] : []), ...(event.transportEnabled ? ["Transport"] : [])], isPast: event.endsAt < args.asOf, hasStudents: (await ctx.db.query("participants").withIndex("by_eventId_and_status", q => q.eq("eventId", event._id).eq("status", "confirmed")).first()) !== null });
+      listed.push({ _id: event._id, name: event.name, type: event.type, startsAt: event.startsAt, endsAt: event.endsAt, requirements: [...columns.map(column => column.label), ...(formsNotOpen ? ["Permission form (not open yet)"] : []), ...(event.transportEnabled ? ["Transport"] : [])], isPast: event.endsAt < asOf, hasStudents: (await ctx.db.query("participants").withIndex("by_eventId_and_status", q => q.eq("eventId", event._id).eq("status", "confirmed")).first()) !== null });
     }
     return listed.sort((a, b) => a.startsAt - b.startsAt);
 }
