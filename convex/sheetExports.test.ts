@@ -1044,6 +1044,18 @@ describe("per-event spreadsheets", () => {
     expect(status.eventsMore).toBe(true);
   });
 
+  it("says more are left when 60 current events fill the card and a finished event has a file", async () => {
+    enable(SHEET_REGISTRY.event.definition);
+    const f = await fixture();
+    for (let index = 0; index < 60; index++) await addEvent(f, `Current ${index}`, 1 + index / 100);
+    const finished = await addEvent(f, "Finished event", -30, { archived: true });
+    await f.t.run(ctx => ctx.db.insert("sheetExportFiles", { seasonId: f.ids.season, kind: "event", eventId: finished, folder: "events", folderId: FOLDERS.events, name: "finished", spreadsheetId: "sheet-finished", tabs: [], frozen: true, updatedAt: 1000 }));
+    const status = await f.coach.query(api.sheetExports.status, {});
+    expect(status.events).toHaveLength(60);
+    expect(status.events.every(event => event.current)).toBe(true);
+    expect(status.eventsMore).toBe(true);
+  });
+
   it("lists every event and does not say more are left when few exist", async () => {
     enable(SHEET_REGISTRY.event.definition);
     const f = await fixture();

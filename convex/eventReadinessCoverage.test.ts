@@ -128,6 +128,39 @@ describe('event readiness list and columns', () => {
     expect(fewer.more).toBe(false)
   })
 
+  type Add = (name: string, startsAt: number, endsAt: number, cancelled?: boolean) => Promise<void>
+  it.each([
+    { name: 'an event ending exactly at asOf is upcoming, one ending a moment before is past', build: async (add: Add) => { await add('Boundary', 4000, 5000); await add('Just past', 3900, 4999) }, names: ['Just past', 'Boundary'], past: [true, false], more: false },
+    { name: 'fewer than 100 upcoming events keep only the newest past events that fit', build: async (add: Add) => { for (let n = 0; n < 120; n++) await add(`Past ${n}`, 900 + n, 1000 + n); for (let n = 0; n < 30; n++) await add(`Soon ${n}`, 10_000 + n, 10_005 + n) }, names: [...Array.from({ length: 70 }, (_, n) => `Past ${n + 50}`), ...Array.from({ length: 30 }, (_, n) => `Soon ${n}`)], past: null, more: true },
+    { name: 'a canceled event inside the first 100 is skipped and nothing else is left out', build: async (add: Add) => { for (let n = 0; n < 100; n++) await add(`Soon ${n}`, 10_000 + n, 10_005 + n, n === 7) }, names: Array.from({ length: 100 }, (_, n) => `Soon ${n}`).filter(name => name !== 'Soon 7'), past: null, more: false },
+  ])('readinessEventsList: $name', async ({ build, names, past, more }) => {
+    const f = await fixture()
+    const season = (await f.t.run(ctx => ctx.db.get(f.ids.student)))!.seasonId
+    await f.t.run(async ctx => {
+      await ctx.db.delete(f.ids.event)
+      await build(async (name, startsAt, endsAt, cancelled) => { await ctx.db.insert('events', { ...plainMeeting, seasonId: season, name, feeCents: 100, startsAt, endsAt, ...(cancelled ? { cancelled: true } : {}) }) })
+    })
+    const result = await f.coach.query(api.app.readinessEventsList, { asOf: 5_000 })
+    expect(result.events.map(e => e.name)).toEqual(names)
+    if (past) expect(result.events.map(e => e.isPast)).toEqual(past)
+    expect(result.more).toBe(more)
+  })
+
+  it('readinessEventsList refuses a Mentor, a Parent and a time that is not a number', async () => {
+    const f = await fixture()
+    const sign = async (role: 'mentor' | 'parent') => {
+      const auth = await f.t.run(async ctx => {
+        const authUserId = await ctx.db.insert('users', { email: `${role}@example.org`, name: role })
+        await ctx.db.insert('appUsers', { authUserId, email: `${role}@example.org`, name: role, role, travelLead: false, financialEdit: false, active: true })
+        return authUserId
+      })
+      return f.t.withIdentity({ subject: `${auth}|session` })
+    }
+    for (const role of ['mentor', 'parent'] as const) await expect((await sign(role)).query(api.app.readinessEventsList, { asOf: 5_000 })).rejects.toThrow('Only a Coach or Travel Lead can see event readiness.')
+    await expect(f.coach.query(api.app.readinessEventsList, { asOf: Number.NaN })).rejects.toThrow("isn't a valid time")
+    await expect(f.coach.query(api.app.readinessEventsList, { asOf: Number.POSITIVE_INFINITY })).rejects.toThrow("isn't a valid time")
+  })
+
   it('readinessEventsList keeps recent past events to fill what is left', async () => {
     const f = await fixture()
     const result = await f.coach.query(api.app.readinessEventsList, { asOf: 5_000 })

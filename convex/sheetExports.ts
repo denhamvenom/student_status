@@ -505,7 +505,8 @@ export const status = query({
         const stored = new Map<SheetFileKind, Map<Id<"events">, Doc<"sheetExportFiles">>>();
         const room = EVENTS_LISTED - current.length;
         const frozenIds = new Set<Id<"events">>();
-        const currentIds = new Set(current.map(event => event._id));
+        // Every qualifying event counts as current, shown or not, so a later one is never mistaken for a finished event.
+        const currentIds = new Set(found.events.map(event => event._id));
         for (const definition of eventKinds) {
           const byEvent = new Map<Id<"events">, Doc<"sheetExportFiles">>();
           for (const event of current) {
@@ -513,12 +514,10 @@ export const status = query({
             if (file && !file.archivedAt) byEvent.set(event._id, file);
           }
           // Finished events fill what is left, most recently updated first. The newest rows also hold the current events' files, so read past them; one extra row tells whether more exist.
-          if (room > 0) {
-            const limit = room + current.length;
-            const rows = await ctx.db.query("sheetExportFiles").withIndex("by_seasonId_and_kind_and_updatedAt", q => q.eq("seasonId", season._id).eq("kind", definition.kind)).order("desc").take(limit + 1);
-            if (rows.length > limit) eventsMore = true;
-            for (const file of rows.slice(0, limit)) if (file.eventId !== undefined && !file.archivedAt && !currentIds.has(file.eventId)) { byEvent.set(file.eventId, file); frozenIds.add(file.eventId); }
-          }
+          // This read runs even when no room is left (60 or more current events), so finished events with files still set `eventsMore`.
+          const limit = Math.max(0, room) + currentIds.size;
+          const rows = await ctx.db.query("sheetExportFiles").withIndex("by_seasonId_and_kind_and_updatedAt", q => q.eq("seasonId", season._id).eq("kind", definition.kind)).order("desc").take(limit + 1);
+          for (const file of rows) if (file.eventId !== undefined && !file.archivedAt && !currentIds.has(file.eventId)) { byEvent.set(file.eventId, file); frozenIds.add(file.eventId); }
           stored.set(definition.kind, byEvent);
         }
         // Keep the most recent finished events that fit; the others are not listed.

@@ -309,6 +309,7 @@ export async function readinessEventsFor(ctx: QueryCtx, user: Doc<"appUsers">, a
 /** Same list, but the soonest events first, with a signal when events were left out. */
 export async function readinessEventsListFor(ctx: QueryCtx, user: Doc<"appUsers">, args: { asOf: number }) {
     if (!isCoachOrTravelLead(user)) throw new ConvexError("Only a Coach or Travel Lead can see event readiness.");
+    if (!Number.isFinite(args.asOf)) throw new ConvexError("The time to compare events against isn't a valid time.");
     const season = await activeSeason(ctx);
     // Upcoming (and running) events soonest first, so a long season never pushes the next event off the list. Past events only fill what is left, newest first.
     // One row past the limit tells whether any were left out.
