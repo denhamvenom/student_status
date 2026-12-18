@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
-    "@convex-dev/auth": "^0.0.96",
+    "@convex-dev/auth": "^0.0.100",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.4.0",
     "convex": "1.46.0",
@@ -31,7 +31,7 @@
     "@vitejs/plugin-react": "^6.1.2",
     "tailwindcss": "^4.3.3",
     "typescript": "6",
-    "vite": "^8.3.4",
+    "vite": "^8.4.4",
     "wrangler": "^4.149.0"
   }
 }
