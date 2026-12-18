@@ -148,6 +148,8 @@ export const operationsCopy = {
     "attendance": "Attendance",
     "reviewTimeclockAttendanceAndMakeAuditedCorrectionsClockInAndClockOutStayInTheSep": "Check VenomTime attendance and fix mistakes. Every fix is logged. Students clock in and out in the separate VenomTime app.",
     "loadingSessions": "Loading meetings…",
+    "showMoreMeetings": "Show more meetings",
+    "loadingMoreMeetings": "Loading more meetings…",
     "sessionReview": "Meeting review",
     "noTimeclockSessionsHaveBeenOpenedInThisSeason": "No VenomTime meetings have been opened in this season.",
     "legacyAttendanceCheckmarksRemainSeparateTheyDoNotRepresentVerifiedClockIntervals": "Old checkmark records are listed apart from clocked time.",
