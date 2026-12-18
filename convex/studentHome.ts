@@ -18,6 +18,7 @@ import { effectiveChargeCents } from "./lib/chargeObligation";
 import { effectiveChargeDueAt } from "./lib/feeDefinitions";
 import { age18, firstStatus } from "./firstRegistration";
 import { studentSetupCompleteFor } from "./setupWizard";
+import { participationByEvent } from "./lib/studentParticipation";
 
 const eventType = v.union(v.literal("Competition"), v.literal("Outreach"), v.literal("Team"), v.literal("Fundraiser"));
 const whatsLeftItem = v.object({
@@ -63,7 +64,6 @@ type WhatsLeftItem = Infer<typeof whatsLeftItem>;
 type RoomChoice = Infer<typeof roomChoice>;
 
 const EVENT_LIMIT = 200;
-const PARTICIPATION_LIMIT = 200;
 const HOME_ERROR = "Home could not load. Reload the page and try again.";
 /** Readiness items that wait on Coach review of records rather than on the Student or a parent. */
 const STAFF_ITEMS = new Set(["Season fee maintenance is not complete", "Financial records require review or are updating", "Event financial records require review", "Event requirements require review", "Whole Team enrollment is not complete."]);
@@ -166,7 +166,8 @@ async function buildSummary(ctx: QueryCtx, student: Doc<"students">, asOfDay: st
     const events = (await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false)).take(EVENT_LIMIT))
       .filter(event => !event.cancelled)
       .sort((a, b) => a.startsAt - b.startsAt);
-    const participations = new Map((await ctx.db.query("participants").withIndex("by_studentId", q => q.eq("studentId", student._id)).take(PARTICIPATION_LIMIT)).map(row => [row.eventId, row]));
+    // Looked up per shown event, so a long history of Whole Team meetings can't push current events out of the map.
+    const participations = await participationByEvent(ctx, student._id, events.map(event => event._id));
 
     const whatsLeft: WhatsLeftItem[] = [];
     const linked = await parentLinked(ctx, student);
