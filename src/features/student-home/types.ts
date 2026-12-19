@@ -29,7 +29,7 @@ export type StudentHomeViewProps = {
   attendance: Loadable<HomeAttendance>
   announcements: Loadable<PinnedAnnouncement[]>
   finance: Loadable<HomeFinance>
-  /** The Student's visible events (app.listEvents) for Next up and This week. */
+  /** The Student's visible events for Next up and This week (the summary's agenda: app.listEvents rows for Home's window). */
   events: Loadable<AgendaEvent[]>
   /** Browser clock (useNow); every soon/past decision uses it. */
   now: number

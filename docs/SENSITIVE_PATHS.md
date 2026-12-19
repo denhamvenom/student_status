@@ -32,7 +32,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 |---|---|---|
 | `convex/lib/access.ts` | Core role/identity/per-record access | Importers: `viewer` 87 files, `audit` 74, `activeSeason` 70, `requireRole` 40, `isCoachOrTravelLead` 32, `AppUser` 29, `studentAccess` 17, `ownStudent` 10, `timeclockOperator` 4, `privateStudent` 4, `requireSeasonProfileWritable` 4, `publicStudent` 3, `identity` 2, `linkedStudents` 2; 1 each: `maybeViewer`, `operatingRole`, `grantedBackgroundActor`, `mentorStudent`, `mentorEvent`, `studentGroups`, `availableRoles`, `maybeTimeclockOperator`; `requireCoachOrTravelLead` 0 |
 | `convex/lib/staffRule.ts` | `isCoachOrTravelLead` source | 3 importers |
-| `convex/lib/eventVisibility.ts` | Student/parent event visibility | `requireStudentOrParentCanSeeEvent` 3, `eventVisibleFor` 2, `parentLinkedStudentsOrNull` 2 |
+| `convex/lib/eventVisibility.ts` | Student/parent event visibility; date-window reads and the shared per-student visibility pass for Student Home and the family Events list (`seasonEventRange`, `studentEventViews`, `studentListRows`, `parentListRows`; efficiency plan P1-5). Accepted leak: `familyEventsPage` works out paging positions before the audience filter, so a Student or Parent can infer that events they may not see exist and roughly when; never their names, ids or signups | `requireStudentOrParentCanSeeEvent` 3, `eventVisibleFor` 2, `parentLinkedStudentsOrNull` 2; `seasonEventRange` 2 (`app.familyEventsPage`, `studentHome` Home reads) |
 | `convex/lib/eventAudience.ts`, `convex/lib/eventAudienceRules.ts` | Event audience eligibility | `studentCanAccessEvent` 3; `resolveAudience` 9, `studentInAudience` 4 |
 | `convex/lib/archivedEventAccess.ts` | Family access to archived events | `requireFamilyEventAccess` 3 |
 | `convex/lib/volunteerAudience.ts` | Parent-to-volunteer-event access | `eventIsForParent` 2, `currentStudentsOfParent` 2 |
@@ -49,7 +49,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 |---|---|---|
 | `convex/convex.config.ts` | Single declaration of every deployment env var | :6-41 |
 | `convex/lib/developerSignIn.ts` | `DEVELOPER_SIGN_IN_ENABLED`, `DEVELOPER_SIGN_IN_KEY` (secret), `CONVEX_CLOUD_URL` | :39-41, :45 |
-| `convex/calendar.ts`, `convex/calendarState.ts`, `convex/eventCalendar.ts` | `TIMECLOCK_CALENDAR_ID`, `TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_EMAIL`, `TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_PRIVATE_KEY` (secret); `STUDENT_STATUS_CALENDAR_WRITE_ENABLED` | calendar.ts:11-13, calendarState.ts:59, eventCalendar.ts:62,63,68,70,114 |
+| `convex/calendar.ts`, `convex/calendarState.ts`, `convex/eventCalendar.ts` | `TIMECLOCK_CALENDAR_ID`, `TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_EMAIL`, `TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_PRIVATE_KEY` (secret); `STUDENT_STATUS_CALENDAR_WRITE_ENABLED` | calendar.ts:14-16, calendarState.ts:59, eventCalendar.ts:62,63,68,70,114 |
 | `convex/sheetExports.ts`, `convex/sheetExportActions.ts`, `convex/sheetArchiveActions.ts` | `GOOGLE_SHEETS_EXPORT_ENABLED`; `GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL` / `_PRIVATE_KEY` (secret) | sheetExports.ts:28,29,516, sheetExportActions.ts:48,156, sheetArchiveActions.ts:22 |
 | `convex/lib/parentInviteEmail.ts` | `PARENT_INVITE_EMAIL_ENABLED`, `RESEND_API_KEY` (secret), `PARENT_INVITE_EMAIL_FROM`, `PARENT_INVITE_EMAIL_REPLY_TO`, `PARENT_INVITE_APP_ORIGIN`, `SITE_URL` | :7-11, :18 |
 | `convex/zeffy.ts`, `convex/zeffyActions.ts` | `ZEFFY_API_KEY` (secret) | zeffy.ts:19,32,47,64; zeffyActions.ts:40 |
@@ -109,7 +109,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | Path | What it does | Evidence |
 |---|---|---|
 | `convex/lib/googleAuth.ts`, `convex/lib/calendarAuth.ts` | Google service-account token exchange | googleAuth.ts:31; `serviceToken` 2 importers |
-| `convex/eventCalendar.ts`, `calendar.ts`, `eventSeries.ts`, `eventSeriesCalendar.ts` (under `convex/`) | Google Calendar read/write (write only on prod + flag) | eventCalendar.ts:63 `writeEnabled`; fetch eventCalendar.ts:171-504, eventSeriesCalendar.ts:46-409, eventSeries.ts:724,780 |
+| `convex/eventCalendar.ts`, `calendar.ts`, `eventSeries.ts`, `eventSeriesCalendar.ts` (under `convex/`) | Google Calendar read/write (write only on prod + flag) | eventCalendar.ts:63 `writeEnabled`; fetch eventCalendar.ts:171-516, eventSeriesCalendar.ts:46-409, eventSeries.ts:724,780 |
 | `convex/lib/googleSheets.ts`, `sheetExports.ts`, `sheetExportActions.ts`, `sheetExportData.ts`, `sheetArchive.ts`, `sheetArchiveActions.ts`, `lib/sheet*.ts`, `lib/driveLinks.ts` | Google Sheets/Drive team reports (hourly) | googleSheets.ts:45; crons.ts:18 |
 | `convex/parentEmailAuth.ts`, `parentInviteEmail.ts`, `adultInviteEmail.ts`, `adminContact.ts`, `coachContact.ts`, `lib/parentInviteEmail.ts` | Resend email (`https://api.resend.com/emails`) | parentEmailAuth.ts:197, parentInviteEmail.ts:88, adultInviteEmail.ts:104, adminContact.ts:120, coachContact.ts:124 |
 | `convex/pushNode.ts`, `push.ts`, `lib/pushEndpoint.ts`, `lib/notify.ts` | Web push (`web-push`, node action) | pushNode.ts:1-2,42 |
