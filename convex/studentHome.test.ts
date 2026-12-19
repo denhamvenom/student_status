@@ -55,6 +55,21 @@ describe("Parent Home access", () => {
     await f.coach.mutation(api.permissions.setSigningPaused,{paused:false});
     expect((await f.parent.query(api.studentHome.parentSummary,args)).whatsLeft.some(item=>item.kind==='permissionForm')).toBe(true);
   });
+  it.each([
+    { name: "form not submitted: a Parent task", paused: false, coverage: null, expected: { kind: "permissionForm", owner: "parent" } },
+    { name: "submitted and waiting for review: a Coach task", paused: false, coverage: "pending", expected: { kind: "permissionReview", owner: "coach" } },
+    { name: "signing paused: no permission item", paused: true, coverage: null, expected: null },
+    { name: "signing paused, submitted: no permission item", paused: true, coverage: "pending", expected: null },
+  ] as const)("permission item for a confirmed event that needs a form, $name", async ({ paused, coverage, expected }) => {
+    const f = await fixture();
+    const eventId = await f.event({ permissionRequired: true });
+    await f.join(eventId, f.ids.riley, "confirmed");
+    await f.t.run(ctx => ctx.db.patch(f.ids.season, { permissionSigningPaused: paused }));
+    if (coverage) await f.t.run(ctx => ctx.db.insert("permissionCoverage", { seasonId: f.ids.season, studentId: f.ids.riley, eventId, state: coverage, revision: 1, updatedAt: 1, updatedBy: f.ids.parent }));
+    const items = (await f.parent.query(api.studentHome.parentSummary, { studentId: f.ids.riley, asOfDay: DAY, asOf: START - 1 })).whatsLeft.filter(item => item.eventId === eventId && item.kind.startsWith("permission"));
+    if (expected) expect(items).toEqual([expect.objectContaining({ ...expected, eventId })]);
+    else expect(items).toEqual([]);
+  });
   it("does not let a Parent's stored Travel Lead flag bypass family links", async () => {
     const f = await fixture();
     await f.t.run(ctx => ctx.db.patch(f.ids.parent, { travelLead: true }));
