@@ -57,7 +57,7 @@
       "name": "@denham-venom/media",
       "version": "0.1.0",
       "dependencies": {
-        "@convex-dev/auth": "^0.0.96",
+        "@convex-dev/auth": "^0.0.100",
         "convex": "1.46.0",
         "lucide-react": "^1.55.0",
         "react": "^19.3.0",
@@ -103,9 +103,6 @@
         "wrangler": "^4.149.0",
       },
     },
-  },
-  "overrides": {
-    "@convex-dev/auth": "0.0.100",
   },
   "packages": {
     "@auth/core": ["@auth/core@0.41.3", "", { "dependencies": { "@panva/hkdf": "^1.2.1", "jose": "^6.0.6", "oauth4webapi": "^3.3.0", "preact": "10.24.3", "preact-render-to-string": "6.5.11" }, "peerDependencies": { "@simplewebauthn/browser": "^9.0.1", "@simplewebauthn/server": "^9.0.2", "nodemailer": "^7.0.7 || ^8.0.5" }, "optionalPeers": ["@simplewebauthn/browser", "@simplewebauthn/server", "nodemailer"] }, "sha512-sJ3JMHHkXMD3aOjopv7mOBTO1Ocw4b0fAEXJBz6k7YHLpYQI6C40jCUPc5fNvUKxXRXNE1/sRISA15UrwWJBTw=="],
