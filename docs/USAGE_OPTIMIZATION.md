@@ -1,6 +1,6 @@
 # Database and frontend optimization - October 21, 2026
 
-> Historical (2026-10-21; the branch merged as PR #31); durable facts are in DEPLOYMENT.md and SECURITY.md.
+> Historical (2026-10-21; the branch merged as PR #31); durable facts are in DEPLOYMENT.md and SECURITY.md. The efficiency score and later audit (December 18, 2026): [EFFICIENCY.md](EFFICIENCY.md).
 
 Development branch: perf/reduce-database-reads-2026-10-21, based on released main 357bd4f (v0.1.0-onboarding.11). User requested convex-cost and web-perf, minimal complexity, and verified development savings before production. No production approval for this work.
 
