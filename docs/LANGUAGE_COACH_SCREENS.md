@@ -72,3 +72,15 @@ Coach screens that give people access to Venom Media: the Venom Media access col
 | While Venom Media access is checked, in the edit form | Checking Venom Media access… as plain muted text | An amber or red panel for something that is not a warning |
 | Coaches on Users & Roles | On the Mentors list: Coaches are listed separately. They always have full Venom Media access. Button: Show Coaches. On the Coaches list: Mentors and Travel Leads are listed separately. Button: Show Mentors and Travel Leads (the list holds both, so the button says both). The two hints share one form: "{Other group} are listed separately." | Hiding Coach rows behind Show role alone; "Showing Coaches." in front of the hint; a button named for fewer people than the list holds |
 | Who can have it | Mentors; Parents with staff access (Editor or Reviewer only); Students (Editor or Reviewer only, never Admin) | staff + student roles, user types |
+
+## Whole Team leave notices (December 18)
+
+Coach and Travel Lead, the "Left Whole Team events" card on Withdrawal requests and on a Whole Team event's page. Only a Coach sees Dismiss buttons. The list is read 50 notices at a time, newest first. Strings live in `src/Withdrawals.tsx`; server messages in `convex/withdrawals.ts`.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Longer list | Show more notices (button, below the list while more remain); Loading more notices… (a status line while they load); No unread Whole Team leave notices. (only once every notice has been read) | Show more (alone), Load more |
+| Dismiss one | Dismiss; Dismissing… (while that notice is being dismissed) | Delete, Remove |
+| Dismiss all (Coach only, shown when two or more notices are listed) | Button: Dismiss all {n} shown (while more notices are still to load) / Dismiss all {n} (once every notice is loaded) / Dismissing… (while it runs). Confirmation: title Dismiss all {n} leave notices?; text They will be hidden from this list for good. Notices not shown yet stay.; buttons Dismiss all and Cancel. If it fails: That change was not saved. Select Dismiss all to try again. If it keeps happening, contact a Coach. (the shared confirmation wording) | Clear all, Delete all, Mark all read |
+| Not allowed or out of date (from the server) | Dismiss up to 100 leave notices at a time. (the screen sends longer lists in several calls, so people do not normally see this); A leave notice no longer exists. Reload to see the latest.; Ask for 1 to 100 leave notices at a time. (the page size; the screen asks for 50, so people do not normally see it); Only a Coach can dismiss Whole Team leave notices.; Only a Coach or Travel Lead can see Whole Team leave notices. (unchanged) | |
+| Audit reason for Dismiss all | Dismiss all shown (kept on each dismissed notice's audit entry) | |
