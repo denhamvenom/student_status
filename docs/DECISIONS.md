@@ -337,7 +337,7 @@ Owner decisions for the team-wide views and reporting on top of phase 1 (branch 
 
 The owner asked for an efficiency score to benchmark against, and an audit of Venom Status and VenomTime with a plan. The score, its rubric, the baseline and the re-scoring steps are in [EFFICIENCY.md](EFFICIENCY.md). Nothing was broken when the audit ran; the plan fixes lists that would fail or cut rows as the season grows, then idle and timer-driven reads, then loading, then code health.
 
-(Update 2026-12-18: Phase 1 is in open pull requests, see HANDOFF.md.)
+(Update 2026-12-19: Phase 1, P4-1 and P4-2 were merged and deployed to production on 2026-12-19; see HANDOFF.md and the release receipt, [RELEASE_2026-12-19_EFFICIENCY_PHASE1.md](releases/RELEASE_2026-12-19_EFFICIENCY_PHASE1.md).)
 
 - **Go-ahead (December 18, 2026, owner).** Phase 1 (P1-1 to P1-8), P4-1 (dependency advisories) and P4-2 (flaky tests) are approved. Phases 2 to 5 are not approved yet. Merges and production deploys still need the owner's OK each time. Why: the owner wanted the lists that will fail fixed first and the rest to wait for a decision.
 - **Owner decisions D-1 to D-11 (December 18, 2026, owner).** The owner accepted the lead's recommendations. Status shows what has happened so far.
@@ -349,9 +349,9 @@ The owner asked for an efficiency score to benchmark against, and an audit of Ve
   - **D-6. Attendance projections refresh at meeting close and on edits after close, not on every tap.** Only if a reviewer confirms no live view depends on them. It changes the CLAUDE.md rule on report-affecting writers. Status: Phase 2, not approved yet.
   - **D-7. A daily kiosk version check around 3 AM.** Status: Phase 3, not approved yet.
   - **D-8. A read-only production usage and row-count calibration is approved.** It replaces the estimates in the audit with real numbers. It is scheduled with Phase 2.
-  - **D-9. Patch `@convex-dev/auth` now; plan 2.x separately.** Status: done in PR #132, with 0.0.100 instead of 0.0.99. The lead picked 0.0.100, a later patch release on the same 0.0.x line, because PR #132 lists further sign-in security fixes in it; the security review confirmed the three critical advisories are fixed in it. The root `overrides` entry covers Venom Media until a Media PR moves it to ^0.0.100.
+  - **D-9. Patch `@convex-dev/auth` now; plan 2.x separately.** Status: released 2026-12-19 (PR #132), with 0.0.100 instead of 0.0.99. The lead picked 0.0.100, a later patch release on the same 0.0.x line, because PR #132 lists further sign-in security fixes in it; the security review confirmed the three critical advisories are fixed in it. The root `overrides` entry covers Venom Media until a Media PR moves it to ^0.0.100.
   - **D-10. Retention windows.** Timeclock command receipts are kept 7 days and job run logs 90 days. The audit log and calendar claims stay as they are until checked against this file. Status: Phase 2, not approved yet.
-  - **D-11. Families may see these changes.** Events beyond about 60 days appear behind "Show more", long lists get "Show more" and bulk dismiss, and freed volunteer spots may appear up to a day later. Status: applied in #133, #135 and #138; the volunteer delay arrives with D-2.
+  - **D-11. Families may see these changes.** Events beyond about 60 days appear behind "Show more", long lists get "Show more" and bulk dismiss, and freed volunteer spots may appear up to a day later. Status: released 2026-12-19 in #133, #135 and #138; the volunteer delay arrives with D-2.
 - **Phase 1 design choices (lead, within the go-ahead).**
   - **Calendar refresh per season (#134).** A full Calendar refresh checks only the active season's meetings and linked events against Google. Earlier seasons' records are deliberately left as they are, though incremental syncs still apply Google changes to them.
   - **Participation reads (#136).** A student's participation is read per listed event, not through a new status index. Past meetings stay "confirmed", so a status index would still read the whole history.
