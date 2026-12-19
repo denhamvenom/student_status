@@ -91,6 +91,7 @@ This file holds the global rules, Roles, Terms and the wordmark. Screen-by-scree
 | Roster bulk actions (November 9) | (not shown) | Copy reminder (text only, nothing sent); Export list | Send reminder |
 | Open-only filter (November 9) | Show only open | Show only open | Hide closed |
 | Mentor subteam scope (November 9) | (not shown) | Showing: {subteam} · Show all subteams | |
+| Mentor Team report too large to load (December 18; from the server, replaces the whole report) | (not shown) | This report has too many events and students to show at once. Ask a Coach for the full list. | Use Show only my subteams (the toggle is not on screen, and fewer subteams may not help) |
 | Calendar progress (November 9) | (not shown) | Adding to Team Calendar… | |
 | Wrong Google account (November 9) | Use a different Google account | Same | Use another account (for the generic sign-in switch only) |
 | View-only money screens (November 9) | (not shown) | "A Coach or a Travel Lead with Money editing access can record and edit payments." | grant, capability |

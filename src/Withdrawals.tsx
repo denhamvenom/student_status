@@ -1,7 +1,7 @@
 import { userFacingError } from '@/lib/error-message'
 import { operationsCopy, operationsText } from './lib/operations-copy'
 import { useRef, useState, type FormEvent } from 'react'
-import { useConvex, useMutation, useQuery } from 'convex/react'
+import { useConvex, useMutation, usePaginatedQuery, useQuery } from 'convex/react'
 import type { FunctionReturnType } from 'convex/server'
 import { api } from '../convex/_generated/api'
 import type { Id } from '../convex/_generated/dataModel'
@@ -95,13 +95,20 @@ function Review({requestId,eventId,studentId}:{requestId:Id<'withdrawalRequests'
   </section>
 }
 
+const LEAVE_NOTICES_PER_PAGE=50
+const LEAVE_NOTICES_PER_DISMISS=100
 export function WholeTeamLeaveNotices({eventId,coach=false}:{eventId?:Id<'events'>;coach?:boolean}) {
-  const notices=useQuery(api.withdrawals.wholeTeamLeaveNotices,eventId?{eventId}:{})
+  const {results:notices,status,loadMore}=usePaginatedQuery(api.withdrawals.wholeTeamLeaveNoticesPage,eventId?{eventId}:{},{initialNumItems:LEAVE_NOTICES_PER_PAGE})
   const dismiss=useMutation(api.withdrawals.dismissWholeTeamLeaveNotice)
-  const [busy,setBusy]=useState<Id<'wholeTeamLeaveNotices'>|null>(null)
+  const dismissMany=useMutation(api.withdrawals.dismissWholeTeamLeaveNotices)
+  const [busy,setBusy]=useState<Id<'wholeTeamLeaveNotices'>|'all'|null>(null)
   const [error,setError]=useState('')
-  if(!notices)return <section className="card"><h2>Left Whole Team events</h2><p>Loading notices…</p></section>
-  return <section className={`${styles.root} card`} aria-label="Left Whole Team events"><h2>Left Whole Team events</h2>{notices.length===0?<p>No unread Whole Team leave notices.</p>:<div className="simple-list">{notices.map(notice=><div className="split-line" key={notice.noticeId}><span><strong>{notice.studentName}</strong> left {notice.eventName} on {new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',dateStyle:'medium'}).format(notice.leftAt)}.</span>{coach&&<Button type="button" variant="outline" disabled={busy!==null} onClick={()=>{setBusy(notice.noticeId);setError('');void dismiss({noticeId:notice.noticeId}).catch(cause=>setError(message(cause))).finally(()=>setBusy(null))}}>Dismiss</Button>}</div>)}</div>}{error&&<p role="alert" className="open-text">{error}</p>}</section>
+  if(status==='LoadingFirstPage')return <section className="card"><h2>Left Whole Team events</h2><p>Loading notices…</p></section>
+  const dismissOne=(noticeId:Id<'wholeTeamLeaveNotices'>)=>{setBusy(noticeId);setError('');void dismiss({noticeId}).catch(cause=>setError(message(cause))).finally(()=>setBusy(null))}
+  // The server takes up to 100 notices per call, so a longer list goes in several calls.
+  const dismissShown=async()=>{setBusy('all');setError('');try{const ids=notices.map(notice=>notice.noticeId);for(let i=0;i<ids.length;i+=LEAVE_NOTICES_PER_DISMISS)await dismissMany({noticeIds:ids.slice(i,i+LEAVE_NOTICES_PER_DISMISS)})}finally{setBusy(null)}}
+  const allLoaded=status==='Exhausted'
+  return <section className={`${styles.root} card`} aria-label="Left Whole Team events"><h2>Left Whole Team events</h2>{notices.length===0?allLoaded&&<p>No unread Whole Team leave notices.</p>:<>{coach&&notices.length>1&&<ConfirmAction title={`Dismiss all ${notices.length} leave notices?`} description="They will be hidden from this list for good. Notices not shown yet stay." confirmLabel="Dismiss all" disabled={busy!==null} onConfirm={dismissShown}>{busy==='all'?'Dismissing…':allLoaded?`Dismiss all ${notices.length}`:`Dismiss all ${notices.length} shown`}</ConfirmAction>}<div className="simple-list">{notices.map(notice=><div className="split-line" key={notice.noticeId}><span><strong>{notice.studentName}</strong> left {notice.eventName} on {new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',dateStyle:'medium'}).format(notice.leftAt)}.</span>{coach&&<Button type="button" variant="outline" disabled={busy!==null} onClick={()=>dismissOne(notice.noticeId)}>{busy===notice.noticeId?'Dismissing…':'Dismiss'}</Button>}</div>)}</div></>}{status==='CanLoadMore'&&<Button type="button" variant="outline" onClick={()=>loadMore(LEAVE_NOTICES_PER_PAGE)}>Show more notices</Button>}{status==='LoadingMore'&&<p role="status">Loading more notices…</p>}{error&&<p role="alert" className="open-text">{error}</p>}</section>
 }
 
 export function WithdrawalQueue({coach=false}:{coach?:boolean}) {

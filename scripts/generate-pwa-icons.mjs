@@ -7,7 +7,8 @@ import { Buffer } from 'node:buffer';
 // Renders the PWA icons from the team logo with a headless browser canvas: `bun scripts/generate-pwa-icons.mjs`.
 // The logo is not square, so each icon pads it onto a solid team-purple square. Commit the PNG outputs.
 const root = fileURLToPath(new URL('..', import.meta.url));
-const source = `${root}public/assets/logos/logo-mark-white-text.png`;
+// The full-size master (3533x3076). public/assets/logos/logo-mark-white-text.png is a 128 px copy for the headers; it is too small to render the icons from.
+const source = `${root}scripts/assets/logo-mark-white-text-master.png`;
 const outDir = `${root}public/icons/`;
 const purple = '#461D7C';
 

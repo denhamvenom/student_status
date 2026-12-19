@@ -1,11 +1,14 @@
 import { env, internalAction, action, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { normalizeCalendarEvent } from "./lib/calendarNormalize";
 import { chicagoMidnight } from "./lib/calendarDates";
 import { hashId, serviceToken } from "./lib/calendarAuth";
 import { reconcileLinkedNow, reconcileOneNow, seriesNoticeCollector } from "./eventCalendar";
 import { v } from "convex/values";
 import { isCalendarRefreshSlot } from "./lib/calendarSchedule";
+
+const RECONCILE_BATCH_LIMIT = 1_000;
 
 async function refreshCalendar(ctx: ActionCtx): Promise<"refreshed" | "skipped" | "failed"> {
     const calendarId = env.TIMECLOCK_CALENDAR_ID;
@@ -57,12 +60,17 @@ async function refreshCalendar(ctx: ActionCtx): Promise<"refreshed" | "skipped" 
       }
       if (!syncToken) throw new Error("Calendar did not return a sync token");
       if (!state.syncToken || attemptedFullRetry) {
+        // Reconciliation reads only the active season's open calendar rows (100 per batch). The cap is a guard against
+        // a stuck cursor, far above a season's rows (a full sync itself stops at 20 pages of 2,500 items).
+        // The first batch pins the season; a season change between batches ends this refresh as superseded.
         let cursor: string | null = null;
-        for (let batch = 0; batch < 100; batch++) {
-          const progress: { continueCursor: string | null; isDone: boolean } = await ctx.runMutation(internal.timeclock.reconcileCalendarGeneration, { generation: state.generation, cursor, windowStart: now - 60 * 86_400_000 });
+        let seasonId: Id<"seasons"> | undefined;
+        for (let batch = 0; batch < RECONCILE_BATCH_LIMIT; batch++) {
+          const progress: { continueCursor: string | null; isDone: boolean; seasonId: Id<"seasons"> } = await ctx.runMutation(internal.timeclock.reconcileCalendarGeneration, { generation: state.generation, cursor, windowStart: now - 60 * 86_400_000, seasonId });
           if (progress.isDone) break;
-          if (!progress.continueCursor || batch === 99) throw new Error("Calendar reconciliation exceeded its batch limit");
+          if (!progress.continueCursor || batch === RECONCILE_BATCH_LIMIT - 1) throw new Error("Calendar reconciliation exceeded its batch limit");
           cursor = progress.continueCursor;
+          seasonId = progress.seasonId;
         }
         await reconcileLinkedNow(ctx, notices);
       }

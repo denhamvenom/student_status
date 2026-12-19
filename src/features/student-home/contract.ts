@@ -1,5 +1,6 @@
 import type { GenericId } from 'convex/values'
 import type { Id } from '../../../convex/_generated/dataModel'
+import type { FamilyEvent } from '../../../convex/lib/eventProjection'
 
 /*
  * Data shapes the Student Home tiles render. The backend queries return exactly these shapes
@@ -88,7 +89,14 @@ export type StudentHomeSummary = {
   roomChoices: RoomChoice[]
   /** Current-season Competition events that are not archived or canceled, soonest first. */
   competitions: UpcomingCompetition[]
+  /** Next up and This week rows (app.listEvents' rule, Home's 60-day window plus later Competitions). Absent from an older backend. */
+  agenda?: HomeAgendaRow[]
+  /** True when more events end in Home's 60-day window than Home reads; Home then says so. */
+  eventsCut?: boolean
 }
+
+/** One Home agenda row: an app.listEvents row for a Student or Parent (Parent rows have no participation). */
+export type HomeAgendaRow = { event: FamilyEvent; participation: 'pending' | 'confirmed' | 'waitlist' | 'withdrawn' | null }
 
 /** participation.signupAvailability: loaded when the Student opens the signup sheet. Counts only, never names. */
 export type SignupAvailability = {

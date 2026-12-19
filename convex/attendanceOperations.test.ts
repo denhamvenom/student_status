@@ -41,34 +41,89 @@ async function fixture() {
   return { t, ids, coach: as(ids.coach), mentor: as(ids.mentor), lead: as(ids.lead), student: as(ids.studentUser), parent: as(ids.parent), inactive: as(ids.inactive) };
 }
 
+const firstPage = { numItems: 25, cursor: null };
+
 describe("Coach attendance workspace selectors", () => {
   it("denies Mentor, Travel Lead, student, parent, inactive Coach, and unauthenticated requests", async () => {
     const f = await fixture();
-    for (const denied of [f.mentor, f.lead, f.student, f.parent, f.inactive, f.t]) await expect(denied.query(api.attendanceOperations.workspace, {})).rejects.toThrow();
-    expect(await f.coach.query(api.attendanceOperations.workspace, {})).toBeTruthy();
+    for (const denied of [f.mentor, f.lead, f.student, f.parent, f.inactive, f.t]) {
+      await expect(denied.query(api.attendanceOperations.students, {})).rejects.toThrow();
+      await expect(denied.query(api.attendanceOperations.sessions, { paginationOpts: firstPage })).rejects.toThrow();
+    }
+    expect(await f.coach.query(api.attendanceOperations.students, {})).toBeTruthy();
+    expect(await f.coach.query(api.attendanceOperations.sessions, { paginationOpts: firstPage })).toBeTruthy();
   });
 
-  it("returns only current-season students and sessions with the declared minimized fields", async () => {
+  it("returns only current-season students and meetings with the declared minimized fields", async () => {
     const f = await fixture();
-    const workspace = await f.coach.query(api.attendanceOperations.workspace, {});
-    expect(workspace.students.map(student => student.studentId)).toEqual([f.ids.alpha, f.ids.inactiveStudent]);
-    expect(workspace.students.find(student => student.studentId === f.ids.inactiveStudent)?.active).toBe(false);
-    expect(workspace.sessions.map(session => session.sessionId)).toEqual([f.ids.newer, f.ids.older]);
-    expect(workspace.sessions.map(session => session.title)).toEqual(["Active newer event", "Active older event"]);
-    expect(Object.keys(workspace.students[0]).sort()).toEqual(["active", "name", "studentId"]);
-    expect(Object.keys(workspace.sessions[0]).sort()).toEqual(["effectiveEnd", "needsReview", "scheduledEnd", "scheduledStart", "sessionId", "state", "title"]);
-    const text = JSON.stringify(workspace);
+    const students = await f.coach.query(api.attendanceOperations.students, {});
+    const sessions = await f.coach.query(api.attendanceOperations.sessions, { paginationOpts: firstPage });
+    expect(students.map(student => student.studentId)).toEqual([f.ids.alpha, f.ids.inactiveStudent]);
+    expect(students.find(student => student.studentId === f.ids.inactiveStudent)?.active).toBe(false);
+    expect(sessions.page.map(session => session.sessionId)).toEqual([f.ids.newer, f.ids.older]);
+    expect(sessions.page.map(session => session.title)).toEqual(["Active newer event", "Active older event"]);
+    expect(Object.keys(students[0]).sort()).toEqual(["active", "name", "studentId"]);
+    expect(Object.keys(sessions.page[0]).sort()).toEqual(["effectiveEnd", "needsReview", "scheduledEnd", "scheduledStart", "sessionId", "state", "title"]);
+    const text = JSON.stringify({ students, sessions });
     expect(text).not.toContain("PRIVATE HEALTH");
     expect(text).not.toContain("Private Subteam");
     expect(text).not.toContain("Archived Student");
     expect(text).not.toContain("PRIVATE archived event");
   });
 
-  it("fails closed instead of truncating a workspace above the student limit", async () => {
+  it("fails closed instead of truncating the student list above the limit, while the meetings query itself still answers", async () => {
     const f = await fixture();
     await f.t.run(async ctx => {
       for (let index = 0; index < 499; index++) await ctx.db.insert("students", { seasonId: f.ids.season, legalName: `Synthetic ${index}`, preferredName: `Synthetic ${index}`, email: `synthetic-${index}@example.invalid`, subteam: "A", active: true, travelTeam: false, roomCategoryLocked: false, allergies: { state: "unknown" }, medications: { state: "unknown" } });
     });
-    await expect(f.coach.query(api.attendanceOperations.workspace, {})).rejects.toThrow("Too many students or meetings");
+    await expect(f.coach.query(api.attendanceOperations.students, {})).rejects.toThrow("Too many students");
+    expect((await f.coach.query(api.attendanceOperations.sessions, { paginationOpts: firstPage })).page).toHaveLength(2);
+  });
+
+  it("pages all 520 meetings newest first, each exactly once, with equal start times in a stable order across a page boundary", async () => {
+    const f = await fixture();
+    // Starts 10_000 + 10n for n = 0..516, except n = 492, which is replaced by two meetings with the same start.
+    // Newest first, that start ranks 24th, so the pair straddles the 25-row page boundary. 516 + 2 + 2 fixture meetings = 520.
+    const tieStart = 10_000 + 492 * 10;
+    const inserted = await f.t.run(async ctx => {
+      const made: { id: string; start: number }[] = [];
+      async function add(key: string, start: number) {
+        const occurrenceId = await ctx.db.insert("timeclockOccurrences", { seasonId: f.ids.season, source: "manual", sourceKey: key, title: key, allDay: false, scheduledStart: start, scheduledEnd: start + 5, cancelled: false, observedAt: start, revision: 1, needsReview: false });
+        made.push({ id: await ctx.db.insert("timeclockSessions", { occurrenceId, seasonId: f.ids.season, state: "closed", scheduledStart: start, scheduledEnd: start + 5, effectiveEnd: start + 5, extensionMs: 0, revision: 1, openedAt: start, openedBy: f.ids.coach.id, needsReview: false }), start });
+      }
+      for (let index = 0; index < 517; index++) if (index !== 492) await add(`bulk-${index}`, 10_000 + index * 10);
+      await add("tie-first-created", tieStart);
+      await add("tie-second-created", tieStart);
+      return made;
+    });
+    // Newest start first; for equal starts the index orders by creation time, newest first.
+    const expected = [
+      ...inserted.map((row, order) => ({ ...row, order })).sort((a, b) => b.start - a.start || b.order - a.order).map(row => row.id),
+      f.ids.newer,
+      f.ids.older,
+    ];
+    expect(expected).toHaveLength(520);
+    const tieRank = expected.indexOf(inserted[inserted.length - 1].id);
+    expect([tieRank, tieRank + 1]).toEqual([24, 25]); // second-created first, so the pair really crosses the boundary
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let firstPageDocs = 0;
+    for (let pages = 0; pages < 30; pages++) {
+      const current: string | null = cursor;
+      const step: { page: { page: { sessionId: string }[]; isDone: boolean; continueCursor: string }; documentsRead: number } = await f.coach.run(async ctx => {
+        const page = await ctx.runQuery(api.attendanceOperations.sessions, { paginationOpts: { numItems: 25, cursor: current } });
+        const metrics = await ctx.meta.getTransactionMetrics();
+        return { page, documentsRead: metrics.documentsRead.used };
+      });
+      expect(step.documentsRead).toBeLessThanOrEqual(75);
+      if (pages === 0) firstPageDocs = step.documentsRead;
+      seen.push(...step.page.page.map(s => s.sessionId));
+      if (step.page.isDone) break;
+      cursor = step.page.continueCursor;
+    }
+    expect(firstPageDocs).toBeGreaterThan(0);
+    expect(new Set(seen).size).toBe(520);
+    expect(seen).toEqual(expected);
   });
 });
