@@ -46,7 +46,7 @@ export function StudentShell({ children, userName, familyContext, dark, onToggle
     {/* A plain wrapper: the nav and the account section inside carry their own labels (an <aside> here would be an unlabeled complementary landmark around the main menu). */}
     <div className={styles.sidebar}>
       <div className={styles.sidebarInner}>
-        <div className={styles.sidebarBrand}><Link to="/" className={styles.brand}><img src={logo} alt="" className={styles.sidebarLogo}/><Wordmark className={styles.sidebarWords}/></Link></div>
+        <div className={styles.sidebarBrand}><Link to="/" className={styles.brand}><img src={logo} alt="" width={34} height={30} className={styles.sidebarLogo}/><Wordmark className={styles.sidebarWords}/></Link></div>
         <nav className={styles.sidebarNav} aria-label={copy.main}>
           {studentNavItems.map(item => <Link key={item.path} to={item.path} className={styles.sideLink} aria-current={item.path === active ? 'page' : undefined}>{icon(item.path)}<span>{item.label}</span></Link>)}
           <NotificationBell className={styles.sideLink} countClassName={styles.sideCount} showLabel/>
@@ -62,7 +62,7 @@ export function StudentShell({ children, userName, familyContext, dark, onToggle
     </div>
 
     <header ref={headerRef} className={styles.header}>
-      <Link to="/" className={`${styles.brand} ${styles.headerBrand}`}><img src={logo} alt="" className={styles.headerLogo}/><Wordmark className={styles.headerWords}/></Link>
+      <Link to="/" className={`${styles.brand} ${styles.headerBrand}`}><img src={logo} alt="" width={30} height={26} className={styles.headerLogo}/><Wordmark className={styles.headerWords}/></Link>
       <NotificationBell className={styles.headerBell} countClassName={styles.bellCount}/>
       <Link to="/profile" className={styles.headerAvatar} aria-label={copy.profile} aria-current={active === '/profile' ? 'page' : undefined}>{avatar}</Link>
     </header>

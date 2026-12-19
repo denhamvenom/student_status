@@ -452,9 +452,20 @@ export const push = internalAction({ args: { eventId: v.id("events"), revision: 
 
 export const linkOwner = internalQuery({ args: { calendarEventId: v.string() }, returns: v.union(v.id("events"), v.null()), handler: async (ctx, args) => (await ctx.db.query("events").withIndex("by_calendarEventId", q => q.eq("calendarEventId", args.calendarEventId)).first())?._id ?? null });
 
+/**
+ * Claimed Calendar ids of the active season's synced events (archived ones too). A full refresh reconciles only
+ * these, so its work stays one season's size; earlier seasons' linked events are deliberately left alone (the
+ * incremental sync still applies Google changes to them).
+ */
 export const linkedPage = internalQuery({ args: { cursor: v.union(v.string(), v.null()) }, returns: v.object({ ids: v.array(v.string()), cursor: v.union(v.string(), v.null()), done: v.boolean() }), handler: async (ctx, args) => {
-  const page = await ctx.db.query("eventCalendarClaims").withIndex("by_calendarEventId").paginate({ cursor: args.cursor, numItems: 50 });
-  return { ids: page.page.map(row => row.calendarEventId), cursor: page.continueCursor, done: page.isDone };
+  const season = await ctx.db.query("seasons").withIndex("by_status", q => q.eq("status", "active")).unique();
+  if (!season) return { ids: [], cursor: null, done: true };
+  const page = await ctx.db.query("events").withIndex("by_seasonId_and_calendarSyncState_and_archived_and_startsAt", q => q.eq("seasonId", season._id).eq("calendarSyncState", "synced")).paginate({ cursor: args.cursor, numItems: 50 });
+  const ids: string[] = [];
+  for (const event of page.page) {
+    for (const claim of await ctx.db.query("eventCalendarClaims").withIndex("by_eventId", q => q.eq("eventId", event._id)).take(5)) ids.push(claim.calendarEventId);
+  }
+  return { ids, cursor: page.continueCursor, done: page.isDone };
 } });
 
 export const observationRevision = internalQuery({ args: { calendarEventId: v.string() }, returns: v.union(v.number(), v.null()), handler: async (ctx, args) => {
@@ -495,7 +506,8 @@ async function reconcileLinked_(ctx: ActionCtx, notices: SeriesNoticeCollector):
   if (!await boundCalendar(ctx)) throw new Error("Shared Calendar source changed before linked event reconciliation.");
   const auth = `Bearer ${await token(false)}`;
   let cursor: string | null = null;
-  for (let page = 0; page < 20; page++) {
+  // 50 events per page; the cap only guards a stuck cursor (one season's synced events stay far below 5,000).
+  for (let page = 0; page < 100; page++) {
     const batch: { ids: string[]; cursor: string | null; done: boolean } = await ctx.runQuery(internal.eventCalendar.linkedPage, { cursor });
     for (const id of batch.ids) {
       if (!validCalendarEventId(id)) continue;

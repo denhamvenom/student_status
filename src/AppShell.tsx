@@ -86,7 +86,7 @@ export function AppShell({ children, viewer, familyContext, role = "coach", prof
     <NotificationSync viewingInbox={pathname === '/inbox'}/>
     <header ref={headerRef} className={styles.header}>
       <div className={styles.headerInner}>
-        <Link to="/" aria-label={copy.brand} className={styles.brand}><img src={brandLogo} alt="" /><Wordmark /></Link>
+        <Link to="/" aria-label={copy.brand} className={styles.brand}><img src={brandLogo} width={39} height={34} alt="" /><Wordmark /></Link>
         <nav className={styles.groupNav} aria-label={navigationCopy.main}><div className={styles.navInner}>{staff
           ? Object.entries(filteredGroups).map(([label, links]) => <Link key={label} to={links[0][1]} aria-current={group === label ? 'page' : undefined} onClick={event => { if (staysOnCurrentGroup(pathname, links.map(([, path]) => path)) && !(links[0][1] === '/finances' && pathname !== '/finances')) event.preventDefault() }}>{label}{role === 'coach' && label === nav.admin && <AssistantNavBadge/>}</Link>)
           : allowed.map(([label, path]) => <Link key={path} to={path} aria-current={path === activePath ? 'page' : undefined}>{label}</Link>)}</div></nav>

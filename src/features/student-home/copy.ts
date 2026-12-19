@@ -27,7 +27,7 @@ export const homeCopy = {
     empty: 'Nothing new from the team right now.',
   },
 
-  /** Next up and This week (app.listEvents). */
+  /** Next up and This week (the Home summary's agenda; app.listEvents on an older backend). */
   agenda: {
     nextUp: 'Next up',
     thisWeek: 'This week',
@@ -36,6 +36,8 @@ export const homeCopy = {
     openEvent: (name: string) => `Open ${name}`,
     allEvents: 'All events',
     failed: 'Your events could not load.',
+    /** Shown only when Home's capped event reads left events out (efficiency plan P1-5). */
+    cut: 'Home shows only some upcoming events. Open Events to see them all.',
   },
 
   room: {

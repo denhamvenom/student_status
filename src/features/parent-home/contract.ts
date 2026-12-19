@@ -1,7 +1,7 @@
 import type { Id } from '../../../convex/_generated/dataModel'
 import type { FunctionReturnType } from 'convex/server'
 import type { api } from '../../../convex/_generated/api'
-import type { HomeAttendance, PinnedAnnouncement, WhatsLeftItem } from '../student-home/contract'
+import type { HomeAgendaRow, HomeAttendance, PinnedAnnouncement, WhatsLeftItem } from '../student-home/contract'
 
 /** studentHome.parentSummary: one active student linked to the signed-in parent. */
 export type ParentHomeSummary = {
@@ -14,6 +14,10 @@ export type ParentHomeSummary = {
     location: string | null
     status: 'pending' | 'confirmed' | 'waitlist'
   } | null
+  /** Next and This week rows for the signed-in Parent (events for any linked student). Absent for staff and from an older backend. */
+  agenda?: HomeAgendaRow[]
+  /** True when more events end in Home's 60-day window than Home reads; Home then says so. */
+  eventsCut?: boolean
 }
 
 /** dashboardReports.homeAttendance, scoped to one linked student. */

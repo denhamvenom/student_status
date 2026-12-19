@@ -178,6 +178,7 @@ import type * as lib_sheetRegistry from "../lib/sheetRegistry.js";
 import type * as lib_sheetRows from "../lib/sheetRows.js";
 import type * as lib_sheetSchedule from "../lib/sheetSchedule.js";
 import type * as lib_staffRule from "../lib/staffRule.js";
+import type * as lib_studentParticipation from "../lib/studentParticipation.js";
 import type * as lib_subteamEnrollment from "../lib/subteamEnrollment.js";
 import type * as lib_teamReportAttendance from "../lib/teamReportAttendance.js";
 import type * as lib_timeclock from "../lib/timeclock.js";
@@ -455,6 +456,7 @@ declare const fullApi: ApiFromModules<{
   "lib/sheetRows": typeof lib_sheetRows;
   "lib/sheetSchedule": typeof lib_sheetSchedule;
   "lib/staffRule": typeof lib_staffRule;
+  "lib/studentParticipation": typeof lib_studentParticipation;
   "lib/subteamEnrollment": typeof lib_subteamEnrollment;
   "lib/teamReportAttendance": typeof lib_teamReportAttendance;
   "lib/timeclock": typeof lib_timeclock;

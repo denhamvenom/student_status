@@ -93,8 +93,12 @@ export async function selectedEvents(ctx: Ctx, student: Doc<"students">, eventId
     requireEnrollmentComplete(event);
     const participant = await ctx.db.query("participants").withIndex("by_eventId_and_studentId", q => q.eq("eventId", eventId).eq("studentId", student._id)).unique();
     if (participant?.status !== "confirmed") throw new ConvexError("Permission forms cover confirmed event participation only.");
-    result.push({ eventId, name: event.name, type: event.type, startsAt: event.startsAt, endsAt: event.endsAt, destination: eventLocation(event), travel: event.travel, overnight: event.overnight, feeCents: event.feeCents, independentTravel: participant.independentTravel ?? false, transportEnabled: teamTransportEnabled(event), busSeats: event.busSeats ?? null, additionalAdults: event.additionalAdults ?? null, trailerRequired: event.trailerRequired ?? false });
+    result.push(consentEventFrom(event, participant));
   }
   return result;
+}
+/** The consent view of one event a student is confirmed for. Callers check the event and the confirmed participation first. */
+export function consentEventFrom(event: Doc<"events">, participant: Doc<"participants">): Infer<typeof consentEventValidator> {
+  return { eventId: event._id, name: event.name, type: event.type, startsAt: event.startsAt, endsAt: event.endsAt, destination: eventLocation(event), travel: event.travel, overnight: event.overnight, feeCents: event.feeCents, independentTravel: participant.independentTravel ?? false, transportEnabled: teamTransportEnabled(event), busSeats: event.busSeats ?? null, additionalAdults: event.additionalAdults ?? null, trailerRequired: event.trailerRequired ?? false };
 }
 export async function snapshotHash(snapshot: ConsentSnapshot) {return tokenHash(JSON.stringify(snapshot))}
