@@ -6,9 +6,9 @@ Historical foundation status: implemented in development; frontend scaffold only
 
 ## Ownership and starting point
 
-The integration worktree is `Development Version/student-status-timeclock-foundation`, branch `feature/timeclock-backend`, based on freshly fetched `origin/docs/timeclock-coordination` at `5eacf42`. The original `student-status-app` checkout and the stacked draft PRs were preserved. No main merge.
+The integration worktree is `Development Version/student-status-timeclock-foundation` (Stale as of 2026-12-17: no such worktree path exists; the convention is `wt-<feature>`), branch `feature/timeclock-backend`, based on freshly fetched `origin/docs/timeclock-coordination` at `5eacf42`. The original `student-status-app` checkout and the stacked draft PRs were preserved. No main merge.
 
-Student Status stays at root (`src/`, root Vite config, `dist/`, port 5173). Timeclock lives in `apps/timeclock/` with its own package, Vite/TypeScript config, `dist/`, Wrangler configuration, and port 5174. Intended future hostname: `timeclock.frc8044.org`; no domain or production deployment was configured. There is exactly one root `convex/`. No shared package was necessary for this foundation.
+Student Status stays at root (`src/`, root Vite config, `dist/`, port 5173). Timeclock lives in `apps/timeclock/` with its own package, Vite/TypeScript config, `dist/`, Wrangler configuration, and port 5174. There is exactly one root `convex/`. No shared package was necessary for this foundation.
 
 The Timeclock chat may implement its frontend under `apps/timeclock/` on a separate branch/worktree from the published checkpoint. Root dependencies, lockfile, schema, backend, generated files, auth, scheduling and shared attendance contracts belong to this Student Status integration owner. Request coordinated dependency/API changes; do not independently edit or synchronize the shared backend. Never switch another chat's checkout. Only this integration owner may run backend synchronization.
 
@@ -97,7 +97,7 @@ One uninterrupted scheduled overlap of at least 3,600,000 ms qualifies; separate
 
 Server-scheduled jobs close at exact effective end, even when execution is late; revision/end checks neutralize stale jobs after extension/rescheduling. Clock mutations settle expired sessions and return a structured rejection without undoing closure. Calendar cancellation closes active intervals at detection, flags review and preserves history. A changed scheduled end moved into the past stops an open event at detection; it does not rewrite previous interval times. Open future revisions preserve added extension duration; established all-day windows remain fixed and flagged for review if Calendar changes. Finished sessions never reopen automatically.
 
-Calendar polling runs once per minute with freshness/error projection `calendarState.status({now})` → `{configured,lastSuccessAt,lastAttemptAt,stale,error}`. Three minutes without successful refresh is stale. During outages, already-open events use the last confirmed schedule. Refreshes use pagination, sync tokens, one full retry on HTTP410, and generation fencing. Full synchronization reconciles missing occurrences; it does not delete history. Initial/full scan begins 60 days in the past. Bounds: 20 Calendar pages and 100 reconciliation batches per run; errors are surfaced rather than claimed successful.
+Calendar polling runs once per minute (Stale as of 2026-12-17: `convex/crons.ts` runs the refresh at UTC `0 11,12,20,21 * * *`, which is 6 AM and 3 PM Central, and `convex/lib/calendarSchedule.ts` allows a 5-minute grace) with freshness/error projection `calendarState.status({now})` → `{configured,lastSuccessAt,lastAttemptAt,stale,error}`. Three minutes without successful refresh is stale (Stale as of 2026-12-17: staleness is the last scheduled slot plus `CALENDAR_REFRESH_GRACE_MS`, 5 minutes, not 3 minutes). During outages, already-open events use the last confirmed schedule. Refreshes use pagination, sync tokens, one full retry on HTTP410, and generation fencing. Full synchronization reconciles missing occurrences; it does not delete history. Initial/full scan begins 60 days in the past. Bounds: 20 Calendar pages and 1,000 reconciliation batches of 100 rows per run (only the active season's rows are reconciled); errors are surfaced rather than claimed successful.
 
 Technical limits fail closed: 100 students per atomic command and simultaneously open per event; 100 open-session records in the today view; 500 season roster records; 500 candidate timed/all-day selection records; 500 original/correction history records per bounded view and cross-event correction scan. These are implementation limits, not new team attendance policies. Large recurring calendars or long history may need indexed pagination work before production. Full frontend, reporting, historical Sheets import, monitoring/retention and production readiness remain separate work.
 
@@ -109,6 +109,8 @@ Development synchronization succeeded with the rate-limiter component. The actua
 
 ## Published frontend baseline
 
+Historical: the frontend is merged; use the worktree rule in CLAUDE.md §Git and releases (a `wt-<feature>` worktree from `origin/main`). The recipe below is kept as history.
+
 Implementation checkpoint: `c39c7f77d0c30fe784cb8bfcd313d4cbaea6b425`, published on `feature/timeclock-backend`. [Draft PR 5](https://github.com/denhamvenom/student_status/pull/5) targets `docs/timeclock-coordination`. This initial checkpoint predates the reactive clock-status follow-up below. For a new frontend worktree, fetch and use the latest published backend branch; record its resolved commit. For an existing frontend branch, merge the published backend update without resetting frontend work:
 
 ```sh
@@ -116,7 +118,7 @@ git fetch origin
 git worktree add -b feature/timeclock-frontend ../student-status-timeclock-ui origin/feature/timeclock-backend
 ```
 
-Use a different unique branch/directory if those already exist. Never reset an existing frontend branch. Read this handoff and AGENTS.md first; limit frontend edits to apps/timeclock and coordinate shared changes. Copy only the public endpoint into its ignored workspace .env.local, run locked install and dev:timeclock. Do not run a backend watcher or deployment. Root shared backend is already synchronized in development. The existing real Mentor tester works; existing synthetic roster names still need Coach review before Timeclock clocking. Test fixtures are self-contained in convex/*.test.ts and must not be imported into the live database automatically. Do not rerun bootstrap:seedSynthetic against populated development data.
+Use a different unique branch/directory if those already exist. Never reset an existing frontend branch. Read this handoff and CLAUDE.md first; limit frontend edits to apps/timeclock and coordinate shared changes. Copy only the public endpoint into its ignored workspace .env.local, run locked install and dev:timeclock. Do not run a backend watcher or deployment. Root shared backend is already synchronized in development. The existing real Mentor tester works; existing synthetic roster names still need Coach review before Timeclock clocking. Test fixtures are self-contained in convex/*.test.ts and must not be imported into the live database automatically. Do not rerun bootstrap:seedSynthetic against populated development data.
 
 ## Frontend coordination follow-up
 

@@ -67,7 +67,7 @@ const mentorEventValidator = v.object({
 
 /** Coach and Travel Lead get the stored event; Mentors and families get their projections. */
 const viewerEventValidator = v.union(schema.doc("events"), familyEventValidator, mentorEventValidator);
-const participationStatusValidator = v.union(v.literal("pending"), v.literal("confirmed"), v.literal("waitlist"), v.literal("withdrawn"), v.null());
+export const participationStatusValidator = v.union(v.literal("pending"), v.literal("confirmed"), v.literal("waitlist"), v.literal("withdrawn"), v.null());
 
 // `createdBy` (creator name and role label): Coach and Travel Lead rows only; absent for everyone else.
 export const listEventsReturns = v.array(v.object({ event: viewerEventValidator, participation: participationStatusValidator, createdBy: v.optional(eventCreatorValidator) }));

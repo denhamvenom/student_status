@@ -24,6 +24,7 @@ import { MentorAboutYou } from './features/mentor-home/MentorHome'
 import { AssistantNavBadge } from './features/assistant-keys/AssistantKeys'
 import { assistantKeysCopy } from './features/assistant-keys/copy'
 import { ASSISTANT_KEYS_PATH } from '../shared/assistant-keys'
+import { volunteerStaffCopy } from './features/volunteer/staff/copy'
 type ShellViewer = { user: { name: string; email: string } | null; season: { name: string } | null }
 export { menu }
 export const primaryPaths:Record<string,string[]>={student:['/','/events','/finances','/profile'],parent:['/','/events','/forms','/finances'],coach:['/','/events','/readiness','/finances'],travelLead:['/readiness','/events','/','/drivers'],mentor:['/','/events/new','/invited']}
@@ -43,7 +44,7 @@ export function AppShell({ children, viewer, familyContext, role = "coach", prof
   const [more, setMore] = useState(false)
   const openRoleChoice = useContext(RoleSwitchContext)
   const { pathname } = useLocation()
-  const activePath = pathname === '/attendance/report' ? '/attendance' : pathname.startsWith('/events/archive') ? '/events/archive' : role === 'mentor' && pathname.startsWith('/events/') ? (pathname === '/events/new' ? pathname : '/') : pathname.startsWith('/events/') ? '/events' : role === 'coach' && (pathname === '/team' || pathname.startsWith('/team/')) ? '/' : pathname
+  const activePath = pathname === '/attendance/report' ? '/attendance' : pathname.startsWith('/volunteer-lists') ? '/volunteer-lists' : pathname.startsWith('/events/archive') ? '/events/archive' : role === 'mentor' && pathname.startsWith('/events/') ? (pathname === '/events/new' ? pathname : '/') : pathname.startsWith('/events/') ? '/events' : role === 'coach' && (pathname === '/team' || pathname.startsWith('/team/')) ? '/' : pathname
   const [previousPath, setPreviousPath] = useState(pathname)
   if (previousPath !== pathname) { setPreviousPath(pathname); setMore(false) }
   const [themeError, setThemeError] = useState('')
@@ -58,14 +59,16 @@ export function AppShell({ children, viewer, familyContext, role = "coach", prof
   const nav = navigationCopy.groups
   const groups: Record<string, [string, string][]> = {
     [nav.team]: [[nav.team, '/'], [nav.joinRequests, '/enroll'], [nav.attendance, '/attendance'], [nav.reports, '/reports']],
-    [nav.events]: [[nav.events, '/events'], [mentorHomeCopy.nav.schedule, '/invited'], ['Past events', '/events/archive'], [nav.readiness, '/readiness'], [nav.permissionForms, '/permissions'], [nav.drivers, '/drivers'], [nav.withdrawals, '/withdrawals'], [navigationCopy.labels.announcements, '/announcements']],
+    [nav.events]: [[nav.events, '/events'], [volunteerStaffCopy.nav, '/volunteer-lists'], [mentorHomeCopy.nav.schedule, '/invited'], ['Past events', '/events/archive'], [nav.readiness, '/readiness'], [nav.permissionForms, '/permissions'], [nav.drivers, '/drivers'], [nav.withdrawals, '/withdrawals'], [navigationCopy.labels.announcements, '/announcements']],
     [nav.money]: [[nav.money, '/finances'], [nav.fundraising, '/fundraising']],
     [nav.admin]: [[nav.users, '/adults'], [nav.season, '/season'], [nav.archived, '/retention'], ['Money tools', '/money-tools'], [assistantKeysCopy.title, ASSISTANT_KEYS_PATH], [nav.settings, '/settings']],
   }
   if (role === 'travelLead') { groups[nav.money].push(['Money tools', '/money-tools']); delete groups[nav.admin]; groups[uiCopy.navigation.account] = [[navigationCopy.labels.myProfile, '/myprofile'], [nav.settings, '/settings']] }
   // A Travel Lead is a Mentor too: their own Schedule (/invited) sits in the Events group, and under More on a phone.
   const baseMenu = role === 'mentor' ? mentorMenu : role === 'travelLead' ? [...menu.travelLead, [mentorHomeCopy.nav.schedule, '/invited'] as [string, string]] : menu[role] ?? mentorMenu
-  const allowed = role === 'parent' && profileLabel ? baseMenu.map(([label, path]): [string, string] => [path === '/profile' ? profileLabel : label, path]) : baseMenu
+  // Volunteers (open spots and the Volunteer lists Parents sign up for): Coaches and Travel Leads only, next to Events.
+  const withVolunteerLists: [string, string][] = role === 'coach' || role === 'travelLead' ? [...baseMenu, [volunteerStaffCopy.nav, '/volunteer-lists']] : baseMenu
+  const allowed = role === 'parent' && profileLabel ? withVolunteerLists.map(([label, path]): [string, string] => [path === '/profile' ? profileLabel : label, path]) : withVolunteerLists
   const staff = role === 'coach' || role === 'travelLead'
   const allowedPaths = new Set(allowed.map(([, path]) => path))
   const filteredGroups = Object.fromEntries(Object.entries(groups).map(([label, links]) => [label, links.filter(([, path]) => allowedPaths.has(path))]).filter(([, links]) => links.length)) as Record<string, [string, string][]>
@@ -83,7 +86,7 @@ export function AppShell({ children, viewer, familyContext, role = "coach", prof
     <NotificationSync viewingInbox={pathname === '/inbox'}/>
     <header ref={headerRef} className={styles.header}>
       <div className={styles.headerInner}>
-        <Link to="/" aria-label={copy.brand} className={styles.brand}><img src={brandLogo} alt="" /><Wordmark /></Link>
+        <Link to="/" aria-label={copy.brand} className={styles.brand}><img src={brandLogo} width={39} height={34} alt="" /><Wordmark /></Link>
         <nav className={styles.groupNav} aria-label={navigationCopy.main}><div className={styles.navInner}>{staff
           ? Object.entries(filteredGroups).map(([label, links]) => <Link key={label} to={links[0][1]} aria-current={group === label ? 'page' : undefined} onClick={event => { if (staysOnCurrentGroup(pathname, links.map(([, path]) => path)) && !(links[0][1] === '/finances' && pathname !== '/finances')) event.preventDefault() }}>{label}{role === 'coach' && label === nav.admin && <AssistantNavBadge/>}</Link>)
           : allowed.map(([label, path]) => <Link key={path} to={path} aria-current={path === activePath ? 'page' : undefined}>{label}</Link>)}</div></nav>

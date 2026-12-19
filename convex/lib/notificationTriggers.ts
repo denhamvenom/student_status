@@ -11,6 +11,7 @@ import { MEETING_ACTIVITY, queueMentorDigestItem, type MeetingActivity } from ".
 import { coachAndTravelLeadUserIds, notifyUsers, parentUserIdsForStudents, studentUserIds } from "./notify";
 import { chicagoDate } from "./calendarDates";
 import { formatChicagoDay, formatChicagoTime } from "./reminderSchedule";
+import { notifyEventVolunteersCancelled, notifyEventVolunteersRestored, volunteerEventChanged } from "./volunteerNotices";
 
 /**
  * Instant notifications and staff digest items raised by app mutations. Each hook site calls exactly one helper here.
@@ -76,6 +77,8 @@ async function scheduleChangeIsUrgent(ctx: MutationCtx): Promise<boolean> {
 export async function notifyEventCancelled(ctx: MutationCtx, args: { eventId: Id<"events">; urgent?: boolean }): Promise<void> {
   const event = await ctx.db.get(args.eventId);
   if (!event || ended(event)) return;
+  // Parents signed up to volunteer on this event (Volunteering category); they are not the audience below.
+  await notifyEventVolunteersCancelled(ctx, event);
   const userIds = [...new Set([...await participantsAndParents(ctx, event), ...await meetingMentorIds(ctx, event._id)])];
   if (!userIds.length) return;
   await notifyUsers(ctx, { userIds, category: "schedule", urgent: args.urgent ?? true, url: eventUrl(event._id), dedupeKey: `cancelled:${event._id}`, title: `Canceled: ${event.name}`, body: `${event.name} on ${formatChicagoDay(event.startsAt)} is canceled. Open the event for details.` });
@@ -127,9 +130,11 @@ export async function notifyEventChanged(ctx: MutationCtx, args: { eventId: Id<"
 export async function notifyEventScheduleChange(ctx: MutationCtx, before: Event): Promise<void> {
   const after = await ctx.db.get(before._id);
   if (!after) return;
+  // Volunteer jobs first: time slots move with the event (whatever its state), and volunteers are told of a time or place change.
+  await volunteerEventChanged(ctx, before, after);
   if (after.cancelled && !before.cancelled) return notifyEventCancelled(ctx, { eventId: after._id, urgent: await scheduleChangeIsUrgent(ctx) });
   if (after.cancelled) return;
-  if (before.cancelled) return notifyEventRestored(ctx, { eventId: after._id });
+  if (before.cancelled) { await notifyEventVolunteersRestored(ctx, after); return notifyEventRestored(ctx, { eventId: after._id }); }
   if (after.startsAt !== before.startsAt || after.endsAt !== before.endsAt || after.destination !== before.destination) await notifyEventChanged(ctx, { eventId: after._id, coverageReset: true });
 }
 

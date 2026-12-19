@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTest as convexTest } from "../testUtils";
 import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -150,6 +151,121 @@ describe("Calendar refresh", () => {
     expect(await t.action(internal.calendar.scheduledRefresh, {})).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(await t.run(ctx => ctx.db.query("timeclockCalendarSync").take(1))).toEqual([]);
+  });
+
+  it("full refresh with three seasons of history reconciles only the active season and still closes its missing meetings", async () => {
+    process.env.TIMECLOCK_CALENDAR_ID = calendarId;
+    process.env.TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_EMAIL = accountEmail;
+    process.env.TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_PRIVATE_KEY = await syntheticPrivateKey();
+    const f = await fixture();
+    const now = Date.now(), hour = 3_600_000, day = 86_400_000, perSeason = 2_000;
+    const occurrence = (seasonId: Id<"seasons">, sourceKey: string, scheduledStart: number, scheduledEnd: number) => ({ seasonId, source: "calendar" as const, sourceKey, title: "Synthetic meeting", allDay: false, scheduledStart, scheduledEnd, cancelled: false, observedAt: now - day, revision: 1, needsReview: false, lastSeenGeneration: 0 });
+    const linkedEvent = (seasonId: Id<"seasons">, calendarEventId: string, archived: boolean) => ({ seasonId, name: "Synthetic linked event", type: "Team" as const, startsAt: now + day, endsAt: now + day + hour, destination: "Synthetic", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open" as const, allowWithdrawal: false, permissionRequired: false, firstRequired: false, archived, calendarEventId, calendarChoice: "link" as const, calendarSyncState: "synced" as const, calendarEtag: `etag-${calendarEventId}`, calendarRevision: 0, calendarActorId: f.ids.coach });
+    // Two earlier seasons: 2,000 calendar rows each (inside the 60-day window, never seen by this sync) and 1,500 claims.
+    const oldSeasons = await f.t.run(async ctx => [
+      await ctx.db.insert("seasons", { name: "Synthetic old A", year: 2024, status: "archived", startsAt: 0, permissionVersion: "synthetic", createdBy: f.ids.coach }),
+      await ctx.db.insert("seasons", { name: "Synthetic old B", year: 2025, status: "archived", startsAt: 0, permissionVersion: "synthetic", createdBy: f.ids.coach }),
+    ]);
+    for (const [index, seasonId] of oldSeasons.entries()) {
+      for (let chunk = 0; chunk < perSeason; chunk += 500) await f.t.run(async ctx => {
+        for (let row = chunk; row < chunk + 500; row++) await ctx.db.insert("timeclockOccurrences", occurrence(seasonId, `old${index}x${row}`, now + hour, now + 2 * hour));
+      });
+    }
+    for (let chunk = 0; chunk < 1_500; chunk += 500) await f.t.run(async ctx => {
+      for (let row = chunk; row < chunk + 500; row++) {
+        const calendarEventId = `oldclaim${row}`;
+        const eventId = await ctx.db.insert("events", linkedEvent(oldSeasons[row % 2], calendarEventId, true));
+        await ctx.db.insert("eventCalendarClaims", { calendarEventId, eventId });
+      }
+    });
+    // Active season: 2,000 rows. Most ended before the window; four in the window cover each reconcile outcome.
+    const active = f.ids.seasonId;
+    for (let chunk = 0; chunk < perSeason - 4; chunk += 500) await f.t.run(async ctx => {
+      for (let row = chunk; row < Math.min(chunk + 500, perSeason - 4); row++) await ctx.db.insert("timeclockOccurrences", occurrence(active, `past${row}`, now - 90 * day, now - 90 * day + hour));
+    });
+    const ids = await f.t.run(async ctx => {
+      const missing = await ctx.db.insert("timeclockOccurrences", occurrence(active, "missing", now + day, now + day + hour));
+      const kept = await ctx.db.insert("timeclockOccurrences", occurrence(active, "kept", now + day, now + day + hour));
+      const running = await ctx.db.insert("timeclockOccurrences", occurrence(active, "running", now - hour, now + hour));
+      const ended = await ctx.db.insert("timeclockOccurrences", occurrence(active, "ended", now - 3 * hour, now - 2 * hour));
+      const session = (occurrenceId: Id<"timeclockOccurrences">, start: number, end: number) => ({ occurrenceId, seasonId: active, state: "open" as const, scheduledStart: start, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: start, openedBy: f.ids.coach, needsReview: false });
+      const runningSession = await ctx.db.insert("timeclockSessions", session(running, now - hour, now + hour));
+      const endedSession = await ctx.db.insert("timeclockSessions", session(ended, now - 3 * hour, now - 2 * hour));
+      const goneEvent = await ctx.db.insert("events", linkedEvent(active, "activegone", false));
+      await ctx.db.insert("eventCalendarClaims", { calendarEventId: "activegone", eventId: goneEvent });
+      const archivedEvent = await ctx.db.insert("events", linkedEvent(active, "activearchived", true));
+      await ctx.db.insert("eventCalendarClaims", { calendarEventId: "activearchived", eventId: archivedEvent });
+      return { missing, kept, running, ended, runningSession, endedSession, goneEvent };
+    });
+    const fetched: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.origin === "https://oauth2.googleapis.com") return new Response(JSON.stringify({ access_token: "synthetic-token" }), { status: 200 });
+      const id = decodeURIComponent(url.pathname.split("/").at(-1)!);
+      if (id === "events") return new Response(JSON.stringify({ items: [{ id: "kept", summary: "Synthetic meeting", status: "confirmed", start: { dateTime: new Date(now + day).toISOString() }, end: { dateTime: new Date(now + day + hour).toISOString() }, updated: new Date(now).toISOString() }], nextSyncToken: "fresh-token" }), { status: 200 });
+      fetched.push(id);
+      if (id === "activearchived") return new Response(JSON.stringify({ id, etag: "etag-activearchived", status: "confirmed", summary: "Synthetic linked event", start: { dateTime: new Date(now + day).toISOString() }, end: { dateTime: new Date(now + day + hour).toISOString() }, updated: new Date(now).toISOString() }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    });
+    await f.t.action(internal.calendar.refresh, {});
+
+    const result = await f.t.run(async ctx => ({
+      sync: await ctx.db.query("timeclockCalendarSync").withIndex("by_key", q => q.eq("key", "team")).unique(),
+      missing: await ctx.db.get(ids.missing), kept: await ctx.db.get(ids.kept), running: await ctx.db.get(ids.running), ended: await ctx.db.get(ids.ended),
+      runningSession: await ctx.db.get(ids.runningSession), endedSession: await ctx.db.get(ids.endedSession), goneEvent: await ctx.db.get(ids.goneEvent),
+      oldCancelled: (await Promise.all(oldSeasons.map(seasonId => ctx.db.query("timeclockOccurrences").withIndex("by_source_and_seasonId_and_cancelled", q => q.eq("source", "calendar").eq("seasonId", seasonId).eq("cancelled", true)).take(1)))).flat(),
+      pastCancelled: await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_seasonId_and_cancelled", q => q.eq("source", "calendar").eq("seasonId", active).eq("cancelled", true)).take(10),
+    }));
+    expect(result.sync?.lastError).toBeUndefined();
+    expect(result.sync?.syncToken).toBe("fresh-token");
+    // A current-season meeting missing from Google is cancelled for review; a meeting Google still lists is kept.
+    expect(result.missing).toMatchObject({ cancelled: true, needsReview: true, revision: 2 });
+    expect(result.kept?.cancelled).toBe(false);
+    // An open session closes: cancelled now while running, at its own end once that has passed.
+    expect(result.runningSession).toMatchObject({ state: "cancelled", closeReason: "calendar_missing_on_full_refresh" });
+    expect(result.endedSession).toMatchObject({ state: "closed", closeReason: "effective_end", closedAt: now - 2 * hour });
+    expect(result.running?.cancelled).toBe(true);
+    expect(result.ended?.cancelled).toBe(true);
+    // Rows before the window and every earlier season are left alone.
+    expect(result.pastCancelled.map(row => row.sourceKey).sort()).toEqual(["ended", "missing", "running"]);
+    expect(result.oldCancelled).toEqual([]);
+    // Only the active season's linked events are fetched from Google (archived ones too); a deleted entry is applied.
+    expect(fetched.sort()).toEqual(["activearchived", "activegone"]);
+    expect(result.goneEvent?.cancelled).toBe(true);
+
+    // Read cost of a whole reconcile pass is the active season's open rows, not the 6,000 rows stored.
+    const state = await f.t.mutation(internal.calendarState.begin, { calendarIdHash: result.sync!.calendarIdHash, now: Date.now() + 60_000 });
+    let cursor: string | null = null, batches = 0, documentsRead = 0;
+    for (;;) {
+      const step: { progress: { continueCursor: string | null; isDone: boolean }; read: number } = await f.t.run(async ctx => {
+        const progress = await ctx.runMutation(internal.timeclock.reconcileCalendarGeneration, { generation: state!.generation, cursor, windowStart: now - 60 * day });
+        return { progress, read: (await ctx.meta.getTransactionMetrics()).documentsRead.used };
+      });
+      batches++; documentsRead += step.read;
+      if (step.progress.isDone) break;
+      cursor = step.progress.continueCursor;
+    }
+    expect(batches).toBeLessThanOrEqual(21);
+    expect(documentsRead).toBeLessThan(perSeason + 4 * batches + 10);
+  }, 120_000);
+
+  it("stops reconciliation as superseded when the active season changes between batches", async () => {
+    const f = await fixture();
+    const now = Date.now(), day = 86_400_000;
+    const row = (seasonId: Id<"seasons">, sourceKey: string, end: number) => ({ seasonId, source: "calendar" as const, sourceKey, title: "Synthetic meeting", allDay: false, scheduledStart: end - 3_600_000, scheduledEnd: end, cancelled: false, observedAt: now - day, revision: 1, needsReview: false, lastSeenGeneration: 0 });
+    // 150 rows that ended before the window: the first batch reads 100 and leaves a cursor.
+    await f.t.run(async ctx => { for (let index = 0; index < 150; index++) await ctx.db.insert("timeclockOccurrences", row(f.ids.seasonId, `old${index}`, now - 90 * day)); });
+    const state = await f.t.mutation(internal.calendarState.begin, { calendarIdHash: "synthetic-hash", now });
+    const first = await f.t.mutation(internal.timeclock.reconcileCalendarGeneration, { generation: state!.generation, cursor: null, windowStart: now - 60 * day });
+    expect(first).toMatchObject({ isDone: false, seasonId: f.ids.seasonId });
+    // A new season becomes active with an upcoming meeting this sync never saw.
+    const fresh = await f.t.run(async ctx => {
+      await ctx.db.patch(f.ids.seasonId, { status: "archived" });
+      const seasonId = await ctx.db.insert("seasons", { name: "Synthetic next", year: 2027, status: "active", startsAt: now, permissionVersion: "synthetic", createdBy: f.ids.coach });
+      return await ctx.db.insert("timeclockOccurrences", row(seasonId, "next-season", now + day));
+    });
+    await expect(f.t.mutation(internal.timeclock.reconcileCalendarGeneration, { generation: state!.generation, cursor: first.continueCursor, windowStart: now - 60 * day, seasonId: first.seasonId })).rejects.toThrow("superseded");
+    expect((await f.t.run(ctx => ctx.db.get(fresh)))?.cancelled).toBe(false);
   });
 
 });

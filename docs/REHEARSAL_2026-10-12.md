@@ -1,3 +1,5 @@
+Historical (October 12, 2026). Current rules: CLAUDE.md and docs/DECISIONS.md.
+
 # Fictional operations rehearsal — October 12, 2026
 
 This is development evidence for the Student Status operations milestone. Every student, event, amount and ledger entry used here is fictional. The checks below have different levels of evidence: local automated tests use mocked Convex identities, while the live observations were reported by the integrating session using the development app. Neither constitutes a production release test.
@@ -36,3 +38,10 @@ The integrating session reported that an ordinary Google-signed-in Mentor create
 The Travel Lead event workspace loaded event-management, transport and room controls. In the fictional event, the Travel Lead changed additional adult passengers from zero to one; the transport summary showed four passenger seats for three riders. Restoring zero saved successfully and returned the summary to four seats for two riders. This verifies a selected Travel Lead operation, not the entire role journey. No real account address or record ID is recorded here.
 
 After this follow-up, the unchanged full local `bun run check` passed 101 tests across 18 files, lint, strict types and build outside the sandbox; the sandboxed Vitest run again hit the known Windows temporary-file `ENOENT` failure. Live paid-withdrawal, student room-invitation, PIN-protected Timeclock actions and independent-device conflicts remain open.
+
+## Annotations (2026-12-17)
+
+Nothing above was changed; these notes mark lines that no longer match the repository.
+
+- "Automated checks" (101 tests in 18 files): (Stale as of 2026-12-17: the suite is far larger now; for example 278 files and 4636 tests passed on 2026-12-15, see docs/releases/RELEASE_2026-12-15_MEDIA_M4_DIRECTORY_TEMPLATES.md.)
+- "Development app observations", parent Attendance route was a placeholder: (Stale as of 2026-12-17: Parent Home and attendance were released 2026-10-28, see docs/releases/RELEASE_2026-10-28_PARENT_HOME.md.)
