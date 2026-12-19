@@ -2,6 +2,8 @@
 
 **Status: prepared on branch `feat/team-spreadsheets`; production code deploy approved by the owner on 2026-11-12.** The merge commit, deploy time and production checks are recorded in the PR and HANDOFF.md after release. Production Google settings are a separate step (see Production setup state).
 
+(Update 2026-12-17: merged as PR #92, `91a1879`, 2026-11-12. The deploy time and production checks were not recorded here or in HANDOFF.md; production state not recorded; VERIFY.)
+
 | Item | Value |
 | --- | --- |
 | Commits | `441f0b1` (Team spreadsheets step 1: Google Drive connection, Student roster, Shirt sizes), `6b794a1` (fix spreadsheet creation refused by Google; clearer update messages) |

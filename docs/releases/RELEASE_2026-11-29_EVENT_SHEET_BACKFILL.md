@@ -2,6 +2,8 @@
 
 **Status: prepared on branch `feat/event-sheet-backfill` (from origin/main `2af25cb`, which includes PR #100); not merged and not deployed.** Production needs the owner's approval. The merge commit, deploy time and the one run on production go in the PR and HANDOFF.md after release.
 
+(Update 2026-12-17: merged as PR #101, `2121777`, 2026-11-29. The deploy time and whether the one-time run happened on production were not recorded; production state not recorded; VERIFY.)
+
 | Item | Value |
 | --- | --- |
 | Commits | Recorded in the PR |

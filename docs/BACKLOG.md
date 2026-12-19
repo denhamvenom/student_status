@@ -16,10 +16,13 @@ Read this only when the owner requests backlog work or the current task relates 
 
 Accepted deferrals are listed in [KNOWN_GAPS.md](KNOWN_GAPS.md); consult them only when asked.
 
+- Parent volunteering retention (owner, December 16, 2026): delete volunteer signups, and removed volunteer jobs and slots, one year after the season they belong to is archived. Not built. A daily cleanup in the style of `adultBulkInvites.purgeOldBatches` would do it; fold it into the yearly retention review in [DECISIONS.md](DECISIONS.md#retention).
 - Assistant keys: hide student names from the assistant (codes instead of names; local spreadsheet matching in the connector; approval cards keep real names). Owner pinned 2026-12-03.
 - Fee due dates (owner, October 27): let a Coach set a due date on a fee so Highlights can flag a payment as past due before the event starts. Until then "past due" means unpaid after the event start. This is a money change; read DECISIONS.md first.
 - Student Home release prerequisites: before kickoff (January 9, 2027), and with owner approval, run Recalculate attendance on production so the new build-hours totals fill in, and set each season's build-hours target on the Season page.
+  - (Stale as of 2026-12-17: the Student Home redesign was released 2026-10-27, PR #48; see [receipt](releases/RELEASE_2026-10-27_STUDENT_HOME.md). The label is out of date; the task before the January 9, 2027 kickoff is still open.)
 - Mentor Home follow-ups (November 7, 2026). The Mentor home page itself is built on `feat/mentor-home` and awaits release ([pre-release receipt](releases/RELEASE_2026-11-07_MENTOR_HOME.md)). Remaining:
+  - (Stale as of 2026-12-17: "awaits release" is out of date; Mentor Home was released 2026-11-07, PR #75, `b790a69`, see the receipt linked above. The remaining items below are still open.)
   - Edit a one-time meeting to make it repeat (today it must be recreated as a series).
   - Join list filter and search.
   - Series row wording on the Join list when the Mentor is already signed up for some meetings.
@@ -30,6 +33,7 @@ Accepted deferrals are listed in [KNOWN_GAPS.md](KNOWN_GAPS.md); consult them on
   - Store the creator's role label at creation time (Created by currently reads the creator's role now).
   - Theme flash on load.
 - Usability audit follow-ups (November 9, 2026, `feat/usability-audit`, unreleased):
+  - (Stale as of 2026-12-17: "unreleased" is out of date; merged and released as PR #88, `fe73423`, 2026-11-11, see [receipt](releases/RELEASE_2026-11-10_USABILITY_AUDIT.md). The open checks below remain open.)
   - Sign-in session length: decided November 10, 2026 (owner): stays at 30 days. No action.
   - Real-phone checks for installed-app sign-in on an iPhone and an Android phone (remembered email-code step, persistent storage request); not yet run on physical devices.
   - Mentor "Required meetings attended" may read "Not counted yet" if `attendanceMeetings` is empty; verify on live data.
@@ -41,6 +45,7 @@ Accepted deferrals are listed in [KNOWN_GAPS.md](KNOWN_GAPS.md); consult them on
 - Put back fee (owner, November 7, 2026): decide the rule (Coach confirms a suggested amount vs automatic). Until then Put back on event and Undo leave charges unchanged and the Coach adds the fee by hand; see [DECISIONS.md](DECISIONS.md). This is a money change; read DECISIONS.md first.
 - Remind my parent (owner, October 27): a Student Home button that emails the linked parent about a FIRST registration, permission form or payment waiting on them, through the existing parent email service.
 - Carried over from earlier HANDOFF entries (November 8, 2026 trim): the "My attendance" month arrows report (likely disabled by design when the season starts in the current or a future month, but disabled arrows are only `opacity-60` and look broken; production season `startsAt` unverified); Inbox items have no Urgent badge; (sign-in session length decided November 10, 2026: stays at 30 days); slow `signUp` (about 10 s on development); DSHS STEM Center address and drop-off note not added.
+  - (Update 2026-12-17: the cause of the "My attendance" month arrows was found and fixed in PR #98 (`bc941a9`, 2026-11-19): see [receipt](releases/RELEASE_2026-11-19_ATTENDANCE_REPORT_MONTHS.md). The "likely disabled by design" theory above was wrong; the owner corrected the production season `startsAt` to the Team Season start on 2026-11-19 (see DECISIONS.md "Seasons"). The other items in this line were not rechecked.)
 - Persona findings, observed 2026-11-08 on development with synthetic data:
   - A Student cannot see their own consent-form status; there is no student-side path and `/permissions` is staff-only.
   - Student Home: the Balance due card sits at the bottom of a long page and does not say what the charge is for.
@@ -61,6 +66,7 @@ Found by the November 2026 audit ([receipt](releases/RELEASE_2026-11-08_AUDIT_CL
 - Decide whether `timeclockHistoryImport.importOccurrence` stays public (CLI use), becomes internal or is removed; the import completed 2026-10-22.
 - Decide whether `participation.setParticipation` and `eventShifts.setStudentShifts`, Coach actions with no UI, get a UI or are removed.
 - Decide whether `eventCalendar.linkOwner`, `eventCalendar.reconcileOne`, `eventCalendar.reconcileLinked` and `calendar.refresh`, which have no callers, are kept for manual repair or removed.
+  - (Stale as of 2026-12-17: "no callers" is not fully true. `calendar.refresh` is called by `convex/calendarRefresh.test.ts` and `reconcileLinked` by `convex/tests/p4FollowUp.test.ts`; callers in production code were not rechecked.)
 - Decide whether the undocumented rehearsal modules `consentRehearsal`, `consentPdfRehearsal` and `reviewerRehearsal` are documented or removed, and whether the production-targeted delete tool `syntheticRehearsalCleanup` is kept or removed; the 2026-10-18 cleanup it served is not confirmed finished.
 - Decide whether the `attendanceMeetings` and `attendanceRecords` tables (no live writers, still read) stay as they are or are consolidated with the Timeclock attendance report, which would be a data migration.
 - Decide whether `src/fixtures.ts` (synthetic prototype data) stays in the production bundle or is kept out of it.
@@ -106,6 +112,8 @@ Development reviewer-fixture safeguards: the richer synthetic dataset helper is 
 ## Docs Cleanup
 
 Phase 2 removed consolidated notes and obsolete plans. The following KEEP content updates remain deferred; reference repairs do not authorize a broader content rewrite. Mechanical reference fixes from the receipt moves did not reopen their content.
+
+(Update 2026-12-17: an agent-docs refactor is under way on branch `docs/agent-docs-refactor`; the items below are tracked there until it lands.)
 
 - .agents/skills/student-status-prototype-verification/SKILL.md: reconcile its old visual-matrix/log update rules with the short HANDOFF and conditional BACKLOG; remove assumed sibling access.
 - convex/_generated/ai/guidelines.md: review generator-managed version/header against pinned Convex 1.46.0; do not hand-edit generic APIs merely from memory.

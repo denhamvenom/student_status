@@ -23,6 +23,8 @@ import * as shirtSizes from "../sheetKinds/shirtSizes";
 import * as shirtSizesData from "../sheetData/shirtSizes";
 import * as studentRoster from "../sheetKinds/studentRoster";
 import * as studentRosterData from "../sheetData/studentRoster";
+import * as volunteers from "../sheetKinds/volunteers";
+import * as volunteersData from "../sheetData/volunteers";
 
 /** A kind with its data type erased: what the runner, the run planner and the status query use. */
 export type RegisteredKind = {
@@ -47,6 +49,7 @@ export const SHEET_REGISTRY: { readonly [K in SheetFileKind]: RegisteredKind } =
   drivers: register(drivers.definition, driversData.load),
   readiness: register(readiness.definition, readinessData.load),
   attendance: register(attendance.definition, attendanceData.load),
+  volunteers: register(volunteers.definition, volunteersData.load),
   money: register(money.definition, moneyData.load),
   health: register(health.definition, healthData.load),
   event: register(event.definition, eventData.load),

@@ -5,9 +5,8 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { seriesProgress } from "./lib/seriesGenerate";
-import { eventVisibleFor, parentLinkedStudentsFallback, parentLinkedStudentsOrNull, participationOn, requireStudentOrParentCanSeeEvent } from "./lib/eventVisibility";
-import { resolveAudience } from "./lib/eventAudienceRules";
-import { eventDetailReturns, familyEvent, listEventsReturns } from "./lib/eventProjection";
+import { asOfFromChicagoDay, EVENT_PAGE_LIMIT, EVENT_WINDOW_LIMIT, eventWindowEnd, parentListRows, plausibleWindowStart, requireStudentOrParentCanSeeEvent, seasonEventRange, studentEventViews, studentListRows } from "./lib/eventVisibility";
+import { eventDetailReturns, familyEvent, familyEventValidator, listEventsReturns, participationStatusValidator } from "./lib/eventProjection";
 import { creatorCaches, eventCreatorFor } from "./lib/eventCreator";
 import { seriesOf } from "./lib/mentorMeetings";
 import { activeSeason, identity, linkedStudents, maybeViewer, mentorEvent, mentorStudent, privateStudent, publicStudent, studentGroups, requireRole, studentAccess, viewer as requireViewer, audit, isCoachOrTravelLead } from "./lib/access";
@@ -25,6 +24,7 @@ import { studentSetupCompleteFor } from "./setupWizard";
 import { operatingRole } from "./lib/access";
 import { queueJoinRequestDigest } from "./lib/notificationTriggers";
 import { clearJoinAttempts, codeLimiter, googleRequiredForStudents, joinAttemptsLocked, recordFailedJoinAttempt, usableTeamCode } from "./lib/invitationCodes";
+import { confirmedStudentsByEvent, participationByEvent } from "./lib/studentParticipation";
 
 export const viewer = query({
   args: {}, returns: v.any(),
@@ -74,39 +74,64 @@ export async function listEventsFor(ctx: QueryCtx, user: Doc<"appUsers">) {
     }
     // Students and Parents see only events for them: legacy events, events a student is on, or whose audience includes a student.
     // Participation is a point lookup per candidate event (by_eventId_and_studentId), so a long signup history can't hide events.
-    if (user.role === "parent") {
-      const linked = await parentLinkedStudentsOrNull(ctx);
-      if (!linked) {
-        // Fail closed while Family links are being prepared or need review: only legacy events and events a linked student is
-        // actually on. Targeted, subteam and Mentors-only events are never shown on audience alone.
-        const fallback = await parentLinkedStudentsFallback(ctx, user._id, season._id);
-        const visible = [];
-        for (const event of events) {
-          if (event.archived) continue;
-          if (resolveAudience(event).legacy) { visible.push({ event: familyEvent(event), participation: null }); continue; }
-          for (const student of fallback) {
-            const row = await participationOn(ctx, event._id, student._id);
-            if (row && row.status !== "withdrawn") { visible.push({ event: familyEvent(event), participation: null }); break; }
-          }
-        }
-        return visible;
-      }
-      const visible = [];
-      for (const event of events) if (!event.archived && await eventVisibleFor(ctx, event, linked, true)) visible.push({ event: familyEvent(event), participation: null });
-      return visible;
-    }
+    // Same helpers as the windowed familyEventsPage and Student Home, so the rule lives in one place (lib/eventVisibility).
+    if (user.role === "parent") return await parentListRows(ctx, user._id, season._id, events);
     const students = await linkedStudents(ctx, user);
     const student = students[0];
     if (!student) return [];
-    const visible = [];
-    for (const x of events) {
-      if (x.archived) continue;
-      const participation = await participationOn(ctx, x._id, student._id);
-      if (x.signupMode === "assigned" && !(participation && participation.status !== "withdrawn")) continue;
-      if (participation || await eventVisibleFor(ctx, x, [student], true)) visible.push({ event: familyEvent(x), participation: participation?.status ?? null });
-    }
-    return visible;
+    return studentListRows(await studentEventViews(ctx, student, events));
 }
+
+const familyEventsPageReturns = v.object({
+  rows: v.array(v.object({ event: familyEventValidator, participation: participationStatusValidator })),
+  /** Pass as `after` for the next page; null when no later event exists. */
+  nextAfter: v.union(v.number(), v.null()),
+  /** True only when too many events share one end time to return them all; the screen then says some are missing. */
+  cut: v.boolean(),
+});
+const EVENTS_PAGE_ERROR = "Events could not load. Reload the page and try again.";
+
+/**
+ * The Student and Parent Events list, one page at a time (efficiency plan P1-5). Pages follow start time. The first page (no
+ * `after`) holds the current events starting within EVENT_WINDOW_DAYS of the browser's Chicago day, events under way included;
+ * "Show more events" asks for the next page with `after` set to the previous page's `nextAfter`. Once a later page exists the
+ * browser also sends `through` (the next page's `after`), so every loaded page keeps fixed bounds: an event added or moved while
+ * the list is open lands on exactly one page. A fixed page that no longer fits EVENT_WINDOW_LIMIT events reports `cut`.
+ * Visibility is app.listEvents' rule. `participation` is the Student's own signup, or for a Parent the signup of `studentId`
+ * (a linked student), so the list no longer needs app.studentDashboard.
+ */
+export const familyEventsPage = query({
+  args: { asOfDay: v.string(), studentId: v.optional(v.id("students")), after: v.optional(v.number()), through: v.optional(v.number()) },
+  returns: familyEventsPageReturns,
+  handler: async (ctx, args) => {
+    const user = await requireViewer(ctx);
+    if (user.role !== "student" && user.role !== "parent") throw new ConvexError("This list is for Students and Parents. Reload the page to see the team's events.");
+    const day = asOfFromChicagoDay(args.asOfDay);
+    const bad = (value: number | undefined) => value !== undefined && !Number.isFinite(value);
+    if (day === null || bad(args.after) || bad(args.through) || args.after !== undefined && args.through !== undefined && args.through <= args.after) throw new ConvexError(EVENTS_PAGE_ERROR);
+    const season = await activeSeason(ctx);
+    // A Parent's chosen student is authorized before any row is built.
+    const chosen = user.role === "parent" && args.studentId ? await studentAccess(ctx, user, args.studentId) : null;
+    const fixed = args.through !== undefined;
+    const page = args.after === undefined
+      ? await seasonEventRange(ctx, season._id, { through: args.through ?? eventWindowEnd(plausibleWindowStart(day, season)), limit: EVENT_WINDOW_LIMIT, checkLater: true })
+      : await seasonEventRange(ctx, season._id, { after: args.after, through: args.through, limit: fixed ? EVENT_WINDOW_LIMIT : EVENT_PAGE_LIMIT, checkLater: fixed });
+    // A fixed page that no longer holds its whole range leaves events off every page: say so.
+    const cut = page.cut || fixed && !page.complete;
+    let rows;
+    if (user.role === "parent") {
+      rows = await parentListRows(ctx, user._id, season._id, page.events);
+      if (chosen) {
+        const statuses = await participationByEvent(ctx, chosen._id, rows.map(row => row.event._id));
+        rows = rows.map(row => ({ ...row, participation: statuses.get(row.event._id)?.status ?? null }));
+      }
+    } else {
+      const student = (await linkedStudents(ctx, user))[0];
+      rows = student ? studentListRows(await studentEventViews(ctx, student, page.events)) : [];
+    }
+    return { rows, nextAfter: page.nextAfter, cut };
+  },
+});
 
 export const eventDetail = query({
   args: { eventId: v.id("events"), studentId: v.optional(v.id("students")) }, returns: eventDetailReturns,
@@ -155,6 +180,7 @@ export const studentFinances = query({
   },
 });
 
+/** @deprecated Kept unchanged for cached clients for one release; the Events list now reads participation from familyEventsPage. */
 export const studentDashboard = query({
   args: { studentId: v.id("students"), asOf: v.optional(v.number()) }, returns: v.any(),
   handler: async (ctx, args) => {
@@ -235,9 +261,11 @@ export const mentorReport = query({
     const events = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false)).take(200).then(rows => rows.sort((a, b) => a.startsAt - b.startsAt));
     const meetings = await ctx.db.query("attendanceMeetings").withIndex("by_seasonId_and_startsAt", q => q.eq("seasonId", season._id)).take(500);
     const report = [];
-    for (const student of students.filter(x => x.active)) {
-      const participation = await ctx.db.query("participants").withIndex("by_studentId", q => q.eq("studentId", student._id)).take(200);
-      report.push({ student: mentorStudent(student), attendance: await attendanceFor(ctx, student, meetings), events: events.filter(e => participation.some(p => p.eventId === e._id && p.status === "confirmed")).map(e => ({ id: e._id, name: e.name })) });
+    const active = students.filter(x => x.active);
+    // Confirmed sign-ups read once per listed event, not each student's whole (and cut) participation history.
+    const confirmed = await confirmedStudentsByEvent(ctx, events, active);
+    for (const student of active) {
+      report.push({ student: mentorStudent(student), attendance: await attendanceFor(ctx, student, meetings), events: events.filter(e => confirmed.get(e._id)?.has(student._id)).map(e => ({ id: e._id, name: e.name })) });
     }
     return report;
   },
@@ -285,20 +313,57 @@ async function hasActiveShift(ctx: QueryCtx, eventId: Id<"events">) {
   return rows.some(shift => !shift.archived);
 }
 
-/** Events a Coach or Travel Lead has something to complete for: only those with at least one requirement or team transport. */
+const readinessListedEvent = v.object({ _id: v.id("events"), name: v.string(), type: v.string(), startsAt: v.number(), endsAt: v.number(), requirements: v.array(v.string()), isPast: v.boolean(), hasStudents: v.boolean() });
+
+/** Deprecated: kept for clients cached from the previous release (returns the plain array); remove in a later PR. Use `readinessEventsList`. */
 export const readinessEvents = query({
   args: { asOf: v.number() },
-  returns: v.array(v.object({ _id: v.id("events"), name: v.string(), type: v.string(), startsAt: v.number(), endsAt: v.number(), requirements: v.array(v.string()), isPast: v.boolean(), hasStudents: v.boolean() })),
+  returns: v.array(readinessListedEvent),
   handler: async (ctx, args) => readinessEventsFor(ctx, await requireViewer(ctx), args),
 });
 
-/** Events with readiness to complete, for this actor (the signed-in viewer, or an assistant key's Coach). */
+/**
+ * Events a Coach or Travel Lead has something to complete for: only those with at least one requirement or team transport. At most
+ * READINESS_LIST_EVENTS events are read: the ones ending soonest from `asOf` on come first, then the most recent past ones fill what is left.
+ * `more` is true when events were left out, so the screen can say so.
+ */
+export const readinessEventsList = query({
+  args: { asOf: v.number() },
+  returns: v.object({ events: v.array(readinessListedEvent), more: v.boolean() }),
+  handler: async (ctx, args) => readinessEventsListFor(ctx, await requireViewer(ctx), args),
+});
+
+/** Events with readiness to complete, for this actor (the signed-in viewer, or an assistant key's Coach). Old behavior: the newest-ending 100 events. */
 export async function readinessEventsFor(ctx: QueryCtx, user: Doc<"appUsers">, args: { asOf: number }) {
     if (!isCoachOrTravelLead(user)) throw new ConvexError("Only a Coach or Travel Lead can see event readiness.");
     const season = await activeSeason(ctx);
-    const signingOpen = !(await permissionSigningPaused(ctx));
     // Newest-ending first so a long season keeps its upcoming and recent events; the list is re-sorted oldest-first below.
     const events = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false)).order("desc").take(READINESS_LIST_EVENTS);
+    return readinessListed(ctx, events, args.asOf);
+}
+
+/** Same list, but the soonest events first, with a signal when events were left out. */
+export async function readinessEventsListFor(ctx: QueryCtx, user: Doc<"appUsers">, args: { asOf: number }) {
+    if (!isCoachOrTravelLead(user)) throw new ConvexError("Only a Coach or Travel Lead can see event readiness.");
+    if (!Number.isFinite(args.asOf)) throw new ConvexError("The time to compare events against isn't a valid time.");
+    const season = await activeSeason(ctx);
+    // Upcoming (and running) events soonest first, so a long season never pushes the next event off the list. Past events only fill what is left, newest first.
+    // One row past the limit tells whether any were left out.
+    const upcoming = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false).gte("endsAt", args.asOf)).take(READINESS_LIST_EVENTS + 1);
+    let more = upcoming.length > READINESS_LIST_EVENTS;
+    const events = upcoming.slice(0, READINESS_LIST_EVENTS);
+    if (!more) {
+      const room = READINESS_LIST_EVENTS - events.length;
+      const past = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false).lt("endsAt", args.asOf)).order("desc").take(room + 1);
+      if (past.length > room) more = true;
+      events.push(...past.slice(0, room));
+    }
+    return { events: await readinessListed(ctx, events, args.asOf), more };
+}
+
+/** The listed events (those with something to complete), oldest start first. */
+async function readinessListed(ctx: QueryCtx, events: Doc<"events">[], asOf: number) {
+    const signingOpen = !(await permissionSigningPaused(ctx));
     const listed = [];
     for (const event of events) {
       if (event.cancelled) continue;
@@ -310,7 +375,7 @@ export async function readinessEventsFor(ctx: QueryCtx, user: Doc<"appUsers">, a
       // While signing is paused the form column is hidden, but the page still counts an unsigned form against readiness, so the list keeps the event too.
       const formsNotOpen = event.permissionRequired && !signingOpen;
       if (!columns.length && !event.transportEnabled && !formsNotOpen) continue;
-      listed.push({ _id: event._id, name: event.name, type: event.type, startsAt: event.startsAt, endsAt: event.endsAt, requirements: [...columns.map(column => column.label), ...(formsNotOpen ? ["Permission form (not open yet)"] : []), ...(event.transportEnabled ? ["Transport"] : [])], isPast: event.endsAt < args.asOf, hasStudents: (await ctx.db.query("participants").withIndex("by_eventId_and_status", q => q.eq("eventId", event._id).eq("status", "confirmed")).first()) !== null });
+      listed.push({ _id: event._id, name: event.name, type: event.type, startsAt: event.startsAt, endsAt: event.endsAt, requirements: [...columns.map(column => column.label), ...(formsNotOpen ? ["Permission form (not open yet)"] : []), ...(event.transportEnabled ? ["Transport"] : [])], isPast: event.endsAt < asOf, hasStudents: (await ctx.db.query("participants").withIndex("by_eventId_and_status", q => q.eq("eventId", event._id).eq("status", "confirmed")).first()) !== null });
     }
     return listed.sort((a, b) => a.startsAt - b.startsAt);
 }

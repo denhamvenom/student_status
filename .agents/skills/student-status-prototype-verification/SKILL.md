@@ -5,7 +5,7 @@ description: Compare Student Status screens with the preserved design prototype 
 
 # Student Status prototype verification
 
-Read HANDOFF.md first, then applicable AGENTS.md and task-relevant visual evidence in CHANGELOG.md or docs/releases/. Read docs/BACKLOG.md only for visual work related to an item there. Locate the immutable design reference through those documents. Apply latest explicit user decisions before Flow index v2 changes, prototype screens, shared copy/options and tokens. Added features inherit the prototype's patterns; do not invent missing data or actions to imitate reference fixtures.
+Read HANDOFF.md first, then applicable CLAUDE.md and task-relevant visual evidence in CHANGELOG.md or docs/releases/. Read docs/BACKLOG.md only for visual work related to an item there. Locate the immutable design reference through those documents. Apply latest explicit user decisions before Flow index v2 changes, prototype screens, shared copy/options and tokens. Added features inherit the prototype's patterns; do not invent missing data or actions to imitate reference fixtures.
 
 ## Select and compare
 

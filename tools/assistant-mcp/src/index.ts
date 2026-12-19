@@ -75,7 +75,7 @@ tool("whoami", {
 tool<{ category?: string }>("list_operations", {
   title: "List operations",
   description: "Lists what this key may do in Venom Status: each operation's name, what it does, the arguments it takes, and whether changes need the Coach's approval. Only operations the key is allowed to use are listed. Call this before run_operation.",
-  inputSchema: { category: z.string().optional().describe("Only show this area: roster, first, events, attendance, permissions, rooms, fees, funds, health or announcements.") },
+  inputSchema: { category: z.string().optional().describe("Only show this area: roster, first, events, attendance, permissions, rooms, fees, funds, health, announcements or volunteering.") },
 }, ({ category }) => guarded(config => callApi(config, "GET", "/operations"), value => {
   if (!category || !value || typeof value !== "object") return value;
   const operations = (value as { operations?: { category?: string }[] }).operations ?? [];

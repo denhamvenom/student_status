@@ -1,0 +1,15 @@
+/* Development sign-in panel. Imported only by DeveloperSignIn.tsx, so it is not in production builds. */
+.dev-panel { margin-top: 48px; max-width: 420px; padding: 20px; border: 1px solid rgba(255, 255, 255, .28); border-radius: var(--r-card); background: rgba(255, 255, 255, .06); }
+.dev-panel h2 { font-size: var(--fs-md); color: #fff; margin-bottom: 4px; }
+.dev-panel > p { font-size: 13px; line-height: 1.5; color: #ded9e6; }
+.dev-panel label { display: block; margin: 16px 0 6px; font-size: 13px; font-weight: 600; color: #fff; }
+.dev-panel input { width: 100%; height: var(--ctl); min-height: 44px; padding: 0 12px; border: 1px solid #b9b0c4; border-radius: var(--r); background: #fff; color: #1F1F23; font: inherit; }
+.dev-panel input:disabled { opacity: .7; }
+.dev-panel .accounts { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+.dev-panel .account-choice { display: flex; flex-direction: column; gap: 4px; }
+.dev-panel .account-choice button { min-height: 44px; padding: 8px 16px; border: 1px solid rgba(255, 255, 255, .55); border-radius: var(--r); background: transparent; color: #fff; font-weight: 600; font-size: var(--fs-sm); text-align: center; transition: background .18s ease-out; }
+.dev-panel .account-choice button:hover:not(:disabled) { background: rgba(255, 255, 255, .1); }
+.dev-panel .account-choice button:disabled { opacity: .7; cursor: default; }
+.dev-panel .account-choice p { font-size: 12px; line-height: 1.4; color: #c6c0cd; }
+.dev-panel .problem { margin-top: 12px; font-size: 13px; line-height: 1.5; color: #fff; }
+.dev-panel .problem::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #F87171; margin-right: 8px; }

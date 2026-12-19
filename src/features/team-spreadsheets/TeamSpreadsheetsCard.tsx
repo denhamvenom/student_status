@@ -79,6 +79,7 @@ export function TeamSpreadsheetsCard({ coach }: { coach: boolean }) {
   const shared = commonProblem([...status.files, ...status.events.flatMap(event => event.files)])
   const shownEvents = allEvents ? status.events : status.events.slice(0, EVENTS_SHOWN)
   const skipped = !running && status.run ? status.run.skipped : 0
+  const eventsCut = !running && !!status.run?.eventsCut
   const partial = !running && status.run?.state === 'partial'
   const archive = status.archive
   const archiveLine = archive ? (archive.state === 'done' ? copy.archived(archive.label) : archive.state === 'partial' ? copy.archivePartial : copy.archiveSkipped) : null
@@ -104,12 +105,14 @@ export function TeamSpreadsheetsCard({ coach }: { coach: boolean }) {
           <ul className={styles.files} aria-label={copy.filesHeading}>{status.files.map(file => <FileItem key={file.kind} file={file} shared={!!shared} />)}</ul>
           {archiveLine && <p role="status" className={archive?.state === 'done' ? styles.muted : styles.problem}>{archiveLine}</p>}
           {skipped > 0 && <p role="status" className={styles.muted}>{copy.tooMany(skipped)}</p>}
+          {eventsCut && <p role="status" className={styles.muted}>{copy.tooManyEvents}</p>}
           {status.events.length > 0 && <section className={styles.group} aria-labelledby="team-spreadsheets-events">
             <div className={styles.row}>
               <h3 id="team-spreadsheets-events" className={styles.groupHeading}>{copy.eventsHeading}</h3>
               <span className={styles.muted}>{copy.eventsCount(status.events.length)}</span>
             </div>
             <ul className={styles.files} aria-label={copy.eventsHeading}>{shownEvents.map(event => <EventItem key={event.eventId} event={event} shared={!!shared} />)}</ul>
+            {status.eventsMore && <p role="status" className={styles.muted}>{copy.eventsCut(status.events.length)}</p>}
             {status.events.length > EVENTS_SHOWN && <div className={styles.actions}><Button type="button" variant="outline" aria-expanded={allEvents} onClick={() => setAllEvents(open => !open)}>{allEvents ? copy.showFewerEvents : copy.showAllEvents(status.events.length)}</Button></div>}
           </section>}
           {coach && <>

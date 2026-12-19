@@ -31,3 +31,5 @@ Previous Student Status Worker: c086729f-2046-4e6f-a480-0a4971724ec7. Previous m
 ## Security note from this session
 
 While checking production settings, a command meant to list setting names also printed fragments of a multi-line private key value (JWT_PRIVATE_KEY or TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_PRIVATE_KEY) into the working session transcript. Nothing was committed or published. Rotation was recommended to the owner; status is recorded in HANDOFF.md.
+
+(Update 2026-12-17: the owner keeps this status outside the repo.)

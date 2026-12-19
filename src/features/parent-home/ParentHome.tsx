@@ -5,14 +5,16 @@ import type { Id } from '../../../convex/_generated/dataModel'
 import { AskCoachButton } from '@/AskCoachButton'
 import { SetupWizard, type SetupStart } from '@/SetupWizard'
 import { TaskSheetEmailContext } from '@/features/student-home/tiles/TaskSheet'
+import { homeCopy } from '../student-home/copy'
 import { chicagoDateKey } from '../student-home/format'
 import { useNow } from '../student-home/useNow'
-import { toAgendaEvents, type ListedEventRow } from '../student-home/agenda'
+import { useAgendaEvents, useLegacyEvents } from '../student-home/useHomeAgenda'
 import type { ParentHomeFinance, ParentHomeSummary, ParentPinnedAnnouncement } from './contract'
 import { ParentHomeView, type ParentHomeSource } from './ParentHomeView'
 import { FinishSetupCard } from './FinishSetupCard'
 import { ParentRoomStatus } from './ParentRoomStatus'
 import { setupOpen, type SetupNext } from './logic'
+import { ParentVolunteer } from '@/features/volunteer/parent/ParentVolunteer'
 
 type Loadable<T> = T | Error | undefined
 const none: ReadonlySet<ParentHomeSource> = new Set()
@@ -44,21 +46,22 @@ export function ParentHome({ studentId, studentName, email }: { studentId: Id<'s
     summary: { query: api.studentHome.parentSummary, args: { studentId, asOfDay, asOf: now } },
     announcements: { query: api.announcements.pinnedForParentHome, args: {} },
     finance: { query: api.dashboardReports.familyFinance, args: { studentId } },
-    events: { query: api.app.listEvents, args: {} },
     }
     return Object.fromEntries(Object.entries(all).filter(([source]) => !paused.has(source as ParentHomeSource)))
   }, [studentId, asOfDay, now, paused])
   const results = useQueries(queries)
-  const rows = results.events as Loadable<ListedEventRow[]>
-  const events = useMemo(() => rows === undefined || rows instanceof Error ? rows : toAgendaEvents(rows), [rows])
-  const retry = useCallback((source: ParentHomeSource) => setPaused(previous => new Set([...previous, source])), [])
+  // Next and This week come with the summary (`agenda`); an older backend has none, and then Home reads app.listEvents as before.
+  const summary = results.summary as Loadable<ParentHomeSummary>
+  const events = useAgendaEvents(summary, useLegacyEvents(summary, paused.has('events')))
+  const retry = useCallback((source: ParentHomeSource) => setPaused(previous => new Set([...previous, source, ...(source === 'events' ? ['summary' as const] : [])])), [])
   const openSetup = useCallback((step?: SetupStart['step']) => setFlow({ student: studentId, step: step ?? null }), [studentId])
   const closeSetup = useCallback(() => { setFlow(null); setRefresh(value => value + 1) }, [])
   if (flow) return <div role="dialog" aria-modal="true" aria-label="Finish setup" className="fixed inset-0 z-50 overflow-y-auto bg-background"><SetupWizard role="parent" start={flow} accountEmail={email} onExit={closeSetup} /></div>
   const setupIsOpen = setupOpen(setupNext)
   return <div className="flex min-w-0 flex-col gap-3 md:mx-auto md:max-w-[720px] lg:max-w-none">
     {setupIsOpen && setupNext && <FinishSetupCard studentName={studentName} next={setupNext} onOpen={() => openSetup()} />}
-    <TaskSheetEmailContext.Provider value={email}><ParentHomeView studentName={studentName} now={now} summary={results.summary as Loadable<ParentHomeSummary>} announcements={results.announcements as Loadable<ParentPinnedAnnouncement[]>} finance={results.finance as Loadable<ParentHomeFinance>} events={events} retry={retry} setupOpen={setupIsOpen} setupNext={setupNext} firstLinkReady={firstLinkReady} onOpenSetup={openSetup} renderRoomStatus={eventId => <ParentRoomStatus eventId={eventId as Id<'events'>} studentId={studentId} studentName={studentName} />} /></TaskSheetEmailContext.Provider>
+    <TaskSheetEmailContext.Provider value={email}><ParentHomeView studentName={studentName} now={now} summary={summary} announcements={results.announcements as Loadable<ParentPinnedAnnouncement[]>} finance={results.finance as Loadable<ParentHomeFinance>} events={events} retry={retry} setupOpen={setupIsOpen} setupNext={setupNext} firstLinkReady={firstLinkReady} onOpenSetup={openSetup} renderRoomStatus={eventId => <ParentRoomStatus eventId={eventId as Id<'events'>} studentId={studentId} studentName={studentName} />} volunteer={<ParentVolunteer now={now} />} /></TaskSheetEmailContext.Provider>
+    {summary && !(summary instanceof Error) && summary.eventsCut && <p className="m-0 text-[14px] text-vs-text-2">{homeCopy.agenda.cut}</p>}
     <div><AskCoachButton email={email} /></div>
   </div>
 }

@@ -285,8 +285,8 @@ describe("parent with staff access", () => {
     const asParent = f.t.withIdentity({ subject: `${ids.auth}|${ids.parentSession}` });
     for (const who of [asLead, asParent]) {
       const categories = (await who.query(api.notifications.getMyPreferences, {})).map(p => p.category);
-      // A Parent with staff access counts as a Mentor too, so "Meetings and events" is listed.
-      expect(categories).toEqual(["schedule", "announcements", "forms", "events", "money", "travel", "staff", "mentorEvents"]);
+      // A Parent with staff access counts as a Mentor too, so "Meetings and events" is listed, and as a Parent, so is "Volunteering".
+      expect(categories).toEqual(["schedule", "announcements", "forms", "events", "money", "travel", "staff", "mentorEvents", "volunteer"]);
     }
     await asLead.mutation(api.notifications.setCategoryEnabled, { category: "forms", enabled: false });
     expect((await asParent.query(api.notifications.getMyPreferences, {})).find(p => p.category === "forms")?.enabled).toBe(false);

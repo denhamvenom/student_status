@@ -1,0 +1,18 @@
+{
+  "id": "/",
+  "name": "Denham Venom · Venom Media",
+  "short_name": "Venom Media",
+  "description": "Team 8044 social media posts: write, review and schedule.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#461D7C",
+  "background_color": "#461D7C",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

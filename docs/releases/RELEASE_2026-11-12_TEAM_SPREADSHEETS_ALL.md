@@ -2,6 +2,8 @@
 
 **Status: prepared on branch `feat/team-spreadsheets-all`; not merged and not deployed.** Production needs the owner's approval. The merge commit, deploy time and production checks go in the PR and HANDOFF.md after release.
 
+(Update 2026-12-17: merged as PR #93, `826e5e8`, 2026-11-12. The deploy time and production checks were not recorded here or in HANDOFF.md; production state not recorded; VERIFY.)
+
 | Item | Value |
 | --- | --- |
 | Commits | `4963183` (nine more kinds), `7e4eaf5` (integrate all kinds, plain not-ready messages, season archiving), `e9e4758` (generated API types), plus the council-fix commit(s) recorded in the PR |

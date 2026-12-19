@@ -17,13 +17,17 @@
     "dev:timeclock": "bun run --cwd apps/timeclock dev",
     "check:timeclock": "bun run --cwd apps/timeclock check",
     "build:timeclock": "bun run --cwd apps/timeclock build",
-    "cloudflare:timeclock": "bun run --cwd apps/timeclock cloudflare:check"
+    "cloudflare:timeclock": "bun run --cwd apps/timeclock cloudflare:check",
+    "dev:media": "bun run --cwd apps/media dev",
+    "check:media": "bun run --cwd apps/media check",
+    "build:media": "bun run --cwd apps/media build",
+    "cloudflare:media": "bun run --cwd apps/media cloudflare:check"
   },
   "dependencies": {
     "@auth/core": "^0.41.3",
     "@base-ui/react": "^1.9.0",
     "@convex-dev/aggregate": "^0.3.2",
-    "@convex-dev/auth": "^0.0.96",
+    "@convex-dev/auth": "^0.0.100",
     "@convex-dev/rate-limiter": "^0.4.2",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource/anton": "^5.3.0",
@@ -63,9 +67,12 @@
     "tailwindcss": "^4.3.3",
     "typescript": "6",
     "typescript-eslint": "^8.71.1",
-    "vite": "^8.3.4",
+    "vite": "^8.4.4",
     "vitest": "^5.0.3",
     "wrangler": "^4.149.0"
+  },
+  "overrides": {
+    "@convex-dev/auth": "0.0.100"
   },
   "workspaces": [
     "apps/*"

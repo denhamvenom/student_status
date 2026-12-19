@@ -10,13 +10,13 @@ describe("spreadsheet kind registry", () => {
   it("puts each planned kind in its agreed folder and scope", () => {
     const placed = Object.fromEntries(Object.values(SHEET_REGISTRY).map(entry => [entry.definition.kind, `${entry.definition.scope}/${entry.definition.folder}`]));
     expect(placed).toEqual({
-      studentRoster: "team/general", shirtSizes: "team/general", adultRoster: "team/general", drivers: "team/general", readiness: "team/general", attendance: "team/general",
+      studentRoster: "team/general", shirtSizes: "team/general", adultRoster: "team/general", drivers: "team/general", readiness: "team/general", attendance: "team/general", volunteers: "team/general",
       money: "team/money", health: "team/health", event: "event/events", eventFees: "event/money", eventTravelEmergency: "event/health",
     });
   });
   it("lists every ready kind by scope, in registry order, and skips a kind that is not ready", () => {
     const names = (scope: "team" | "event") => readySheetKinds(scope).map(definition => definition.kind);
-    expect(names("team")).toEqual(["studentRoster", "shirtSizes", "adultRoster", "drivers", "readiness", "attendance", "money", "health"]);
+    expect(names("team")).toEqual(["studentRoster", "shirtSizes", "adultRoster", "drivers", "readiness", "attendance", "volunteers", "money", "health"]);
     expect(names("event")).toEqual(["event", "eventFees", "eventTravelEmergency"]);
     const drivers = SHEET_REGISTRY.drivers.definition;
     drivers.ready = false;
