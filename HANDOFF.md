@@ -40,6 +40,6 @@ December 18, 2026 | main `822a9c2`
 ## Next
 
 - Efficiency Phase 2 awaits the owner's go-ahead (the D-8 production calibration goes with it). Phases 3 to 5 are not approved yet.
-- Phase 1 is released. Remove the four deprecated functions in a later PR, once old copies of the app are gone: `attendanceOperations.workspace`, `withdrawals.wholeTeamLeaveNotices`, `app.readinessEvents`, `app.studentDashboard`.
+- Phase 1 is released. The four deprecated functions (`attendanceOperations.workspace`, `withdrawals.wholeTeamLeaveNotices`, `app.readinessEvents`, `app.studentDashboard`) are removed in the perf/remove-deprecated-functions PR (pending merge and deploy).
 - Media package follow-up: move `@convex-dev/auth` in `apps/media` to ^0.0.100 (the root `overrides` entry covers it until then).
 - The owner picks other work from docs/BACKLOG.md.

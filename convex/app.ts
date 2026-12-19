@@ -14,12 +14,8 @@ import { effectiveChargeCents } from "./lib/chargeObligation";
 import { activeShifts, checkoffRequirements, eventShiftSignups, shiftMinimum } from "./lib/eventSignupExtras";
 import { chargeCurrency } from "../src/lib/charge-money";
 import { coverageFor } from "./lib/permissionCoverage";
-import { fieldTripApproved } from "../src/lib/field-trip-approved";
-import { v2SigningAllowed } from "./lib/permissionSigningMode";
 import { permissionSigningPaused } from "./lib/permissionSigningMode";
 import { transportSummary } from "./travel";
-import { age18, firstStatus } from "./firstRegistration";
-import { studentSetupCompleteFor } from "./setupWizard";
 import { operatingRole } from "./lib/access";
 import { queueJoinRequestDigest } from "./lib/notificationTriggers";
 import { clearJoinAttempts, codeLimiter, googleRequiredForStudents, joinAttemptsLocked, recordFailedJoinAttempt, usableTeamCode } from "./lib/invitationCodes";
@@ -90,7 +86,7 @@ const EVENTS_PAGE_ERROR = "Events could not load. Reload the page and try again.
  * browser also sends `through` (the next page's `after`), so every loaded page keeps fixed bounds: an event added or moved while
  * the list is open lands on exactly one page. A fixed page that no longer fits EVENT_WINDOW_LIMIT events reports `cut`.
  * Visibility is app.listEvents' rule. `participation` is the Student's own signup, or for a Parent the signup of `studentId`
- * (a linked student), so the list no longer needs app.studentDashboard.
+ * (a linked student), so the list needs no separate per-student query.
  */
 export const familyEventsPage = query({
   args: { asOfDay: v.string(), studentId: v.optional(v.id("students")), after: v.optional(v.number()), through: v.optional(v.number()) },
@@ -172,65 +168,6 @@ export const studentFinances = query({
   },
 });
 
-/** @deprecated Kept unchanged for cached clients for one release; the Events list now reads participation from familyEventsPage. */
-export const studentDashboard = query({
-  args: { studentId: v.id("students"), asOf: v.optional(v.number()) }, returns: v.any(),
-  handler: async (ctx, args) => {
-    const user = await requireViewer(ctx);
-    const student = await studentAccess(ctx, user, args.studentId);
-    const season = await activeSeason(ctx);
-    if (student.seasonId !== season._id) throw new ConvexError("This student is from an earlier season. Reload to see the current roster.");
-    const finance = await financeFor(ctx, student._id);
-    const events = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false)).take(200).then(rows => rows.sort((a, b) => a.startsAt - b.startsAt));
-    const participations = await ctx.db.query("participants").withIndex("by_studentId", q => q.eq("studentId", student._id)).take(200);
-    const rows = [];
-    const todos: { eventId: Doc<"events">["_id"] | null; eventName: string; label: string; dueAt: number | null; href: string | null; responsible: "student" | "parent" | "coach"; blocked: boolean }[] = [];
-    const studentSetupComplete = await studentSetupCompleteFor(ctx, student);
-    const parentProfileComplete = !!student.consentProfileV2CompletedAt;
-    const activeVersion = season.activePermissionVersionId ? await ctx.db.get(season.activePermissionVersionId) : null;
-    const signingAvailable = user.role === "parent" && activeVersion?.formFormat === 2 && activeVersion.version === fieldTripApproved.templateVersion && await v2SigningAllowed(ctx, student._id, user._id);
-    const signingPaused = await permissionSigningPaused(ctx);
-    if (!studentSetupComplete) todos.push({eventId: null, eventName: "Student setup", label: user.role === "student" ? "Finish your student setup" : "Student setup needs to be finished by the student", dueAt: null, href: user.role === "student" ? "/setup" : null, responsible: "student", blocked: user.role !== "student"});
-    if (!parentProfileComplete) todos.push({eventId: null, eventName: "Health information", label: user.role === "parent" ? "Finish health information" : "A parent needs to finish health information", dueAt: null, href: user.role === "parent" ? "/setup" : null, responsible: "parent", blocked: user.role !== "parent"});
-    const firstRegistrationState = await firstStatus(ctx, student._id);
-    const adultStudent = user.role === "student" && args.asOf !== undefined && Number.isFinite(args.asOf) && age18((await ctx.db.query("setupDrafts").withIndex("by_studentId",q=>q.eq("studentId",student._id)).unique())?.dateOfBirth ?? student.consentProfileV2?.dateOfBirth, args.asOf);
-    if (firstRegistrationState !== "verified") {
-      const waiting=firstRegistrationState==="awaitingVerification";
-      todos.push({eventId:null,eventName:"FIRST registration and Consent & Release",label:waiting?"FIRST registration awaits Coach verification":user.role==="parent"||adultStudent?"Complete FIRST registration and Consent & Release":"Your parent completes FIRST registration.",dueAt:null,href:waiting||user.role==="student"&&!adultStudent?null:"/setup",responsible:waiting?"coach":adultStudent?"student":"parent",blocked:waiting||user.role==="student"&&!adultStudent});
-    }
-    for (const event of events) {
-      const participation = participations.find(x => x.eventId === event._id)?.status ?? null;
-      if (event.archived || event.cancelled || (!participation && event.signupMode === "assigned")) continue;
-      const readiness = await studentReadiness(ctx, event, student);
-      const visibleReadiness = user.role === "parent" && await permissionSigningPaused(ctx) && readiness.state === "open" ? {...readiness, open: readiness.open.filter(item => item !== READINESS_PERMISSION), state: readiness.open.every(item => item === READINESS_PERMISSION) ? "notApplicable" as const : readiness.state} : readiness;
-      rows.push({ event: user.role === "student" || user.role === "parent" ? familyEvent(event) : event, participation, readiness: visibleReadiness });
-      if (participation === "confirmed" && readiness.state === "open") {
-        const custom = await ctx.db.query("requirements").withIndex("by_eventId", q => q.eq("eventId", event._id)).take(100);
-        for (const item of readiness.open) {
-          if (event.type === "Competition" && item === "FIRST registration and Consent & Release") continue;
-          if (item === READINESS_PERMISSION) {
-            if (signingPaused && user.role === "parent") continue;
-            const coverage = await coverageFor(ctx, student._id, event._id);
-            const waiting = coverage?.state === "pending" && coverage.signatureRequestedAt === undefined;
-            const readyToPrepare = studentSetupComplete && parentProfileComplete && !waiting && signingAvailable;
-            const label = waiting ? "Permission form submitted; waiting for Coach review" : !studentSetupComplete ? "Permission form waits for student setup" : !parentProfileComplete ? "Permission form waits for the health and contact profile" : user.role === "parent" && !signingAvailable ? "Permission signing is not available yet; ask a Coach" : user.role === "parent" ? "Review and sign the permission form" : "A parent or legal guardian needs to complete the permission form when available";
-            todos.push({eventId: event._id, eventName: event.name, label, dueAt: event.startsAt, href: user.role === "parent" && readyToPrepare ? "/forms" : null, responsible: waiting || user.role === "parent" && !signingAvailable ? "coach" : "parent", blocked: !readyToPrepare || user.role !== "parent"});
-            continue;
-          }
-          const staff = item === "Season fee maintenance is not complete" || item === "Financial records require review or are updating" || item === "Event financial records require review" || item === "Event requirements require review";
-          const studentOnly = item === "FIRST registration" || item === "Room selection";
-          const responsible = staff ? "coach" as const : studentOnly ? "student" as const : item === "Required payment" ? "parent" as const : "student" as const;
-          const blocked = staff || user.role !== responsible;
-          const label = item === "FIRST registration" && user.role === "parent" ? "Student needs to finish FIRST registration" : item === "Room selection" && user.role === "parent" ? "Student needs to choose room preferences" : item === READINESS_SHIFTS ? (user.role === "parent" ? "Student needs to pick shifts" : "Pick your shifts") : item === "Required payment" && user.role === "student" ? "Parent or guardian needs to review the payment due" : item;
-          const href = blocked ? null : item === "Required payment" ? "/finances" : item === "Room selection" ? `/events/${event._id}/rooming` : item === READINESS_SHIFTS ? `/events/${event._id}#my-signup` : `/events/${event._id}`;
-          todos.push({eventId: event._id, eventName: event.name, label, dueAt: custom.find(x => x.label === item)?.dueAt ?? event.startsAt, href, responsible, blocked});
-        }
-      }
-    }
-    return { student: publicStudent(student), money: finance.summary, events: rows, attendance: await attendanceFor(ctx, student), todos };
-  },
-});
-
 export const teamRoster = query({
   args: {}, returns: v.any(),
   handler: async ctx => {
@@ -307,13 +244,6 @@ async function hasActiveShift(ctx: QueryCtx, eventId: Id<"events">) {
 
 const readinessListedEvent = v.object({ _id: v.id("events"), name: v.string(), type: v.string(), startsAt: v.number(), endsAt: v.number(), requirements: v.array(v.string()), isPast: v.boolean(), hasStudents: v.boolean() });
 
-/** Deprecated: kept for clients cached from the previous release (returns the plain array); remove in a later PR. Use `readinessEventsList`. */
-export const readinessEvents = query({
-  args: { asOf: v.number() },
-  returns: v.array(readinessListedEvent),
-  handler: async (ctx, args) => readinessEventsFor(ctx, await requireViewer(ctx), args),
-});
-
 /**
  * Events a Coach or Travel Lead has something to complete for: only those with at least one requirement or team transport. At most
  * READINESS_LIST_EVENTS events are read: the ones ending soonest from `asOf` on come first, then the most recent past ones fill what is left.
@@ -324,15 +254,6 @@ export const readinessEventsList = query({
   returns: v.object({ events: v.array(readinessListedEvent), more: v.boolean() }),
   handler: async (ctx, args) => readinessEventsListFor(ctx, await requireViewer(ctx), args),
 });
-
-/** Events with readiness to complete, for this actor (the signed-in viewer, or an assistant key's Coach). Old behavior: the newest-ending 100 events. */
-export async function readinessEventsFor(ctx: QueryCtx, user: Doc<"appUsers">, args: { asOf: number }) {
-    if (!isCoachOrTravelLead(user)) throw new ConvexError("Only a Coach or Travel Lead can see event readiness.");
-    const season = await activeSeason(ctx);
-    // Newest-ending first so a long season keeps its upcoming and recent events; the list is re-sorted oldest-first below.
-    const events = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false)).order("desc").take(READINESS_LIST_EVENTS);
-    return readinessListed(ctx, events, args.asOf);
-}
 
 /** Same list, but the soonest events first, with a signal when events were left out. */
 export async function readinessEventsListFor(ctx: QueryCtx, user: Doc<"appUsers">, args: { asOf: number }) {
