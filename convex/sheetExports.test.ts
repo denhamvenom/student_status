@@ -1023,6 +1023,82 @@ describe("per-event spreadsheets", () => {
     expect([run.total, run.skipped]).toEqual([150, 12]);
     expect((await f.coach.query(api.sheetExports.status, {})).run).toMatchObject({ total: 150, skipped: 12 });
   });
+
+  it("keeps every current event on the card and the most recently updated finished ones when 250 old files exist, and says more are left", async () => {
+    enable(SHEET_REGISTRY.event.definition);
+    const f = await fixture();
+    // 250 finished events with a file each (file index i updated at 1000 + i), then one current event with its file.
+    await f.t.run(async ctx => {
+      for (let index = 0; index < 250; index++) {
+        const eventId = await ctx.db.insert("events", { seasonId: f.ids.season, name: `Finished ${index}`, type: "Competition", startsAt: NOW - 60 * DAY + index * 3600_000, endsAt: NOW - 59 * DAY + index * 3600_000, destination: "Synthetic Arena", travel: "Charter Bus", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: true });
+        await ctx.db.insert("sheetExportFiles", { seasonId: f.ids.season, kind: "event", eventId, folder: "events", folderId: FOLDERS.events, name: `old ${index}`, spreadsheetId: `sheet-old-${index}`, tabs: [], frozen: true, updatedAt: 1000 + index });
+      }
+    });
+    const current = await addEvent(f, "Synthetic Regional", 5);
+    await f.t.run(ctx => ctx.db.insert("sheetExportFiles", { seasonId: f.ids.season, kind: "event", eventId: current, folder: "events", folderId: FOLDERS.events, name: "current", spreadsheetId: "sheet-current", tabs: [], frozen: false, updatedAt: NOW }));
+    const status = await f.coach.query(api.sheetExports.status, {});
+    expect(status.events).toHaveLength(60);
+    expect(status.events[0]).toMatchObject({ eventId: current, current: true, files: [expect.objectContaining({ kind: "event", name: "current" })] });
+    // The 59 finished events that fit are the newest ones (Finished 249 down to Finished 191), newest first.
+    expect(status.events.slice(1).map(event => event.eventName)).toEqual(Array.from({ length: 59 }, (_, index) => `Finished ${249 - index}`));
+    expect(status.events.slice(1).every(event => !event.current && event.files[0].name !== null)).toBe(true);
+    expect(status.eventsMore).toBe(true);
+  });
+
+  it("says more are left when 60 current events fill the card and a finished event has a file", async () => {
+    enable(SHEET_REGISTRY.event.definition);
+    const f = await fixture();
+    for (let index = 0; index < 60; index++) await addEvent(f, `Current ${index}`, 1 + index / 100);
+    const finished = await addEvent(f, "Finished event", -30, { archived: true });
+    await f.t.run(ctx => ctx.db.insert("sheetExportFiles", { seasonId: f.ids.season, kind: "event", eventId: finished, folder: "events", folderId: FOLDERS.events, name: "finished", spreadsheetId: "sheet-finished", tabs: [], frozen: true, updatedAt: 1000 }));
+    const status = await f.coach.query(api.sheetExports.status, {});
+    expect(status.events).toHaveLength(60);
+    expect(status.events.every(event => event.current)).toBe(true);
+    expect(status.eventsMore).toBe(true);
+  });
+
+  it("says more are left when newer archived files fill the read and push a finished event's file out of it", async () => {
+    enable(SHEET_REGISTRY.event.definition);
+    const f = await fixture();
+    await addEvent(f, "Synthetic Regional", 5);
+    const finished = await addEvent(f, "Finished event", -30, { archived: true });
+    await f.t.run(async ctx => {
+      await ctx.db.insert("sheetExportFiles", { seasonId: f.ids.season, kind: "event", eventId: finished, folder: "events", folderId: FOLDERS.events, name: "finished", spreadsheetId: "sheet-finished", tabs: [], frozen: true, updatedAt: 1000 });
+      // 61 archived files, all newer: the card's read of the newest files comes back full of rows it cannot list.
+      for (let index = 0; index < 61; index++) {
+        const eventId = await ctx.db.insert("events", { seasonId: f.ids.season, name: `Archived ${index}`, type: "Competition", startsAt: NOW - 90 * DAY, endsAt: NOW - 89 * DAY, destination: "Synthetic Arena", travel: "Charter Bus", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: true });
+        await ctx.db.insert("sheetExportFiles", { seasonId: f.ids.season, kind: "event", eventId, folder: "events", folderId: FOLDERS.events, name: `archived ${index}`, spreadsheetId: `sheet-archived-${index}`, tabs: [], frozen: true, updatedAt: 5000 + index, archivedAt: 6000 });
+      }
+    });
+    const status = await f.coach.query(api.sheetExports.status, {});
+    expect(status.events.map(event => event.eventName)).toEqual(["Synthetic Regional"]);
+    expect(status.eventsMore).toBe(true);
+  });
+
+  it("lists every event and does not say more are left when few exist", async () => {
+    enable(SHEET_REGISTRY.event.definition);
+    const f = await fixture();
+    await addEvent(f, "Synthetic Regional", 5);
+    expect(await f.coach.query(api.sheetExports.status, {})).toMatchObject({ eventsMore: false, run: null });
+  });
+
+  it("records on the run, and shows on the card, that more events were in the window than one update reads", async () => {
+    enable(SHEET_REGISTRY.event.definition);
+    const f = await fixture();
+    await f.t.run(async ctx => {
+      for (let index = 0; index < 501; index++) await ctx.db.insert("events", {
+        seasonId: f.ids.season, name: `Event ${index}`, type: "Competition", startsAt: NOW + DAY + index * 60_000, endsAt: NOW + DAY + index * 60_000 + 3600_000, destination: "Synthetic Arena", travel: "Charter Bus",
+        overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false,
+      });
+    });
+    await f.coach.mutation(api.sheetExports.requestUpdate, {});
+    const run = (await latestRun(f))!;
+    expect(run.pending).toHaveLength(150);
+    expect(run.eventsCut).toBe(true);
+    const status = await f.coach.query(api.sheetExports.status, {});
+    expect(status.run).toMatchObject({ eventsCut: true });
+    expect(status.eventsMore).toBe(true);
+  });
 });
 
 describe("a season switch while an update runs", () => {

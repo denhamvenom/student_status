@@ -639,6 +639,14 @@ describe("assistant operations: what reads send (owner decision, December 2, 202
     for (const value of PRIVATE) expect(text).not.toContain(value);
   });
 
+  it("events.readinessList says whether some events were left out", async () => {
+    const f = await fixture();
+    const token = await f.newKey(ALL_WRITE, "all");
+    const result = (await f.runOp(token, "events.readinessList", {})).body.result as { items: unknown[]; moreNotListed: boolean };
+    expect(Array.isArray(result.items)).toBe(true);
+    expect(result.moreNotListed).toBe(false);
+  });
+
   it("sends a student's record with names and the parent's name only", async () => {
     const f = await fixture();
     const token = await f.newKey({ roster: "read" }, "all");
