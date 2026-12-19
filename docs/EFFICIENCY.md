@@ -73,3 +73,29 @@ Run these before closing a Phase 2 or later pull request, and every quarter. The
 - **(b) Query arguments that follow the clock.** `git grep -n -E "asOf: ?now|useNow\(|Date\.now\(\)" -- src apps/timeclock/src`. On changed lines only: the same `git diff -U0 origin/main -- src apps/timeclock/src | grep -E '^\+.*(pattern)'` idea. A time in a query argument makes Convex re-run the query every time it changes. Use a Chicago day or a server-given "next change at" time instead.
 - **(c) Crons more often than daily.** Each one must stop early, with a cheap read, when nothing changed. Read `convex/crons.ts` and the first lines of each handler.
 - **(d) Bundle size budget.** A build check that fails when sign-in JavaScript passes about 200 kB gzip, a role home 400 kB or VenomTime 140 kB. Planned as P5-2; until it exists, compare the Vite output with these numbers by hand.
+
+## Re-score, 2026-12-19 (after Phase 1)
+
+Scored with rubric v1.1, unchanged, on origin/main `eb51acc` (Phase 1 PRs #130 to #138, docs #139, and the state-machine PRs #95 and #96). The working files (scratch read-cost tests, logs, per-finding table) are kept by the lead and are not in Git.
+
+| | Venom Status | VenomTime | Overall |
+|---|---:|---:|---:|
+| Baseline (2026-12-18) | 71.6 | 86.6 | 79.1 |
+| Phase 1 projection | 74.9 | 88.0 | 81.4 |
+| **Re-score** | **74.8** | **88.5** | **81.7** |
+
+| Area | VS baseline | VS projection | **VS now** | VT baseline | VT projection | **VT now** |
+|---|---:|---:|---:|---:|---:|---:|
+| Database and backend | 84.1 | 88.9 | **87.3** | 88.9 | 91.1 | **91.1** |
+| Loading | 55.8 | 57.5 | **57.5** | 87.3 | 89.4 | **89.4** |
+| Client runtime | 52.5 | 58.7 | **58.7** | 84.4 | 84.4 | **84.4** |
+| Code health | 80.7 | 80.7 | **83.4** | 82.7 | 82.7 | **85.5** |
+
+Main differences from the projection:
+- **Venom Status database 1.6 lower.** `studentHome.summary` and `app.listEvents` did not get cheaper (the plan scored them as fixed). Home's gain is that it no longer runs a second events read beside the summary (about 311 to 156 documents per re-run at 150 events), and Home now says when it shows only some events. The staff Events list and other `listEvents` callers still read up to 200 events.
+- **Code health 2.7 to 2.8 higher.** The main-branch check was green on all of the last 9 runs once the flaky tests were fixed (the plan expected that only in Phase 4). The dependency score stays 0: 0 critical but 8 high advisories remain.
+- **Client runtime equals the projection for different reasons:** the staff Events list was not windowed (lower), and Student Home dropped from 5 to 4 own queries (higher).
+- **Partly fixed, not fully:** the calendar refresh still has no time horizon on Google requests; Zeffy sync no longer throws past 5,000 payments but still reads every student and downloads every payment twice a day (from the state-machine PR #95).
+- **Overall range:** changing any one judgement call (five variants were tried) keeps the overall score between 81.1 and 82.0.
+
+Carried unmeasured: findings whose code did not change keep their baseline score without being re-judged (the Phase 2 and 3 items, most background jobs). `app.studentDashboard` was not measured (it has no caller now), so its estimated daily reads stay an estimate. The 450,000 documents a day figure is still a usage-model estimate, not production data (D-8 would replace it). Lighthouse was not re-run, so the loading score carries the baseline LCP. Measured documents per call used the same synthetic fixtures as the baseline, with the season start set to 2026-09-01 so Home's window sits in a real season.
