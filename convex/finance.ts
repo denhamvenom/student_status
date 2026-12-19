@@ -7,6 +7,7 @@ import { queueMoneyDigest } from "./lib/digest";
 import { activeSeason, audit, viewer, type AppUser } from "./lib/access";
 import { addCharge, allocateUnapplied } from "./lib/money";
 import { validDueAt } from "./lib/feeDefinitions";
+import { currentSeasonEvents, participationByEvent } from "./lib/studentParticipation";
 
 import { ensureFinancialAccount, recordProjectedEntry } from "./lib/financialSources";
 
@@ -71,8 +72,11 @@ export const signedUpEventIds = query({
     const season = await activeSeason(ctx);
     const student = await ctx.db.get(args.studentId);
     if (!student || student.seasonId !== season._id) throw new ConvexError("This student no longer exists. Reload to see the latest.");
-    const rows = await ctx.db.query("participants").withIndex("by_studentId", q => q.eq("studentId", student._id)).take(200);
-    return rows.filter(row => row.status === "confirmed").map(row => row.eventId);
+    // The picker offers only current (not archived) events, so look the student up on those instead of reading (and cutting)
+    // the student's whole participation history. `current` covers every event `app.listEvents` can return.
+    const current = await currentSeasonEvents(ctx, season._id);
+    const rows = await participationByEvent(ctx, student._id, current.events.map(event => event._id));
+    return current.events.filter(event => rows.get(event._id)?.status === "confirmed").map(event => event._id);
   },
 });
 
