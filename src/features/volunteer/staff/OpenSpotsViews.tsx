@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useQueries, useQuery } from 'convex/react'
 import { api } from '../../../../convex/_generated/api'
@@ -95,9 +95,18 @@ export function VolunteerHomeCard() {
 
 const NO_COUNTS = new Map<string, EventCount>()
 
-/** The count rows of every chunk of event ids: one request per 100 ids. A chunk that fails (or is still loading) adds nothing. */
-function useEventCounts(eventIds: readonly EventCount['eventId'][]): Map<string, EventCount> {
-  const queries = Object.fromEntries(chunkEventIds(eventIds).map((ids, index) => [`chunk${index}`, { query: api.volunteerStaff.eventCounts, args: { eventIds: ids } }]))
+/**
+ * The count rows of every chunk of event ids: one request per 100 ids. A chunk that fails (or is still loading) adds nothing.
+ * useQueries re-subscribes whenever it gets a new object, and the Events list passes a new id array on every render, so the
+ * requests are rebuilt only when the ids themselves change. A new object each render looped until React stopped it with
+ * "Too many re-renders", which showed Coaches and Travel Leads "This page could not load" on Events (December 2026).
+ */
+export function useEventCounts(eventIds: readonly EventCount['eventId'][]): Map<string, EventCount> {
+  const key = eventIds.join(',')
+  const queries = useMemo(() => {
+    const ids = (key ? key.split(',') : []) as EventCount['eventId'][]
+    return Object.fromEntries(chunkEventIds(ids).map((chunk, index) => [`chunk${index}`, { query: api.volunteerStaff.eventCounts, args: { eventIds: chunk } }]))
+  }, [key])
   const results = useQueries(queries)
   return countsByEvent(mergeCounts(Object.values(results) as (EventCount[] | Error | undefined)[]))
 }
