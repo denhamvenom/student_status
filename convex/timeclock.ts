@@ -184,15 +184,20 @@ export const applyCalendarOccurrence = internalMutation({
   },
 });
 
+const CALENDAR_RECONCILE_BATCH = 100;
 export const reconcileCalendarGeneration = internalMutation({
-  args: { generation: v.number(), cursor: v.union(v.string(), v.null()), windowStart: v.number() },
-  returns: v.object({ continueCursor: v.union(v.string(), v.null()), isDone: v.boolean() }),
+  // seasonId: the season the first batch reconciled; later batches pass it back and stop if the active season changed.
+  args: { generation: v.number(), cursor: v.union(v.string(), v.null()), windowStart: v.number(), seasonId: v.optional(v.id("seasons")) },
+  returns: v.object({ continueCursor: v.union(v.string(), v.null()), isDone: v.boolean(), seasonId: v.id("seasons") }),
   handler: async (ctx, args) => {
     const sync = await ctx.db.query("timeclockCalendarSync").withIndex("by_key", q => q.eq("key", "team")).unique();
     if (!sync || sync.generation !== args.generation) throw new Error("Calendar refresh was superseded.");
     const currentSeason = await activeSeason(ctx);
+    if (args.seasonId !== undefined && args.seasonId !== currentSeason._id) throw new Error("Calendar refresh was superseded.");
     await requireTimeclockSeasonWritable(ctx, currentSeason._id);
-    const page = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "calendar")).paginate({ cursor: args.cursor, numItems: 50 });
+    // Only the active season's not-yet-cancelled rows can be closed here, so older seasons are never read.
+    // Rows cancelled below leave this index range; the cursor still continues after the last row read.
+    const page = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_seasonId_and_cancelled", q => q.eq("source", "calendar").eq("seasonId", currentSeason._id).eq("cancelled", false)).paginate({ cursor: args.cursor, numItems: CALENDAR_RECONCILE_BATCH });
     const now = Date.now();
     const startDate = chicagoDateKey(args.windowStart);
     for (const occurrence of page.page) {
@@ -206,7 +211,7 @@ export const reconcileCalendarGeneration = internalMutation({
         else await closeSession(ctx, session, now, "calendar_missing_on_full_refresh", true);
       }
     }
-    return { continueCursor: page.continueCursor, isDone: page.isDone };
+    return { continueCursor: page.continueCursor, isDone: page.isDone, seasonId: currentSeason._id };
   },
 });
 

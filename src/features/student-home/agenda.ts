@@ -6,7 +6,7 @@ import { TEAM_TIME_ZONE } from '../../../shared/chicago-time'
 import { formatDateRange, formatMoney } from './format'
 
 /*
- * "Next up" and "This week" for Student and Parent Home, read from app.listEvents (the events this viewer may see,
+ * "Next up" and "This week" for Student and Parent Home, read from app.listEvents rows (the Home summary's agenda: the events this viewer may see,
  * with the Student's own signup status; Parents get no status per row). Pure: every decision takes the browser's `now`.
  */
 

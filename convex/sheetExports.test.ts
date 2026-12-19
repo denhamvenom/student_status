@@ -341,7 +341,8 @@ describe("a full update", () => {
     expect(google.state.batchAttempts).toBe(5);
     const status = await f.coach.query(api.sheetExports.status, {});
     expect(status.files.every(file => file.problem?.includes("Google was busy"))).toBe(true);
-    expect(JSON.stringify(status)).not.toMatch(/429|503|sync|API|retry/i);
+    // Only the words people can read: a millisecond timestamp in the status can contain "429" or "503" by chance.
+    expect(JSON.stringify(status, (_key, value) => typeof value === "number" ? undefined : value)).not.toMatch(/429|503|sync|API|retry/i);
   });
   it("waits for a file it just made instead of making a second copy when Google cannot read it yet", async () => {
     const f = await fixture();
