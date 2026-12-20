@@ -277,6 +277,18 @@ describe('Batch 4 workflow summaries and confirmation checks', () => {
       expect(row ? { count: row.count, more: row.more } : { count: 0, more: false }, name).toEqual(single);
     }
     expect(batch.find(entry => entry.eventId === made.over)).toMatchObject({ count: 100, more: true });
+    // A Travel Lead gets the same rows as the Coach; a plain Mentor is refused exactly as waitingSignups refuses them.
+    const leadAuth = await f.t.run(async ctx => {
+      const authUserId = await ctx.db.insert('users', { email: 'lead@example.org', name: 'Lead' });
+      await ctx.db.insert('appUsers', { authUserId, email: 'lead@example.org', name: 'Lead', role: 'mentor', travelLead: true, financialEdit: false, active: true });
+      return authUserId;
+    });
+    const lead = f.t.withIdentity({ subject: `${leadAuth}|session1` });
+    const ask = [made.none, made.some, made.over];
+    expect(await lead.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: ask })).toEqual(await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: ask }));
+    expect(await lead.query(api.workflowSummaries.waitingSignups, { eventId: made.some })).toEqual({ count: 2, more: false });
+    await expect(f.mentor.query(api.workflowSummaries.waitingSignups, { eventId: made.some })).rejects.toThrow('Coach or Travel Lead');
+    await expect(f.mentor.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.some] })).rejects.toThrow('Coach or Travel Lead');
     await expect(f.student.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.some] })).rejects.toThrow('Coach or Travel Lead');
     await expect(f.parent.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.some] })).rejects.toThrow('Coach or Travel Lead');
     expect(await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [] })).toEqual([]);
