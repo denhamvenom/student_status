@@ -18,12 +18,14 @@ import { CoachRosterBoundary } from './CoachRosterBoundary'
 import { subteamDisplay, subteamOptions } from './lib/subteams'
 import { gradeLabel, sortRoster, type Direction, type RosterSort } from './lib/rosterSort'
 import { rosterAsOfAtTransition } from './lib/roster-refresh'
+import { ROSTER_OVERVIEW_PAGE } from './lib/rosterLoad'
+import { useRosterRows, type EnrichedRosterRow } from './lib/useRosterRows'
 import { inRosterGroup, rosterGroupOptions } from './lib/roster-filter'
 import { visibleSelection, countRequirements, matchesRequirement, missingProfileItems, requirementChips, type RequirementKey, type RosterQuick } from './features/roster-bulk/roster-requirements'
 import { RosterBulkBar } from './features/roster-bulk/RosterBulkBar'
 
-type Row = typeof api.coachRoster.list._returnType['page'][number]
-type DirectoryRow = typeof api.coachRoster.directory._returnType['page'][number]
+type Row = EnrichedRosterRow
+type DirectoryRow = typeof api.coachRoster.overview._returnType['page'][number]
 const access=(row:Row)=>row.account.linkage==='unlinked'?'Not connected':row.account.linkage==='unavailable'?'Student sign-in unavailable':row.account.access==='active'?'Connected':row.account.access==='inactive'?'Connected (sign-in turned off)':'Access unknown'
 const permissionText=(row:Row)=>row.permission.state==='signed'?'Signed':row.permission.state==='review'?'Signed · needs review':row.permission.state==='notSigned'?'Not signed':'—'
 const eventStatus=(row:Row)=>!row.active?'Archived':row.nextEvent?row.nextEvent.state==='ready'?'Ready':row.nextEvent.state==='open'?'Needs attention':'Unknown':row.readinessCoverage==='unknown'?'Upcoming events not fully checked':'No upcoming enrolled event'
@@ -76,19 +78,21 @@ function RosterPage({active,asOf}:{active:boolean;asOf:number}){
   const [sort,setSort]=useState<RosterSort>('lastName'),[direction,setDirection]=useState<Direction>('asc'),[pageIndex,setPageIndex]=useState(0)
   const [showMore,setShowMore]=useState(false)
   const [selectedIds,setSelectedIds]=useState<ReadonlySet<string>>(()=>new Set())
-  const directory=usePaginatedQuery(api.coachRoster.directory,{active},{initialNumItems:100})
+  // Every student's light row arrives in one request; the enriched rows then load in parallel requests of 20 ids.
+  const directory=usePaginatedQuery(api.coachRoster.overview,{active},{initialNumItems:ROSTER_OVERVIEW_PAGE})
   // The chips count the same rows the table shows, so every student's requirements load up front.
-  const enriched=usePaginatedQuery(api.coachRoster.list,{active,asOf,connection:'all'},{initialNumItems:20})
-  useEffect(()=>{if(directory.status==='CanLoadMore')directory.loadMore(100)},[directory.status,directory.loadMore])
-  useEffect(()=>{if(enriched.status==='CanLoadMore')enriched.loadMore(20)},[enriched.status,enriched.loadMore])
+  const studentIds=useMemo(()=>directory.results.map(row=>row.studentId),[directory.results])
+  const enriched=useRosterRows(studentIds,asOf)
+  if(enriched.error)throw enriched.error
+  useEffect(()=>{if(directory.status==='CanLoadMore')directory.loadMore(ROSTER_OVERVIEW_PAGE)},[directory.status,directory.loadMore])
   useEffect(()=>setPageIndex(0),[active,connection,search,subteam,travelOnly,quick,sort,direction])
-  const complete=directory.status==='Exhausted'&&enriched.status==='Exhausted'
-  const detailsById=useMemo(()=>new Map(enriched.results.map(row=>[row.studentId,row])),[enriched.results])
+  const complete=directory.status==='Exhausted'&&enriched.ready
+  const detailsById=useMemo(()=>new Map(enriched.rows.map(row=>[row.studentId,row])),[enriched.rows])
   const travelCount=useMemo(()=>directory.results.filter(row=>row.travelTeam).length,[directory.results])
   const base=useMemo(()=>directory.results.filter(row=>(connection==='all'||row.connected===(connection==='connected'))&&(!search.trim()||row.name.toLowerCase().includes(search.trim().toLowerCase()))&&inRosterGroup(row,subteam)&&(!travelOnly||row.travelTeam)),[directory.results,connection,search,subteam,travelOnly])
   const baseRows=useMemo(()=>base.flatMap(item=>{const row=detailsById.get(item.studentId);return row?[{item,row}]:[]}),[base,detailsById])
   const counts=useMemo(()=>countRequirements(baseRows.map(value=>value.row)),[baseRows])
-  const signingOpen=enriched.results.some(row=>row.permission.state!=='closed')
+  const signingOpen=enriched.rows.some(row=>row.permission.state!=='closed')
   const chips=requirementChips(counts,baseRows.length,signingOpen)
   const quickKey=quick==='permission'&&!signingOpen?'all':quick
   const filtered=useMemo(()=>baseRows.filter(value=>matchesRequirement(value.row,quickKey)).map(value=>value.item),[baseRows,quickKey])
