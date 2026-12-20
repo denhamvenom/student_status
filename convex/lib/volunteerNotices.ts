@@ -26,8 +26,10 @@ export async function noticeVolunteers(ctx: MutationCtx, args: { userIds: Id<"ap
   }
 }
 
+/** A student has a handful of links; removed ones stay as rows, so read well past that before filtering to the active ones. */
+const MAX_LINKS_PER_STUDENT_READ = 100;
 const recheckParentRef = makeFunctionReference<"mutation", { userId: Id<"appUsers">; cursor: string | null }, null>("volunteerNotices:recheckParent");
-const recheckEventRef = makeFunctionReference<"mutation", { eventId: Id<"events"> }, null>("volunteerNotices:recheckEvent");
+const recheckEventRef = makeFunctionReference<"mutation", { eventId: Id<"events">; cursor: string | null }, null>("volunteerNotices:recheckEvent");
 
 /**
  * Called by a writer right after a Parent may have stopped qualifying (a family link removed, a student made inactive or moved to
@@ -39,13 +41,14 @@ export async function scheduleVolunteerRecheckForParents(ctx: MutationCtx, userI
 
 /** The same for every Parent linked to a student (the student became inactive or changed subteam). */
 export async function scheduleVolunteerRecheckForStudent(ctx: MutationCtx, studentId: Id<"students">): Promise<void> {
-  const links = await ctx.db.query("familyLinks").withIndex("by_studentId", q => q.eq("studentId", studentId)).take(20);
+  // No index filters to active links, so read a generous page of the student's links and keep the active ones (removed links stay as rows).
+  const links = await ctx.db.query("familyLinks").withIndex("by_studentId", q => q.eq("studentId", studentId)).take(MAX_LINKS_PER_STUDENT_READ);
   await scheduleVolunteerRecheckForParents(ctx, links.filter(link => link.active).map(link => link.parentUserId));
 }
 
 /** Called after an event's audience changed: checks only that event's volunteer sign-ups (not the whole season). */
 export async function scheduleVolunteerRecheckForEvents(ctx: MutationCtx, eventIds: Id<"events">[]): Promise<void> {
-  for (const eventId of new Set(eventIds)) await ctx.scheduler.runAfter(0, recheckEventRef, { eventId });
+  for (const eventId of new Set(eventIds)) await ctx.scheduler.runAfter(0, recheckEventRef, { eventId, cursor: null });
 }
 
 const liveJobsOf = (ctx: MutationCtx, eventId: Id<"events">) => ctx.db.query("volunteerJobs").withIndex("by_eventId_and_removedAt", q => q.eq("eventId", eventId).eq("removedAt", undefined)).take(MAX_JOBS_PER_EVENT);

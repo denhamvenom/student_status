@@ -1093,6 +1093,40 @@ describe("a change that can take a Parent's spots is checked right away, without
   });
 });
 
+describe("a student who loses a secondary subteam or Leadership", () => {
+  it.each([
+    ["the CAD secondary subteam", "CAD", { secondarySubteam: "CAD" as const }, { secondarySubteam: null, leadership: false }],
+    ["Leadership", "Leadership", { leadership: true }, { secondarySubteam: null, leadership: false }],
+  ] as const)("frees the Parent's spots on an event for that group when they lose %s", async (_name, group, held, request) => {
+    vi.useFakeTimers(FAKE);
+    const f = await fixture();
+    const studentId = await studentIdOf(f, "Student Sam");
+    await f.t.run(async ctx => { await ctx.db.patch(studentId, held); });
+    const eventId = await f.addEvent({ audienceKind: "subteams", audienceSubteams: [group], mandatory: false });
+    await f.who.lead.mutation(api.volunteerStaff.addEventJob, { eventId, title: "Cook", peopleNeeded: 3 });
+    const slotId = (await f.who.lead.query(api.volunteerStaff.eventJobs, { eventId })).jobs[0].slots[0].slotId;
+    await f.who.parentA.mutation(api.volunteer.signUp, { slotIds: [slotId] });
+    await f.who.coach.mutation(api.studentSubteams.setStudentSecondaryAndLeadership, { studentId, expectedRevision: 0, ...request });
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await signupCount(f, f.ids.parentA.user)).toBe(0);
+    expect(await sweepStarts(f)).toEqual([]);
+  });
+});
+
+describe("an event's check is paged by job", () => {
+  it("frees the spots on every job of a busy event, more jobs than one page reads", async () => {
+    vi.useFakeTimers(FAKE);
+    const f = await fixture();
+    const eventId = await restrictedEvent(f, ["Student Sam", "Student Bea"]);
+    for (let n = 0; n < 7; n++) await f.who.lead.mutation(api.volunteerStaff.addEventJob, { eventId, title: `Job ${n}`, peopleNeeded: 3 });
+    const slots = (await f.who.lead.query(api.volunteerStaff.eventJobs, { eventId })).jobs.map(job => job.slots[0].slotId);
+    for (const key of ["parentA", "parentB"] as const) await f.who[key].mutation(api.volunteer.signUp, { slotIds: slots });
+    await f.who.coach.mutation(api.eventAudienceEdit.change, { eventId, add: [], remove: [await studentIdOf(f, "Student Sam")] });
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect([await signupCount(f, f.ids.parentA.user), await signupCount(f, f.ids.parentB.user)]).toEqual([0, 7]);
+  });
+});
+
 describe("the sweep skips jobs of events that are over", () => {
   /** Four event jobs on events that ended three days ago, each with `slots` slots holding a Parent who no longer qualifies. */
   async function pastJobs(slots: number) {
