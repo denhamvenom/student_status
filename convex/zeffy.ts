@@ -7,7 +7,7 @@ import { ensureFinancialAccount, recordProjectedEntry } from "./lib/financialSou
 import { allocateUnapplied } from "./lib/money";
 import { queueMoneyDigest } from "./lib/digest";
 import { canonicalZeffyUrl, paymentSafety, type ZeffyCampaign, type ZeffyPayment } from "./lib/zeffy";
-import { studentsLinkedTo, type LinkCache } from "./lib/zeffyLinks";
+import { keyUnkeyedLinks, studentsLinkedTo, unkeyedLinked, type LinkCache } from "./lib/zeffyLinks";
 import { digestForget, digestRecord } from "./lib/zeffyDigest";
 
 const summary = v.object({ credited: v.number(), unchanged: v.number(), review: v.number() });
@@ -171,6 +171,15 @@ export const captureCampaign = internalMutation({ args: { runId: v.id("zeffyRuns
   await requireCaptureRun(ctx, args.runId);
   await captureOne(ctx, args.campaign, {});
   return null;
+} });
+
+/** True while some student's link was saved before fundraiserLinkKey existed (one indexed read). */
+export const hasUnkeyedLinks = internalQuery({ args: {}, returns: v.boolean(), handler: async ctx => !!(await unkeyedLinked(ctx).first()) });
+
+/** Run by the Zeffy check before matching: keys a bounded batch of those students so later lookups need no fallback. */
+export const keyLegacyLinks = internalMutation({ args: { runId: v.id("zeffyRuns") }, returns: v.object({ keyed: v.number(), more: v.boolean() }), handler: async (ctx, args) => {
+  await requireCaptureRun(ctx, args.runId);
+  return keyUnkeyedLinks(ctx);
 } });
 
 export const CAPTURE_BATCH = 100;

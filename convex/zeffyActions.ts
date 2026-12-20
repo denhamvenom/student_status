@@ -19,6 +19,10 @@ const applyPaymentsRef = makeFunctionReference<"mutation">("zeffy:applyPayments"
 const activeLinksPageRef = makeFunctionReference<"query">("zeffy:activeLinksPage");
 const linkedStudentsRef = makeFunctionReference<"query">("zeffy:linkedStudents");
 const digestPageRef = makeFunctionReference<"query">("zeffy:digestPage");
+const hasUnkeyedLinksRef = makeFunctionReference<"query">("zeffy:hasUnkeyedLinks");
+const keyLegacyLinksRef = makeFunctionReference<"mutation">("zeffy:keyLegacyLinks");
+const MAX_DB_PAGES = 1000;
+const MAX_KEY_BATCHES = 50;
 const CAPTURE_BATCH = 100;
 const APPLY_BATCH = 50;
 const lookupRef = makeFunctionReference<"query">("zeffy:lookup");
@@ -34,12 +38,14 @@ function chunks<T>(items: T[], size: number): T[][] { const out: T[][] = []; for
 
 async function allPages<T>(ctx: SyncCtx, ref: typeof digestPageRef, numItems: number): Promise<T[]> {
   const out: T[] = []; let cursor: string | null = null;
-  for (;;) {
+  for (let guard = 0; guard < MAX_DB_PAGES; guard++) {
     const page = await ctx.runQuery(ref, { paginationOpts: { numItems, cursor } }) as { page: T[]; isDone: boolean; continueCursor: string };
     out.push(...page.page);
     if (page.isDone) return out;
     cursor = page.continueCursor;
   }
+  // Never treat a partial list as complete; the run ends as failed through the normal handling.
+  throw new Error("Saved Zeffy data did not finish paging within the page limit.");
 }
 
 /** Every recorded payment's id, amount and page, read from the bucketed digest (at most 64 documents). */
@@ -164,6 +170,9 @@ export async function sync(ctx: SyncCtx, actorId: Id<"appUsers">, loadZeffy: typ
   const totals = { credited: 0, unchanged: 0, review: 0 };
   try {
     const { campaigns, payments } = await loadZeffy();
+    // Links saved before fundraiserLinkKey existed are keyed here, a bounded batch per transaction, so matching below
+    // reads by index. Normally this is only the first check after the release.
+    if (await ctx.runQuery(hasUnkeyedLinksRef, {})) for (let i = 0; i < MAX_KEY_BATCHES; i++) if (!(await ctx.runMutation(keyLegacyLinksRef, { runId }) as { more: boolean }).more) break;
     const currentLinks = new Set(await allPages<string>(ctx, activeLinksPageRef, 200));
     const toCapture = campaigns.filter(campaign => currentLinks.has(canonicalZeffyUrl(campaign.url) ?? ""));
     for (const chunk of chunks(toCapture, CAPTURE_BATCH)) await ctx.runMutation(captureCampaignsRef, { runId, campaigns: chunk });

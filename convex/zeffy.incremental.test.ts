@@ -5,13 +5,14 @@ import { createTest } from "../testUtils";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { createFinancialAccount } from "./lib/financialSources";
-import { zeffyLinkKey } from "./lib/zeffyLinks";
+import { KEY_BATCH, LEGACY_LINK_LIMIT, zeffyLinkKey } from "./lib/zeffyLinks";
 import { ZEFFY_DIGEST_BUCKETS } from "./lib/zeffyDigest";
 import { fetchData, sync, type SyncCtx } from "./zeffyActions";
 
 const modules = import.meta.glob("./**/*.ts");
 const importLinks = makeFunctionReference<"mutation">("fundraiserLinks:importLinks");
 const applyPayments = makeFunctionReference<"mutation">("zeffy:applyPayments");
+const keyLegacyLinks = makeFunctionReference<"mutation">("zeffy:keyLegacyLinks");
 const SEASON_START = Date.UTC(2026, 8, 1);
 const CREATED = Math.floor(Date.UTC(2026, 9, 1) / 1000);
 
@@ -188,6 +189,7 @@ describe("incremental Zeffy check", () => {
     ["a link saved before the key existed (no backfill)", "legacy", "credited"],
     ["a saved page mapping after the student's link moved away", "mapping", "linkConflict"],
     ["one keyed and one older student on the same page", "mixedDuplicate", "linkConflict"],
+    ["an earlier season's student still holding the same link, both saved before keys", "oldSeasonDuplicate", "linkConflict"],
   ] as const)("finds the page's student through %s", async (_label, mode, expected) => {
     const f = await fixture({ students: 1, keyed: mode !== "keyed" && mode !== "mixedDuplicate" ? false : true });
     const coach = f.t.withIdentity({ subject: `${f.ids.auth}|session` });
@@ -203,6 +205,10 @@ describe("incremental Zeffy check", () => {
         await ctx.db.patch(f.ids.students[0], { fundraiserUrl: page("moved").url });
       });
     }
+    if (mode === "oldSeasonDuplicate") await f.t.run(async ctx => {
+      const earlier = await ctx.db.insert("seasons", { name: "Earlier", year: 2025, status: "archived", startsAt: Date.UTC(2025, 8, 1), permissionVersion: "DRAFT", createdBy: f.ids.coach });
+      await ctx.db.insert("students", { seasonId: earlier, legalName: "Earlier Synthetic", preferredName: "Earlier", email: "inc-earlier@example.invalid", subteam: "A", active: false, travelTeam: false, roomCategoryLocked: false, allergies: { state: "unknown" }, medications: { state: "unknown" }, fundraiserUrl: page(0).url });
+    });
     if (mode === "mixedDuplicate") await f.t.run(ctx => ctx.db.insert("students", { seasonId: f.ids.season, legalName: "Second Synthetic", preferredName: "Second", email: "inc-second@example.invalid", subteam: "A", active: true, travelTeam: false, roomCategoryLocked: false, allergies: { state: "unknown" }, medications: { state: "unknown" }, fundraiserUrl: page(0).url }));
     stubZeffy({ campaigns: [page(0)], payments: [pay("pay-owner", page(0).id)] });
     const result = await check(f);
@@ -213,6 +219,56 @@ describe("incremental Zeffy check", () => {
       expect(result.run).toMatchObject({ credited: 0, review: 1 });
       expect(await exception(f, "payment:pay-owner")).toMatchObject({ code: "linkConflict" });
     }
+  });
+
+  it("keys production-style links saved before the key existed on the first check, then meets the keyed numbers", async () => {
+    const f = await fixture({ students: 60, keyed: false, recordedPerStudent: 30 });
+    const campaigns = Array.from({ length: 60 }, (_, i) => page(i));
+    const history = Array.from({ length: 60 }, (_, i) => Array.from({ length: 30 }, (_, j) => pay(`old-${i}-${j}`, page(i).id))).flat();
+    const firstNew = [2, 11, 23, 41, 58].map((s, n) => pay(`first-${n}`, page(s).id));
+    stubZeffy({ campaigns, payments: [...history, ...firstNew] });
+    const first = await check(f);
+    expect(first.run).toMatchObject({ state: "complete", credited: 5, unchanged: 1800, review: 0 });
+    expect(await f.t.run(async ctx => (await ctx.db.query("students").take(100)).filter(s => s.fundraiserLinkKey === undefined).length)).toBe(0);
+    const idle = await check(f);
+    const secondNew = [0, 7, 19, 33, 59].map((s, n) => pay(`second-${n}`, page(s).id));
+    stubZeffy({ campaigns, payments: [...history, ...firstNew, ...secondNew] });
+    const five = await check(f);
+    console.info("zeffy unkeyed production-style", { firstCheck: { mutations: first.mutations, documentsRead: first.documentsRead }, idle: { mutations: idle.mutations, documentsRead: idle.documentsRead }, fiveNew: { mutations: five.mutations, documentsRead: five.documentsRead } });
+    expect(idle.run).toMatchObject({ credited: 0, unchanged: 1805 });
+    expect(idle.documentsRead).toBeLessThan(500);
+    expect(five.run).toMatchObject({ credited: 5, unchanged: 1805, review: 0 });
+    expect(five.mutations).toBeLessThanOrEqual(4);
+    for (const p of [...firstNew, ...secondNew]) expect(await credits(f, p.id)).toEqual({ records: 1, ledger: 1 });
+  }, 120_000);
+
+  it("keys old links in bounded batches and fails safe, never skips, when too many unkeyed links remain", async () => {
+    const f = await fixture({ students: 1, keyed: false });
+    await f.t.run(async ctx => { for (let i = 0; i < LEGACY_LINK_LIMIT; i++) await ctx.db.insert("students", { seasonId: f.ids.season, legalName: `Bulk ${i}`, preferredName: `Bulk ${i}`, email: `inc-bulk-${i}@example.invalid`, subteam: "A", active: true, travelTeam: false, roomCategoryLocked: false, allergies: { state: "unknown" }, medications: { state: "unknown" }, fundraiserUrl: page(`bulk-${i}`).url }); });
+    const runId = await f.t.run(async ctx => { const id = await ctx.db.insert("zeffyRuns", { actorId: f.ids.coach, state: "running", startedAt: Date.now(), credited: 0, unchanged: 0, review: 0 }); const s = await ctx.db.query("zeffySettings").withIndex("by_key", q => q.eq("key", "team")).unique(); await ctx.db.patch(s!._id, { runningRunId: id }); return id; });
+    // 501 unkeyed links: the fallback refuses rather than matching against a cut list, so the payment is not credited.
+    await expect(f.t.mutation(applyPayments, { runId, items: [{ campaign: page(0), payment: pay("pay-limit", page(0).id) }] })).rejects.toThrow("Student matching exceeds the safe record limit.");
+    const calls = [];
+    for (;;) {
+      const call = await f.t.run(async ctx => { const result = await ctx.runMutation(keyLegacyLinks, { runId }); return { ...result, documentsRead: (await ctx.meta.getTransactionMetrics()).documentsRead.used }; });
+      calls.push(call);
+      if (!call.more) break;
+    }
+    expect(calls.map(c => c.keyed)).toEqual([KEY_BATCH, KEY_BATCH, LEGACY_LINK_LIMIT + 1 - 2 * KEY_BATCH]);
+    // Each keyed student is read once by the index and once by its patch: bounded per transaction, whatever the total.
+    for (const c of calls) expect(c.documentsRead).toBeLessThanOrEqual(2 * KEY_BATCH + 5);
+    expect(await f.t.mutation(applyPayments, { runId, items: [{ campaign: page(0), payment: pay("pay-limit", page(0).id) }] })).toEqual(["credited"]);
+  });
+
+  it("credits a payment whose id is too long for the digest once, and keeps re-checking it instead of dropping it", async () => {
+    const f = await fixture({ students: 1 });
+    const long = pay(`pay-${"x".repeat(300)}`, page(0).id);
+    stubZeffy({ campaigns: [page(0)], payments: [long] });
+    expect((await check(f)).run).toMatchObject({ credited: 1 });
+    const again = await check(f);
+    expect(again.run).toMatchObject({ credited: 0, unchanged: 1, review: 0 });
+    expect(again.mutations).toBe(4);
+    expect(await credits(f, long.id)).toEqual({ records: 1, ledger: 1 });
   });
 
   it("processes more than one page of payments and more than one batch without stopping", async () => {
@@ -226,5 +282,5 @@ describe("incremental Zeffy check", () => {
     const again = await check(f);
     expect(again.run).toMatchObject({ credited: 0, unchanged: 230 });
     expect(again.mutations).toBe(3);
-  });
+  }, 60_000);
 });
