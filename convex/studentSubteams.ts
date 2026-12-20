@@ -6,6 +6,7 @@ import { AUDIENCE_GROUPS, LEADERSHIP_GROUP } from "./lib/eventAudienceRules";
 import { isMentorCapable } from "./lib/mentorMeetings";
 import { syncSubteamMembership } from "./lib/subteamEnrollment";
 import { requireSeasonFinanceReady } from "./lib/seasonFinance";
+import { scheduleVolunteerRecheckForStudent } from "./lib/volunteerNotices";
 
 const MENTOR_SUBTEAMS: readonly string[] = AUDIENCE_GROUPS.filter(group => group !== LEADERSHIP_GROUP);
 /** Accounts read per Mentor source list for the invite picker (the same bound as inviting by subteam). */
@@ -35,6 +36,8 @@ export async function setSecondaryAndLeadershipFor(ctx: MutationCtx, user: Doc<"
     await ctx.db.patch(student._id, changes);
     await audit(ctx, user, "students", student._id, "setSecondaryAndLeadership", { secondarySubteam: student.secondarySubteam ?? null, leadership: student.leadership ?? false, profileRevision: student.profileRevision ?? 0 }, { secondarySubteam: args.secondarySubteam, leadership: args.leadership, profileRevision: changes.profileRevision });
     await syncSubteamMembership(ctx, user, { ...student, ...changes });
+    // Losing the CAD secondary subteam or Leadership can take the student out of a subteam event's audience, and their Parents' volunteer spots with it.
+    if ((student.secondarySubteam !== undefined && args.secondarySubteam === null) || (student.leadership === true && !args.leadership)) await scheduleVolunteerRecheckForStudent(ctx, student._id);
     return null;
   }
 }

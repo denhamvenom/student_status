@@ -14,6 +14,7 @@ import { MAX_AUDIENCE_STUDENTS, MAX_MENTOR_INVITES, createEventCore, prepareEven
 import { studentInAudience } from "./lib/eventAudienceRules";
 import { deleteUserPushSubscriptions } from "./lib/notify";
 import { syncSubteamMembership } from "./lib/subteamEnrollment";
+import { scheduleVolunteerRecheckForStudent } from "./lib/volunteerNotices";
 import { MAX_QUESTIONS, MAX_SHIFTS, checkListSizes, checkRequirementFields, checkShiftSettings, cleanQuestion, cleanShift, questionInput, shiftInput } from "./lib/eventSignupExtras";
 
 const MAX_REQUIREMENTS = 100;
@@ -203,6 +204,8 @@ export async function updateRosterFor(ctx: MutationCtx, user: AppUser, args: Ros
       if (args.active === false) await deleteUserPushSubscriptions(ctx, login._id);
       await audit(ctx, user, "appUsers", login._id, args.active === false ? "archiveStudentLogin" : "reactivateStudentLogin", { active: login.active, archivedAt: login.archivedAt ?? null, accessRevision: login.accessRevision ?? 0 }, { ...loginPatch, archivedAt: loginPatch.archivedAt ?? login.archivedAt ?? null }, reason?.trim());
     }
+    // A student made inactive, or moved to another subteam, can take their Parents' volunteer spots with them: check only those Parents now.
+    if ((args.active === false && student.active) || (proposedSubteam !== undefined && proposedSubteam !== student.subteam)) await scheduleVolunteerRecheckForStudent(ctx, student._id);
     if (args.active === true && !student.active) await syncWholeTeamMembership(ctx, user, { ...student, ...changes });
     if ((args.active === true && !student.active) || (proposedSubteam !== undefined && proposedSubteam !== student.subteam)) await syncSubteamMembership(ctx, user, { ...student, ...changes });
     await audit(ctx, user, "students", student._id, "updateRoster", { profileRevision: student.profileRevision ?? 0, active: student.active, roomCategory: student.roomCategory, legalName: student.legalName, archivedAt: student.archivedAt ?? null }, { ...changes, archivedAt: changes.archivedAt ?? student.archivedAt ?? null }, reason?.trim());

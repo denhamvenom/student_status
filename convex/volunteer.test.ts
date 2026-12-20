@@ -1013,3 +1013,148 @@ describe("notices about a change reach only volunteers who still qualify", () =>
     expect(await titlesOf(f, f.ids.parentA.user)).toEqual(["Canceled: Field Build Day"]);
   });
 });
+
+// ---------- Sweep once a day, plus right away on a change (efficiency P2-6, owner decisions D-2 and D-11) ----------
+
+const FAKE = { toFake: ["setTimeout", "clearTimeout", "Date"] as ("setTimeout" | "clearTimeout" | "Date")[] };
+const signupCount = (f: Fixture, userId: Id<"appUsers">, jobId?: Id<"volunteerJobs">) => f.t.run(async ctx =>
+  (await ctx.db.query("volunteerSignups").withIndex("by_userId_and_createdAt", q => q.eq("userId", userId)).take(100)).filter(s => jobId === undefined || s.jobId === jobId).length);
+const sweepStarts = (f: Fixture) => f.t.run(async ctx => (await ctx.db.system.query("_scheduled_functions").collect()).filter(row => row.name === "volunteerNotices:sweepEligibility" && (row.args[0] as { kind: string }).kind === "list").map(row => row.args[0] as { remind: boolean }));
+
+describe("the sweep runs once a day", () => {
+  it("over an idle day starts one full sweep, in the 4 PM hour, and queues tomorrow's reminders once", async () => {
+    vi.useFakeTimers(FAKE);
+    const today = todayKeyAt(Date.now());
+    vi.setSystemTime(zonedWallTimeToUtc(today, "09:00"));
+    const f = await fixture();
+    const tomorrow = addDays(today, 1);
+    const { jobId } = await f.makeList(2, f.who.lead, "Snacks");
+    const slot = (await f.slotsOf(jobId))[0].slotId;
+    await f.who.parentA.mutation(api.volunteer.signUp, { slotIds: [slot] });
+    expect(zonedWallTimeToUtc(tomorrow, "00:00")).toBeGreaterThan(Date.now());
+    const reminders = async () => (await titlesOf(f, f.ids.parentA.user)).filter(t => t.startsWith("Volunteering tomorrow"));
+    const tick = async (hour: number) => {
+      vi.setSystemTime(zonedWallTimeToUtc(today, `${String(hour).padStart(2, "0")}:00`));
+      await f.t.mutation(internal.volunteerNotices.hourly, {});
+      await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    };
+    for (let hour = 9; hour < 16; hour++) await tick(hour);
+    expect(await sweepStarts(f)).toEqual([]);
+    expect(await reminders()).toEqual([]);
+    for (let hour = 16; hour < 24; hour++) await tick(hour);
+    expect(await sweepStarts(f)).toEqual([expect.objectContaining({ remind: true })]);
+    expect(await reminders()).toEqual(["Volunteering tomorrow: Snacks"]);
+  });
+});
+
+describe("a change that can take a Parent's spots is checked right away, without a full sweep", () => {
+  /** A list and an event job for Sam's and Bea's Parents (A and B); both Parents hold a spot on each. */
+  async function twoJobs(f: Fixture) {
+    const { jobId: listJob } = await f.makeList(2, f.who.lead);
+    const listSlot = (await f.slotsOf(listJob))[5].slotId;
+    const eventId = await restrictedEvent(f, ["Student Sam", "Student Bea"]);
+    await f.who.lead.mutation(api.volunteerStaff.addEventJob, { eventId, title: "Cook", peopleNeeded: 3 });
+    const eventJob = (await f.who.lead.query(api.volunteerStaff.eventJobs, { eventId })).jobs[0];
+    for (const key of ["parentA", "parentB"] as const) await f.who[key].mutation(api.volunteer.signUp, { slotIds: [listSlot, eventJob.slots[0].slotId] });
+    const eventJobId = await f.t.run(async ctx => (await ctx.db.query("volunteerJobs").withIndex("by_eventId_and_removedAt", q => q.eq("eventId", eventId)).unique())!._id);
+    return { listJob, eventJobId, eventId };
+  }
+  const familyLinkOf = (f: Fixture, userId: Id<"appUsers">) => f.t.run(async ctx => (await ctx.db.query("familyLinks").withIndex("by_parentUserId", q => q.eq("parentUserId", userId)).first())!._id);
+
+  it.each([
+    ["a family link is removed (revokeFamilyLink)", async (f: Fixture) => { await f.who.coach.mutation(api.parentInvites.revokeFamilyLink, { linkId: await familyLinkOf(f, f.ids.parentA.user) }); }, { aList: 0, aEvent: 0 }],
+    ["a student is made inactive (updateRoster)", async (f: Fixture) => { await f.who.coach.mutation(api.admin.updateRoster, { studentId: await studentIdOf(f, "Student Sam"), expectedRevision: 0, active: false, reason: "Left the team" }); }, { aList: 0, aEvent: 0 }],
+    ["a student is taken off an event's list (eventAudienceEdit.change)", async (f: Fixture, eventId: Id<"events">) => { await f.who.coach.mutation(api.eventAudienceEdit.change, { eventId, add: [], remove: [await studentIdOf(f, "Student Sam")] }); }, { aList: 1, aEvent: 0 }],
+  ] as const)("frees the stale spots promptly and leaves other Parents alone when %s", async (_name, change, expected) => {
+    vi.useFakeTimers(FAKE);
+    const f = await fixture();
+    const { listJob, eventJobId, eventId } = await twoJobs(f);
+    await change(f, eventId);
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect({ aList: await signupCount(f, f.ids.parentA.user, listJob), aEvent: await signupCount(f, f.ids.parentA.user, eventJobId) }).toEqual(expected);
+    expect({ bList: await signupCount(f, f.ids.parentB.user, listJob), bEvent: await signupCount(f, f.ids.parentB.user, eventJobId) }).toEqual({ bList: 1, bEvent: 1 });
+    const slots = await f.slotsOf(listJob);
+    expect(slots[5].filled).toBe(1 + expected.aList);
+    expect(await sweepStarts(f)).toEqual([]);
+  });
+
+  it("frees a subteam event's spots when the student moves to another subteam (updateRoster)", async () => {
+    vi.useFakeTimers(FAKE);
+    const f = await fixture();
+    const eventId = await f.addEvent({ audienceKind: "subteams", audienceSubteams: ["Other"], mandatory: false });
+    await f.who.lead.mutation(api.volunteerStaff.addEventJob, { eventId, title: "Cook", peopleNeeded: 3 });
+    const slotId = (await f.who.lead.query(api.volunteerStaff.eventJobs, { eventId })).jobs[0].slots[0].slotId;
+    await f.who.parentA.mutation(api.volunteer.signUp, { slotIds: [slotId] });
+    await f.who.coach.mutation(api.admin.updateRoster, { studentId: await studentIdOf(f, "Student Sam"), expectedRevision: 0, subteam: "Build" });
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await signupCount(f, f.ids.parentA.user)).toBe(0);
+    expect(await titlesOf(f, f.ids.parentA.user)).toEqual(["Volunteer spot removed"]);
+    expect(await sweepStarts(f)).toEqual([]);
+  });
+});
+
+describe("a student who loses a secondary subteam or Leadership", () => {
+  it.each([
+    ["the CAD secondary subteam", "CAD", { secondarySubteam: "CAD" as const }, { secondarySubteam: null, leadership: false }],
+    ["Leadership", "Leadership", { leadership: true }, { secondarySubteam: null, leadership: false }],
+  ] as const)("frees the Parent's spots on an event for that group when they lose %s", async (_name, group, held, request) => {
+    vi.useFakeTimers(FAKE);
+    const f = await fixture();
+    const studentId = await studentIdOf(f, "Student Sam");
+    await f.t.run(async ctx => { await ctx.db.patch(studentId, held); });
+    const eventId = await f.addEvent({ audienceKind: "subteams", audienceSubteams: [group], mandatory: false });
+    await f.who.lead.mutation(api.volunteerStaff.addEventJob, { eventId, title: "Cook", peopleNeeded: 3 });
+    const slotId = (await f.who.lead.query(api.volunteerStaff.eventJobs, { eventId })).jobs[0].slots[0].slotId;
+    await f.who.parentA.mutation(api.volunteer.signUp, { slotIds: [slotId] });
+    await f.who.coach.mutation(api.studentSubteams.setStudentSecondaryAndLeadership, { studentId, expectedRevision: 0, ...request });
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await signupCount(f, f.ids.parentA.user)).toBe(0);
+    expect(await sweepStarts(f)).toEqual([]);
+  });
+});
+
+describe("an event's check is paged by job", () => {
+  it("frees the spots on every job of a busy event, more jobs than one page reads", async () => {
+    vi.useFakeTimers(FAKE);
+    const f = await fixture();
+    const eventId = await restrictedEvent(f, ["Student Sam", "Student Bea"]);
+    for (let n = 0; n < 7; n++) await f.who.lead.mutation(api.volunteerStaff.addEventJob, { eventId, title: `Job ${n}`, peopleNeeded: 3 });
+    const slots = (await f.who.lead.query(api.volunteerStaff.eventJobs, { eventId })).jobs.map(job => job.slots[0].slotId);
+    for (const key of ["parentA", "parentB"] as const) await f.who[key].mutation(api.volunteer.signUp, { slotIds: slots });
+    await f.who.coach.mutation(api.eventAudienceEdit.change, { eventId, add: [], remove: [await studentIdOf(f, "Student Sam")] });
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect([await signupCount(f, f.ids.parentA.user), await signupCount(f, f.ids.parentB.user)]).toEqual([0, 7]);
+  });
+});
+
+describe("the sweep skips jobs of events that are over", () => {
+  /** Four event jobs on events that ended three days ago, each with `slots` slots holding a Parent who no longer qualifies. */
+  async function pastJobs(slots: number) {
+    const f = await fixture();
+    await f.t.run(async ctx => {
+      for (let n = 0; n < 4; n++) {
+        const startsAt = Date.now() - 3 * DAY;
+        const eventId = await ctx.db.insert("events", { seasonId: f.ids.season, name: `Past ${n}`, type: "Team", startsAt, endsAt: startsAt + 8 * HOUR, destination: "Build site", travel: "Own", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false });
+        const jobId = await ctx.db.insert("volunteerJobs", { seasonId: f.ids.season, kind: "eventJob", eventId, title: `Past job ${n}`, capacity: 2, createdBy: f.ids.coach.user, createdAt: Date.now() });
+        for (let s = 0; s < slots; s++) {
+          const slotId = await ctx.db.insert("volunteerSlots", { jobId, seasonId: f.ids.season, eventId, kind: "event", allDay: false, capacity: 2, filled: 1 });
+          await ctx.db.insert("volunteerSignups", { slotId, jobId, userId: f.ids.unlinked.user, createdAt: Date.now() });
+        }
+      }
+    });
+    return f;
+  }
+  const documentsRead = async (f: Fixture) => await f.t.run(async ctx => {
+    await ctx.runMutation(internal.volunteerNotices.sweepEligibility, { now: Date.now(), kind: "eventJob", cursor: null, remind: false });
+    return (await ctx.meta.getTransactionMetrics()).documentsRead.used;
+  });
+
+  it("reads no slots or sign-ups of a past event's job: the cost does not grow with them", async () => {
+    const without = await documentsRead(await pastJobs(0));
+    const f = await pastJobs(3);
+    const withSlots = await documentsRead(f);
+    expect(withSlots).toBe(without);
+    // Nothing of theirs is touched, even though their Parent would not qualify.
+    expect(await signupCount(f, f.ids.unlinked.user)).toBe(12);
+  });
+});

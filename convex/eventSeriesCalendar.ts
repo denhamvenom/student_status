@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx } from "./_generated/server";
+import { scheduleEventArchive } from "./eventArchive";
 import { boundCalendar, calendarError, configured, eventUrl, googleDetails, googleFetch, MEDIA_MARKER, notifySeriesRepresentative, token, validCalendarEventId, writeEnabled } from "./eventCalendar";
 import { chicagoDate, chicagoMidnight } from "./lib/calendarDates";
 import { toGoogleRecurrence } from "./lib/rrule";
@@ -211,6 +212,7 @@ export const linkInstances = internalMutation({
         } else {
           // A Google exception already exists for this meeting: keep Google's copy and treat the row as an override.
           await ctx.db.patch(row._id, { ...fields, startsAt: item.startsAt, endsAt: item.endsAt, name: item.title, ...(row.onsite ? {} : { destination: item.location }), seriesDetached: true });
+          if (row.endsAt !== item.endsAt) await scheduleEventArchive(ctx, row._id);
         }
         continue;
       }

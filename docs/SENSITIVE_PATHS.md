@@ -18,7 +18,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `src/notifications/useSignOut.ts` | Sign-out clears `__convexAuth*` storage | :12, :56 |
 | `convex/parentEmailAuth.ts` | Parent email invite-token and code sign-in; sends code via Resend | `consumeInvite` :98, `consumeCode` :154, `requestCode` :186, fetch :197 |
 | `convex/parentInvites.ts`, `convex/lib/invitationCodes.ts`, `convex/lib/invitationIdentity.ts` | Parent invite tokens/codes and identity matching | - |
-| `convex/mentorInvites.ts`, `convex/lib/adultInvitations.ts`, `convex/adultBulkInvites.ts`, `convex/bulkInvites.ts` | Mentor/adult invitations and bulk invite uploads | crons.ts:11 purge |
+| `convex/mentorInvites.ts`, `convex/lib/adultInvitations.ts`, `convex/adultBulkInvites.ts`, `convex/bulkInvites.ts` | Mentor/adult invitations and bulk invite uploads | crons.ts:12 purge |
 | `convex/lib/maintenanceAccess.ts` | Sign-in maintenance gate restricted to one configured coach email | `SIGN_IN_MAINTENANCE_COACH_EMAIL` :6; used by 7 files |
 | `convex/accounts.ts` | Account / profile linking after sign-in | - |
 | `convex/bootstrap.ts`, `convex/developerScenarios.ts`, `convex/developmentRehearsal.ts`, `convex/consentRehearsal.ts`, `convex/consentPdfRehearsal.ts`, `convex/reviewerRehearsal.ts`, `convex/syntheticRehearsalCleanup.ts` | Dev-only seed/rehearsal internal mutations, each guarded by CONVEX_CLOUD_URL == dev URL (cleanup also by `SYNTHETIC_REHEARSAL_CLEANUP_*`) | bootstrap.ts:14,41,71,94; developerScenarios.ts:115; syntheticRehearsalCleanup.ts:39-42 |
@@ -73,7 +73,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 |---|---|---|
 | `convex/finance.ts`, `convex/financeOperations.ts`, `convex/financialSources.ts`, `convex/lib/money.ts` | Core ledger, sources, money math | - |
 | `convex/feeDefinitions.ts`, `convex/feePayments.ts`, `convex/chargeAdmin.ts` | Fees, payments, charges | - |
-| `convex/zeffy.ts`, `convex/zeffyActions.ts`, `convex/lib/zeffy.ts` | Zeffy donation import (`https://api.zeffy.com/api/v1`) | zeffyActions.ts:7,45; cron crons.ts:8 |
+| `convex/zeffy.ts`, `convex/zeffyActions.ts`, `convex/lib/zeffy.ts` | Zeffy donation import (`https://api.zeffy.com/api/v1`) | zeffyActions.ts:7,45; cron crons.ts:9 |
 | `convex/financeAdmin.ts`, `financeDetails.ts`, `financeExport.ts`, `financeChangeBackfill.ts`, `financeReportMaintenance.ts`, `financialAllocation.ts`, `financialOperationsWorker.ts`, `paymentAdministration.ts`, `feeBulk.ts`, `feeBulkWorker.ts`, `feeMappingWorker.ts`, `feePriorities.ts`, `feePriorityWorker.ts`, `historicalFinancialCorrections.ts`, `withdrawals.ts` (all under `convex/`) | Finance admin, export, allocation, bulk fee workers, payment admin, historical corrections, withdrawal refunds | - |
 | `convex/fundraisers.ts`, `convex/fundraiserLinks.ts`, `convex/fundraiserPosting.ts`, `convex/lib/fundraisingMath.ts` | Fundraisers and team money lines | `src/TeamMoney.tsx` uses `api.fundraisers` |
 | `convex/lib/` money helpers: financeChanges, financeRow, financeRows, financeSummaries, financialAllocation, financialSources, financialWithdrawal, feeBulkMoney, feeDefinitions, chargeCorrection, chargeObligation, seasonFinance, seasonTransitionFinance | Money helpers | - |
@@ -102,7 +102,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/permissionsV2.ts` | PDF storage IDs + access validator | :19, :100 |
 | `convex/firstRegistration.ts`, `src/FirstRegistration.tsx` | FIRST QR image upload URL + storage URL | `createQrUploadUrl` :76, `ctx.storage.getUrl` :74 |
 | `src/SecurePermissionPdf.tsx` | Client PDF fetch/display | - |
-| `convex/adultBulkInvites.ts` | CSV upload batch records (purged daily) | crons.ts:11 |
+| `convex/adultBulkInvites.ts` | CSV upload batch records (purged daily) | crons.ts:12 |
 | `convex/lib/r2.ts`, `r2Env.ts`, `mediaUpload.ts`, `videoCheck.ts`, `videoObjectCheck.ts`, `convex/media/uploads.ts`, `uploadCheck.ts`, `apps/media/src/upload/multipart.ts` (pending PR #117, not on main; branch `feat/media-m4a-r2`) | Private R2 video upload; env `MEDIA_R2_ACCOUNT_ID`, `MEDIA_R2_BUCKET`, `MEDIA_R2_ACCESS_KEY_ID`, `MEDIA_R2_SECRET_ACCESS_KEY` (secret), `MEDIA_R2_CLOUD_URL` | branch convex.config.ts:26-31 |
 
 ## 7 External publishing and outbound (7)
@@ -110,7 +110,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 |---|---|---|
 | `convex/lib/googleAuth.ts`, `convex/lib/calendarAuth.ts` | Google service-account token exchange | googleAuth.ts:31; `serviceToken` 2 importers |
 | `convex/eventCalendar.ts`, `calendar.ts`, `eventSeries.ts`, `eventSeriesCalendar.ts` (under `convex/`) | Google Calendar read/write (write only on prod + flag) | eventCalendar.ts:63 `writeEnabled`; fetch eventCalendar.ts:171-516, eventSeriesCalendar.ts:46-409, eventSeries.ts:724,780 |
-| `convex/lib/googleSheets.ts`, `sheetExports.ts`, `sheetExportActions.ts`, `sheetExportData.ts`, `sheetArchive.ts`, `sheetArchiveActions.ts`, `lib/sheet*.ts`, `lib/driveLinks.ts` | Google Sheets/Drive team reports (hourly) | googleSheets.ts:45; crons.ts:18 |
+| `convex/lib/googleSheets.ts`, `sheetExports.ts`, `sheetExportActions.ts`, `sheetExportData.ts`, `sheetArchive.ts`, `sheetArchiveActions.ts`, `lib/sheet*.ts`, `lib/driveLinks.ts` | Google Sheets/Drive team reports (hourly) | googleSheets.ts:45; crons.ts:19 |
 | `convex/parentEmailAuth.ts`, `parentInviteEmail.ts`, `adultInviteEmail.ts`, `adminContact.ts`, `coachContact.ts`, `lib/parentInviteEmail.ts` | Resend email (`https://api.resend.com/emails`) | parentEmailAuth.ts:197, parentInviteEmail.ts:88, adultInviteEmail.ts:104, adminContact.ts:120, coachContact.ts:124 |
 | `convex/pushNode.ts`, `push.ts`, `lib/pushEndpoint.ts`, `lib/notify.ts` | Web push (`web-push`, node action) | pushNode.ts:1-2,42 |
 | `convex/zeffyActions.ts` | Zeffy API pull | :7, :45 |
@@ -127,8 +127,8 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 ## 9 Crons, scheduled jobs and internal mutations on sensitive data (4)
 | Path | What it does | Evidence |
 |---|---|---|
-| `convex/crons.ts` | 14 jobs: event archive (1 min), calendar refresh, Zeffy sync, series extend, notification purge, adult-invite purge, digest/reminders/volunteer reminders (hourly), Sheets update (hourly), 4 assistant jobs (expiry reminders, expire requests, unusual-use check, connection cleanup) | :6-25 |
-| `convex/eventArchive.ts`, `notificationDigest.ts`, `notificationReminders.ts`, `volunteerNotices.ts`, `notifications.ts` (under `convex/`) | Scheduled targets (archive, notification sends) | crons.ts:6,10,13,14,16 |
+| `convex/crons.ts` | 15 jobs: event archive (hourly), calendar refresh, Zeffy sync, series extend, notification purge, adult-invite purge, digest/reminders/volunteer reminders (hourly), Sheets update (hourly), 4 assistant jobs (expiry reminders, expire requests, unusual-use check, connection cleanup), media upload sweep (30 min) | :7-28 |
+| `convex/eventArchive.ts`, `notificationDigest.ts`, `notificationReminders.ts`, `volunteerNotices.ts`, `notifications.ts` (under `convex/`) | Scheduled targets (archive, notification sends) | crons.ts:7,11,14,15,17 |
 | `convex/feeBulkWorker.ts`, `feeMappingWorker.ts`, `feePriorityWorker.ts`, `financialOperationsWorker.ts` (under `convex/`) | Scheduled money workers | - |
 | `convex/seasonTransition.ts`, `seasonTransitionReview.ts`, `seasonConfirmation.ts`, `subteamMigration.ts`, `historicalCorrections.ts`, `timeclockHistoryImport.ts` (under `convex/`) | Bulk data migrations / transitions | - |
 
