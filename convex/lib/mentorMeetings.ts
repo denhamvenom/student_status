@@ -254,7 +254,7 @@ export function selfSignupEligible(user: Pick<AppUser, "subteams">, event: Doc<"
  *   read, such as the event, the season or the Mentor's account), so an old or zero `asOf` can't make an event created after
  *   it ended look upcoming;
  * - eligibility (selfSignupEligible) also requires the event not to be archived, which the server itself sets when an event
- *   ends (eventArchive.atEnd at endsAt, plus the one-minute sweep): time state materialized by scheduled mutations, so a past
+ *   ends (eventArchive.atEnd at endsAt, plus the hourly sweep): time state materialized by scheduled mutations, so a past
  *   event can't be opened by a Mentor who isn't on it whatever `asOf` says.
  * A far-future `asOf` only hides events (eligibility needs endsAt > asOf). Mutations re-check everything with Date.now().
  * Returns null for a non-finite value.
