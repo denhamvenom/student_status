@@ -4,10 +4,11 @@ import type { QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { StudentHomeSummary } from "../src/features/student-home/contract";
 import type { ParentHomeSummary } from "../src/features/parent-home/contract";
+import { chicagoDateString, chicagoMidnight } from "../shared/chicago-time";
 import { activeSeason, ownStudent, studentAccess, viewer, isCoachOrTravelLead } from "./lib/access";
 import { enrollmentPending } from "./lib/eventEnrollmentState";
 import { activeApprovedWithdrawal, withdrawalHistory } from "./lib/withdrawalState";
-import { asOfFromChicagoDay, EVENT_WINDOW_LIMIT, eventWindowEnd, parentListRows, plausibleWindowStart, seasonEventRange, studentEventViews, studentListRows, type FamilyEventRow } from "./lib/eventVisibility";
+import { asOfFromChicagoDay, EVENT_WINDOW_LIMIT, eventWindowEnd, parentListRows, plausibleWindowStart, seasonEventRange, studentEventViews, studentListRows, type FamilyEventRow, type StudentEventView } from "./lib/eventVisibility";
 import { familyEventValidator, participationStatusValidator } from "./lib/eventProjection";
 import { coverageFor } from "./lib/permissionCoverage";
 import { permissionSigningPaused } from "./lib/permissionSigningMode";
@@ -181,15 +182,18 @@ async function homeEvents(ctx: QueryCtx, season: Doc<"seasons">, asOf: number) {
   const later = await ctx.db.query("events")
     .withIndex("by_seasonId_and_archived_and_seriesId_and_startsAt", q => q.eq("seasonId", season._id).eq("archived", false).eq("seriesId", undefined).gt("startsAt", window.readThrough))
     .take(LATER_EVENT_LIMIT + 1);
-  return { events: [...window.events, ...later.slice(0, LATER_EVENT_LIMIT)], cut: !window.complete || later.length > LATER_EVENT_LIMIT };
+  const kept = later.slice(0, LATER_EVENT_LIMIT);
+  // Where the events not read begin (null when none were left out), so a lookup for events Home did not read starts there.
+  const unreadFrom = !window.complete ? window.readThrough : later.length > LATER_EVENT_LIMIT ? kept[kept.length - 1].startsAt : null;
+  return { events: [...window.events, ...kept], cut: unreadFrom !== null, unreadFrom };
 }
 
 /** Shared projection; entry points authorize the student before reaching it. Also returns the events read and the Student's agenda rows. */
-async function buildSummary(ctx: QueryCtx, student: Doc<"students">, asOfDay: string): Promise<{ home: StudentHomeSummary; listed: Doc<"events">[]; rows: FamilyEventRow[] }> {
+async function buildSummary(ctx: QueryCtx, student: Doc<"students">, asOfDay: string): Promise<{ home: StudentHomeSummary; listed: Doc<"events">[]; rows: FamilyEventRow[]; views: StudentEventView[]; unreadFrom: number | null }> {
     const asOf = asOfFromDay(asOfDay);
     const season = await activeSeason(ctx);
     const signingPaused = await permissionSigningPaused(ctx);
-    const { events: listed, cut } = await homeEvents(ctx, season, asOf);
+    const { events: listed, cut, unreadFrom } = await homeEvents(ctx, season, asOf);
     const shown = listed.filter(event => !event.cancelled).sort((a, b) => a.startsAt - b.startsAt);
     // The one visible-events pass for this student: participation per shown event (so a long history of Whole Team meetings
     // can't push current events out) and the audience rule. Home's agenda rows come from the same views.
@@ -302,7 +306,7 @@ async function buildSummary(ctx: QueryCtx, student: Doc<"students">, asOfDay: st
       competitions: forStudent.filter(event => event.type === "Competition").map(event => ({ eventId: event._id, name: event.name, startsAt: event.startsAt, endsAt: event.endsAt })),
       ...(cut ? { eventsCut: true } : {}),
     };
-    return { home, listed, rows: studentListRows(views) };
+    return { home, listed, rows: studentListRows(views), views, unreadFrom };
 }
 
 /** The signed-in Student's own Home. */
@@ -315,10 +319,60 @@ export const summary = query({
 });
 
 const nextEvent = v.union(v.null(), v.object({ eventId: v.id("events"), name: v.string(), startsAt: v.number(), location: v.union(v.string(), v.null()), status: v.union(v.literal("pending"), v.literal("confirmed"), v.literal("waitlist")) }));
-const parentSummaryResult = v.object({ studentId: v.id("students"), whatsLeft: v.array(whatsLeftItem), nextEvent, ...homeEventFields });
+/**
+ * `nextChangeAt` was added for efficiency plan P2-1, optional so a browser that loaded before the backend changed still validates:
+ * the earliest moment the answer can change on its own (the next event starts, or the Chicago day ends). The browser changes its
+ * `asOf` argument only when that moment passes, so an open Parent Home does not re-run the query on a timer.
+ */
+const parentSummaryResult = v.object({ studentId: v.id("students"), whatsLeft: v.array(whatsLeftItem), nextEvent, nextChangeAt: v.optional(v.number()), ...homeEventFields });
 export type ParentSummaryMatchesContract = Assert<Same<Infer<typeof parentSummaryResult>, ParentHomeSummary>>;
 
-/** One linked student's Parent Home data. */
+/** Events the rare fallback below reads when Home's capped reads left events out and none of the events it did read is the next one. */
+const NEXT_EVENT_FALLBACK_LIMIT = 50;
+
+type NextEvent = { eventId: Id<"events">; name: string; startsAt: number; location: string | null; status: "pending" | "confirmed" | "waitlist" };
+const nextEventFrom = (event: Doc<"events">, status: NextEvent["status"]): NextEvent => ({ eventId: event._id, name: event.name, startsAt: event.startsAt, location: event.destination || null, status });
+
+/** The first event starting at or after `asOf` that the student is on (not archived, cancelled or withdrawn), from the events and participation rows Home already read. */
+function nextEventAmong(views: readonly StudentEventView[], asOf: number): NextEvent | null {
+  let best: StudentEventView | null = null;
+  for (const view of views) {
+    if (view.event.archived || view.event.cancelled || view.event.startsAt < asOf) continue;
+    if (!view.participation || view.participation.status === "withdrawn") continue;
+    if (!best || view.event.startsAt < best.event.startsAt) best = view;
+  }
+  return best && best.participation && best.participation.status !== "withdrawn" ? nextEventFrom(best.event, best.participation.status) : null;
+}
+
+/**
+ * Used only when Home's reads were cut and found no next event: walks a bounded number of later events in start order. Home
+ * already tells the person it shows only some events (`eventsCut`) in that case.
+ */
+async function nextEventFallback(ctx: QueryCtx, student: Doc<"students">, asOf: number): Promise<NextEvent | null> {
+  const upcoming = await ctx.db.query("events").withIndex("by_seasonId_and_startsAt", q => q.eq("seasonId", student.seasonId).gte("startsAt", asOf)).take(NEXT_EVENT_FALLBACK_LIMIT);
+  for (const event of upcoming) {
+    if (event.archived || event.cancelled) continue;
+    const participation = await ctx.db.query("participants").withIndex("by_eventId_and_studentId", q => q.eq("eventId", event._id).eq("studentId", student._id)).first();
+    if (!participation || participation.status === "withdrawn") continue;
+    return nextEventFrom(event, participation.status);
+  }
+  return null;
+}
+
+/** The first moment after `asOf` that starts a new Chicago calendar day. */
+function nextChicagoMidnight(asOf: number) {
+  const today = chicagoDateString(asOf);
+  const tomorrow = chicagoDateString(Date.parse(`${today}T12:00:00Z`) + 24 * 3_600_000);
+  return chicagoMidnight(tomorrow);
+}
+
+/**
+ * One linked student's Parent Home data.
+ *
+ * `asOf` is the moment "next" is measured from. Pass a value that stays the same between changes (the `nextChangeAt` this query
+ * returned, once the clock passes it); a value that follows the clock (the old Date.now() every 30 seconds) still works but
+ * re-runs this query each time it changes. Deprecated: passing a moving `asOf`.
+ */
 export const parentSummary = query({
   args: { studentId: v.id("students"), asOfDay: v.string(), asOf: v.number() },
   returns: parentSummaryResult,
@@ -326,18 +380,18 @@ export const parentSummary = query({
     const user = await viewer(ctx);
     if (user.role !== "parent" && !isCoachOrTravelLead(user)) throw new ConvexError("Parent Home requires a linked parent or staff account.");
     const student = await studentAccess(ctx, user, args.studentId);
-    const { home: built, listed } = await buildSummary(ctx, student, args.asOfDay);
+    const { home: built, listed, views, unreadFrom } = await buildSummary(ctx, student, args.asOfDay);
     // Parent Home's agenda: app.listEvents' Parent rule over the same events Home read, canceled ones left out as on Student Home
     // (Parents only; staff get none).
     const home = { whatsLeft: built.whatsLeft, ...(user.role === "parent" ? { agenda: await parentListRows(ctx, user._id, student.seasonId, listed.filter(event => !event.cancelled).sort((a, b) => a.startsAt - b.startsAt)) } : {}), ...(built.eventsCut ? { eventsCut: true } : {}) };
-    // Walk future events in start order. A fixed slice of old participations can
-    // hide the next event for a student with a long participation history.
-    for await (const event of ctx.db.query("events").withIndex("by_seasonId_and_startsAt", q => q.eq("seasonId", student.seasonId).gte("startsAt", args.asOf))) {
-      if (event.archived || event.cancelled) continue;
-      const participation = await ctx.db.query("participants").withIndex("by_eventId_and_studentId", q => q.eq("eventId", event._id).eq("studentId", student._id)).unique();
-      if (!participation || participation.status === "withdrawn") continue;
-      return { studentId: student._id, ...home, nextEvent: { eventId: event._id, name: event.name, startsAt: event.startsAt, location: event.destination || null, status: participation.status } };
-    }
-    return { studentId: student._id, ...home, nextEvent: null };
+    // The next event comes from the events and participation rows Home just read: no second walk over the season.
+    const read = nextEventAmong(views, args.asOf);
+    // Home's reads left events out (repeating meetings after its window's cap, one-off events after its later cap), and those can
+    // start before an event it did read: look for an earlier one among them unless what was found is at or before where the reads left off.
+    const unread = unreadFrom !== null && (!read || read.startsAt > unreadFrom) ? await nextEventFallback(ctx, student, Math.max(args.asOf, unreadFrom)) : null;
+    const next = unread && (!read || unread.startsAt < read.startsAt) ? unread : read;
+    // The answer changes on its own when the next event has started (it is next while now <= its start) or the Chicago day ends.
+    const nextChangeAt = Math.min(next ? next.startsAt + 1 : Number.POSITIVE_INFINITY, nextChicagoMidnight(args.asOf));
+    return { studentId: student._id, ...home, nextEvent: next, nextChangeAt };
   },
 });

@@ -14,6 +14,8 @@ export type ParentHomeSummary = {
     location: string | null
     status: 'pending' | 'confirmed' | 'waitlist'
   } | null
+  /** The earliest moment `nextEvent` can change on its own (it starts, or the Chicago day ends). Absent from an older backend. */
+  nextChangeAt?: number
   /** Next and This week rows for the signed-in Parent (events for any linked student). Absent for staff and from an older backend. */
   agenda?: HomeAgendaRow[]
   /** True when more events end in Home's 60-day window than Home reads; Home then says so. */
