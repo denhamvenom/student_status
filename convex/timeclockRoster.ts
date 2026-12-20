@@ -144,7 +144,7 @@ export const clockActivity = query({
     const openSessions = [...(session.state === "open" ? [session] : []), ...others.filter(s => s._id !== session._id)];
     const active = new Map<Id<"students">, { sessionId: Id<"timeclockSessions">; intervalId: Id<"timeclockIntervals"> }>();
     for (const open of openSessions) {
-      // clockGroup keeps at most MAX_GROUP_SIZE open visits (and so pointing locks) per session.
+      // clockGroup's capacity check (EVENT_CAPACITY) keeps at most MAX_GROUP_SIZE open visits, and so locks, per session.
       const locks = await ctx.db.query("timeclockStudentLocks").withIndex("by_sessionId", q => q.eq("sessionId", open._id)).take(MAX_GROUP_SIZE);
       for (const lock of locks) {
         if (!lock.intervalId) continue;

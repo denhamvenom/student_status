@@ -56,10 +56,10 @@ async function dropConsoleUnlocks(ctx: MutationCtx, profileId: string) {
   for (const row of await ctx.db.query("timeclockGroupUnlocks").withIndex("by_profileId", q => q.eq("profileId", profileId)).take(MAX_GROUP_UNLOCKS_PER_SESSION)) await ctx.db.delete(row._id);
 }
 
+/** Whether a student can be clocked: active in the session's season with reviewed structured names (the roster rule). */
 async function reviewedStudent(ctx: MutationCtx, id: Id<"students">, seasonId: Id<"seasons">) {
   const student = await ctx.db.get(id);
-  if (!student || !student.active || student.seasonId !== seasonId || !student.structuredNameReviewed || !student.firstName?.trim() || !student.lastName?.trim()) throw new Error("Student is unavailable or needs reviewed name fields.");
-  return student;
+  return !!student && student.active && student.seasonId === seasonId && !!student.structuredNameReviewed && !!student.firstName?.trim() && !!student.lastName?.trim();
 }
 
 async function command(ctx: MutationCtx, actor: AppUser, key: string, fingerprint: string, run: () => Promise<Result>): Promise<Result> {
@@ -315,17 +315,18 @@ export const selectConsole = mutation({
 /**
  * The console's selected open session. `session.title` (the occurrence title) was added so an active kiosk does not
  * subscribe to todayEvents just for the heading; it is optional in the validator so the return stays a superset of
- * the earlier shape.
+ * the earlier shape. `activityStatus: true` tells the kiosk this backend has `timeclockRoster.clockActivity`; a kiosk
+ * bundle published before the backend deploy sees no field and keeps using clockStatus.
  */
 export const consoleStatus = query({
-  args: { profileId: v.string() }, returns: v.object({ revision: v.number(), selectedSessionId: v.union(sessionId, v.null()), session: v.union(v.null(), v.object({ state: v.literal("open"), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), revision: v.number(), title: v.optional(v.string()) })) }),
+  args: { profileId: v.string() }, returns: v.object({ revision: v.number(), selectedSessionId: v.union(sessionId, v.null()), session: v.union(v.null(), v.object({ state: v.literal("open"), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), revision: v.number(), title: v.optional(v.string()) })), activityStatus: v.optional(v.literal(true)) }),
   handler: async (ctx, args) => {
     await operator(ctx); assertProfileId(args.profileId);
     const console = await ctx.db.query("timeclockConsoles").withIndex("by_profileId", q => q.eq("profileId", args.profileId)).unique();
     const session = console?.selectedSessionId ? await ctx.db.get(console.selectedSessionId) : null;
-    if (session?.state !== "open") return { revision: console?.revision ?? 0, selectedSessionId: null, session: null };
+    if (session?.state !== "open") return { revision: console?.revision ?? 0, selectedSessionId: null, session: null, activityStatus: true as const };
     const occurrence = await ctx.db.get(session.occurrenceId);
-    return { revision: console?.revision ?? 0, selectedSessionId: session._id, session: { state: session.state, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, effectiveEnd: session.effectiveEnd, revision: session.revision, ...(occurrence ? { title: occurrence.title } : {}) } };
+    return { revision: console?.revision ?? 0, selectedSessionId: session._id, session: { state: session.state, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, effectiveEnd: session.effectiveEnd, revision: session.revision, ...(occurrence ? { title: occurrence.title } : {}) }, activityStatus: true as const };
   },
 });
 
@@ -443,7 +444,9 @@ export const clockGroup = mutation({
       for (let i = 0; i < args.expected.length; i++) {
         const expectedInterval = args.expected[i].intervalId;
         if ((locks[i]?.intervalId ?? null) !== (expectedInterval ?? null) || args.expected[i].sessionId !== undefined && (locks[i]?.sessionId ?? null) !== args.expected[i].sessionId) return fail("STALE_STUDENT", { studentId: args.expected[i].studentId });
-        await reviewedStudent(ctx, args.expected[i].studentId, session.seasonId);
+        // A student removed from the roster (or whose name needs review) since the kiosk loaded it: a result, not a
+        // throw, so the kiosk can say so instead of offering a retry that can never succeed.
+        if (!await reviewedStudent(ctx, args.expected[i].studentId, session.seasonId)) return fail("STUDENT_UNAVAILABLE", { studentId: args.expected[i].studentId });
         if (args.mode === "in" && locks[i]?.intervalId) return fail(locks[i]?.sessionId === session._id ? "ALREADY_IN" : "TRANSFER_REQUIRED", { studentId: args.expected[i].studentId });
         if (args.mode === "out" && locks[i]?.sessionId !== session._id) return fail("NOT_IN_EVENT", { studentId: args.expected[i].studentId });
         if (args.mode === "transfer" && locks[i]?.sessionId === session._id) return fail("TRANSFER_CONFLICT", { studentId: args.expected[i].studentId });

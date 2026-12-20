@@ -11,7 +11,7 @@ import { hasElapsedSession, isEarlyClockOut, startVisibleClock } from "./visible
 import { eventQueryTime, eventAvailableAt, calendarStaleAt } from "./eventClock";
 import { createRosterSnapshot, rosterSnapshotScope } from "./rosterSnapshot";
 import { prepareTypography } from "./prepare-typography";
-import { clockRowFor, clockSingle, previewAgain, singleTapRequest } from "./tapFlow";
+import { clockRowFor, clockSingle, previewAgain, singleTapRequest, statusQueryFor } from "./tapFlow";
 import "./theme.css";
 import "./style.css";
 
@@ -30,6 +30,7 @@ const errors: Record<string, string> = {
   STALE_SESSION: "The event changed. Review its current status and try again.", STALE_STUDENT: "A student's clock status changed. Review the roster and try again.", STALE_CONSOLE: "Another tab changed the selected event. Review it and try again.",
   TRANSFER_REQUIRED: "A student is clocked into another event. Review and confirm a transfer.", TRANSFER_CONFLICT: "A selected student is already in this event.", ALREADY_IN: "A selected student is already clocked in.", NOT_IN_EVENT: "A selected student is not in this event.",
   PIN_REQUIRED: "Enter the operator PIN.", GROUP_LOCKED: "Group clock-in is locked for this event. Choose Group and enter the operator PIN to unlock it.", PIN_INVALID: "That PIN was not accepted.", PIN_RATE_LIMITED: "Too many PIN attempts. Wait before trying again.", PIN_UNCONFIGURED: "The operator PIN has not been set up. Contact the Coach.",
+  STUDENT_UNAVAILABLE: "A selected student is no longer on the active roster, so they cannot be clocked in or out. Reload VenomTime to update the roster. If the student should still be on it, contact the Coach.",
   EVENT_CAPACITY: "This event has reached its clock-in capacity.", GROUP_TOO_LARGE: "Select fewer students.", INVALID_GROUP: "Review the selected students.", EXTENSION_LIMIT: "The extension exceeds the limit.", INVALID_WINDOW: "Choose a valid time or duration.", KEY_REUSED: "This request changed. Start a new action.", GROUP_UNLOCK_LIMIT: "Group clock-in cannot be unlocked for more operators at this event. Use individual clock-in."
 };
 const errorText = (code?: string) => errors[code ?? ""] ?? `The action could not finish (${code ?? "unknown"}). Review the current state and try again.`;
@@ -173,8 +174,12 @@ function Timeclock({ role }: { role: "coach" | "mentor" }) {
   };
   const sessionRef = useRef(sessionId);
   sessionRef.current = sessionId;
-  // Reads only students with activity; rows join to the memory-only roster below.
-  const clock = useQuery(api.timeclockRoster.clockActivity, sessionId ? { sessionId } : "skip");
+  // clockActivity reads only students with activity; rows join to the memory-only roster below. Until the backend
+  // reports it (activityStatus), keep the older clockStatus, which lists every roster student.
+  const statusQuery = statusQueryFor(consoleState);
+  const activityClock = useQuery(api.timeclockRoster.clockActivity, sessionId && statusQuery === "clockActivity" ? { sessionId } : "skip");
+  const legacyClock = useQuery(api.timeclockRoster.clockStatus, sessionId && statusQuery === "clockStatus" ? { sessionId } : "skip");
+  const clock = statusQuery === "clockActivity" ? activityClock : legacyClock;
   const openMutation = useMutation(api.timeclock.openOccurrence);
   const createMutation = useMutation(api.timeclock.createUnscheduled);
   const selectMutation = useMutation(api.timeclock.selectConsole);
@@ -211,7 +216,9 @@ function Timeclock({ role }: { role: "coach" | "mentor" }) {
   const eventRows = useQuery(api.timeclock.todayEvents, consoleState !== undefined && !active ? { asOf: queryTime } : "skip");
   const events = eventRows?.map(event => ({ ...event, available: eventAvailableAt(event, now) }));
   const statuses = useMemo(() => new Map(clock?.students.map(s => [s.studentId, s]) ?? []), [clock]);
-  const statusFor = (id: StudentId) => clock ? clockRowFor(statuses, id) : undefined;
+  // clockStatus leaves out students who cannot be clocked (their button stays disabled); clockActivity leaves out
+  // students without activity, so a missing row there means no activity.
+  const statusFor = (id: StudentId) => !clock ? undefined : statusQuery === "clockActivity" ? clockRowFor(statuses, id) : statuses.get(id);
   const inCount = clock && roster ? roster.students.filter(s => statuses.get(s.studentId)?.status === "in").length : 0;
   // Group clock-in opens only after the operator PIN unlocks it on the server for this console and event. The
   // unlock lasts until the event ends or the console changes events; the server enforces it on every group clock-in.

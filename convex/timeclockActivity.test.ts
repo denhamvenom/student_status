@@ -4,7 +4,7 @@ import { createTest } from "../testUtils";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
-import { clockRowFor, clockSingle, previewAgain, singleTapRequest } from "../apps/timeclock/src/tapFlow";
+import { clockRowFor, clockSingle, previewAgain, singleTapRequest, statusQueryFor } from "../apps/timeclock/src/tapFlow";
 
 const modules = import.meta.glob("./**/*.ts");
 const SEASON_START = Date.UTC(2026, 8, 1);
@@ -56,6 +56,10 @@ describe("clockActivity reads", () => {
     const fresh = await measure(f, api.timeclockRoster.clockActivity, f.ids.a);
     const legacy = await measure(f, api.timeclockRoster.clockStatus, f.ids.a);
     expect(fresh.documentsRead).toBeLessThanOrEqual(80);
+    // Five more out-and-in cycles for the same 30 students in the same event: still one document per student.
+    for (let cycle = 0; cycle < 5; cycle++) for (const mode of ["out", "in"] as const) for (const studentId of f.ids.students.slice(0, 30)) expect((await tap(f, f.ids.a, studentId, mode)).ok).toBe(true);
+    const cycled = await measure(f, api.timeclockRoster.clockActivity, f.ids.a);
+    expect(cycled.documentsRead).toBe(fresh.documentsRead);
     // Thirty finished sessions earlier in the season, each with a closed visit for every student.
     await f.t.run(async ctx => {
       for (let s = 0; s < 30; s++) {
@@ -67,8 +71,8 @@ describe("clockActivity reads", () => {
     });
     const withHistory = await measure(f, api.timeclockRoster.clockActivity, f.ids.a);
     expect(withHistory.documentsRead).toBe(fresh.documentsRead);
-    console.info("clockActivity vs clockStatus, 60 students, 30 taps", { clockActivity: fresh, clockStatus: legacy, clockActivityWith30PastSessions: withHistory });
-  }, 60_000);
+    console.info("clockActivity vs clockStatus, 60 students, 30 taps", { clockActivity: fresh, clockStatus: legacy, clockActivityAfter5Cycles: cycled, clockActivityWith30PastSessions: withHistory });
+  }, 120_000);
 });
 
 type Scenario = { name: string; setup: (f: Fixture) => Promise<void>; subject: (f: Fixture) => Id<"students">; expected: { status: "in" | "out" | "no_activity"; active: "a" | "b" | null; hasConflict: boolean } | "hidden" };
@@ -148,5 +152,36 @@ describe("single-student tap", () => {
     expect(refused.ok).toBe(false);
     expect(previewAgain(refused.code)).toBe(true);
     expect((await activity(f, f.ids.a)).students.find(r => r.studentId === s2)).toMatchObject({ status: "no_activity", activeSessionId: f.ids.b, hasConflict: true });
+  }, 20_000);
+});
+
+describe("release safety", () => {
+  it.each([
+    { name: "console state still loading", consoleState: undefined, query: null },
+    { name: "backend without clockActivity (no field)", consoleState: {}, query: "clockStatus" },
+    { name: "backend with clockActivity", consoleState: { activityStatus: true as const }, query: "clockActivity" },
+  ])("kiosk status query: $name", ({ consoleState, query }) => {
+    expect(statusQueryFor(consoleState)).toBe(query);
+  });
+
+  it("consoleStatus reports the clockActivity capability with and without a selected event", async () => {
+    const f = await fixture(1);
+    const profileId = "activity-profile-0001";
+    expect(await f.coach.query(api.timeclock.consoleStatus, { profileId })).toMatchObject({ selectedSessionId: null, activityStatus: true });
+    expect((await f.coach.mutation(api.timeclock.selectConsole, { profileId, expectedRevision: 0, selectedSessionId: f.ids.a })).ok).toBe(true);
+    expect(await f.coach.query(api.timeclock.consoleStatus, { profileId })).toMatchObject({ selectedSessionId: f.ids.a, session: { title: "Selected" }, activityStatus: true });
+  }, 20_000);
+
+  it.each([
+    { name: "deactivated", change: { active: false } },
+    { name: "name needs review", change: { structuredNameReviewed: false } },
+  ])("a tap for a student removed from the roster ($name) returns STUDENT_UNAVAILABLE and changes nothing", async ({ change }) => {
+    const f = await fixture(1);
+    const [studentId] = f.ids.students;
+    await f.t.run(ctx => ctx.db.patch(studentId, change));
+    const result = await f.coach.mutation(api.timeclock.clockGroup, { sessionId: f.ids.a, mode: "in", expectedRevision: 1, expected: [{ studentId, intervalId: null, sessionId: null }], key: key() });
+    expect(result).toMatchObject({ ok: false, code: "STUDENT_UNAVAILABLE", studentId });
+    expect(previewAgain(result.code)).toBe(false);
+    expect(await f.t.run(ctx => ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", f.ids.a).eq("studentId", studentId)).first())).toBeNull();
   }, 20_000);
 });

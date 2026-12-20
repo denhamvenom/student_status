@@ -6,6 +6,17 @@
  * every lock, revision and PIN rule; when it reports a conflict or stale state, the kiosk falls back to the
  * preview flow (previewGroup, then the transfer step with the PIN when needed).
  */
+
+/**
+ * Which live status query the kiosk subscribes to. `consoleStatus` reports `activityStatus: true` once the backend
+ * has `clockActivity`; the site can publish before the backend deploy, so without the field it keeps clockStatus.
+ * Null until the console state has loaded.
+ */
+export function statusQueryFor(consoleState: { activityStatus?: true } | undefined): "clockActivity" | "clockStatus" | null {
+  if (consoleState === undefined) return null;
+  return consoleState.activityStatus === true ? "clockActivity" : "clockStatus";
+}
+
 export type ClockRow<S extends string = string, E extends string = string, I extends string = string> = {
   studentId: S;
   status: "in" | "out" | "no_activity";
