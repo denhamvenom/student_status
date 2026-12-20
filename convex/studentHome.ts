@@ -385,7 +385,11 @@ export const parentSummary = query({
     // (Parents only; staff get none).
     const home = { whatsLeft: built.whatsLeft, ...(user.role === "parent" ? { agenda: await parentListRows(ctx, user._id, student.seasonId, listed.filter(event => !event.cancelled).sort((a, b) => a.startsAt - b.startsAt)) } : {}), ...(built.eventsCut ? { eventsCut: true } : {}) };
     // The next event comes from the events and participation rows Home just read: no second walk over the season.
-    const next = nextEventAmong(views, args.asOf) ?? (unreadFrom !== null ? await nextEventFallback(ctx, student, Math.max(args.asOf, unreadFrom)) : null);
+    const read = nextEventAmong(views, args.asOf);
+    // Home's reads left events out (repeating meetings after its window's cap, one-off events after its later cap), and those can
+    // start before an event it did read: look for an earlier one among them unless what was found is at or before where the reads left off.
+    const unread = unreadFrom !== null && (!read || read.startsAt > unreadFrom) ? await nextEventFallback(ctx, student, Math.max(args.asOf, unreadFrom)) : null;
+    const next = unread && (!read || unread.startsAt < read.startsAt) ? unread : read;
     // The answer changes on its own when the next event has started (it is next while now <= its start) or the Chicago day ends.
     const nextChangeAt = Math.min(next ? next.startsAt + 1 : Number.POSITIVE_INFINITY, nextChicagoMidnight(args.asOf));
     return { studentId: student._id, ...home, nextEvent: next, nextChangeAt };

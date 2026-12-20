@@ -525,8 +525,8 @@ describe("Parent Home next event and next change", () => {
   }
   const next = (f: Fixture, asOf: number) => f.parent.query(api.studentHome.parentSummary, { studentId: f.ids.riley, asOfDay: DAY, asOf });
 
-  type Setup = { at: number; status?: Status | null; cancelled?: boolean; archived?: boolean };
-  const cases: { name: string; events: Setup[]; asOf?: number; expected: { index: number; status: Status } | null; changeAt: number }[] = [
+  type Setup = { at: number; status?: Status | null; cancelled?: boolean; archived?: boolean; series?: boolean };
+  const cases: { name: string; events: Setup[]; filler?: number; asOf?: number; expected: { index: number; status: Status } | null; changeAt: number }[] = [
     { name: "on the first upcoming event", events: [{ at: START, status: "confirmed" }, { at: START + 2 * HOUR, status: "confirmed" }], expected: { index: 0, status: "confirmed" }, changeAt: START + 1 },
     { name: "only on a later event", events: [{ at: START }, { at: START + 2 * HOUR, status: "waitlist" }], expected: { index: 1, status: "waitlist" }, changeAt: START + 2 * HOUR + 1 },
     { name: "withdrawn from the first", events: [{ at: START, status: "withdrawn" }, { at: START + 2 * HOUR, status: "pending" }], expected: { index: 1, status: "pending" }, changeAt: START + 2 * HOUR + 1 },
@@ -536,14 +536,31 @@ describe("Parent Home next event and next change", () => {
     { name: "no upcoming events: the Chicago day decides", events: [{ at: START - 5 * DAY_MS, status: "confirmed" }], expected: null, changeAt: MIDNIGHT_NOV_8 },
     { name: "next event later than the 60-day window", events: [{ at: START + 90 * DAY_MS, status: "confirmed" }], expected: { index: 0, status: "confirmed" }, changeAt: MIDNIGHT_NOV_8 },
     { name: "the Chicago day ends before the next event starts", events: [{ at: START + 3 * DAY_MS, status: "confirmed" }], expected: { index: 0, status: "confirmed" }, changeAt: MIDNIGHT_NOV_8 },
+    // 205 other events in the window cut Home's read at 200: the repeating meeting after them is not read, the later one-off event is.
+    { name: "window cut: an unread repeating meeting is earlier than a read one-off event", filler: 205, events: [{ at: START + 203 * 5 * HOUR + HOUR, status: "confirmed", series: true }, { at: START + 90 * DAY_MS, status: "confirmed" }], expected: { index: 0, status: "confirmed" }, changeAt: MIDNIGHT_NOV_8 },
+    // The next Chicago midnight across daylight time: summer (CDT), the day clocks go forward (Mar 8) and back (Nov 1).
+    ...[
+      ["summer (CDT)", "2026-07-15T15:00:00Z", "2026-07-16T05:00:00Z"],
+      ["the evening before clocks go forward", "2026-03-08T02:00:00Z", "2026-03-08T06:00:00Z"],
+      ["the day clocks go forward (23 hours long)", "2026-03-08T12:00:00Z", "2026-03-09T05:00:00Z"],
+      ["the evening before clocks go back", "2026-11-01T01:00:00Z", "2026-11-01T05:00:00Z"],
+      ["the day clocks go back (25 hours long)", "2026-11-01T10:00:00Z", "2026-11-02T06:00:00Z"],
+    ].map(([name, from, midnight]) => ({ name: `no event: Chicago midnight in ${name}`, events: [] as Setup[], asOf: Date.parse(from), expected: null, changeAt: Date.parse(midnight) })),
+    { name: "daylight time day with an event before midnight: the event start decides", events: [{ at: Date.parse("2026-03-08T18:00:00Z"), status: "confirmed" }], asOf: Date.parse("2026-03-08T12:00:00Z"), expected: { index: 0, status: "confirmed" }, changeAt: Date.parse("2026-03-08T18:00:00Z") + 1 },
   ];
 
-  it.each(cases)("$name", async ({ events, asOf, expected, changeAt }) => {
+  it.each(cases)("$name", async ({ events, filler, asOf, expected, changeAt }) => {
     const f = await fixture();
     await season(f);
+    if (filler) await f.t.run(async ctx => { for (let i = 0; i < filler; i++) await ctx.db.insert("events", { seasonId: f.ids.season, name: `Other ${i}`, type: "Team", startsAt: START + i * 5 * HOUR, endsAt: START + i * 5 * HOUR + HOUR, destination: "Synthetic venue", travel: "Bus", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false }); });
+    const seriesId = events.some(setup => setup.series) ? await f.t.run(ctx => ctx.db.insert("eventSeries", {
+      seasonId: f.ids.season, createdBy: f.ids.coach, createdAt: 1, name: "Synthetic meetings", status: "active", origin: "created",
+      template: { type: "Team", destination: "Synthetic venue", travel: "Bus", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, audienceKind: "everyone", mandatory: false },
+      localStartTime: "18:00", durationMinutes: 60, weekdays: [2], intervalWeeks: 1, startDate: "2026-11-01", timeZone: "America/Chicago", templateRevision: 1,
+    })) : undefined;
     const ids: Id<"events">[] = [];
     for (const setup of events) {
-      const id = await f.event({ startsAt: setup.at, endsAt: setup.at + HOUR, ...(setup.cancelled ? { cancelled: true } : {}), ...(setup.archived ? { archived: true } : {}) });
+      const id = await f.event({ startsAt: setup.at, endsAt: setup.at + HOUR, ...(setup.cancelled ? { cancelled: true } : {}), ...(setup.archived ? { archived: true } : {}), ...(setup.series && seriesId ? { seriesId } : {}) });
       ids.push(id);
       if (setup.status) await f.join(id, f.ids.riley, setup.status);
     }
@@ -588,7 +605,9 @@ describe("Parent Home next event and next change", () => {
   });
 
   // The old query walked every future event until it found one the student is on; reads must not grow with that walk.
-  it.each([150, 250])("reads the same documents whether or not an event is next, with %i future events", async count => {
+  // Up to 200 events in the window nothing is cut, so where the next event is changes no read. Above it Home's reads are cut and the
+  // bounded lookup for unread events adds at most its 50 events plus a participation row for each (never a walk of every event).
+  it.each([[150, 0], [250, 100]])("reads no more documents for the next event than a bounded lookup, with %i future events (extra at most %i)", async (count, extra) => {
     const f = await fixture();
     await season(f);
     const last = await f.t.run(async ctx => {
@@ -610,7 +629,8 @@ describe("Parent Home next event and next change", () => {
     const none = await measure(START + count * HOUR + DAY_MS);
     expect(found.result.nextEvent?.eventId).toBe(last);
     expect(none.result.nextEvent).toBeNull();
-    expect(found.documentsRead).toBe(none.documentsRead);
-    expect(found.documentsRead).toBeLessThanOrEqual(count + 40);
+    expect(found.documentsRead - none.documentsRead).toBeLessThanOrEqual(extra);
+    expect(found.documentsRead).toBeGreaterThanOrEqual(none.documentsRead);
+    expect(found.documentsRead).toBeLessThanOrEqual(count + 40 + extra);
   });
 });
