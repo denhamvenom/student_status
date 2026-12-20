@@ -72,7 +72,7 @@ Calendar and Zeffy scheduling use UTC triggers plus America/Chicago slot guards.
 
 | Job | Schedule (UTC unless noted) | Target |
 | --- | --- | --- |
-| `archive past events` | every minute | `eventArchive.sweep` |
+| `archive past events` | hourly (safety net; each event also has its own end-time timer) | `eventArchive.sweep` |
 | `refresh team calendar` | `0 11,12,20,21 * * *` | 6 AM/3 PM Central across DST |
 | `sync Zeffy donations` | `0 0,1,12,13 * * *` | `zeffyActions.scheduledRun`, gated to 7 AM/7 PM Chicago |
 | `extend recurring meetings` | `15 10 * * *` | `eventSeries.tick` |
