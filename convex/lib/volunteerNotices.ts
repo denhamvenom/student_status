@@ -1,3 +1,4 @@
+import { makeFunctionReference } from "convex/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { MAX_DIGEST_USERS, queueDigestItem } from "./digest";
@@ -23,6 +24,28 @@ export async function noticeVolunteers(ctx: MutationCtx, args: { userIds: Id<"ap
   for (let i = 0; i < userIds.length; i += MAX_DIGEST_USERS) {
     await queueDigestItem(ctx, { userIds: userIds.slice(i, i + MAX_DIGEST_USERS), category: "volunteer", kind: args.kind, url: PARENT_VOLUNTEER_URL, inboxTitle: args.title, inboxBody: args.body, dedupeKey: args.dedupeKey, coalesce: args.coalesce });
   }
+}
+
+const recheckParentRef = makeFunctionReference<"mutation", { userId: Id<"appUsers">; cursor: string | null }, null>("volunteerNotices:recheckParent");
+const recheckEventRef = makeFunctionReference<"mutation", { eventId: Id<"events"> }, null>("volunteerNotices:recheckEvent");
+
+/**
+ * Called by a writer right after a Parent may have stopped qualifying (a family link removed, a student made inactive or moved to
+ * another subteam). Schedules a check of only that Parent's own sign-ups; the daily sweep is the backstop. Safe to call twice.
+ */
+export async function scheduleVolunteerRecheckForParents(ctx: MutationCtx, userIds: Id<"appUsers">[]): Promise<void> {
+  for (const userId of new Set(userIds)) await ctx.scheduler.runAfter(0, recheckParentRef, { userId, cursor: null });
+}
+
+/** The same for every Parent linked to a student (the student became inactive or changed subteam). */
+export async function scheduleVolunteerRecheckForStudent(ctx: MutationCtx, studentId: Id<"students">): Promise<void> {
+  const links = await ctx.db.query("familyLinks").withIndex("by_studentId", q => q.eq("studentId", studentId)).take(20);
+  await scheduleVolunteerRecheckForParents(ctx, links.filter(link => link.active).map(link => link.parentUserId));
+}
+
+/** Called after an event's audience changed: checks only that event's volunteer sign-ups (not the whole season). */
+export async function scheduleVolunteerRecheckForEvents(ctx: MutationCtx, eventIds: Id<"events">[]): Promise<void> {
+  for (const eventId of new Set(eventIds)) await ctx.scheduler.runAfter(0, recheckEventRef, { eventId });
 }
 
 const liveJobsOf = (ctx: MutationCtx, eventId: Id<"events">) => ctx.db.query("volunteerJobs").withIndex("by_eventId_and_removedAt", q => q.eq("eventId", eventId).eq("removedAt", undefined)).take(MAX_JOBS_PER_EVENT);

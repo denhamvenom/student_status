@@ -11,6 +11,7 @@ import { notifyEventAssigned, notifyEventOpenForSignup, queueMentorMeetingActivi
 import { formatChicagoDay } from "./lib/reminderSchedule";
 import { requireSeasonFinanceReady } from "./lib/seasonFinance";
 import { rowsFrom } from "./lib/seriesGenerate";
+import { scheduleVolunteerRecheckForEvents } from "./lib/volunteerNotices";
 import { withdrawalHistory } from "./lib/withdrawalState";
 import { financialAccount, verifyAppliedSources } from "./lib/financialSources";
 import { removeRoomState, startEditStudentsRemoval } from "./withdrawals";
@@ -524,6 +525,8 @@ export async function changeAudienceStudentsFor(ctx: MutationCtx, actor: AppUser
         if (!firstNotice.has(student._id) && (outcome === "signedUp" || meeting.signupMode !== "assigned")) firstNotice.set(student._id, { meeting, signedUp: outcome === "signedUp" });
       }
       result.added += addedHere.length; result.removed += removedHere.length; result.signedUp += signedUpHere.length;
+      // Students left the list: check only this meeting's volunteer sign-ups for Parents it is no longer for.
+      if (removedHere.length) await scheduleVolunteerRecheckForEvents(ctx, [meeting._id]);
       if (addedHere.length || removedHere.length) await audit(ctx, user, "events", meeting._id, "changeAudienceStudents", { removed: removedHere }, { added: addedHere, signedUp: signedUpHere, scope: args.scope ?? "this", feeRemovals, chargesChanged: feeRemovals.length > 0 });
     }
     result.needPutBack = [...putBack].sort((a, b) => a.localeCompare(b));

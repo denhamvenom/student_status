@@ -15,6 +15,7 @@ import { MAX_JOBS_PER_EVENT, SIGNUPS_PER_SLOT_READ } from "./lib/volunteerSlots"
 const STUDENTS_PER_PAGE = 50;
 const SLOTS_PER_PAGE = 25;
 const JOBS_PER_SWEEP_PAGE = 5;
+const SIGNUPS_PER_RECHECK_PAGE = 25;
 const EVENTS_PER_RUN = 50;
 /** The reminder is queued in the hour before the 5 PM digest flush, so it is in that day's summary. */
 const REMINDER_HOUR = 16;
@@ -23,6 +24,7 @@ type JobKind = "list" | "eventJob";
 const announceRef = makeFunctionReference<"mutation", { jobId: Id<"volunteerJobs">; cursor: string | null }, null>("volunteerNotices:announceNew");
 const remindSlotsRef = makeFunctionReference<"mutation", { now: number; cursor: string | null }, null>("volunteerNotices:remindSlots");
 const sweepRef = makeFunctionReference<"mutation", { now: number; kind: JobKind; cursor: string | null; remind: boolean }, null>("volunteerNotices:sweepEligibility");
+const recheckParentRef = makeFunctionReference<"mutation", { userId: Id<"appUsers">; cursor: string | null }, null>("volunteerNotices:recheckParent");
 const remindRunRef = makeFunctionReference<"mutation", { now: number }, null>("volunteerNotices:remindRun");
 
 async function activeSeasonOrNull(ctx: MutationCtx) {
@@ -60,18 +62,20 @@ export const announceNew = internalMutation({
 const REMINDER_FALLBACK_MS = 20 * 60_000;
 
 /**
- * Hourly cron. Every hour it starts the eligibility sweep; in the 4 PM Chicago hour (DST-safe) the sweep ends by queuing
- * tomorrow's reminders, so reminders normally never go to a Parent who no longer qualifies. A reminder run is also scheduled on its own
- * 20 minutes later: if a sweep page failed, the chain stops, and without this that day's reminders would be lost. Reminders are
- * idempotent (`reminderSentAt`), so the two runs never send twice.
+ * Hourly cron, but it acts only in the 4 PM Chicago hour (DST-safe): it starts the eligibility sweep, which ends by queuing
+ * tomorrow's reminders, so reminders normally never go to a Parent who no longer qualifies. In every other hour it does nothing (no
+ * reads). Between sweeps the writers that can make a Parent stop qualifying (a family link removed, a student made inactive or moved to
+ * another subteam, an event's student list changed) schedule a check of just the affected sign-ups: `recheckParent`, `recheckEvent`.
+ * A reminder run is also scheduled on its own 20 minutes after 4 PM: if a sweep page failed, the chain stops, and without this that
+ * day's reminders would be lost. Reminders are idempotent (`reminderSentAt`), so the two runs never send twice.
  */
 export const hourly = internalMutation({
   args: {}, returns: v.null(),
   handler: async ctx => {
     const now = Date.now();
-    const remind = chicagoParts(now).hour === REMINDER_HOUR;
-    await ctx.scheduler.runAfter(0, sweepRef, { now, kind: "list", cursor: null, remind });
-    if (remind) await ctx.scheduler.runAfter(REMINDER_FALLBACK_MS, remindRunRef, { now });
+    if (chicagoParts(now).hour !== REMINDER_HOUR) return null;
+    await ctx.scheduler.runAfter(0, sweepRef, { now, kind: "list", cursor: null, remind: true });
+    await ctx.scheduler.runAfter(REMINDER_FALLBACK_MS, remindRunRef, { now });
     return null;
   },
 });
@@ -91,11 +95,60 @@ async function queueReminders(ctx: MutationCtx, now: number): Promise<void> {
 }
 
 /**
+ * The event of a job that can still have spots to free: `null` for a job with no event (a list), the event for an event job, and
+ * `"skip"` when the event is gone, canceled, archived or over (nothing to free, and no slot is read).
+ */
+async function openEventOf(ctx: MutationCtx, job: Doc<"volunteerJobs">, now: number): Promise<Doc<"events"> | null | "skip"> {
+  if (!job.eventId) return null;
+  const event = await ctx.db.get(job.eventId);
+  return !event || event.cancelled || event.archived || event.endsAt <= now ? "skip" : event;
+}
+
+/**
+ * Frees one signup when its Parent no longer qualifies (not a current Parent, or the event is no longer for their students). The slot's
+ * filled count stays right. A Parent who is still a current Parent is told; one who lost Parent eligibility is not. Returns whether it freed.
+ */
+async function freeIfIneligible(ctx: MutationCtx, p: { season: Doc<"seasons">; job: Doc<"volunteerJobs">; event: Doc<"events"> | null; slot: Doc<"volunteerSlots">; times: { startsAt: number; endsAt: number }; signup: Doc<"volunteerSignups">; studentsOf: Map<Id<"appUsers">, Doc<"students">[]> }): Promise<boolean> {
+  const { season, job, event, slot, times, signup, studentsOf } = p;
+  if (!studentsOf.has(signup.userId)) studentsOf.set(signup.userId, await currentStudentsOfParent(ctx, signup.userId, season));
+  const students = studentsOf.get(signup.userId)!;
+  const stillParent = students.length > 0;
+  if (stillParent && (!event || await eventIsForParent(ctx, event, students))) return false;
+  await deleteSignup(ctx, signup);
+  if (stillParent) {
+    await noticeVolunteers(ctx, { userIds: [signup.userId], kind: "volunteerChange", dedupeKey: `vol-freed:${signup._id}`, title: "Volunteer spot removed", body: `Your volunteer spot for ${job.title} on ${labelFor(slot, times)} was removed because this event is no longer open to your student. See Your volunteer spots on Home.` });
+  }
+  return true;
+}
+
+async function noticeFreed(ctx: MutationCtx, job: Doc<"volunteerJobs">, freed: number, now: number): Promise<void> {
+  if (!freed) return;
+  await notifyJobStaff(ctx, job, {
+    title: `Volunteer spots freed: ${job.title}`, url: staffJobUrl(job), dedupeKey: `vol-freed-job:${job._id}:${now}`,
+    body: `${freed} ${freed === 1 ? "volunteer was" : "volunteers were"} taken off ${job.title} because they no longer qualify for it. Open the job to see who is still signed up.`,
+  });
+}
+
+/** Checks every future signup of one job (spots that already started are left alone). Returns how many it freed. */
+async function sweepJob(ctx: MutationCtx, season: Doc<"seasons">, job: Doc<"volunteerJobs">, event: Doc<"events"> | null, now: number, studentsOf: Map<Id<"appUsers">, Doc<"students">[]>): Promise<number> {
+  let freed = 0;
+  for (const slot of await liveSlots(ctx, job._id)) {
+    const times = slotTimes(slot, event);
+    if (!times || times.startsAt <= now) continue;
+    for (const signup of await ctx.db.query("volunteerSignups").withIndex("by_slotId", q => q.eq("slotId", slot._id)).take(SIGNUPS_PER_SLOT_READ)) {
+      if (await freeIfIneligible(ctx, { season, job, event, slot, times, signup, studentsOf })) freed++;
+    }
+  }
+  return freed;
+}
+
+/**
  * Frees future spots held by a Parent who no longer qualifies: no longer a linked Parent of an active current-season student
  * (the Parent is not told), or the event no longer includes their student or became Mentors-only (the Parent is told). The slot's
  * filled count stays right, and the job's creator (or the Coaches and Travel Leads) is told how many spots were freed. Reads the
- * season's live jobs a few at a time (lists first, then event jobs) and continues itself; spots that already started are left alone.
- * With `remind` it finishes by queuing tomorrow's reminders.
+ * season's live jobs a few at a time (lists first, then event jobs) and continues itself; spots that already started are left alone,
+ * and a job of an event that is over is skipped before any of its slots is read. Runs once a day in the 4 PM hour (see `hourly`),
+ * ending by queuing tomorrow's reminders when `remind` is set; changes in between are handled at once by `recheckParent` and `recheckEvent`.
  */
 export const sweepEligibility = internalMutation({
   args: { now: v.number(), kind: v.union(v.literal("list"), v.literal("eventJob")), cursor: v.union(v.string(), v.null()), remind: v.boolean() }, returns: v.null(),
@@ -105,32 +158,63 @@ export const sweepEligibility = internalMutation({
     const page = await ctx.db.query("volunteerJobs").withIndex("by_seasonId_and_kind_and_removedAt", q => q.eq("seasonId", season._id).eq("kind", args.kind).eq("removedAt", undefined)).paginate({ numItems: JOBS_PER_SWEEP_PAGE, cursor: args.cursor });
     const studentsOf = new Map<Id<"appUsers">, Doc<"students">[]>();
     for (const job of page.page) {
-      const event = job.eventId ? await ctx.db.get(job.eventId) : null;
-      if (job.eventId && (!event || event.cancelled || event.archived || event.endsAt <= args.now)) continue;
-      let freed = 0;
-      for (const slot of await liveSlots(ctx, job._id)) {
-        const times = slotTimes(slot, event);
-        if (!times || times.startsAt <= args.now) continue;
-        for (const signup of await ctx.db.query("volunteerSignups").withIndex("by_slotId", q => q.eq("slotId", slot._id)).take(SIGNUPS_PER_SLOT_READ)) {
-          if (!studentsOf.has(signup.userId)) studentsOf.set(signup.userId, await currentStudentsOfParent(ctx, signup.userId, season));
-          const students = studentsOf.get(signup.userId)!;
-          const stillParent = students.length > 0;
-          if (stillParent && (!event || await eventIsForParent(ctx, event, students))) continue;
-          await deleteSignup(ctx, signup);
-          freed++;
-          if (stillParent) {
-            await noticeVolunteers(ctx, { userIds: [signup.userId], kind: "volunteerChange", dedupeKey: `vol-freed:${signup._id}`, title: "Volunteer spot removed", body: `Your volunteer spot for ${job.title} on ${labelFor(slot, times)} was removed because this event is no longer open to your student. See Your volunteer spots on Home.` });
-          }
-        }
-      }
-      if (freed) await notifyJobStaff(ctx, job, {
-        title: `Volunteer spots freed: ${job.title}`, url: staffJobUrl(job), dedupeKey: `vol-freed-job:${job._id}:${args.now}`,
-        body: `${freed} ${freed === 1 ? "volunteer was" : "volunteers were"} taken off ${job.title} because they no longer qualify for it. Open the job to see who is still signed up.`,
-      });
+      const event = await openEventOf(ctx, job, args.now);
+      if (event === "skip") continue;
+      await noticeFreed(ctx, job, await sweepJob(ctx, season, job, event, args.now, studentsOf), args.now);
     }
     if (!page.isDone) await ctx.scheduler.runAfter(0, sweepRef, { ...args, cursor: page.continueCursor });
     else if (args.kind === "list") await ctx.scheduler.runAfter(0, sweepRef, { ...args, kind: "eventJob", cursor: null });
     else if (args.remind) await queueReminders(ctx, args.now);
+    return null;
+  },
+});
+
+/**
+ * Right after a Parent's link to a student was removed, or the student was made inactive or moved subteam: checks only this Parent's
+ * own sign-ups, a page at a time, with the same rules and the same notices as the daily sweep.
+ */
+export const recheckParent = internalMutation({
+  args: { userId: v.id("appUsers"), cursor: v.union(v.string(), v.null()) }, returns: v.null(),
+  handler: async (ctx, args) => {
+    const season = await activeSeasonOrNull(ctx);
+    if (!season) return null;
+    const now = Date.now();
+    const page = await ctx.db.query("volunteerSignups").withIndex("by_userId_and_createdAt", q => q.eq("userId", args.userId)).paginate({ numItems: SIGNUPS_PER_RECHECK_PAGE, cursor: args.cursor });
+    const studentsOf = new Map<Id<"appUsers">, Doc<"students">[]>();
+    const freedByJob = new Map<Id<"volunteerJobs">, { job: Doc<"volunteerJobs">; freed: number }>();
+    for (const signup of page.page) {
+      const slot = await ctx.db.get(signup.slotId);
+      const job = slot && slot.removedAt === undefined ? await ctx.db.get(slot.jobId) : null;
+      if (!slot || !job || job.removedAt !== undefined || job.seasonId !== season._id) continue;
+      const event = await openEventOf(ctx, job, now);
+      if (event === "skip") continue;
+      const times = slotTimes(slot, event);
+      if (!times || times.startsAt <= now) continue;
+      if (!await freeIfIneligible(ctx, { season, job, event, slot, times, signup, studentsOf })) continue;
+      const entry = freedByJob.get(job._id) ?? { job, freed: 0 };
+      entry.freed++;
+      freedByJob.set(job._id, entry);
+    }
+    for (const { job, freed } of freedByJob.values()) await noticeFreed(ctx, job, freed, now);
+    if (!page.isDone) await ctx.scheduler.runAfter(0, recheckParentRef, { userId: args.userId, cursor: page.continueCursor });
+    return null;
+  },
+});
+
+/** Right after an event's student list changed: checks only that event's jobs, with the same rules and notices as the daily sweep. */
+export const recheckEvent = internalMutation({
+  args: { eventId: v.id("events") }, returns: v.null(),
+  handler: async (ctx, args) => {
+    const season = await activeSeasonOrNull(ctx);
+    if (!season) return null;
+    const now = Date.now();
+    const studentsOf = new Map<Id<"appUsers">, Doc<"students">[]>();
+    for (const job of await ctx.db.query("volunteerJobs").withIndex("by_eventId_and_removedAt", q => q.eq("eventId", args.eventId).eq("removedAt", undefined)).take(MAX_JOBS_PER_EVENT)) {
+      if (job.seasonId !== season._id) continue;
+      const event = await openEventOf(ctx, job, now);
+      if (event === "skip") continue;
+      await noticeFreed(ctx, job, await sweepJob(ctx, season, job, event, now, studentsOf), now);
+    }
     return null;
   },
 });
