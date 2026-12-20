@@ -6,7 +6,7 @@ import { activeSeason, requireRole, timeclockOperator, viewer, type AppUser } fr
 import { addDaysToDateKey, assertIdempotencyKey, assertNoOverlap, assertProfileId, chicagoDateKey, chicagoDayBounds, classifiedTime, HALF_HOUR_MS, MAX_ALL_DAY_SPAN_DAYS, MAX_CARRY_IN_MS, MAX_EXTENSION_MS, MAX_GROUP_SIZE } from "./lib/timeclock";
 import { verifyTimeclockPin } from "./lib/timeclockPin";
 import { requireTimeclockSeasonWritable, timeclockTransitionLocked } from "./lib/timeclockTransition";
-import { invalidateAttendanceSession } from "./lib/attendanceReports";
+import { invalidateAttendanceSession, invalidateAttendanceSessionAfterTap } from "./lib/attendanceReports";
 import { effectiveIntervals } from "./lib/effectiveIntervals";
 
 const occurrenceId = v.id("timeclockOccurrences");
@@ -271,6 +271,14 @@ export const createUnscheduled = mutation({
     if (await timeclockTransitionLocked(ctx, (await activeSeason(ctx))._id)) return fail("SEASON_TRANSITION");
     return await command(ctx, actor, args.key, JSON.stringify(["manual", args.title, args.durationMs]), async () => {
       const title = args.title.trim();
+      // Idempotent without its receipt (receipts are purged after 7 days): the event made with this key is returned, never a second one.
+      const prior = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "manual").eq("sourceKey", args.key)).unique();
+      if (prior) {
+        const priorSession = await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", prior._id)).unique();
+        if (!priorSession || priorSession.openedBy !== actor._id || prior.title !== title || (prior.scheduledEnd ?? 0) - (prior.scheduledStart ?? 0) !== args.durationMs) return fail("KEY_REUSED");
+        if (prior.seasonId !== (await activeSeason(ctx))._id) return fail("FINISHED");
+        return good({ occurrenceId: prior._id, sessionId: priorSession._id });
+      }
       if (!title || title.length > 160 || !Number.isFinite(args.durationMs) || args.durationMs <= 0 || !Number.isSafeInteger(now + args.durationMs)) return fail("INVALID_WINDOW");
       const season = await activeSeason(ctx); const end = now + args.durationMs;
       const occurrence = await ctx.db.insert("timeclockOccurrences", { seasonId: season._id, source: "manual", sourceKey: args.key, title, allDay: false, scheduledStart: now, scheduledEnd: end, cancelled: false, observedAt: now, revision: 1, needsReview: false });
@@ -481,7 +489,8 @@ export const clockGroup = mutation({
           changedSessions.add(session._id);
         }
       }
-      for (const changedSession of changedSessions) await invalidateAttendanceSession(ctx, changedSession);
+      // D-6: taps on an open session leave its report state alone; closeSession invalidates it.
+      for (const changedSession of changedSessions) await invalidateAttendanceSessionAfterTap(ctx, changedSession);
       return good({ at: now, count: args.expected.length });
     });
   },
@@ -498,7 +507,7 @@ export const clockOutAll = mutation({
       const open = await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_outAt", q => q.eq("sessionId", args.sessionId).eq("outAt", undefined)).take(MAX_GROUP_SIZE + 1);
       if (open.length > MAX_GROUP_SIZE) return fail("GROUP_TOO_LARGE", { limit: MAX_GROUP_SIZE });
       for (const interval of open) await closeInterval(ctx, interval, now, "operator_all", actor._id);
-      if (open.length) await invalidateAttendanceSession(ctx, args.sessionId);
+      if (open.length) await invalidateAttendanceSessionAfterTap(ctx, args.sessionId);
       return good({ at: now, count: open.length });
     });
   },
@@ -603,7 +612,50 @@ export const correctInterval = mutation({
     const currentSession = await ctx.db.get(args.sessionId);
     if (!currentSession || currentSession.seasonId !== season._id) return fail("INVALID_SESSION");
     return await command(ctx, actor, args.key, JSON.stringify(["correct", args.sessionId, args.studentId, args.originalIntervalId, args.targetCorrectionId, args.kind, args.inAt, args.outAt, args.reason]), async () => {
+      // Idempotent without its receipt (receipts are purged after 7 days): a correction saved with this key is returned, never saved twice.
+      const saved = (await ctx.db.query("timeclockCorrections").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", args.sessionId).eq("studentId", args.studentId)).take(501)).find(row => row.commandKey === args.key && row.actorId === actor._id);
+      if (saved) {
+        const same = saved.kind === args.kind && saved.originalIntervalId === args.originalIntervalId && saved.targetCorrectionId === args.targetCorrectionId && saved.inAt === args.inAt && saved.outAt === args.outAt && saved.reason === args.reason.trim();
+        return same ? good({ correctionId: saved._id }) : fail("KEY_REUSED");
+      }
       return applyIntervalCorrection(ctx, actor, args);
     });
+  },
+});
+
+/** D-10: command receipts are kept at least 7 days. */
+export const COMMAND_RECEIPT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+export const COMMAND_RECEIPT_PURGE_BATCH = 100;
+// Kinds whose retry is safe without a receipt: "open" finds the existing session, "manual" and "correct" find what their
+// key made, and "historicalAttendance" is refused by the session revision check.
+const RECEIPT_KINDS_SAFE_WITHOUT_RECEIPT = new Set(["open", "manual", "correct", "historicalAttendance"]);
+// Kinds that act on an open session: a retry against a closed (or missing) session is refused before any write.
+const RECEIPT_KINDS_NEEDING_OPEN_SESSION = new Set(["group", "outAll", "extend"]);
+
+async function receiptCanBeDeleted(ctx: MutationCtx, receipt: Doc<"timeclockCommands">) {
+  let request: unknown;
+  try { request = JSON.parse(receipt.fingerprint); } catch { return false; }
+  if (!Array.isArray(request)) return false;
+  const kind = String(request[0]);
+  if (RECEIPT_KINDS_SAFE_WITHOUT_RECEIPT.has(kind)) return true;
+  if (!RECEIPT_KINDS_NEEDING_OPEN_SESSION.has(kind)) return false; // unknown kind: keep
+  const id = typeof request[1] === "string" ? ctx.db.normalizeId("timeclockSessions", request[1]) : null;
+  const session = id ? await ctx.db.get(id) : null;
+  return session?.state !== "open";
+}
+
+/**
+ * Daily (crons.ts): deletes receipts older than 7 days whose command can no longer apply twice (see the kind sets
+ * above); receipts of a session that is still open stay until it closes. Pages by creation time and continues
+ * itself; with nothing old it reads no receipt.
+ */
+export const purgeCommandReceipts = internalMutation({
+  args: { cutoff: v.optional(v.number()), cursor: v.optional(v.union(v.string(), v.null())) }, returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const cutoff = args.cutoff ?? Date.now() - COMMAND_RECEIPT_RETENTION_MS;
+    const page = await ctx.db.query("timeclockCommands").withIndex("by_at", q => q.lt("at", cutoff)).paginate({ numItems: COMMAND_RECEIPT_PURGE_BATCH, cursor: args.cursor ?? null });
+    for (const receipt of page.page) if (await receiptCanBeDeleted(ctx, receipt)) await ctx.db.delete(receipt._id);
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.timeclock.purgeCommandReceipts, { cutoff, cursor: page.continueCursor });
+    return null;
   },
 });
