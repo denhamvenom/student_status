@@ -13,12 +13,23 @@ function metricValue(summary: FinanceSummary, metric: FinanceMetric): number {
 }
 export const financeNamespace = (seasonId: Id<"seasons">, metric: FinanceMetric) => `finance:${seasonId}:${metric}`;
 
-export async function updateFinanceAggregate(ctx: MutationCtx, previous: FinanceSummary | null, next: FinanceSummary) {
+/**
+ * Writes one aggregate entry per finance metric. A metric whose value is unchanged for the same season is skipped:
+ * every metric has its own namespace, so a rewrite of an unchanged entry only adds write conflicts under bulk runs.
+ * A season change, or no previous summary, writes every metric exactly as before.
+ * `rewriteAll` writes every metric regardless, so the Coach report rebuild can repair a missing or wrong entry.
+ */
+export async function updateFinanceAggregate(ctx: MutationCtx, previous: FinanceSummary | null, next: FinanceSummary, options: { rewriteAll?: boolean } = {}) {
+  const sameSeason = previous !== null && previous.seasonId === next.seasonId;
   for (const metric of financeMetrics) {
-    if (previous && previous.seasonId !== next.seasonId) await reportAggregate.deleteIfExists(ctx, { namespace: financeNamespace(previous.seasonId,metric), key: 0, id: previous.studentId });
-    await reportAggregate.replaceOrInsert(ctx, { namespace: financeNamespace(next.seasonId,metric), key: 0, id: next.studentId }, { namespace: financeNamespace(next.seasonId,metric), key: 0, sumValue: metricValue(next, metric) });
+    const value = metricValue(next, metric);
+    if (!options.rewriteAll && sameSeason && metricValue(previous, metric) === value) continue;
+    if (previous && !sameSeason) await reportAggregate.deleteIfExists(ctx, { namespace: financeNamespace(previous.seasonId,metric), key: 0, id: previous.studentId });
+    await reportAggregate.replaceOrInsert(ctx, { namespace: financeNamespace(next.seasonId,metric), key: 0, id: next.studentId }, { namespace: financeNamespace(next.seasonId,metric), key: 0, sumValue: value });
   }
 }
+// Nothing reads these sums yet. Whoever first does must run the Coach "Rebuild financial reports" once first:
+// summaries written between 2026-10-13 commits f52d996 and 4a9ff62 may have no aggregate entries.
 export async function readFinanceAggregates(ctx: QueryCtx, seasonId: Id<"seasons">) {
   const values = await Promise.all(financeMetrics.map(metric => reportAggregate.sum(ctx,{namespace:financeNamespace(seasonId,metric)})));
   return Object.fromEntries(financeMetrics.map((metric,index)=>[metric,values[index]])) as Record<FinanceMetric,number>;
