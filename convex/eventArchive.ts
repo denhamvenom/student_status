@@ -6,6 +6,7 @@ import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { viewer, isCoachOrTravelLead } from "./lib/access";
+import { syncMentorInviteEnds } from "./lib/mentorInviteEnds";
 
 /** Mutate only event visibility. Participation, requirements and money remain intact. */
 export const sweep = internalMutation({
@@ -27,7 +28,11 @@ export const atEnd = internalMutation({
   handler: async (ctx, args) => {
     const event = await ctx.db.get(args.eventId);
     // A Calendar change can leave an earlier scheduled callback behind.
-    if (event && !event.archived && event.endsAt === args.endsAt && event.endsAt <= Date.now()) await ctx.db.patch(event._id, { archived: true });
+    if (event && !event.archived && event.endsAt === args.endsAt && event.endsAt <= Date.now()) {
+      await ctx.db.patch(event._id, { archived: true });
+      // Invitations from before eventEndsAt existed leave Mentor Home's "not stamped" read once their event has ended.
+      await syncMentorInviteEnds(ctx, event);
+    }
     return null;
   },
 });
@@ -35,6 +40,8 @@ export const atEnd = internalMutation({
 export async function scheduleEventArchive(ctx: MutationCtx, eventId: Id<"events">) {
   const event = await ctx.db.get(eventId);
   if (!event) return;
+  // Every writer of an event's end calls this, so the invitations' copy of it (eventEndsAt) is brought up to date here, even for a past event.
+  await syncMentorInviteEnds(ctx, event);
   if (event.archived) {
     // A schedule change can move a past event's end into the future: it is current again.
     if (event.endsAt <= Date.now()) return;

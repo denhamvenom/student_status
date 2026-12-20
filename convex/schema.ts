@@ -265,8 +265,12 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   eventSeriesCalendarClaims: defineTable({ calendarMasterId: v.string(), seriesId: v.id("eventSeries") }).index("by_calendarMasterId", ["calendarMasterId"]).index("by_seriesId", ["seriesId"]),
   // Mentor sign-up answers (canDriveStudents when the event has travel, needsHotelRoom when it is overnight) and, for a series
   // meeting, the series sign-up that put the Mentor on it (seriesSignupId).
-  eventMentorInvites: defineTable({ eventId: v.id("events"), mentorUserId: v.id("appUsers"), source: v.union(v.literal("individual"), v.literal("subteam"), v.literal("self")), status: v.union(v.literal("invited"), v.literal("accepted"), v.literal("declined")), invitedBy: v.id("appUsers"), createdAt: v.number(), respondedAt: v.optional(v.number()), canDriveStudents: v.optional(v.boolean()), needsHotelRoom: v.optional(v.boolean()), answeredAt: v.optional(v.number()), seriesSignupId: v.optional(v.id("mentorSeriesSignups")) })
-    .index("by_eventId", ["eventId"]).index("by_eventId_and_mentorUserId", ["eventId", "mentorUserId"]).index("by_mentorUserId_and_status", ["mentorUserId", "status"]),
+  eventMentorInvites: defineTable({ eventId: v.id("events"), mentorUserId: v.id("appUsers"), source: v.union(v.literal("individual"), v.literal("subteam"), v.literal("self")), status: v.union(v.literal("invited"), v.literal("accepted"), v.literal("declined")), invitedBy: v.id("appUsers"), createdAt: v.number(), respondedAt: v.optional(v.number()), canDriveStudents: v.optional(v.boolean()), needsHotelRoom: v.optional(v.boolean()), answeredAt: v.optional(v.number()), seriesSignupId: v.optional(v.id("mentorSeriesSignups")),
+    // The event's endsAt, copied here so Mentor Home reads only invites for events that have not ended (efficiency P2-2). Kept in step by
+    // eventArchive.scheduleEventArchive (every writer of an event's end calls it); rows from before it existed have none.
+    eventEndsAt: v.optional(v.number()) })
+    .index("by_eventId", ["eventId"]).index("by_eventId_and_mentorUserId", ["eventId", "mentorUserId"]).index("by_mentorUserId_and_status", ["mentorUserId", "status"])
+    .index("by_mentorUserId_and_status_and_eventEndsAt", ["mentorUserId", "status", "eventEndsAt"]),
   // One Mentor's sign-up for a repeating series: every meeting ("all"), just the chosen ones ("one"), or the next `count`
   // meetings ("next"). coveredKeys: occurrence keys a one/next sign-up covers; skippedKeys: meetings the Mentor skipped.
   mentorSeriesSignups: defineTable({

@@ -5,6 +5,7 @@ import { canonicalSubteam } from "../src/lib/subteams";
 import { activeSeason, viewer } from "./lib/access";
 import { PRIMARY_SUBTEAMS, SECONDARY_SUBTEAMS, studentMatchesSubteams } from "./lib/eventAudienceRules";
 import { plausibleAsOf, requireMeetingMentor } from "./lib/mentorMeetings";
+import { firstMinuteAfter, nextChicagoMidnightAfter } from "./lib/nextChange";
 import { MAX_GROUP_SIZE } from "./lib/timeclock";
 
 /** Open Timeclock sessions read for the season (the console normally has one or two open at a time). */
@@ -36,6 +37,12 @@ export const mySubteamClockedIn = query({
     totalCount: v.number(),
     /** True when a read cap was reached, so some clocked-in students may be missing. */
     truncated: v.boolean(),
+    /**
+     * The first time after which this answer can change just because time passed (an open session reaches its end, or the day
+     * changes). Optional so a browser that loaded before the backend changed still validates (efficiency P2-2). Pass it back as
+     * `asOf` once the clock passes it instead of a ticking minute (src/lib/useServerBoundary.ts).
+     */
+    nextChangeAt: v.optional(v.number()),
   }),
   handler: async (ctx, args) => {
     const user = await requireMeetingMentor(ctx, await viewer(ctx));
@@ -45,7 +52,10 @@ export const mySubteamClockedIn = query({
     // The Mentor's subteams as a Coach set them (primary subteams and CAD; legacy names canonicalized, duplicates dropped).
     const allowed = new Set<string>([...PRIMARY_SUBTEAMS, ...SECONDARY_SUBTEAMS]);
     const mine = [...new Set((user.subteams ?? []).map(canonicalSubteam))].filter(subteam => allowed.has(subteam));
-    if (mine.length === 0) return { subteams: [], totalCount: 0, truncated: false };
+    // Time alone changes the answer only when an open session passes its end; a new clock-in or session re-runs the query itself.
+    // The day change keeps the boundary finite, so an idle screen does not fall back to a ticking minute.
+    let nextEnd = Number.POSITIVE_INFINITY;
+    if (mine.length === 0) return { subteams: [], totalCount: 0, truncated: false, nextChangeAt: nextChicagoMidnightAfter(now) };
 
     let truncated = false;
     const sessions = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_state", q => q.eq("seasonId", season._id).eq("state", "open")).take(MAX_OPEN_SESSIONS + 1);
@@ -55,6 +65,7 @@ export const mySubteamClockedIn = query({
     let intervalsRead = 0;
     for (const session of sessions.slice(0, MAX_OPEN_SESSIONS)) {
       if (now >= session.effectiveEnd) continue;
+      nextEnd = Math.min(nextEnd, session.effectiveEnd);
       const budget = Math.min(MAX_GROUP_SIZE * 2, MAX_OPEN_INTERVALS - intervalsRead);
       if (budget <= 0) { truncated = true; break; }
       const open = await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_outAt", q => q.eq("sessionId", session._id).eq("outAt", undefined)).take(budget + 1);
@@ -85,6 +96,7 @@ export const mySubteamClockedIn = query({
       }),
       totalCount: counted.size,
       truncated,
+      nextChangeAt: Math.min(firstMinuteAfter(nextEnd), nextChicagoMidnightAfter(now)),
     };
   },
 });

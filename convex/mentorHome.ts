@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { query } from "./_generated/server";
 import { activeSeason, viewer } from "./lib/access";
+import { firstMinuteAfter, nextChicagoMidnightAfter } from "./lib/nextChange";
 import { todayKey } from "./lib/seriesGenerate";
 import { forMentorSubteam, isMentorSeriesNow, joinCategory, MAX_SERIES_SIGNUPS, mentorMeetingCreatorId, plausibleAsOf, repeatLabel, requireMeetingMentor, selfSignupEligible, seriesOf, seriesScheduleLabel } from "./lib/mentorMeetings";
 import { meetingSummary, mentorMeetingSummary, type MentorMeetingSummary } from "./mentorMeetings";
@@ -9,10 +10,10 @@ import { meetingSummary, mentorMeetingSummary, type MentorMeetingSummary } from 
 /** Rows kept per list (Home shows the first few; Your schedule shows all of them). */
 const MAX_LIST = 100;
 /**
- * Own invite rows read per status (newest first); events the Mentor created read; upcoming season events scanned for meetings
- * to join. Invite rows can't be read in event-time order (no index on the event's time), so every row in the cap is checked and
- * all current ones are kept: an upcoming invite stays visible behind up to this many newer rows for past events (several
- * seasons for a busy Mentor); beyond that the result is marked truncated.
+ * Own invite rows read per status and per bucket (invites for events that have not ended, by their stored end time; invites from
+ * before that time was stored, newest first and only from this season); events the Mentor created read; upcoming season events
+ * scanned for meetings to join. Every row read is checked and all current ones are kept; beyond the cap the result is marked
+ * truncated.
  */
 const MAX_INVITE_SCAN = 500;
 const MAX_CREATED = MAX_LIST + 1;
@@ -90,6 +91,12 @@ export const mentorHome = query({
     createdSeries: v.array(mySeries),
     /** True when a read cap was reached, so some meetings may be missing. */
     truncated: v.boolean(),
+    /**
+     * The first time after which this answer can change just because time passed (a listed meeting ends, or the day changes).
+     * Optional so a browser that loaded before the backend changed still validates (efficiency P2-2). Pass it back as `asOf`
+     * once the clock passes it instead of a ticking minute (src/lib/useServerBoundary.ts).
+     */
+    nextChangeAt: v.optional(v.number()),
   }),
   handler: async (ctx, args) => {
     // A Mentor account, or a Parent with Mentor staff access (acting as a plain Mentor here).
@@ -104,12 +111,17 @@ export const mentorHome = query({
     const events = new Map<Id<"events">, Doc<"events">>();
     const invites = new Map<Id<"events">, Doc<"eventMentorInvites">>();
     const current = (event: Doc<"events"> | null): event is Doc<"events"> => !!event && event.seasonId === season._id && !event.archived && event.endsAt >= now;
-    // 1. The Mentor's own invitations (invited, accepted), newest first; every current one in the scan cap is kept (the lists
-    // are sorted and cut to the soonest 100 below), so rows for past events can't hide an upcoming invite.
+    // 1. The Mentor's own invitations (invited, accepted). Two buckets of one index: invites stamped with the event's end time that
+    // has not passed (past events are never read), and invites from before the end time was stored (no value; all of them, newest
+    // first). An invite is created after its event and an event after its season, so unstamped rows older than the season can't be
+    // for this season's events and are skipped. The two are merged newest first, as one list was before; every current one is
+    // kept (the lists are sorted and cut to the soonest 100 below).
     for (const status of ["invited", "accepted"] as const) {
-      const rows = await ctx.db.query("eventMentorInvites").withIndex("by_mentorUserId_and_status", q => q.eq("mentorUserId", user._id).eq("status", status)).order("desc").take(MAX_INVITE_SCAN + 1);
-      if (rows.length > MAX_INVITE_SCAN) truncated = true;
-      for (const row of rows.slice(0, MAX_INVITE_SCAN)) {
+      const stamped = await ctx.db.query("eventMentorInvites").withIndex("by_mentorUserId_and_status_and_eventEndsAt", q => q.eq("mentorUserId", user._id).eq("status", status).gte("eventEndsAt", now)).take(MAX_INVITE_SCAN + 1);
+      const unstamped = await ctx.db.query("eventMentorInvites").withIndex("by_mentorUserId_and_status_and_eventEndsAt", q => q.eq("mentorUserId", user._id).eq("status", status).eq("eventEndsAt", undefined).gte("_creationTime", season._creationTime)).order("desc").take(MAX_INVITE_SCAN + 1);
+      if (stamped.length > MAX_INVITE_SCAN || unstamped.length > MAX_INVITE_SCAN) truncated = true;
+      const rows = [...stamped.slice(0, MAX_INVITE_SCAN), ...unstamped.slice(0, MAX_INVITE_SCAN)].sort((a, b) => b._creationTime - a._creationTime);
+      for (const row of rows) {
         const event = await ctx.db.get(row.eventId);
         if (!current(event)) continue;
         events.set(event._id, event);
@@ -215,8 +227,14 @@ export const mentorHome = query({
     // Every list is cut to the first (soonest) MAX_LIST rows; cutting one marks the result truncated.
     const firstRows = (rows: MentorMeetingSummary[]) => { if (rows.length > MAX_LIST) truncated = true; return rows.sort(bySoonest).slice(0, MAX_LIST); };
     const lists = { scheduled: firstRows(scheduled), pendingInvites: firstRows(pendingInvites), signUpAvailable: firstRows(signUpAvailable), created: firstRows(created) };
+    // When this answer next changes with time alone: a meeting it lists (or counts) ends, or the day changes (the series read
+    // starts at yesterday's date). Meetings only ever leave with time; new ones arrive by writes, which re-run the query.
+    let nextEnd = Number.POSITIVE_INFINITY;
+    for (const event of events.values()) nextEnd = Math.min(nextEnd, event.endsAt);
+    for (const event of upcoming.slice(0, MAX_SCAN)) if (selfSignupEligible(user, event, now)) nextEnd = Math.min(nextEnd, event.endsAt);
+    const nextChangeAt = Math.min(firstMinuteAfter(nextEnd), nextChicagoMidnightAfter(now - DAY) + DAY);
     return {
-      canCreateMeeting: true as const, subteams: [...(user.subteams ?? [])], ...lists, joinable,
+      canCreateMeeting: true as const, subteams: [...(user.subteams ?? [])], ...lists, joinable, nextChangeAt,
       // The same rule as eventSeries.seriesEditBlocker: only series the Mentor may still manage.
       createdSeries: series.filter(isMentorSeriesNow).map(row => ({ seriesId: row._id, name: row.name, status: row.status, weekdays: row.weekdays, intervalWeeks: row.intervalWeeks, localStartTime: row.localStartTime, durationMinutes: row.durationMinutes, startDate: row.startDate, untilDate: row.untilDate ?? null, count: row.count ?? null })),
       truncated,
