@@ -190,8 +190,9 @@ describe("incremental Zeffy check", () => {
     ["a saved page mapping after the student's link moved away", "mapping", "linkConflict"],
     ["one keyed and one older student on the same page", "mixedDuplicate", "linkConflict"],
     ["an earlier season's student still holding the same link, both saved before keys", "oldSeasonDuplicate", "linkConflict"],
+    ["a stored key that no longer matches the saved link (a writer skipped the key)", "staleKey", "linkConflict"],
   ] as const)("finds the page's student through %s", async (_label, mode, expected) => {
-    const f = await fixture({ students: 1, keyed: mode !== "keyed" && mode !== "mixedDuplicate" ? false : true });
+    const f = await fixture({ students: 1, keyed: mode === "keyed" || mode === "mixedDuplicate" || mode === "staleKey" });
     const coach = f.t.withIdentity({ subject: `${f.ids.auth}|session` });
     if (mode === "keyed") {
       // Re-save through the real import so the key comes from the writer, not the fixture.
@@ -205,6 +206,8 @@ describe("incremental Zeffy check", () => {
         await ctx.db.patch(f.ids.students[0], { fundraiserUrl: page("moved").url });
       });
     }
+    // The key still says page 0, but the saved link now points elsewhere: never credit page 0 to this student.
+    if (mode === "staleKey") await f.t.run(ctx => ctx.db.patch(f.ids.students[0], { fundraiserUrl: page("moved").url }));
     if (mode === "oldSeasonDuplicate") await f.t.run(async ctx => {
       const earlier = await ctx.db.insert("seasons", { name: "Earlier", year: 2025, status: "archived", startsAt: Date.UTC(2025, 8, 1), permissionVersion: "DRAFT", createdBy: f.ids.coach });
       await ctx.db.insert("students", { seasonId: earlier, legalName: "Earlier Synthetic", preferredName: "Earlier", email: "inc-earlier@example.invalid", subteam: "A", active: false, travelTeam: false, roomCategoryLocked: false, allergies: { state: "unknown" }, medications: { state: "unknown" }, fundraiserUrl: page(0).url });

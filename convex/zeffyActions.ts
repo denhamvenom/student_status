@@ -29,7 +29,7 @@ const lookupRef = makeFunctionReference<"query">("zeffy:lookup");
 const scheduledActorRef = makeFunctionReference<"query">("zeffy:scheduledActor");
 type StudentRow = { id: Id<"students">; seasonId: Id<"seasons">; name: string; url: string | null; revision: number; active: boolean };
 type MappingRow = { campaignId: string; canonicalUrl: string; studentId: Id<"students">; seasonId: Id<"seasons"> };
-type Snapshot = { activeSeasonId: Id<"seasons">; seasonStartsAt: number; studentsByUrl: Map<string, StudentRow[]>; mappings: MappingRow[]; payments: Array<{ paymentId: string; amountCents: number; campaignId: string }> };
+type Snapshot = { activeSeasonId: Id<"seasons">; seasonStartsAt: number; studentsByUrl: Map<string, { students: StudentRow[]; ambiguous: boolean }>; mappings: MappingRow[]; payments: Array<{ paymentId: string; amountCents: number; campaignId: string }> };
 type Recorded = Map<string, { amountCents: number; campaignId: string }>;
 /** The parts of an action context the sync uses; exported for tests that measure a whole run inside one transaction. */
 export type SyncCtx = Pick<ActionCtx, "runQuery" | "runMutation">;
@@ -58,9 +58,9 @@ async function loadRecorded(ctx: SyncCtx): Promise<Recorded> {
 /** Reads the season, the students linked to the fetched pages (by index), and only the payment records and page links that the fetched Zeffy data refers to. */
 async function loadSnapshot(ctx: SyncCtx, campaigns: ZeffyCampaign[], payments: ZeffyPayment[]): Promise<Snapshot> {
   const season = await ctx.runQuery(snapshotRef, {}) as { activeSeasonId: Id<"seasons">; seasonStartsAt: number };
-  const mappings = new Map<string, MappingRow>(); const known: Snapshot["payments"] = []; const studentsByUrl = new Map<string, StudentRow[]>();
+  const mappings = new Map<string, MappingRow>(); const known: Snapshot["payments"] = []; const studentsByUrl = new Map<string, { students: StudentRow[]; ambiguous: boolean }>();
   const urls = [...new Set(campaigns.map(c => canonicalZeffyUrl(c.url)).filter((u): u is string => !!u))];
-  for (const chunk of chunks(urls, 100)) for (const row of await ctx.runQuery(linkedStudentsRef, { canonicalUrls: chunk }) as Array<{ canonicalUrl: string; students: StudentRow[] }>) studentsByUrl.set(row.canonicalUrl, row.students);
+  for (const chunk of chunks(urls, 100)) for (const row of await ctx.runQuery(linkedStudentsRef, { canonicalUrls: chunk }) as Array<{ canonicalUrl: string; students: StudentRow[]; ambiguous: boolean }>) studentsByUrl.set(row.canonicalUrl, { students: row.students, ambiguous: row.ambiguous });
   // Recorded payments with no open review item are in the digest; only the rest are looked up one by one.
   const recorded = await loadRecorded(ctx);
   for (const payment of payments) { const r = recorded.get(payment.id); if (r) known.push({ paymentId: payment.id, ...r }); }
@@ -135,10 +135,11 @@ export const preview = action({ args: {}, returns: v.object({ safeToRun: v.boole
   const resolved = new Map<string, { status: string; studentId?: Id<"students">; studentName?: string; unlinked: boolean }>();
   for (const campaign of campaigns) {
     const canonical = canonicalZeffyUrl(campaign.url);
-    const matches = canonical ? snapshot.studentsByUrl.get(canonical) ?? [] : [];
+    const found = canonical ? snapshot.studentsByUrl.get(canonical) : undefined;
+    const matches = found?.students ?? [];
     const mapping = snapshot.mappings.find(m => m.campaignId === campaign.id);
     const conflict = snapshot.mappings.some(m => m.canonicalUrl === canonical && m.campaignId !== campaign.id);
-    const valid = canonical && campaign.category === "PeerToPeerCampaign" && campaign.currency.toLowerCase() === "usd" && matches.length === 1 && matches[0].active && matches[0].seasonId === snapshot.activeSeasonId && !conflict && (!mapping || mapping.studentId === matches[0].id && mapping.seasonId === matches[0].seasonId && mapping.canonicalUrl === canonical);
+    const valid = canonical && campaign.category === "PeerToPeerCampaign" && campaign.currency.toLowerCase() === "usd" && !found?.ambiguous && matches.length === 1 && matches[0].active && matches[0].seasonId === snapshot.activeSeasonId && !conflict && (!mapping || mapping.studentId === matches[0].id && mapping.seasonId === matches[0].seasonId && mapping.canonicalUrl === canonical);
     const status = valid ? "matched" : "review";
     const unlinked = !matches.length && !mapping && !conflict;
     resolved.set(campaign.id, { status, studentId: valid ? matches[0].id : undefined, studentName: valid ? matches[0].name : undefined, unlinked });

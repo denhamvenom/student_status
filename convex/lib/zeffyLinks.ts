@@ -48,9 +48,14 @@ export async function keyUnkeyedLinks(ctx: MutationCtx): Promise<{ keyed: number
  * Students (any season) whose fundraiser link points at this canonical Zeffy page, the same set the old full-table
  * filter `canonicalZeffyUrl(s.fundraiserUrl) === canonical` produced. Callers only need "none, one, or more than one",
  * so at most two keyed rows are read.
+ *
+ * `ambiguous` is true when a row is keyed to this page but its saved fundraiserUrl no longer gives this address (a
+ * writer changed the link without the key). Such a row stays in `students` and the caller must not credit anyone for
+ * the page: dropping the row could hide a real second owner, since at most two keyed rows are read.
  */
-export async function studentsLinkedTo(ctx: QueryCtx | MutationCtx, canonical: string, cache: LinkCache): Promise<Doc<"students">[]> {
+export async function studentsLinkedTo(ctx: QueryCtx | MutationCtx, canonical: string, cache: LinkCache): Promise<{ students: Doc<"students">[]; ambiguous: boolean }> {
   const keyed = await ctx.db.query("students").withIndex("by_fundraiserLinkKey_and_fundraiserUrl", q => q.eq("fundraiserLinkKey", canonical)).take(2);
+  const ambiguous = keyed.some(student => canonicalZeffyUrl(student.fundraiserUrl ?? "") !== canonical);
   const legacy = (await legacyLinked(ctx, cache)).filter(student => canonicalZeffyUrl(student.fundraiserUrl ?? "") === canonical);
-  return [...keyed, ...legacy];
+  return { students: [...keyed, ...legacy], ambiguous };
 }

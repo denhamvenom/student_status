@@ -64,15 +64,18 @@ export const snapshot = internalQuery({ args: {}, returns: v.object({ activeSeas
 export const activeLinksPage = internalQuery({ args: { paginationOpts: paginationOptsValidator }, returns: paginationResultValidator(v.string()), handler: async (ctx, args) => {
   const season = await activeSeason(ctx);
   const page = await ctx.db.query("students").withIndex("by_seasonId_and_active", q => q.eq("seasonId", season._id).eq("active", true)).paginate(args.paginationOpts);
-  return { ...page, page: page.page.map(s => s.fundraiserLinkKey ?? canonicalZeffyUrl(s.fundraiserUrl ?? "")).filter((url): url is string => !!url) };
+  // Read from the saved link itself, not fundraiserLinkKey: the saved link is what says which page is current. A stale
+  // key can then only make captureOne find no owner for the student's real page (no mapping, nothing credited), never
+  // map the student's old page.
+  return { ...page, page: page.page.map(s => canonicalZeffyUrl(s.fundraiserUrl ?? "")).filter((url): url is string => !!url) };
 } });
 
 /** For each canonical page address, the students (any season) whose link points at it, found by index. */
-export const linkedStudents = internalQuery({ args: { canonicalUrls: v.array(v.string()) }, returns: v.array(v.object({ canonicalUrl: v.string(), students: v.array(studentRow) })), handler: async (ctx, args) => {
+export const linkedStudents = internalQuery({ args: { canonicalUrls: v.array(v.string()) }, returns: v.array(v.object({ canonicalUrl: v.string(), students: v.array(studentRow), ambiguous: v.boolean() })), handler: async (ctx, args) => {
   if (args.canonicalUrls.length > 100) throw new Error("Zeffy sent more records than Venom Status could check at once. Nothing was added. Ask the person who set up Venom Status for your team for help.");
   const cache: LinkCache = {};
   const out = [];
-  for (const canonicalUrl of args.canonicalUrls) out.push({ canonicalUrl, students: (await studentsLinkedTo(ctx, canonicalUrl, cache)).map(s => ({ id: s._id, seasonId: s.seasonId, name: s.legalName || s.preferredName, url: s.fundraiserUrl ?? null, revision: s.fundraiserLinkRevision ?? 0, active: s.active })) });
+  for (const canonicalUrl of args.canonicalUrls) { const found = await studentsLinkedTo(ctx, canonicalUrl, cache); out.push({ canonicalUrl, ambiguous: found.ambiguous, students: found.students.map(s => ({ id: s._id, seasonId: s.seasonId, name: s.legalName || s.preferredName, url: s.fundraiserUrl ?? null, revision: s.fundraiserLinkRevision ?? 0, active: s.active })) }); }
   return out;
 } });
 
@@ -148,12 +151,12 @@ const paymentValidator = v.object({ id: v.string(), created: v.number(), amount:
 async function captureOne(ctx: MutationCtx, campaign: ZeffyCampaign, cache: LinkCache) {
   const canonical = canonicalZeffyUrl(campaign.url);
   if (!canonical || campaign.category !== "PeerToPeerCampaign" || campaign.currency.toLowerCase() !== "usd") return;
-  const matching = await studentsLinkedTo(ctx, canonical, cache);
+  const { students: matching, ambiguous } = await studentsLinkedTo(ctx, canonical, cache);
   if (!matching.length) return;
   const season = cache.season ??= await activeSeason(ctx);
   const mapping = await ctx.db.query("zeffyCampaignMappings").withIndex("by_campaignId", q => q.eq("campaignId", campaign.id)).unique();
   const conflicting = await ctx.db.query("zeffyCampaignMappings").withIndex("by_canonicalUrl", q => q.eq("canonicalUrl", canonical)).take(2);
-  if (matching.length !== 1 || !matching[0].active || matching[0].seasonId !== season._id || conflicting.some(m => m.campaignId !== campaign.id) || mapping && (mapping.canonicalUrl !== canonical || mapping.studentId !== matching[0]._id || mapping.seasonId !== season._id)) {
+  if (ambiguous || matching.length !== 1 || !matching[0].active || matching[0].seasonId !== season._id || conflicting.some(m => m.campaignId !== campaign.id) || mapping && (mapping.canonicalUrl !== canonical || mapping.studentId !== matching[0]._id || mapping.seasonId !== season._id)) {
     await saveException(ctx, `campaign:${campaign.id}`, "linkConflict", "This fundraising page is linked to more than one student. Fix the fundraiser links.", campaign.id);
     return;
   }
@@ -223,7 +226,7 @@ async function applyOne(ctx: MutationCtx, run: Doc<"zeffyRuns">, campaign: Zeffy
   const existing = await ctx.db.query("zeffyPayments").withIndex("by_paymentId", q => q.eq("paymentId", payment.id)).unique();
   // Students linked to this page, by index (replaces the old full students scan; same set). Only needed for a new payment.
   const pageCanonical = canonicalZeffyUrl(campaign.url);
-  const linkedStudents = existing || !pageCanonical ? [] : await studentsLinkedTo(ctx, pageCanonical, cache);
+  const { students: linkedStudents, ambiguous } = existing || !pageCanonical ? { students: [], ambiguous: false } : await studentsLinkedTo(ctx, pageCanonical, cache);
   if (!existing) {
     // Owner decisions 2026-12-10 and 2026-12-14: a campaign no student's link matches (and with no saved mapping) is never credited.
     // Team forms and other non-fundraising pages are skipped quietly; an unlinked peer-to-peer fundraising page gets one review item per page.
@@ -251,7 +254,7 @@ async function applyOne(ctx: MutationCtx, run: Doc<"zeffyRuns">, campaign: Zeffy
   const matching = linkedStudents;
   const mapping = await ctx.db.query("zeffyCampaignMappings").withIndex("by_campaignId", q => q.eq("campaignId", campaign.id)).unique();
   const conflicting = await ctx.db.query("zeffyCampaignMappings").withIndex("by_canonicalUrl", q => q.eq("canonicalUrl", canonical)).take(2);
-  if (matching.length !== 1 || conflicting.some(m => m.campaignId !== campaign.id) || mapping && (mapping.canonicalUrl !== canonical || mapping.studentId !== matching[0]?._id || mapping.seasonId !== season._id)) { await saveException(ctx, `payment:${payment.id}`, "linkConflict", "This fundraising page's student link doesn't match earlier payments. Fix the fundraiser link.", campaign.id, payment.id); return "review"; }
+  if (ambiguous || matching.length !== 1 || conflicting.some(m => m.campaignId !== campaign.id) || mapping && (mapping.canonicalUrl !== canonical || mapping.studentId !== matching[0]?._id || mapping.seasonId !== season._id)) { await saveException(ctx, `payment:${payment.id}`, "linkConflict", "This fundraising page's student link doesn't match earlier payments. Fix the fundraiser link.", campaign.id, payment.id); return "review"; }
   const student = matching[0];
   if (!student.active || student.seasonId !== season._id) { await saveException(ctx, `payment:${payment.id}`, "oldSeason", "This donation is for an old or inactive fundraising page. Review it in Zeffy.", campaign.id, payment.id, student._id); return "review"; }
   const actor = await ctx.db.get(run.actorId);
