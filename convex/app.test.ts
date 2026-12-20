@@ -253,6 +253,34 @@ describe('Batch 4 workflow summaries and confirmation checks', () => {
     await f.t.run(ctx=>ctx.db.patch(f.ids.event,{archived:true}));
     await expect(f.coach.query(api.workflowSummaries.waitingSignups,{eventId:f.ids.event})).rejects.toThrow("no longer active");
   });
+  it('waitingSignupsForEvents answers like waitingSignups for every event, in one request', async () => {
+    const f = await fixture();
+    // Events with 0, 2 and 101 pending sign-ups (over the cap), plus one archived event and one from another season.
+    const made = await f.t.run(async ctx => {
+      const { _id, _creationTime, ...base } = (await ctx.db.get(f.ids.event))!;
+      const clone = (extra: object) => ctx.db.insert('events', { ...base, ...extra } as typeof base);
+      const none = f.ids.event, some = await clone({ name: 'Some' }), over = await clone({ name: 'Over' }), archived = await clone({ name: 'Archived', archived: true });
+      const otherSeason = await ctx.db.insert('seasons', { name: 'Old', year: 2025, status: 'archived', startsAt: 0, permissionVersion: 'DRAFT-1', createdBy: (await ctx.db.query('appUsers').first())!._id });
+      const elsewhere = await clone({ name: 'Elsewhere', seasonId: otherSeason });
+      const pend = async (eventId: typeof none, count: number) => { for (let i = 0; i < count; i++) await ctx.db.insert('participants', { eventId, studentId: f.ids.student, status: 'pending', createdAt: i, updatedAt: i }); };
+      await pend(some, 2); await pend(over, 101);
+      await ctx.db.insert('participants', { eventId: none, studentId: f.ids.other, status: 'waitlist', createdAt: 1, updatedAt: 1 });
+      await pend(archived, 1); await pend(elsewhere, 1);
+      return { none, some, over, archived, elsewhere };
+    });
+    const batch = await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.none, made.some, made.over, made.archived, made.elsewhere, made.some] });
+    // Only events with someone waiting come back; archived and other-season events are left out instead of failing the request.
+    expect(batch).toHaveLength(2);
+    for (const [name, eventId] of [['none', made.none], ['some', made.some], ['over', made.over]] as const) {
+      const single = await f.coach.query(api.workflowSummaries.waitingSignups, { eventId });
+      const row = batch.find(entry => entry.eventId === eventId);
+      expect(row ? { count: row.count, more: row.more } : { count: 0, more: false }, name).toEqual(single);
+    }
+    expect(batch.find(entry => entry.eventId === made.over)).toMatchObject({ count: 100, more: true });
+    await expect(f.student.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.some] })).rejects.toThrow('Coach or Travel Lead');
+    await expect(f.parent.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.some] })).rejects.toThrow('Coach or Travel Lead');
+    expect(await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [] })).toEqual([]);
+  });
   it('distinguishes unconfirmed health entries without exposing them to a student', async () => {
     const f = await fixture();
     expect(await f.coach.query(api.workflowSummaries.healthStatus,{studentId:f.ids.student})).toBe('entered');
