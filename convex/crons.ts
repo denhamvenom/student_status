@@ -3,7 +3,8 @@ import { internal } from "./_generated/api";
 import { assistantRefs } from "./lib/assistantRefs";
 
 const crons = cronJobs();
-crons.interval("archive past events", { minutes: 1 }, internal.eventArchive.sweep, {});
+// Hourly safety net: every event already has its own end-time timer (eventArchive.scheduleEventArchive -> atEnd). The sweep only catches a lost timer and un-archives an event whose end a schedule change moved later. Two index probes, 100-row batches.
+crons.interval("archive past events", { hours: 1 }, internal.eventArchive.sweep, {});
 crons.cron("refresh team calendar", "0 11,12,20,21 * * *", internal.calendar.scheduledRefresh, {});
 crons.cron("sync Zeffy donations", "0 0,1,12,13 * * *", internal.zeffyActions.scheduledRun, {});
 crons.cron("extend recurring meetings", "15 10 * * *", internal.eventSeries.tick, { cursor: null });

@@ -62,6 +62,11 @@ export function deadlineReminderDue(nowMs: number, deadlineMs: number): boolean 
   return left > DEADLINE_MIN_LEAD_MS && left <= DEADLINE_LEAD_MS;
 }
 
+/** The deadlines `deadlineReminderDue` accepts at `nowMs`, as an index range: after < deadline <= upTo. */
+export function deadlineReminderRange(nowMs: number): { after: number; upTo: number } {
+  return { after: nowMs + DEADLINE_MIN_LEAD_MS, upTo: nowMs + DEADLINE_LEAD_MS };
+}
+
 /** Whole weeks between the anchor Monday and the Chicago date of `nowMs` is even. */
 export function isR6ParityMonday(nowMs: number): boolean {
   const days = Math.round((Date.parse(`${chicagoDateKey(nowMs)}T00:00:00Z`) - Date.parse(`${R6_ANCHOR_MONDAY}T00:00:00Z`)) / DAY_MS);
