@@ -117,7 +117,7 @@ describe("Zeffy donation safety", () => {
     expect(await f.t.run(ctx => ctx.db.query("ledgerEntries").withIndex("by_idempotencyKey", q => q.eq("idempotencyKey", "zeffy:pay-team-valid")).unique())).toBeNull();
   });
 
-  it("shows one review notice per unlinked student fundraising page, never per payment, and credits once linked", async () => {
+  it("shows one review notice per unlinked peer-to-peer fundraising page, never per payment, and credits once linked", async () => {
     const f = await fixture();
     const page = { ...campaign, id: "camp-unlinked-page", url: "https://www.zeffy.com/fundraising/unlinked-page" };
     const pays = ["u1", "u2", "u3"].map(id => ({ ...payment, id: `pay-${id}`, campaign_id: page.id }));
@@ -126,7 +126,7 @@ describe("Zeffy donation safety", () => {
     for (const p of pays) expect(await f.t.mutation(apply, { runId: f.ids.run, campaign: page, payment: p })).toBe("unchanged");
     let state = await rows();
     expect(state.all).toHaveLength(1);
-    expect(state.campaignItems[0]).toMatchObject({ code: "unlinkedPage", message: `"${page.title}" is a student fundraising page that isn't connected to any student. Add its address as that student's fundraiser link.` });
+    expect(state.campaignItems[0]).toMatchObject({ code: "unlinkedPage", message: `"${page.title}" is a peer-to-peer fundraising page in Zeffy that isn't connected to a student. Check in Zeffy whose page it is, then paste its address into that student's link under Student fundraiser links on this page. Donations to it aren't credited until then.` });
     expect(state.credits).toHaveLength(0);
     await f.t.run(ctx => ctx.db.patch(f.ids.student, { fundraiserUrl: page.url }));
     expect(await f.t.mutation(apply, { runId: f.ids.run, campaign: page, payment: pays[0] })).toBe("credited");

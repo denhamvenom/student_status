@@ -166,14 +166,14 @@ export const applyPayment = internalMutation({ args: { runId: v.id("zeffyRuns"),
   if (allStudents.length > 5000) throw new Error("Student matching exceeds the safe record limit.");
   if (!existing) {
     // Owner decisions 2026-12-10 and 2026-12-14: a campaign no student's link matches (and with no saved mapping) is never credited.
-    // Team forms and other non-fundraising pages are skipped quietly; a student fundraising page gets one review item per page.
+    // Team forms and other non-fundraising pages are skipped quietly; an unlinked peer-to-peer fundraising page gets one review item per page.
     const unlinkedCanonical = canonicalZeffyUrl(campaign.url);
     const linked = !!unlinkedCanonical && allStudents.some(s => canonicalZeffyUrl(s.fundraiserUrl ?? "") === unlinkedCanonical);
     const idMapping = await ctx.db.query("zeffyCampaignMappings").withIndex("by_campaignId", q => q.eq("campaignId", campaign.id)).unique();
     const urlMapping = unlinkedCanonical ? await ctx.db.query("zeffyCampaignMappings").withIndex("by_canonicalUrl", q => q.eq("canonicalUrl", unlinkedCanonical)).take(1) : [];
     if (!linked && !idMapping && !urlMapping.length) {
       await clearExceptionKey(ctx, `payment:${payment.id}`);
-      if (campaign.category === "PeerToPeerCampaign") await saveException(ctx, `campaign:${campaign.id}`, "unlinkedPage", `${campaign.title.trim() ? `"${campaign.title.trim().slice(0, 100)}"` : "A fundraising page"} is a student fundraising page that isn't connected to any student. Add its address as that student's fundraiser link.`, campaign.id);
+      if (campaign.category === "PeerToPeerCampaign") await saveException(ctx, `campaign:${campaign.id}`, "unlinkedPage", `${campaign.title.trim() ? `"${campaign.title.trim().slice(0, 100)}"` : "A fundraising page"} is a peer-to-peer fundraising page in Zeffy that isn't connected to a student. Check in Zeffy whose page it is, then paste its address into that student's link under Student fundraiser links on this page. Donations to it aren't credited until then.`, campaign.id);
       else await clearExceptionKey(ctx, `campaign:${campaign.id}`);
       return "unchanged";
     }

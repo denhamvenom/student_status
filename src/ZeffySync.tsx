@@ -79,7 +79,7 @@ export function ZeffySync() {
           <dt>Current check</dt><dd>{status.running ? 'In progress' : 'Idle'}</dd>
           <dt>Last check</dt><dd>{status.lastRunAt ? `${when(status.lastRunAt)} · ${status.lastRunStatus === 'complete' ? 'Complete' : status.lastRunStatus === 'failed' ? 'Stopped' : 'In progress'}` : 'Never'}</dd>
         </dl>
-        {status.lastSummary && <p className={styles.muted}>Last check: {status.lastSummary.credited} recorded · {status.lastSummary.unchanged} unchanged · {status.lastSummary.review} payments need review. Student fundraising pages not connected to a student are listed below and not counted here.</p>}
+        {status.lastSummary && <p className={styles.muted}>Last check: {status.lastSummary.credited} recorded · {status.lastSummary.unchanged} unchanged · {status.lastSummary.review} payments need review. Payments to peer-to-peer fundraising pages that aren't connected to a student are counted as unchanged, and each such page is listed below until it is linked.</p>}
         {!status.configured && <p className={styles.notice}>Zeffy checks are not ready yet. A Coach can still see the current status here.</p>}
         {status.lastRunStatus === 'failed' && <p className={styles.error} role="alert">The last check stopped before completion. {status.lastError ?? 'Review the items below and try again.'}</p>}
         {exceptions.results.length > 0 && <section aria-label="Zeffy items needing review" className={styles.review}>
@@ -87,7 +87,7 @@ export function ZeffySync() {
           <ul>{exceptions.results.map(item => <li key={item._id}>{item.message}{item.paymentId ? <span className={styles.rowNote}>Zeffy payment reference: {item.paymentId}</span> : item.campaignId ? <span className={styles.rowNote}>Zeffy campaign reference: {item.campaignId}</span> : null}</li>)}</ul>
           {exceptions.status === 'CanLoadMore' && <Button type="button" variant="outline" onClick={() => exceptions.loadMore(50)}>Show more review items</Button>}
           {exceptions.status === 'LoadingMore' && <p role="status">Loading more review items…</p>}
-          <p className={styles.muted}>Changed payments and refunds stay in review. Donations to team forms that aren't student fundraising pages are skipped. A student fundraising page not connected to a student is listed once. Financial records are not changed for these items.</p>
+          <p className={styles.muted}>Changed payments, refunds and fundraising pages not connected to a student stay here for review; each unconnected page is listed once, however many donations it received. Donations to team forms and other pages that aren't peer-to-peer fundraising pages are skipped. Financial records are not changed for these items.</p>
         </section>}
         <div className={styles.actions}>
           <Button type="button" variant="outline" disabled={busy || !status.configured} onClick={() => void review()}>{busy ? 'Working…' : 'Preview donations'}</Button>
