@@ -34,13 +34,15 @@ function sameStoredFields(previous: Doc<"studentFinanceSummaries">, projection: 
   return Object.entries(projection).every(([key, value]) => stored[key] === value);
 }
 
-export async function refreshStudentFinance(ctx: MutationCtx, studentId: Id<"students">, snapshot?: FinanceSnapshot) {
+/** `rewriteAggregates` (the Coach report rebuild only) rewrites all finance aggregate entries even when the summary is unchanged, repairing a missing or wrong one. */
+export async function refreshStudentFinance(ctx: MutationCtx, studentId: Id<"students">, snapshot?: FinanceSnapshot, options: { rewriteAggregates?: boolean } = {}) {
   if (!await financialAccount(ctx, studentId)) await ensureFinancialAccount(ctx, studentId);
   const projection = await calculateStudentFinance(ctx, studentId, snapshot);
   const previous = await ctx.db.query("studentFinanceSummaries").withIndex("by_studentId", q => q.eq("studentId", studentId)).unique();
-  if (previous && sameStoredFields(previous, projection)) return projection;
-  if (previous) await ctx.db.patch(previous._id, projection);
-  else await ctx.db.insert("studentFinanceSummaries", projection);
-  await updateFinanceAggregate(ctx, previous, projection);
+  const unchanged = previous !== null && sameStoredFields(previous, projection);
+  if (unchanged && !options.rewriteAggregates) return projection;
+  if (previous && !unchanged) await ctx.db.patch(previous._id, projection);
+  else if (!previous) await ctx.db.insert("studentFinanceSummaries", projection);
+  await updateFinanceAggregate(ctx, previous, projection, { rewriteAll: options.rewriteAggregates });
   return projection;
 }

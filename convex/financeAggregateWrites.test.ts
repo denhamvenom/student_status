@@ -40,14 +40,14 @@ async function changeAccount(t: Awaited<ReturnType<typeof fixture>>["t"], studen
 }
 
 /** Runs the refreshes in one transaction and reports which aggregate entries they wrote and how many documents the transaction wrote. */
-async function measureRefresh(t: Awaited<ReturnType<typeof fixture>>["t"], studentIds: Id<"students">[]) {
+async function measureRefresh(t: Awaited<ReturnType<typeof fixture>>["t"], studentIds: Id<"students">[], rewriteAggregates = false) {
   const written: string[] = [];
   const insert = reportAggregate.replaceOrInsert.bind(reportAggregate);
   const remove = reportAggregate.deleteIfExists.bind(reportAggregate);
   vi.spyOn(reportAggregate, "replaceOrInsert").mockImplementation(async (ctx, ...rest) => { written.push(`write:${rest[1].namespace}:${rest[0].id}`); return insert(ctx, ...rest); });
   vi.spyOn(reportAggregate, "deleteIfExists").mockImplementation(async (ctx, ...rest) => { written.push(`delete:${rest[0].namespace}:${rest[0].id}`); return remove(ctx, ...rest); });
   const documentsWritten = await t.run(async ctx => {
-    for (const studentId of studentIds) await refreshStudentFinance(ctx, studentId);
+    for (const studentId of studentIds) await refreshStudentFinance(ctx, studentId, undefined, { rewriteAggregates });
     return (await ctx.meta.getTransactionMetrics()).documentsWritten.used;
   });
   vi.restoreAllMocks();
@@ -76,6 +76,20 @@ describe("finance aggregate writes", () => {
     const sample = await measureRefresh(f.t, f.ids.students);
     expect(sample.written).toEqual([]);
     expect(sample.documentsWritten).toBe(0);
+    expect(await aggregateSums(f.t, f.ids.season)).toEqual(await summarySums(f.t, f.ids.season));
+  });
+
+  it("rewrites all 10 entries on the rebuild path and recreates a deleted one, while a normal refresh still writes 0", async () => {
+    const f = await fixture(2);
+    const [studentId] = f.ids.students;
+    const lost = financeNamespace(f.ids.season, "paidCents");
+    await f.t.run(ctx => reportAggregate.deleteIfExists(ctx, { namespace: lost, key: 0, id: studentId }));
+    expect(await f.t.run(ctx => reportAggregate.count(ctx, { namespace: lost }))).toBe(1);
+    expect((await measureRefresh(f.t, [studentId])).written).toEqual([]);
+    expect(await f.t.run(ctx => reportAggregate.count(ctx, { namespace: lost }))).toBe(1);
+    const rebuild = await measureRefresh(f.t, [studentId], true);
+    expect(rebuild.written.sort()).toEqual(financeMetrics.map(metric => `write:${financeNamespace(f.ids.season, metric)}:${studentId}`).sort());
+    expect(await f.t.run(ctx => reportAggregate.count(ctx, { namespace: lost }))).toBe(2);
     expect(await aggregateSums(f.t, f.ids.season)).toEqual(await summarySums(f.t, f.ids.season));
   });
 
