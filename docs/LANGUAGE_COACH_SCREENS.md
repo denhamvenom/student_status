@@ -84,3 +84,12 @@ Coach and Travel Lead, the "Left Whole Team events" card on Withdrawal requests 
 | Dismiss all (Coach only, shown when two or more notices are listed) | Button: Dismiss all {n} shown (while more notices are still to load) / Dismiss all {n} (once every notice is loaded) / Dismissing… (while it runs). Confirmation: title Dismiss all {n} leave notices?; text They will be hidden from this list for good. Notices not shown yet stay.; buttons Dismiss all and Cancel. If it fails: That change was not saved. Select Dismiss all to try again. If it keeps happening, contact a Coach. (the shared confirmation wording) | Clear all, Delete all, Mark all read |
 | Not allowed or out of date (from the server) | Dismiss up to 100 leave notices at a time. (the screen sends longer lists in several calls, so people do not normally see this); A leave notice no longer exists. Reload to see the latest.; Ask for 1 to 100 leave notices at a time. (the page size; the screen asks for 50, so people do not normally see it); Only a Coach can dismiss Whole Team leave notices.; Only a Coach or Travel Lead can see Whole Team leave notices. (unchanged) | |
 | Audit reason for Dismiss all | Dismiss all shown (kept on each dismissed notice's audit entry) | |
+
+## Team reports (December 20)
+
+Coach and Travel Lead Team reports page, `src/TeamReports.tsx`. The report keeps the time it was opened and does not change by itself.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Time under the title (Chicago time) | As of {Mon D, h:mm a}, for example "As of Dec 20, 3:42 PM" | As of {date} only (a same-day reload would not show) |
+| Button that fetches fresh numbers | Reload report | Refresh (clashes with the app-update Refresh) |
