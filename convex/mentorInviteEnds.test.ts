@@ -244,16 +244,159 @@ describe("nextChangeAt and the browser's arguments", () => {
     expect((await minutes(asOf => f2.home(asOf), 60)).length).toBe(1);
   });
 
+  /** An open Timeclock session ending at `ends`, with one student clocked in (Build: shown to the Mentor; Electrical: not). */
+  const openSession = (f: Fixture, ends: number, subteam: "Build" | "Electrical" | null) => f.t.run(async ctx => {
+    const occurrenceId = await ctx.db.insert("timeclockOccurrences", { seasonId: f.ids.season, source: "manual", sourceKey: `open-${ends}-${subteam}`, title: "open", allDay: false, scheduledStart: START - HOUR, scheduledEnd: ends, cancelled: false, observedAt: START - HOUR, revision: 1, needsReview: false });
+    const sessionId = await ctx.db.insert("timeclockSessions", { seasonId: f.ids.season, occurrenceId, state: "open", scheduledStart: START - HOUR, scheduledEnd: ends, effectiveEnd: ends, extensionMs: 0, revision: 1, openedAt: START - HOUR, openedBy: f.ids.coach.id, needsReview: false });
+    if (subteam) {
+      const studentId = await ctx.db.insert("students", { seasonId: f.ids.season, legalName: `Synthetic ${subteam} ${ends}`, preferredName: `Student ${subteam}`, email: `s${ends}${subteam}@example.invalid`, subteam, active: true, travelTeam: false, roomCategoryLocked: true, roomCategory: "Boys", allergies: { state: "none" }, medications: { state: "none" } });
+      await ctx.db.insert("timeclockIntervals", { sessionId, studentId, inAt: START - 30 * MINUTE, openedBy: f.ids.coach.id, openCommandKey: `k-${sessionId}`, scheduleRevision: 1 });
+    }
+  });
+  const here = (f: Fixture, asOf: number) => f.as(f.ids.mentor).query(api.mentorClockedIn.mySubteamClockedIn, { asOf });
+
   it("who is here: 60 minutes make at most 2 argument sets", async () => {
     const f = await fixture();
     const ends = START + 25 * MINUTE;
-    await f.t.run(async ctx => {
-      const occurrenceId = await ctx.db.insert("timeclockOccurrences", { seasonId: f.ids.season, source: "manual", sourceKey: "open", title: "open", allDay: false, scheduledStart: START - HOUR, scheduledEnd: ends, cancelled: false, observedAt: START - HOUR, revision: 1, needsReview: false });
-      await ctx.db.insert("timeclockSessions", { seasonId: f.ids.season, occurrenceId, state: "open", scheduledStart: START - HOUR, scheduledEnd: ends, effectiveEnd: ends, extensionMs: 0, revision: 1, openedAt: START - HOUR, openedBy: f.ids.coach.id, needsReview: false });
-    });
-    const here = (asOf: number) => f.as(f.ids.mentor).query(api.mentorClockedIn.mySubteamClockedIn, { asOf });
-    expect((await here(START)).nextChangeAt).toBe(ends + MINUTE);
-    const asked = await minutes(here, 60);
+    await openSession(f, ends, "Build");
+    // A session ending exactly on the minute is closed from that minute on (now >= end), so the boundary is the end itself.
+    expect((await here(f, START)).nextChangeAt).toBe(ends);
+    const asked = await minutes(asOf => here(f, asOf), 60);
     expect(asked.length).toBeLessThanOrEqual(2);
+    expect((await here(f, ends)).totalCount).toBe(0);
+    expect((await here(f, ends - MINUTE)).totalCount).toBe(1);
+  });
+
+  it("who is here: a session ending mid-minute is closed from the next minute", async () => {
+    const f = await fixture();
+    const ends = START + 25 * MINUTE + 17_000;
+    await openSession(f, ends, "Build");
+    expect((await here(f, START)).nextChangeAt).toBe(START + 26 * MINUTE);
+    expect((await here(f, START + 26 * MINUTE)).totalCount).toBe(0);
+  });
+
+  it("who is here: a session that shows nobody to this Mentor does not set the boundary", async () => {
+    const f = await fixture();
+    await openSession(f, START + 10 * MINUTE, "Electrical"); // the Mentor is Build only
+    await openSession(f, START + 12 * MINUTE, null); // nobody clocked in
+    await openSession(f, START + 40 * MINUTE, "Build");
+    const answer = await here(f, START);
+    expect(answer.totalCount).toBe(1);
+    expect(answer.nextChangeAt).toBe(START + 40 * MINUTE);
+    // With no listed student at all, only the day change bounds the answer.
+    const g = await fixture();
+    await openSession(g, START + 10 * MINUTE, "Electrical");
+    const idle = await here(g, START);
+    expect(idle.totalCount).toBe(0);
+    expect(idle.nextChangeAt).toBeGreaterThan(START + 2 * HOUR);
+  });
+
+  it("Mentor Home: a meeting this Mentor is not shown does not set the boundary", async () => {
+    const f = await fixture();
+    const seriesId = await f.t.run(ctx => ctx.db.insert("eventSeries", {
+      seasonId: f.ids.season, createdBy: f.ids.mentor.id, createdAt: 1, name: "My nights", status: "active", origin: "created",
+      template: { type: "Team", destination: "Lab", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, audienceKind: "everyone", mandatory: false },
+      localStartTime: "18:00", durationMinutes: 60, weekdays: [2], intervalWeeks: 1, startDate: "2026-11-10", timeZone: "America/Chicago", templateRevision: 1,
+    }));
+    // A Coach made one meeting of the Mentor's series required and Electrical-only: it is read, but this Mentor (Build) is not shown it.
+    await f.t.run(ctx => ctx.db.insert("events", f.eventFields("Coach-only night", START + HOUR, { seriesId, seriesOccurrenceKey: "2026-11-10", signupMode: "open", mandatory: true, audienceKind: "subteams", audienceSubteams: ["Electrical"] })));
+    await f.seed("Shown", 5 * HOUR);
+    const answer = await f.home();
+    expect(titles(answer.pendingInvites)).toEqual(["Shown"]);
+    expect(titles([...answer.created, ...answer.signUpAvailable, ...answer.scheduled])).toEqual([]);
+    expect(answer.nextChangeAt).toBe(START + 5 * HOUR + MINUTE);
+  });
+});
+
+/** Efficiency P2-2 review fix M-1: invitations from before eventEndsAt existed are stamped by the sweep, no manual run. */
+describe("stamping invitations that never got an end time", () => {
+  const drain = async (f: Fixture) => { for (let i = 0; i < 60; i++) { vi.advanceTimersByTime(5_000); await f.t.finishInProgressScheduledFunctions(); } };
+  /** `count` past events (ended, archived) each with one unstamped invitation for the Mentor. */
+  const legacy = (f: Fixture, count: number, from = 0) => f.t.run(async ctx => {
+    for (let i = from; i < from + count; i++) {
+      const eventId = await ctx.db.insert("events", f.eventFields(`Past ${i}`, START - 2 * HOUR - i * HOUR, { archived: true }));
+      await ctx.db.insert("eventMentorInvites", { eventId, mentorUserId: f.ids.mentor.id, source: "individual", status: i % 2 ? "invited" : "accepted", invitedBy: f.ids.coach.id, createdAt: 1 });
+    }
+  });
+  const unstampedCount = (f: Fixture) => f.t.run(async ctx => (await ctx.db.query("eventMentorInvites").withIndex("by_eventEndsAt", q => q.eq("eventEndsAt", undefined)).take(1000)).length);
+  /** Documents the sweep's probe reads (the same query as eventArchive.sweep runs). */
+  const probeReads = (f: Fixture) => f.t.run(async ctx => {
+    const row = await ctx.db.query("eventMentorInvites").withIndex("by_eventEndsAt", q => q.eq("eventEndsAt", undefined)).first();
+    return { found: row !== null, documentsRead: (await ctx.meta.getTransactionMetrics()).documentsRead.used };
+  });
+  const scheduledCount = (f: Fixture) => f.t.run(async ctx => (await ctx.db.system.query("_scheduled_functions").take(50)).length);
+
+  it("stamps 250 unstamped invitations in batches of 100, each from its event's end", async () => {
+    const f = await fixture();
+    await legacy(f, 250);
+    expect(await unstampedCount(f)).toBe(250);
+    expect(await f.t.mutation(internal.eventArchive.stampInviteEnds, {})).toBe(100);
+    expect(await unstampedCount(f)).toBe(150);
+    expect(await f.t.mutation(internal.eventArchive.stampInviteEnds, {})).toBe(100);
+    expect(await f.t.mutation(internal.eventArchive.stampInviteEnds, {})).toBe(50);
+    expect(await f.t.mutation(internal.eventArchive.stampInviteEnds, {})).toBe(0);
+    const wrong = await f.t.run(async ctx => (await ctx.db.query("eventMentorInvites").take(300)).filter(row => row.eventEndsAt === undefined).length);
+    expect(wrong).toBe(0);
+    const rows = await f.t.run(async ctx => Promise.all((await ctx.db.query("eventMentorInvites").take(300)).map(async row => [row.eventEndsAt, (await ctx.db.get(row.eventId))!.endsAt] as const)));
+    for (const [stamp, endsAt] of rows) expect(stamp).toBe(endsAt);
+  });
+
+  it("the hourly sweep starts the stamping and it repeats itself until none are left", async () => {
+    const f = await fixture();
+    await legacy(f, 250);
+    await f.t.mutation(internal.eventArchive.sweep, {});
+    await drain(f);
+    expect(await unstampedCount(f)).toBe(0);
+  });
+
+  it("an invitation whose event is gone leaves the unstamped set (stamped 0) and Mentor Home never shows it", async () => {
+    const f = await fixture();
+    const gone = await f.seed("Gone", -3 * HOUR, { stamp: "none" });
+    await f.t.run(ctx => ctx.db.delete(gone.eventId));
+    await f.seed("Soon", 2 * HOUR, { stamp: "none" });
+    expect(await f.t.mutation(internal.eventArchive.stampInviteEnds, {})).toBe(2);
+    expect((await f.t.run(ctx => ctx.db.get(gone.inviteId)))!.eventEndsAt).toBe(0);
+    expect(await unstampedCount(f)).toBe(0);
+    const result = await f.home();
+    expect(titles(result.pendingInvites)).toEqual(["Soon"]);
+    expect(result.truncated).toBe(false);
+  });
+
+  it("an idle sweep adds one indexed probe that reads no document, and schedules nothing", async () => {
+    const f = await fixture();
+    await f.seed("Soon", 2 * HOUR); await f.seed("Later", 3 * DAY, { status: "accepted" });
+    await f.t.run(async ctx => {
+      for (let i = 0; i < 300; i++) {
+        const endsAt = START - 2 * HOUR - i * HOUR;
+        const eventId = await ctx.db.insert("events", f.eventFields(`Past ${i}`, endsAt, { archived: true }));
+        await ctx.db.insert("eventMentorInvites", { eventId, mentorUserId: f.ids.mentor.id, source: "individual", status: "invited", invitedBy: f.ids.coach.id, createdAt: 1, eventEndsAt: endsAt });
+      }
+    });
+    // 302 stamped invitations: the probe finds nothing and reads 0 documents (the sweep's other reads are unchanged), and nothing is scheduled.
+    const idle = await probeReads(f);
+    expect(idle).toEqual({ found: false, documentsRead: 0 });
+    expect(await f.t.mutation(internal.eventArchive.sweep, {})).toBe(0);
+    expect(await scheduledCount(f)).toBe(0);
+    // One unstamped invitation: the probe reads that one document and the sweep schedules the stamping.
+    await f.seed("Old", -3 * HOUR, { stamp: "none" });
+    expect(await probeReads(f)).toEqual({ found: true, documentsRead: 1 });
+    await f.t.mutation(internal.eventArchive.sweep, {});
+    expect(await scheduledCount(f)).toBe(1);
+  });
+
+  it("after stamping, a Mentor with 450 legacy past invitations reads at most ~60 documents, with the same visible result", async () => {
+    const f = await fixture();
+    await legacy(f, 450);
+    await f.seed("Soon", 2 * HOUR, { stamp: "none" }); await f.seed("Later", 3 * DAY, { stamp: "none", status: "accepted" }); await f.seed("Much later", 20 * DAY, { stamp: "none" });
+    const before = await f.measured();
+    await f.t.mutation(internal.eventArchive.sweep, {});
+    await drain(f);
+    expect(await unstampedCount(f)).toBe(0);
+    const after = await f.measured();
+    expect(titles(after.result.pendingInvites)).toEqual(["Soon", "Much later"]);
+    expect(titles(after.result.scheduled)).toEqual(["Later"]);
+    expect(after.result).toEqual(before.result);
+    expect(after.result.truncated).toBe(false);
+    expect(after.documentsRead).toBeLessThanOrEqual(60);
   });
 });

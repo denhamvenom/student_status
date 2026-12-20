@@ -5,9 +5,10 @@ import { canonicalSubteam } from "../src/lib/subteams";
 import { activeSeason, viewer } from "./lib/access";
 import { PRIMARY_SUBTEAMS, SECONDARY_SUBTEAMS, studentMatchesSubteams } from "./lib/eventAudienceRules";
 import { plausibleAsOf, requireMeetingMentor } from "./lib/mentorMeetings";
-import { firstMinuteAfter, nextChicagoMidnightAfter } from "./lib/nextChange";
+import { nextChicagoMidnightAfter } from "./lib/nextChange";
 import { MAX_GROUP_SIZE } from "./lib/timeclock";
 
+const MINUTE = 60_000;
 /** Open Timeclock sessions read for the season (the console normally has one or two open at a time). */
 const MAX_OPEN_SESSIONS = 20;
 /** Open clock-ins read across those sessions in total (a session holds at most MAX_GROUP_SIZE per clock-in group). */
@@ -54,7 +55,6 @@ export const mySubteamClockedIn = query({
     const mine = [...new Set((user.subteams ?? []).map(canonicalSubteam))].filter(subteam => allowed.has(subteam));
     // Time alone changes the answer only when an open session passes its end; a new clock-in or session re-runs the query itself.
     // The day change keeps the boundary finite, so an idle screen does not fall back to a ticking minute.
-    let nextEnd = Number.POSITIVE_INFINITY;
     if (mine.length === 0) return { subteams: [], totalCount: 0, truncated: false, nextChangeAt: nextChicagoMidnightAfter(now) };
 
     let truncated = false;
@@ -62,15 +62,17 @@ export const mySubteamClockedIn = query({
     if (sessions.length > MAX_OPEN_SESSIONS) truncated = true;
     // Earliest open clock-in per student (a student holds one open clock-in at a time; this only guards odd data).
     const clockedIn = new Map<Id<"students">, number>();
+    // Each open session's end and the students clocked in to it: only a session that shows someone (below) can change the answer.
+    const openSessions: { effectiveEnd: number; studentIds: Id<"students">[] }[] = [];
     let intervalsRead = 0;
     for (const session of sessions.slice(0, MAX_OPEN_SESSIONS)) {
       if (now >= session.effectiveEnd) continue;
-      nextEnd = Math.min(nextEnd, session.effectiveEnd);
       const budget = Math.min(MAX_GROUP_SIZE * 2, MAX_OPEN_INTERVALS - intervalsRead);
       if (budget <= 0) { truncated = true; break; }
       const open = await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_outAt", q => q.eq("sessionId", session._id).eq("outAt", undefined)).take(budget + 1);
       if (open.length > budget) truncated = true;
       intervalsRead += Math.min(open.length, budget);
+      openSessions.push({ effectiveEnd: session.effectiveEnd, studentIds: open.slice(0, budget).map(interval => interval.studentId) });
       for (const interval of open.slice(0, budget)) {
         const earlier = clockedIn.get(interval.studentId);
         if (earlier === undefined || interval.inAt < earlier) clockedIn.set(interval.studentId, interval.inAt);
@@ -89,6 +91,9 @@ export const mySubteamClockedIn = query({
         counted.add(studentId);
       }
     }
+    // The first time an open session that shows at least one listed student reaches its end (a session nobody listed is clocked in to can't change what is shown).
+    let nextEnd = Number.POSITIVE_INFINITY;
+    for (const session of openSessions) if (session.studentIds.some(id => counted.has(id))) nextEnd = Math.min(nextEnd, session.effectiveEnd);
     return {
       subteams: mine.map(subteam => {
         const students = groups.get(subteam)!.sort((a, b) => a.displayName.localeCompare(b.displayName) || a.clockedInAt - b.clockedInAt);
@@ -96,7 +101,8 @@ export const mySubteamClockedIn = query({
       }),
       totalCount: counted.size,
       truncated,
-      nextChangeAt: Math.min(firstMinuteAfter(nextEnd), nextChicagoMidnightAfter(now)),
+      // A session is treated as closed once now >= its end, and `now` is rounded down to the minute: the first minute at or after the end.
+      nextChangeAt: Math.min(Math.ceil(nextEnd / MINUTE) * MINUTE, nextChicagoMidnightAfter(now)),
     };
   },
 });

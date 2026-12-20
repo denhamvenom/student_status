@@ -118,9 +118,11 @@ export const mentorHome = query({
     // kept (the lists are sorted and cut to the soonest 100 below).
     for (const status of ["invited", "accepted"] as const) {
       const stamped = await ctx.db.query("eventMentorInvites").withIndex("by_mentorUserId_and_status_and_eventEndsAt", q => q.eq("mentorUserId", user._id).eq("status", status).gte("eventEndsAt", now)).take(MAX_INVITE_SCAN + 1);
-      const unstamped = await ctx.db.query("eventMentorInvites").withIndex("by_mentorUserId_and_status_and_eventEndsAt", q => q.eq("mentorUserId", user._id).eq("status", status).eq("eventEndsAt", undefined).gte("_creationTime", season._creationTime)).order("desc").take(MAX_INVITE_SCAN + 1);
-      if (stamped.length > MAX_INVITE_SCAN || unstamped.length > MAX_INVITE_SCAN) truncated = true;
-      const rows = [...stamped.slice(0, MAX_INVITE_SCAN), ...unstamped.slice(0, MAX_INVITE_SCAN)].sort((a, b) => b._creationTime - a._creationTime);
+      // The unstamped read gets only the budget the stamped one left (MAX_INVITE_SCAN rows kept in all, one more read to detect a cut).
+      const keptStamped = Math.min(stamped.length, MAX_INVITE_SCAN), room = MAX_INVITE_SCAN - keptStamped;
+      const unstamped = await ctx.db.query("eventMentorInvites").withIndex("by_mentorUserId_and_status_and_eventEndsAt", q => q.eq("mentorUserId", user._id).eq("status", status).eq("eventEndsAt", undefined).gte("_creationTime", season._creationTime)).order("desc").take(room + 1);
+      if (stamped.length > MAX_INVITE_SCAN || unstamped.length > room) truncated = true;
+      const rows = [...stamped.slice(0, keptStamped), ...unstamped.slice(0, room)].sort((a, b) => b._creationTime - a._creationTime);
       for (const row of rows) {
         const event = await ctx.db.get(row.eventId);
         if (!current(event)) continue;
@@ -183,6 +185,7 @@ export const mentorHome = query({
     if (joinGroups.size > MAX_LIST) truncated = true;
     const keptGroups = [...joinGroups.values()].slice(0, MAX_LIST);
     for (const group of keptGroups) events.set(group[0]._id, group[0]);
+    let nextEnd = Number.POSITIVE_INFINITY;
     const scheduled: MentorMeetingSummary[] = [], pendingInvites: MentorMeetingSummary[] = [], signUpAvailable: MentorMeetingSummary[] = [], created: MentorMeetingSummary[] = [];
     for (const event of events.values()) {
       // .first(): a duplicate invite row must not break Home.
@@ -192,6 +195,8 @@ export const mentorHome = query({
       const isCreator = creatorId === user._id;
       const eligible = selfSignupEligible(user, event, now);
       if (!isCreator && !invite && !eligible) continue;
+      // Only events this Mentor is shown set the boundary: a restricted meeting they have no part in must not reveal when it ends.
+      nextEnd = Math.min(nextEnd, event.endsAt);
       const eventSeries = event.seriesId ? await seriesOf(ctx, event.seriesId, seriesCache) : null;
       const row = meetingSummary(event, user, invite, creatorId, now, event.seriesId ? signups.get(event.seriesId) ?? null : null, eventSeries);
       if (isCreator) created.push(row);
@@ -229,8 +234,6 @@ export const mentorHome = query({
     const lists = { scheduled: firstRows(scheduled), pendingInvites: firstRows(pendingInvites), signUpAvailable: firstRows(signUpAvailable), created: firstRows(created) };
     // When this answer next changes with time alone: a meeting it lists (or counts) ends, or the day changes (the series read
     // starts at yesterday's date). Meetings only ever leave with time; new ones arrive by writes, which re-run the query.
-    let nextEnd = Number.POSITIVE_INFINITY;
-    for (const event of events.values()) nextEnd = Math.min(nextEnd, event.endsAt);
     for (const event of upcoming.slice(0, MAX_SCAN)) if (selfSignupEligible(user, event, now)) nextEnd = Math.min(nextEnd, event.endsAt);
     const nextChangeAt = Math.min(firstMinuteAfter(nextEnd), nextChicagoMidnightAfter(now - DAY) + DAY);
     return {

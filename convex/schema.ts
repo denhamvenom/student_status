@@ -270,7 +270,9 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     // eventArchive.scheduleEventArchive (every writer of an event's end calls it); rows from before it existed have none.
     eventEndsAt: v.optional(v.number()) })
     .index("by_eventId", ["eventId"]).index("by_eventId_and_mentorUserId", ["eventId", "mentorUserId"]).index("by_mentorUserId_and_status", ["mentorUserId", "status"])
-    .index("by_mentorUserId_and_status_and_eventEndsAt", ["mentorUserId", "status", "eventEndsAt"]),
+    .index("by_mentorUserId_and_status_and_eventEndsAt", ["mentorUserId", "status", "eventEndsAt"])
+    // Finds rows with no value yet (eventEndsAt undefined sorts first): eventArchive.sweep probes it, stampInviteEnds fills them in.
+    .index("by_eventEndsAt", ["eventEndsAt"]),
   // One Mentor's sign-up for a repeating series: every meeting ("all"), just the chosen ones ("one"), or the next `count`
   // meetings ("next"). coveredKeys: occurrence keys a one/next sign-up covers; skippedKeys: meetings the Mentor skipped.
   mentorSeriesSignups: defineTable({

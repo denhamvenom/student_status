@@ -6,7 +6,7 @@ import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { viewer, isCoachOrTravelLead } from "./lib/access";
-import { syncMentorInviteEnds } from "./lib/mentorInviteEnds";
+import { stampUnstampedInviteEnds, syncMentorInviteEnds } from "./lib/mentorInviteEnds";
 
 /** Mutate only event visibility. Participation, requirements and money remain intact. */
 export const sweep = internalMutation({
@@ -19,7 +19,23 @@ export const sweep = internalMutation({
     const rows = await ctx.db.query("events").withIndex("by_archived_and_endsAt", q => q.eq("archived", false).lte("endsAt", now)).take(100);
     for (const event of rows) await ctx.db.patch(event._id, { archived: true });
     if (rows.length === 100) await ctx.scheduler.runAfter(0, internal.eventArchive.sweep, {});
+    // Invitations from before eventEndsAt existed, for events already over, are stamped here by a self-repeating batch. Idle cost: one indexed probe.
+    if (await ctx.db.query("eventMentorInvites").withIndex("by_eventEndsAt", q => q.eq("eventEndsAt", undefined)).first()) await ctx.scheduler.runAfter(0, internal.eventArchive.stampInviteEnds, {});
     return rows.length;
+  },
+});
+
+/**
+ * Fills in `eventEndsAt` on invitations that never got it (efficiency P2-2), 100 per run, and schedules itself again while a batch is
+ * full. Started by the hourly `sweep` only when an unstamped invitation exists, so no manual production run is needed. An invitation
+ * whose event no longer exists is stamped 0 (long past): it stops counting as unstamped and Mentor Home never reads it.
+ */
+export const stampInviteEnds = internalMutation({
+  args: {}, returns: v.number(),
+  handler: async ctx => {
+    const { stamped, full } = await stampUnstampedInviteEnds(ctx);
+    if (full) await ctx.scheduler.runAfter(0, internal.eventArchive.stampInviteEnds, {});
+    return stamped;
   },
 });
 
@@ -41,6 +57,7 @@ export async function scheduleEventArchive(ctx: MutationCtx, eventId: Id<"events
   const event = await ctx.db.get(eventId);
   if (!event) return;
   // Every writer of an event's end calls this, so the invitations' copy of it (eventEndsAt) is brought up to date here, even for a past event.
+  // Worst case: a series "edit future" calls this for up to 200 occurrences, each reading and patching up to 250 invitations (50,000 rows). Real series are about 40 occurrences x 30 invitations.
   await syncMentorInviteEnds(ctx, event);
   if (event.archived) {
     // A schedule change can move a past event's end into the future: it is current again.
