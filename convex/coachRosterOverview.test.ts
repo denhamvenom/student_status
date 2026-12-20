@@ -71,11 +71,12 @@ describe("Team roster overview", () => {
     ["signed out", () => undefined],
     ["a Mentor", (f: Awaited<ReturnType<typeof fixture>>) => f.t.withIdentity({ subject: `${f.ids.mentor.auth}|session` })],
     ["a Student", (f: Awaited<ReturnType<typeof fixture>>) => f.t.withIdentity({ subject: `${f.ids.student.auth}|session` })],
-  ])("refuses %s, like coachRoster.list", async (_, who) => {
+  ])("refuses %s, like coachRoster.list and rowsByIds", async (_, who) => {
     const f = await fixture(3);
     const viewer = who(f) ?? f.t;
     await expect(viewer.query(overview, { paginationOpts: { numItems: 20, cursor: null } })).rejects.toThrow();
     await expect(viewer.query(list, { paginationOpts: { numItems: 20, cursor: null }, asOf: ASOF })).rejects.toThrow();
+    await expect(viewer.query(rowsByIds, { studentIds: [f.ids.students[0]], asOf: ASOF })).rejects.toThrow();
   });
 
   it.each([[0], [501]])("refuses a page of %s students", async numItems => {

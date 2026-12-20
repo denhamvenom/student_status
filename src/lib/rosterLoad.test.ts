@@ -3,17 +3,17 @@ import { renderToString } from 'react-dom/server'
 import { ConvexProvider, type ConvexReactClient } from 'convex/react'
 import { describe, expect, it } from 'vitest'
 import type { Id } from '../../convex/_generated/dataModel'
-import { chunkStudentIds, mergeRosterChunks, rosterRoundTrips, ROSTER_CHUNK_SIZE } from './rosterLoad'
+import { chunkStudentIds, mergeRosterChunks, rosterRoundTrips, rosterRowsToShow, ROSTER_CHUNK_SIZE } from './rosterLoad'
 import { useRosterRows } from './useRosterRows'
 
 describe('Team roster loading', () => {
   it.each([
     ['no students', 0, 1],
     ['a small team', 12, 2],
-    ['120 students', 120, 2],
-    ['500 students, the largest overview page', 500, 2],
-    ['501 students, a second overview page', 501, 3],
-  ])('%s: %i students need %i round trips in a row before the table works', (_, students, trips) => {
+    ['one full directory page', 100, 2],
+    ['120 students: page 1; page 2 with the first 5 chunks; the last chunk', 120, 3],
+    ['201 students, a third directory page', 201, 4],
+  ])('%s: %i students need %i round trips in a row before the table works (directory path)', (_, students, trips) => {
     expect(rosterRoundTrips(students)).toBe(trips)
   })
 
@@ -38,6 +38,21 @@ describe('Team roster loading', () => {
     const failure = new Error('failed')
     expect(mergeRosterChunks([['a'], failure])).toEqual({ rows: [], ready: false, error: failure })
   })
+
+  it.each([
+    ['first load, chunks still loading: nothing is ready', { rows: ['a'], ready: false, error: null }, true, null, { rows: ['a'], ready: false, error: null }],
+    ['complete: shows the new rows', { rows: ['a', 'b'], ready: true, error: null }, true, ['a'], { rows: ['a', 'b'], ready: true, error: null }],
+    ['a chunk reloads after a change: keeps the last complete rows', { rows: ['a'], ready: false, error: null }, true, ['a', 'b'], { rows: ['a', 'b'], ready: true, error: null }],
+    ['more directory pages load after a complete roster: keeps the last complete rows', { rows: ['a', 'b'], ready: true, error: null }, false, ['a'], { rows: ['a'], ready: true, error: null }],
+    ['chunks answered but directory pages missing on first load: not settled, nothing kept', { rows: ['a'], ready: true, error: null }, false, null, { rows: ['a'], ready: true, error: null }],
+  ])('%s', (_, merged, settled, lastComplete, expected) => {
+    expect(rosterRowsToShow(merged, settled, lastComplete)).toEqual(expected)
+  })
+
+  it('shows a failed chunk even when an earlier complete set exists', () => {
+    const failure = new Error('failed')
+    expect(rosterRowsToShow({ rows: [], ready: false, error: failure }, true, ['a'])).toMatchObject({ error: failure })
+  })
 })
 
 // A client whose queries never load: enough for useQueries to subscribe.
@@ -48,7 +63,7 @@ const client = { watchQuery: () => watch } as unknown as ConvexReactClient
 function Probe({ count }: { count: number }) {
   const [renders, setRenders] = useState(0)
   if (renders < 3) setRenders(renders + 1)
-  const rows = useRosterRows(Array.from({ length: count }, (_, index) => `student${index}` as Id<'students'>), 100)
+  const rows = useRosterRows(Array.from({ length: count }, (_, index) => `student${index}` as Id<'students'>), 100, true)
   return createElement('output', null, `${rows.rows.length}:${rows.ready}`)
 }
 

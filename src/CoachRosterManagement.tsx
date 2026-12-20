@@ -18,14 +18,14 @@ import { CoachRosterBoundary } from './CoachRosterBoundary'
 import { subteamDisplay, subteamOptions } from './lib/subteams'
 import { gradeLabel, sortRoster, type Direction, type RosterSort } from './lib/rosterSort'
 import { rosterAsOfAtTransition } from './lib/roster-refresh'
-import { ROSTER_OVERVIEW_PAGE } from './lib/rosterLoad'
+import { ROSTER_DIRECTORY_PAGE } from './lib/rosterLoad'
 import { useRosterRows, type EnrichedRosterRow } from './lib/useRosterRows'
 import { inRosterGroup, rosterGroupOptions } from './lib/roster-filter'
 import { visibleSelection, countRequirements, matchesRequirement, missingProfileItems, requirementChips, type RequirementKey, type RosterQuick } from './features/roster-bulk/roster-requirements'
 import { RosterBulkBar } from './features/roster-bulk/RosterBulkBar'
 
 type Row = EnrichedRosterRow
-type DirectoryRow = typeof api.coachRoster.overview._returnType['page'][number]
+type DirectoryRow = typeof api.coachRoster.directory._returnType['page'][number]
 const access=(row:Row)=>row.account.linkage==='unlinked'?'Not connected':row.account.linkage==='unavailable'?'Student sign-in unavailable':row.account.access==='active'?'Connected':row.account.access==='inactive'?'Connected (sign-in turned off)':'Access unknown'
 const permissionText=(row:Row)=>row.permission.state==='signed'?'Signed':row.permission.state==='review'?'Signed · needs review':row.permission.state==='notSigned'?'Not signed':'—'
 const eventStatus=(row:Row)=>!row.active?'Archived':row.nextEvent?row.nextEvent.state==='ready'?'Ready':row.nextEvent.state==='open'?'Needs attention':'Unknown':row.readinessCoverage==='unknown'?'Upcoming events not fully checked':'No upcoming enrolled event'
@@ -78,13 +78,15 @@ function RosterPage({active,asOf}:{active:boolean;asOf:number}){
   const [sort,setSort]=useState<RosterSort>('lastName'),[direction,setDirection]=useState<Direction>('asc'),[pageIndex,setPageIndex]=useState(0)
   const [showMore,setShowMore]=useState(false)
   const [selectedIds,setSelectedIds]=useState<ReadonlySet<string>>(()=>new Set())
-  // Every student's light row arrives in one request; the enriched rows then load in parallel requests of 20 ids.
-  const directory=usePaginatedQuery(api.coachRoster.overview,{active},{initialNumItems:ROSTER_OVERVIEW_PAGE})
+  // The light rows arrive in pages of 100; the enriched rows of the ids already loaded load in parallel requests of 20 ids.
+  // Switch to `api.coachRoster.overview` (every light row in one request, 2 round trips at 120 students) in a follow-up PR,
+  // after this one is deployed: the site publishes before the Convex deploy, so an open copy would call a function that is not there yet.
+  const directory=usePaginatedQuery(api.coachRoster.directory,{active},{initialNumItems:ROSTER_DIRECTORY_PAGE})
   // The chips count the same rows the table shows, so every student's requirements load up front.
   const studentIds=useMemo(()=>directory.results.map(row=>row.studentId),[directory.results])
-  const enriched=useRosterRows(studentIds,asOf)
+  const enriched=useRosterRows(studentIds,asOf,directory.status==='Exhausted')
   if(enriched.error)throw enriched.error
-  useEffect(()=>{if(directory.status==='CanLoadMore')directory.loadMore(ROSTER_OVERVIEW_PAGE)},[directory.status,directory.loadMore])
+  useEffect(()=>{if(directory.status==='CanLoadMore')directory.loadMore(ROSTER_DIRECTORY_PAGE)},[directory.status,directory.loadMore])
   useEffect(()=>setPageIndex(0),[active,connection,search,subteam,travelOnly,quick,sort,direction])
   const complete=directory.status==='Exhausted'&&enriched.ready
   const detailsById=useMemo(()=>new Map(enriched.rows.map(row=>[row.studentId,row])),[enriched.rows])
