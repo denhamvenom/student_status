@@ -23,6 +23,7 @@ describe('rowsToRestore', () => {
     ['last partial step', 25, 20, 'CanLoadMore', 5],
     ['already back', 25, 25, 'CanLoadMore', 0],
     ['still loading', 25, 10, 'LoadingMore', 0],
+    ['first page still loading', 25, 0, 'LoadingFirstPage', 0],
     ['list ended early', 25, 12, 'Exhausted', 0],
     ['nothing to restore', 0, 10, 'CanLoadMore', 0],
   ])('%s', (_, wanted, loaded, status, expected) => {
