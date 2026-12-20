@@ -162,6 +162,22 @@ export const applyPayment = internalMutation({ args: { runId: v.id("zeffyRuns"),
   if (!run || run.state !== "running" || settings?.runningRunId !== run._id || !settings.enabled) throw new Error("Zeffy run is unavailable.");
   const campaign: ZeffyCampaign = args.campaign; const payment: ZeffyPayment = args.payment;
   const existing = await ctx.db.query("zeffyPayments").withIndex("by_paymentId", q => q.eq("paymentId", payment.id)).unique();
+  const allStudents = existing ? [] : await ctx.db.query("students").take(5001);
+  if (allStudents.length > 5000) throw new Error("Student matching exceeds the safe record limit.");
+  if (!existing) {
+    // Owner decisions 2026-12-10 and 2026-12-14: a campaign no student's link matches (and with no saved mapping) is never credited.
+    // Team forms and other non-fundraising pages are skipped quietly; an unlinked peer-to-peer fundraising page gets one review item per page.
+    const unlinkedCanonical = canonicalZeffyUrl(campaign.url);
+    const linked = !!unlinkedCanonical && allStudents.some(s => canonicalZeffyUrl(s.fundraiserUrl ?? "") === unlinkedCanonical);
+    const idMapping = await ctx.db.query("zeffyCampaignMappings").withIndex("by_campaignId", q => q.eq("campaignId", campaign.id)).unique();
+    const urlMapping = unlinkedCanonical ? await ctx.db.query("zeffyCampaignMappings").withIndex("by_canonicalUrl", q => q.eq("canonicalUrl", unlinkedCanonical)).take(1) : [];
+    if (!linked && !idMapping && !urlMapping.length) {
+      await clearExceptionKey(ctx, `payment:${payment.id}`);
+      if (campaign.category === "PeerToPeerCampaign") await saveException(ctx, `campaign:${campaign.id}`, "unlinkedPage", `${campaign.title.trim() ? `"${campaign.title.trim().slice(0, 100)}"` : "A fundraising page"} is a peer-to-peer fundraising page in Zeffy that isn't connected to a student. Check in Zeffy whose page it is, then paste its address into that student's link under Student fundraiser links on this page. Donations to it aren't credited until then.`, campaign.id);
+      else await clearExceptionKey(ctx, `campaign:${campaign.id}`);
+      return "unchanged";
+    }
+  }
   const safety = paymentSafety(payment);
   if (existing) {
     if (safety) { await saveException(ctx, `payment:${payment.id}`, safety, "This donation was already credited and needs review in Zeffy.", campaign.id, payment.id, existing.studentId); return "review"; }
@@ -172,8 +188,6 @@ export const applyPayment = internalMutation({ args: { runId: v.id("zeffyRuns"),
   const canonical = canonicalZeffyUrl(campaign.url);
   if (!canonical || campaign.currency.toLowerCase() !== "usd" || campaign.category !== "PeerToPeerCampaign" || campaign.id !== payment.campaign_id) { await saveException(ctx, `payment:${payment.id}`, "campaignInvalid", "Campaign details do not identify a supported fundraising page.", campaign.id, payment.id); return "review"; }
   const season = await activeSeason(ctx);
-  const allStudents = await ctx.db.query("students").take(5001);
-  if (allStudents.length > 5000) throw new Error("Student matching exceeds the safe record limit.");
   const matching = allStudents.filter(s => canonicalZeffyUrl(s.fundraiserUrl ?? "") === canonical);
   const mapping = await ctx.db.query("zeffyCampaignMappings").withIndex("by_campaignId", q => q.eq("campaignId", campaign.id)).unique();
   const conflicting = await ctx.db.query("zeffyCampaignMappings").withIndex("by_canonicalUrl", q => q.eq("canonicalUrl", canonical)).take(2);
@@ -196,6 +210,7 @@ export const applyPayment = internalMutation({ args: { runId: v.id("zeffyRuns"),
   await audit(ctx, actor, "zeffyPayments", payment.id, "creditDonation", null, { studentId: student._id, amountCents: payment.amount, campaignId: campaign.id });
   await allocateUnapplied(ctx, actor, student._id, `zeffy:${payment.id}:allocate`);
   await clearExceptionKey(ctx, `payment:${payment.id}`);
+  await clearExceptionKey(ctx, `campaign:${campaign.id}`);
   await queueMoneyDigest(ctx, student._id, "payment");
   return "credited";
 } });
