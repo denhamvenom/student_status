@@ -13,10 +13,18 @@ function metricValue(summary: FinanceSummary, metric: FinanceMetric): number {
 }
 export const financeNamespace = (seasonId: Id<"seasons">, metric: FinanceMetric) => `finance:${seasonId}:${metric}`;
 
+/**
+ * Writes one aggregate entry per finance metric. A metric whose value is unchanged for the same season is skipped:
+ * every metric has its own namespace, so a rewrite of an unchanged entry only adds write conflicts under bulk runs.
+ * A season change, or no previous summary, writes every metric exactly as before.
+ */
 export async function updateFinanceAggregate(ctx: MutationCtx, previous: FinanceSummary | null, next: FinanceSummary) {
+  const sameSeason = previous !== null && previous.seasonId === next.seasonId;
   for (const metric of financeMetrics) {
-    if (previous && previous.seasonId !== next.seasonId) await reportAggregate.deleteIfExists(ctx, { namespace: financeNamespace(previous.seasonId,metric), key: 0, id: previous.studentId });
-    await reportAggregate.replaceOrInsert(ctx, { namespace: financeNamespace(next.seasonId,metric), key: 0, id: next.studentId }, { namespace: financeNamespace(next.seasonId,metric), key: 0, sumValue: metricValue(next, metric) });
+    const value = metricValue(next, metric);
+    if (sameSeason && metricValue(previous, metric) === value) continue;
+    if (previous && !sameSeason) await reportAggregate.deleteIfExists(ctx, { namespace: financeNamespace(previous.seasonId,metric), key: 0, id: previous.studentId });
+    await reportAggregate.replaceOrInsert(ctx, { namespace: financeNamespace(next.seasonId,metric), key: 0, id: next.studentId }, { namespace: financeNamespace(next.seasonId,metric), key: 0, sumValue: value });
   }
 }
 export async function readFinanceAggregates(ctx: QueryCtx, seasonId: Id<"seasons">) {
