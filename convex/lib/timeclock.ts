@@ -52,3 +52,18 @@ export function chicagoDayBounds(at: number) {
 }
 
 export const chicagoDateKey = chicagoDateString;
+
+/**
+ * The today view reads a bounded window before today instead of the whole season. A timed event that started before
+ * today still shows only if it started within this window; 14 days covers an overnight event or a multi-day trip.
+ */
+export const MAX_CARRY_IN_MS = 14 * 24 * HOUR_MS;
+/** An all-day event that started before today still shows only if it started within this many days (about one quarter). */
+export const MAX_ALL_DAY_SPAN_DAYS = 92;
+
+/** Shift a "YYYY-MM-DD" key by whole calendar days using plain UTC calendar math (no time zone). */
+export function addDaysToDateKey(dateKey: string, days: number) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!match) throw new Error("Invalid date key.");
+  return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + days)).toISOString().slice(0, 10);
+}

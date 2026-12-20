@@ -93,18 +93,27 @@ export type AssistantPreview = { summary: string; note: string[]; lines: string[
 /** Most lines in a preview's note. */
 export const ASSISTANT_PREVIEW_NOTE_MAX = 2;
 
-export const ASSISTANT_CATEGORIES = ["roster", "first", "events", "attendance", "permissions", "rooms", "fees", "funds", "health", "announcements"] as const;
+export const ASSISTANT_CATEGORIES = ["roster", "first", "events", "attendance", "permissions", "rooms", "fees", "funds", "health", "announcements", "volunteering"] as const;
 export type AssistantCategory = (typeof ASSISTANT_CATEGORIES)[number];
 
 export const ASSISTANT_LEVELS = ["none", "read", "write"] as const;
 export type AssistantLevel = (typeof ASSISTANT_LEVELS)[number];
 export type AssistantScopes = Record<AssistantCategory, AssistantLevel>;
+/**
+ * Scopes as stored: keys and connections made before the Volunteering area (December 2026) have no `volunteering` field, and it
+ * reads as "none" (see effectiveScopes), so no existing key or connection gains access to volunteer data.
+ */
+export type StoredAssistantScopes = Omit<AssistantScopes, "volunteering"> & { volunteering?: AssistantLevel };
+/** The full scopes for stored ones: a missing Volunteering level is "none". Use this wherever stored scopes are read. */
+export function effectiveScopes(stored: StoredAssistantScopes): AssistantScopes {
+  return { ...stored, volunteering: stored.volunteering ?? "none" };
+}
 
 export const ASSISTANT_SENSITIVE_CATEGORIES: readonly AssistantCategory[] = ["permissions", "fees", "funds", "health", "announcements"];
 
 /** The highest level a key may hold per category. Health is never writable; areas with no changes yet are read only. */
 export const ASSISTANT_MAX_LEVEL: Record<AssistantCategory, AssistantLevel> = {
-  roster: "write", first: "write", events: "write", attendance: "read", permissions: "read", rooms: "read", fees: "write", funds: "write", health: "read", announcements: "write",
+  roster: "write", first: "write", events: "write", attendance: "read", permissions: "read", rooms: "read", fees: "write", funds: "write", health: "read", announcements: "write", volunteering: "read",
 };
 
 export const ASSISTANT_CATEGORY_INFO: Record<AssistantCategory, { label: string; description: string }> = {
@@ -118,6 +127,7 @@ export const ASSISTANT_CATEGORY_INFO: Record<AssistantCategory, { label: string;
   funds: { label: "Student funds", description: "Available funds and fundraising credit." },
   health: { label: "Health information", description: "Only whether health information is complete. Never the details. See only." },
   announcements: { label: "Announcements", description: "Announcements and messages to families." },
+  volunteering: { label: "Volunteering", description: "Volunteer spots and which Parents signed up, by name. Never phone numbers or emails. See only." },
 };
 
 export const ASSISTANT_CONFIRMATION_MODES = ["all", "sensitive", "assistant"] as const;
@@ -204,6 +214,11 @@ const PAGE_ARGS = {
   limit: { kind: "number", integer: true, min: 1, max: 50, optional: true, description: "Items per page, 1 to 50 (default 25)." },
 } as const satisfies AssistantArgsSpec;
 const SEARCH = { kind: "string", minLength: 1, maxLength: 60, optional: true, description: "Part of a name to look for, any capitalization. Several words must all match." } as const satisfies AssistantScalarArgSpec;
+/** The dates a volunteering look-up covers. Both are optional: the default is the next 14 days. */
+const DATE_RANGE = {
+  from: { kind: "number", min: 0, optional: true, description: "Start of the dates to look at, in Unix milliseconds (default now)." },
+  to: { kind: "number", min: 0, optional: true, description: "End of the dates to look at, in Unix milliseconds (default 14 days after from; at most 92 days after from)." },
+} as const satisfies AssistantArgsSpec;
 const STUDENT = { studentId: { kind: "id", table: "students", description: "The student's id (from roster.list)." } } as const satisfies AssistantArgsSpec;
 const EVENT = { eventId: { kind: "id", table: "events", description: "The event's id (from events.list)." } } as const satisfies AssistantArgsSpec;
 const STUDENT_ID = { kind: "id", table: "students", description: "A student's id (from roster.list)." } as const satisfies AssistantScalarArgSpec;
@@ -248,7 +263,7 @@ export const ASSISTANT_OPERATIONS = {
   "first.verify": { category: "first", access: "write", label: "Verify FIRST registration", description: "Mark a student's FIRST team invitation and Consent & Release as verified.", args: { ...STUDENT, expectedRevision: { kind: "number", integer: true, min: 0, description: "revision from first.list." }, teamAccepted: { kind: "literalTrue", description: "Must be true: the team invitation was accepted in FIRST." }, consentRelease: { kind: "literalTrue", description: "Must be true: Consent & Release is complete in FIRST." } } },
   "events.list": { category: "events", access: "read", label: "List events", description: "Current events this season (not Past events).", args: {} },
   "events.get": { category: "events", access: "read", label: "Event signups", description: "One event's settings, signups, waitlist and requirements.", args: { ...EVENT } },
-  "events.readinessList": { category: "events", access: "read", label: "Events with readiness", description: "Events with something for students to complete.", args: { asOf: { kind: "number", optional: true, description: "Time to compare against (default now)." } } },
+  "events.readinessList": { category: "events", access: "read", label: "Events with readiness", description: "Events with something for students to complete. At most 100 events; moreNotListed is true when some were left out.", args: { asOf: { kind: "number", optional: true, description: "Time to compare against (default now)." } } },
   "events.readiness": { category: "events", access: "read", label: "Event readiness", description: "Each confirmed student's readiness for one event. Amounts owed are shown only with Fees read access.", args: { ...EVENT } },
   "events.updateSettings": { category: "events", access: "write", label: "Change event settings", description: "Change capacity, signup deadline, room deadline, withdrawals or the Outreach mark. Omit a field to keep it; null clears it.", args: { ...EVENT, capacity: { kind: "number", integer: true, min: 1, max: 500, optional: true, nullable: true, description: "Capacity, or null for no limit." }, signupClosesAt: { kind: "number", optional: true, nullable: true, description: "Signup deadline, or null for none." }, roomDeadline: { kind: "number", optional: true, nullable: true, description: "Room deadline, or null for none." }, allowWithdrawal: { kind: "boolean", optional: true, description: "Whether students may withdraw." }, isOutreach: { kind: "boolean", optional: true, description: "Whether the event counts as Outreach." } } },
   "attendance.month": { category: "attendance", access: "read", label: "Student attendance month", description: "One student's meetings and events for one calendar month, with status and times.", args: { ...STUDENT, year: { kind: "number", integer: true, min: 2000, max: 2100, description: "Year." }, month: { kind: "number", integer: true, min: 1, max: 12, description: "Month, 1 to 12." } } },
@@ -265,6 +280,12 @@ export const ASSISTANT_OPERATIONS = {
   "announcements.create": { category: "announcements", access: "write", label: "Post an announcement", description: "Post an announcement and notify its audience.", args: { title: { kind: "string", maxLength: 80, optional: true, description: "Optional title." }, body: { kind: "string", maxLength: 500, description: "Message." }, audience: { kind: "enum", values: ["students", "parents", "both", "staff", "everyone"], optional: true, description: "Who sees it (default students): students (Students), parents (Parents), both (Students and Parents), staff (Mentors and Travel Leads) or everyone (Everyone)." }, pin: { kind: "boolean", description: "Pin it to Home." }, showUntil: { kind: "number", optional: true, description: "Optional time it stops showing, in Unix milliseconds and in the future." }, urgent: { kind: "boolean", optional: true, description: "Send as urgent (delivered right away)." } } },
   "announcements.update": { category: "announcements", access: "write", label: "Edit an announcement", description: "Change the title, message, audience or Show until time of an announcement that is already posted (id from announcements.list). Omit a field to keep it; an empty title removes the title; null showUntil clears it. People who already got it are not sent it again. There is no delete.", args: { announcementId: { kind: "id", table: "teamAnnouncements", description: "The announcement's id (from announcements.list)." }, title: { kind: "string", maxLength: 80, optional: true, description: "New title, or an empty text to remove the title." }, body: { kind: "string", minLength: 1, maxLength: 500, optional: true, description: "New message." }, audience: { kind: "enum", values: ["students", "parents", "both", "staff", "everyone"], optional: true, description: "Who sees it: students (Students), parents (Parents), both (Students and Parents), staff (Mentors and Travel Leads) or everyone (Everyone)." }, showUntil: { kind: "number", optional: true, nullable: true, description: "New time it stops showing, in Unix milliseconds and in the future, or null for none." } } },
   "requests.list": { category: "requests", access: "read", label: "This assistant’s requests", description: "The requests this connection made (changes that waited for the Coach, and changes made right away), newest first, with the same fields check_request returns. Waiting ones by default; pass status for another kind. At most limit are returned (default 10, up to 25): more: true means there are older ones, so ask again with another status or a bigger limit. Only this connection's own requests, never anyone else's.", args: { status: { kind: "enum", values: ASSISTANT_REQUEST_STATUSES, optional: true, description: "pending (default), approved, denied, expired, failed or done." }, limit: { kind: "number", integer: true, min: 1, max: 25, optional: true, description: "How many, 1 to 25 (default 10)." } } },
+
+
+  // Volunteering (see only): Parent volunteer spots, by name. Never phone numbers, emails or addresses.
+  "volunteering.openSpots": { category: "volunteering", access: "read", label: "Open volunteer spots", description: "Volunteer spots that still need people, soonest first: when, the job or list, its place, how many are filled of how many are needed. Spots that have already started are never listed. Dates: from and to (Unix milliseconds); the default is the next 14 days and the most is 92 days. A page can be short while nextCursor is set, so keep going until it is null. No names of volunteers; use volunteering.signups for those.", args: { ...DATE_RANGE, ...PAGE_ARGS } },
+  "volunteering.signups": { category: "volunteering", access: "read", label: "Who signed up for a volunteer job", description: "For one volunteer job or list: each spot with when, the job, filled of needed, and the Parents signed up (the Parent's name and their students' names, never phone numbers or emails). Pass jobId (from volunteering.openSpots) or search (part of the job's or its event's name, such as snacks). Dates: from and to (Unix milliseconds); the default is the next 14 days and the most is 92 days; pass an earlier from to see past spots. A page can be short while nextCursor is set, so keep going until it is null.", args: { jobId: { kind: "id", table: "volunteerJobs", optional: true, description: "The job's or list's id (from volunteering.openSpots or an earlier result)." }, search: SEARCH, ...DATE_RANGE, ...PAGE_ARGS } },
+  "volunteering.family": { category: "volunteering", access: "read", label: "What a family signed up for", description: "What one family signed up for this season: search by a Parent's or a student's name (any part, any capitalization). Only families with at least one volunteer spot this season are listed. Each family returned has the Parent's name, their students' names and their volunteer spots (upcoming first, then past ones). A Parent whose name is not known is shown as “Parent”. Never phone numbers or emails. Pass the cursor from nextCursor for more families.", args: { search: { ...SEARCH, optional: false, description: "Part of a Parent's or a student's name, any capitalization. Several words must all match." }, cursor: PAGE_ARGS.cursor, limit: { ...PAGE_ARGS.limit, max: 10, description: "Families per page, 1 to 10 (default 5)." } } },
 
   // Fundraisers (Money → Fundraisers).
   "fundraisers.list": { category: "funds", access: "read", label: "List fundraisers", description: "This season's fundraisers, newest change first: name, state, split and revision. Pass search to find a fundraiser by part of its name.", args: { ...PAGE_ARGS, limit: { ...PAGE_ARGS.limit, max: 30, description: "Items per page, 1 to 30 (default 25)." }, search: SEARCH } },
@@ -333,11 +354,11 @@ export function emptyAssistantScopes(): AssistantScopes {
 
 const LEVEL_RANK: Record<AssistantLevel, number> = { none: 0, read: 1, write: 2 };
 /** Write implies read. */
-export function levelAllows(level: AssistantLevel, needed: "read" | "write") {
-  return LEVEL_RANK[level] >= LEVEL_RANK[needed];
+export function levelAllows(level: AssistantLevel | undefined, needed: "read" | "write") {
+  return LEVEL_RANK[level ?? "none"] >= LEVEL_RANK[needed];
 }
-export function levelWithinMax(category: AssistantCategory, level: AssistantLevel) {
-  return LEVEL_RANK[level] <= LEVEL_RANK[ASSISTANT_MAX_LEVEL[category]];
+export function levelWithinMax(category: AssistantCategory, level: AssistantLevel | undefined) {
+  return LEVEL_RANK[level ?? "none"] <= LEVEL_RANK[ASSISTANT_MAX_LEVEL[category]];
 }
 
 export function isSensitiveCategory(category: AssistantCategory) {

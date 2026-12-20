@@ -21,11 +21,21 @@ const app = defineApp({ env: {
   GOOGLE_SHEETS_EXPORT_ENABLED: v.optional(v.string()),
   TIMECLOCK_OPERATOR_PIN: v.optional(v.string()),
   TIMECLOCK_SITE_URL: v.optional(v.string()),
+  /** Venom Media site origin. Unset means Venom Media is disabled and its origin is rejected as a sign-in redirect. */
+  MEDIA_SITE_URL: v.optional(v.string()),
+  /** Venom Media video storage (IMPLEMENTATION.md 4, 6.7). Any value unset, or MEDIA_R2_CLOUD_URL not equal to this deployment's CONVEX_CLOUD_URL, means every R2 call refuses. */
+  MEDIA_R2_ACCOUNT_ID: v.optional(v.string()),
+  MEDIA_R2_BUCKET: v.optional(v.string()),
+  MEDIA_R2_ACCESS_KEY_ID: v.optional(v.string()),
+  MEDIA_R2_SECRET_ACCESS_KEY: v.optional(v.string()),
+  MEDIA_R2_CLOUD_URL: v.optional(v.string()),
   PARENT_INVITE_EMAIL_ENABLED: v.optional(v.string()),
   RESEND_API_KEY: v.optional(v.string()),
   PARENT_INVITE_EMAIL_FROM: v.optional(v.string()),
   PARENT_INVITE_EMAIL_REPLY_TO: v.optional(v.string()),
   PARENT_INVITE_APP_ORIGIN: v.optional(v.string()),
+  // Optional: without it invite links fall back to random tokens (convex/lib/inviteToken.ts).
+  INVITE_TOKEN_SECRET: v.optional(v.string()),
   ZEFFY_API_KEY: v.optional(v.string()),
   DEVELOPER_SIGN_IN_ENABLED: v.optional(v.string()),
   DEVELOPER_SIGN_IN_KEY: v.optional(v.string()),

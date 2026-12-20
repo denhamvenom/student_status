@@ -7,7 +7,7 @@ import { activeSeason, requireRole } from "./access";
 import { financeRow } from "./financeRow";
 import { directoryRowFor, rosterDetailFor, rosterDirectoryFor } from "../coachRoster";
 import { firstState, verifyFirstForActor } from "../firstRegistration";
-import { eventReadinessFor, listEventsFor, readinessEventsFor } from "../app";
+import { eventReadinessFor, listEventsFor, readinessEventsListFor } from "../app";
 import { eventWorkspaceForActor, updateEventSettingsForActor, type EventSettingsChange } from "../eventOperations";
 import { attendanceMonthFor } from "../attendanceReport";
 import { permissionWorkspaceFor } from "../permissions";
@@ -22,6 +22,8 @@ import { FEES_OPERATIONS } from "./assistantFeesOps";
 import { ROSTER_OPERATIONS } from "./assistantRosterOps";
 import { EVENT_OPERATIONS } from "./assistantEventOps";
 import { LIST_OPERATIONS, scanActiveStudents, searchTerms, studentMatches } from "./assistantListOps";
+import { VOLUNTEER_OPERATIONS } from "./assistantVolunteerOps";
+import { parentDisplayName, usableParentName } from "./parentDisplayName";
 
 export { assistantError, type WriteOperation } from "./assistantOpKit";
 
@@ -159,7 +161,7 @@ async function announcementChange(ctx: QueryCtx, args: Args) {
  * form status. Never health details (only complete or not), and never phone numbers, emails or home addresses of
  * students, parents, guardians or emergency contacts. Nothing from an app query is passed through whole.
  */
-const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fundraisers.get" | "fundraisers.teamLines" | keyof typeof LIST_OPERATIONS>> = {
+const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fundraisers.get" | "fundraisers.teamLines" | keyof typeof LIST_OPERATIONS | keyof typeof VOLUNTEER_OPERATIONS>> = {
   "roster.list": {
     run: async ({ ctx, actor, args }) => {
       const item = (row: Awaited<ReturnType<typeof directoryRowFor>>) => ({
@@ -183,7 +185,7 @@ const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fu
         account: { linkage: detail.account.linkage, access: detail.account.access }, firstRegistrationState: detail.firstRegistrationState,
         permissionForm: { state: detail.permission.state, eventName: detail.permission.eventName },
         nextEvent: next ? { eventId: next.eventId, name: next.name, startsAt: next.startsAt, participation: next.participation, state: next.state, open: next.open } : null,
-        parents: detail.parents.map(parent => ({ name: parent.name, linked: parent.linked })),
+        parents: detail.parents.map(parent => ({ name: parentDisplayName(parent.name), linked: parent.linked })),
       };
     },
   },
@@ -206,7 +208,7 @@ const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fu
       const rows = await listEventsFor(ctx, actor);
       return { items: rows.map(row => {
         const creator = "createdBy" in row ? row.createdBy : null;
-        return { ...eventSummary(row.event as Doc<"events">), createdBy: creator ? { name: creator.name, role: creator.roleLabel } : null };
+        return { ...eventSummary(row.event as Doc<"events">), createdBy: creator ? { name: usableParentName(creator.name) ?? creator.roleLabel, role: creator.roleLabel } : null };
       }) };
     },
   },
@@ -225,11 +227,15 @@ const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fu
     },
   },
   "events.readinessList": {
-    run: async ({ ctx, actor, args, now }) => ({
-      items: (await readinessEventsFor(ctx, actor, { asOf: typeof args.asOf === "number" ? args.asOf : now })).map(event => ({
-        eventId: event._id, name: event.name, type: event.type, startsAt: event.startsAt, endsAt: event.endsAt, requirements: event.requirements, isPast: event.isPast, hasStudents: event.hasStudents,
-      })),
-    }),
+    run: async ({ ctx, actor, args, now }) => {
+      const listed = await readinessEventsListFor(ctx, actor, { asOf: typeof args.asOf === "number" ? args.asOf : now });
+      return {
+        items: listed.events.map(event => ({
+          eventId: event._id, name: event.name, type: event.type, startsAt: event.startsAt, endsAt: event.endsAt, requirements: event.requirements, isPast: event.isPast, hasStudents: event.hasStudents,
+        })),
+        moreNotListed: listed.more,
+      };
+    },
   },
   "events.readiness": {
     run: async ({ ctx, actor, args, scopes }) => {
@@ -416,7 +422,7 @@ const OLDER_WRITES: Pick<Registry, "first.verify" | "events.updateSettings" | "a
   },
 };
 
-export const ASSISTANT_REGISTRY: Registry = { ...READ_OPERATIONS, ...LIST_OPERATIONS, ...OLDER_WRITES, ...FUNDS_OPERATIONS, ...FEES_OPERATIONS, ...ROSTER_OPERATIONS, ...EVENT_OPERATIONS };
+export const ASSISTANT_REGISTRY: Registry = { ...READ_OPERATIONS, ...LIST_OPERATIONS, ...VOLUNTEER_OPERATIONS, ...OLDER_WRITES, ...FUNDS_OPERATIONS, ...FEES_OPERATIONS, ...ROSTER_OPERATIONS, ...EVENT_OPERATIONS };
 
 export function isReadOperation(name: AssistantOperationName) {
   return ASSISTANT_OPERATIONS[name].access === "read";

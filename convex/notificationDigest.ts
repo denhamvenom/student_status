@@ -19,7 +19,7 @@ type FlushCarry = { userId: Id<"appUsers">; tallies: Tally[] };
 const flushRef = makeFunctionReference<"mutation", { carry?: FlushCarry }, null>("notificationDigest:flush");
 const purgeRef = makeFunctionReference<"mutation", Record<string, never>, null>("notificationDigest:purgeFlushed");
 
-const DEFAULT_URL: Record<DigestCategory, string> = { money: "/finances", travel: "/events", staff: "/inbox", mentorEvents: "/inbox" };
+const DEFAULT_URL: Record<DigestCategory, string> = { money: "/finances", travel: "/events", staff: "/inbox", mentorEvents: "/inbox", volunteer: "/#volunteer" };
 const STAFF_LABELS: Record<string, [string, string]> = {
   withdrawalRequest: ["withdrawal request", "withdrawal requests"],
   signupPending: ["signup to review", "signups to review"],
@@ -30,10 +30,12 @@ const STAFF_LABELS: Record<string, [string, string]> = {
 };
 const MONEY_LABELS: Record<string, [string, string]> = { payment: ["payment received", "payments received"], charge: ["new charge", "new charges"] };
 
+const VOLUNTEER_LABELS: Record<string, [string, string]> = { volunteerNew: ["new volunteer spot", "new volunteer spots"], volunteerReminder: ["volunteer reminder", "volunteer reminders"], volunteerChange: ["change to a volunteer spot", "changes to volunteer spots"] };
+
 const counted = (count: number, [one, many]: [string, string]) => `${count} ${count === 1 ? one : many}`;
 
 type Tally = { category: DigestCategory; total: number; counts: Record<string, number>; urls: string[]; anchor?: Id<"notifications"> };
-const tallyValidator = v.object({ category: v.union(v.literal("money"), v.literal("travel"), v.literal("staff"), v.literal("mentorEvents")), total: v.number(), counts: v.record(v.string(), v.number()), urls: v.array(v.string()), anchor: v.optional(v.id("notifications")) });
+const tallyValidator = v.object({ category: v.union(v.literal("money"), v.literal("travel"), v.literal("staff"), v.literal("mentorEvents"), v.literal("volunteer")), total: v.number(), counts: v.record(v.string(), v.number()), urls: v.array(v.string()), anchor: v.optional(v.id("notifications")) });
 const carryValidator = v.object({ userId: v.id("appUsers"), tallies: v.array(tallyValidator) });
 
 function addItem(tallies: Map<DigestCategory, Tally>, item: Doc<"notificationDigestItems">) {
@@ -49,7 +51,7 @@ function addItem(tallies: Map<DigestCategory, Tally>, item: Doc<"notificationDig
 function summarize({ category, total, counts, urls }: Tally): { title: string; body: string; url: string } {
   const url = urls.length === 1 ? urls[0] : DEFAULT_URL[category];
   // Fixed label order: a carried tally's record keys do not keep insertion order.
-  const order = Object.keys(category === "money" ? MONEY_LABELS : STAFF_LABELS);
+  const order = Object.keys(category === "money" ? MONEY_LABELS : category === "volunteer" ? VOLUNTEER_LABELS : STAFF_LABELS);
   const rank = (kind: string) => order.includes(kind) ? order.indexOf(kind) : order.length;
   const kinds = Object.entries(counts).sort(([a], [b]) => rank(a) - rank(b));
   if (category === "money") {
@@ -58,6 +60,11 @@ function summarize({ category, total, counts, urls }: Tally): { title: string; b
   }
   if (category === "travel") {
     return { title: "Travel: transport details updated", body: urls.length === 1 ? "Transportation for an event changed. Open the event for details." : `Transportation changed for ${urls.length} events. Open Events for details.`, url };
+  }
+  if (category === "volunteer") {
+    // New-spot items coalesce, so their count would be wrong: say it without one.
+    const parts = kinds.map(([kind, count]) => kind === "volunteerNew" ? "new volunteer spots" : counted(count, VOLUNTEER_LABELS[kind] ?? ["update", "updates"]));
+    return { title: `Volunteering: ${parts.join(", ")}`, body: "Open Home to see them.", url };
   }
   const mentor = mentorDigestSummary(kinds);
   if (mentor) return { ...mentor, url };

@@ -2,6 +2,8 @@
 
 Status: synced to development, not deployed to production. No owner approval for production yet.
 
+(Update 2026-12-17: merged as PR #73, `3d27afd`, 2026-11-07, and released; the production record is in [RELEASE_2026-11-07_WITHDRAWALS.md](RELEASE_2026-11-07_WITHDRAWALS.md). The status above is the state on 2026-11-06.)
+
 Branch / PR / commit: `feat/auto-withdrawal-undo`, [PR #73](https://github.com/denhamvenom/student_status/pull/73) (open against main, not merged), commit `c2c571f`.
 
 ## What changed

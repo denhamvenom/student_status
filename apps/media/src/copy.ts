@@ -1,0 +1,251 @@
+// Every person-visible string lives here, written to DESIGN.md section 9 and docs/LANGUAGE.md.
+// src/copy.test.ts scans this file and every JSX string for banned words.
+
+export const brand = {
+  name: "Venom Media",
+  team: "Team 8044",
+  logoAlt: "Denham Venom",
+} as const;
+
+export const signIn = {
+  documentTitle: "Sign in · Venom Media",
+  button: "Sign in with Google",
+  starting: "Signing in…",
+  failed: "Sign-in could not start. Try again. If it keeps happening, contact a Coach.",
+} as const;
+
+export const loading = "Loading…";
+
+export const noAccess = {
+  documentTitle: "No access · Venom Media",
+  heading: "No access",
+  body: "Your account can’t use Venom Media yet. Ask a Coach to give you access.",
+  signOut: "Sign out",
+} as const;
+
+export const failures = {
+  load: "Venom Media could not load. Try again. If it keeps happening, contact a Coach.",
+  screen: "This screen could not load. Try again. If it keeps happening, contact a Coach.",
+  start: "Venom Media could not start. Contact a Coach.",
+  tryAgain: "Try again",
+  signOut: "Sign out",
+} as const;
+
+export const shell = {
+  skip: "Skip to content",
+  mainNav: "Main",
+  newPost: "New post",
+  signOut: "Sign out",
+  switchToDark: "Switch to dark mode",
+  switchToLight: "Switch to light mode",
+} as const;
+
+export const roles = {
+  editor: "Editor",
+  reviewer: "Reviewer",
+  admin: "Admin",
+} as const;
+
+/** Page titles and the short phone tab labels (demo TITLES and PHONE_TITLES). */
+export const pages = {
+  calendar: { title: "Calendar", nav: "Calendar", tab: "Calendar" },
+  mine: { title: "My posts", nav: "My posts", tab: "My posts" },
+  compose: { title: "New post", nav: "New post", tab: "New post" },
+  review: { title: "Review queue", nav: "Review queue", tab: "Review" },
+  reviewPost: { title: "Review post", nav: "Review queue", tab: "Review" },
+  media: { title: "Media library", nav: "Media", tab: "Media" },
+  directory: { title: "Directory", nav: "Directory", tab: "Directory" },
+  templates: { title: "Templates", nav: "Templates", tab: "Templates" },
+  settings: { title: "Settings", nav: "Settings", tab: "Settings" },
+} as const;
+
+/** The empty line each screen shows until its feature is built (DESIGN.md section 9.3, "Empty"). */
+export const empty = {
+  calendar: "No posts",
+  mine: "No posts yet",
+  compose: "New post",
+  composeShared: "No media",
+  review: "Nothing to review",
+  reviewPost: "Post not found",
+  media: "No media",
+} as const;
+
+/** The one plain line under an empty screen that has somewhere to start, or that is not built yet. */
+export const emptyNote = {
+  calendar: "Scheduled posts show here. Start with New post.",
+  compose: "Writing posts isn’t available yet.",
+} as const;
+
+export const settings = {
+  account: "Account",
+  name: "Name",
+  level: "Level",
+  signOut: "Sign out",
+} as const;
+
+export const backToReview = "Back to Review queue";
+
+// Phone video upload (convex/media/uploads.ts). The server sends its own plain message with every refusal; these are the ones only the browser knows.
+export const upload = {
+  connectionLost: "The connection was lost. Choose the same video to pick up where it stopped.",
+  wrongFile: "This isn’t the video you started with. Choose the same video to pick up where it stopped.",
+  stopped: "The upload was stopped. Choose the video to start again.",
+  /** The same words as the server's `unknown` message (convex/lib/mediaUpload.ts); multipart.test.ts checks they match. */
+  failed: "The upload failed. Try again. If it keeps happening, contact a Coach.",
+} as const;
+
+/** What each placeholder in a caption template is called on screen. The stored text is never shown (DESIGN.md section 5, "Chip field"). Indexing it by CaptionField fails to compile when a field has no name. */
+export const fieldNames = {
+  "event.name": "Event name",
+  "event.date": "Event date",
+  "event.time": "Start time",
+  "event.location": "Location",
+  "event.when": "Time until",
+  "team.number": "Team number",
+  "sponsor.name": "Sponsor name",
+  "student.name": "Student name",
+  "student.subteam": "Subteam",
+} as const;
+
+/** Shared by the dialogs on the Directory and Templates screens. */
+export const dialogs = {
+  close: "Close",
+  cancel: "Cancel",
+  save: "Save",
+  saving: "Saving…",
+  undo: "Undo",
+  discardTitle: "Discard changes?",
+  discard: "Discard",
+  keepEditing: "Keep editing",
+} as const;
+
+export const directory = {
+  searchLabel: "Search directory",
+  searchPlaceholder: "Search",
+  addEntry: "Add entry",
+  typeGroup: "Directory type",
+  all: "All",
+  categories: {
+    first: "FIRST & programs",
+    teams: "Teams",
+    sponsors: "Sponsors",
+    companies: "Companies",
+    schools: "Schools & community",
+    media: "Media",
+  },
+  empty: "No entries",
+  noMatches: "No matches",
+  showMore: "Show more entries",
+  verified: "Verified",
+  notVerified: "Not verified",
+  notSet: "Not set",
+  loadFailed: "Directory could not load. Try again. If it keeps happening, contact a Coach.",
+  favorite: (name: string) => `Favorite: ${name}`,
+  favoriteFailed: "Your favorites didn’t change. Try again.",
+  entryCount: (count: number) => (count === 1 ? "1 entry" : `${count} entries`),
+  copy: "Copy",
+  copyValue: (value: string) => `Copy ${value}`,
+  copied: (value: string) => `Copied ${value}`,
+  copyFailed: "Couldn’t copy. Select the text and copy it.",
+  instagram: "Instagram",
+  facebook: "Facebook Page",
+  teamNumber: "Team number",
+  addTitle: "Add entry",
+  editTitle: "Edit entry",
+  fields: {
+    name: "Name",
+    category: "Type",
+    instagramHandle: "Instagram handle",
+    facebookPageName: "Facebook Page name",
+    frcTeamNumber: "Team number",
+    instagramUserId: "Instagram account ID",
+    facebookPageId: "Facebook Page ID",
+  },
+  handlePlaceholder: "denhamvenom",
+  saved: "Entry saved",
+  archive: "Archive entry",
+  archived: (name: string) => `Archived “${name}”`,
+  verify: "Verify",
+  saveAndVerify: "Save and verify",
+  unverify: "Remove verified mark",
+  saveAndUnverify: "Save and remove verified mark",
+  organizationsOnly: "Organizations only. Never add a person or a student.",
+  more: "More",
+  verifiedToast: (name: string) => `Verified “${name}”`,
+  unverifiedToast: (name: string) => `Removed the verified mark from “${name}”`,
+  nameMissing: "Add a name.",
+  saveFailed: "That didn’t save. Try again. If it keeps happening, contact a Coach.",
+} as const;
+
+export const templates = {
+  listLabel: "Caption templates",
+  newTemplate: "New template",
+  empty: "No templates",
+  loadFailed: "Templates could not load. Try again. If it keeps happening, contact a Coach.",
+  useInPost: "Use in post",
+  edit: "Edit",
+  facebookLabel: "Facebook:",
+  newTitle: "New template",
+  editTitle: "Edit template",
+  name: "Name",
+  instagramText: "Instagram text",
+  facebookText: "Facebook text",
+  facebookPlaceholder: "Same as Instagram",
+  captionPlaceholder: "Caption…",
+  hashtags: "Hashtags",
+  hashtagsPlaceholder: "#FRC8044 #DenhamVenom",
+  nameMissing: "Give the template a name.",
+  bodyMissing: "Write the Instagram text.",
+  hashtagsInvalid: "Each hashtag can use only letters, numbers and underscores.",
+  insertField: "Insert field",
+  insertFieldIn: (field: string) => `Insert field in ${field}`,
+  saveTemplate: "Save template",
+  saved: "Template saved",
+  archive: "Archive template",
+  archived: (name: string) => `Archived “${name}”`,
+  saveFailed: "That didn’t save. Try again. If it keeps happening, contact a Coach.",
+} as const;
+
+// ---- Install help and the update prompt (M3a, src/pwa) ----
+
+export const install = {
+  heading: "Install Venom Media",
+  intro: "Open Venom Media from your home screen or taskbar, in its own window.",
+  button: "Install",
+  installing: "Installing…",
+  accepted: "Venom Media is installed. Open it from your home screen or taskbar.",
+  dismissed: "The install was canceled. You can still install it from the browser menu.",
+  iosHeading: "Add to Home Screen",
+  iosSteps: ["Tap Share (the square with an up arrow) in Safari’s toolbar.", "Scroll down and tap Add to Home Screen.", "Tap Add.", "Open Venom Media from your Home Screen."],
+  iosOtherBrowser: "Open this page in Safari to add it to your home screen.",
+  menu: {
+    chromium: "Open the browser menu (⋮ or …), then choose Install Venom Media.",
+    android: "Tap the browser menu (⋮), then tap Install app or Add to Home screen.",
+    safariMac: "In Safari, choose File, then Add to Dock.",
+    firefox: "Firefox on a computer can’t install apps. Open Venom Media in Chrome or Edge to install it.",
+  },
+} as const;
+
+export const update = {
+  message: "A new version of Venom Media is ready. Updating reloads this page.",
+  button: "Update",
+  applying: "Updating…",
+  later: "Not now",
+} as const;
+
+// ---- Developer sign-in (M3a, src/DeveloperSignIn.tsx). Development builds only: this section is dropped from production builds,
+// and the build fails if any of it, or the panel, reaches one (devSignInGuard.ts). ----
+
+export const developerSignIn = {
+  heading: "Developer sign-in",
+  note: "Development only. Signs in as a fictional test account. No real student, parent or staff data.",
+  keyLabel: "Developer key",
+  accounts: "Fictional accounts",
+  signingIn: "Signing in…",
+  signingInAs: (name: string) => `Signing in as ${name}…`,
+  keyTooShort: (length: number) => `Enter the developer key first. It has at least ${length} characters.`,
+  slow: "Developer sign-in is taking too long. Check your connection, reload the page and try again.",
+  rejected: "That developer key wasn’t accepted. Check the key. If it’s right, the fictional accounts may not be set up yet.",
+  stuck: "Signed in, but the app did not open. Reload the page.",
+  failed: "Developer sign-in failed. Check the key and try again.",
+} as const;

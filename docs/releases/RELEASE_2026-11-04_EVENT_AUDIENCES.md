@@ -1,6 +1,6 @@
 # Event audiences, subteams, Mentor invitations, virtual events and recurring meetings — November 4, 2026
 
-Released through PR #65 (`feature/event-audiences-subteams-series`, commits `4460c2d` backend, `0099a40` UI, `e4e7e7a` docs), merged as main `99515ed` on November 4, 2026. Runbook: [RELEASE_2026-11_EVENT_AUDIENCES.md](../RELEASE_2026-11_EVENT_AUDIENCES.md). Behavior: [EVENT_AUDIENCES_AND_SERIES.md](../EVENT_AUDIENCES_AND_SERIES.md).
+Released through PR #65 (`feature/event-audiences-subteams-series`, commits `4460c2d` backend, `0099a40` UI, `e4e7e7a` docs), merged as main `99515ed` on November 4, 2026. Runbook: [RELEASE_2026-11_EVENT_AUDIENCES.md](RELEASE_2026-11_EVENT_AUDIENCES.md). Behavior: [EVENT_AUDIENCES_AND_SERIES.md](../EVENT_AUDIENCES_AND_SERIES.md).
 
 ## Scope
 

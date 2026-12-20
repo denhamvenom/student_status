@@ -13,5 +13,5 @@ export function Wordmark({ className, accentClassName }: { className?: string; a
 
 /** Dark brand band at the top of sign-in and similar pages that have no app header. */
 export function BrandBand() {
-  return <div className="signin-brand"><img src={brandLogo} alt="" /><Wordmark /></div>
+  return <div className="signin-brand"><img src={brandLogo} width={39} height={34} alt="" /><Wordmark /></div>
 }

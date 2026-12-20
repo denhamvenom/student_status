@@ -11,6 +11,7 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
+const firstPage = { numItems: 50, cursor: null };
 
 async function fixture(ambiguous = false) {
   const t = convexTest(schema, modules);
@@ -590,6 +591,110 @@ describe("Whole Team leave notice after Put back on event", () => {
     expect(await f.coach.query(api.withdrawals.wholeTeamLeaveNotices, { eventId: f.ids.event })).toEqual([]);
     expect(await f.t.run(ctx => ctx.db.get(notice.noticeId))).toMatchObject({ dismissedBy: f.ids.coach.user });
     expect((await auditsFor(f.t, notice.noticeId)).map(row => row.action)).toEqual(["dismiss"]);
+  });
+});
+
+describe("Whole Team leave notices beyond one page", () => {
+  async function manyNotices(count: number) {
+    const f = await fixture(true);
+    await f.t.run(async ctx => {
+      await ctx.db.patch(f.ids.event, { signupMode: "assigned", assignmentScope: "wholeTeam" });
+      for (let i = 0; i < count; i++) await ctx.db.insert("wholeTeamLeaveNotices", { seasonId: f.ids.season, eventId: f.ids.event, studentId: f.ids.student, participantId: f.ids.participant, leftAt: i });
+    });
+    return f;
+  }
+  const page = (f: Awaited<ReturnType<typeof manyNotices>>, cursor: string | null, numItems = 50) => f.coach.query(api.withdrawals.wholeTeamLeaveNoticesPage, { paginationOpts: { numItems, cursor } });
+
+  it("lists 150 notices newest first in pages without failing, and the next page continues", async () => {
+    const f = await manyNotices(150);
+    const first = await page(f, null);
+    expect(first.page).toHaveLength(50);
+    expect(first.isDone).toBe(false);
+    expect(first.page.map(n => n.leftAt)).toEqual(Array.from({ length: 50 }, (_, i) => 149 - i));
+    const second = await page(f, first.continueCursor);
+    expect(second.page.map(n => n.leftAt)).toEqual(Array.from({ length: 50 }, (_, i) => 99 - i));
+    const third = await page(f, second.continueCursor);
+    expect(third.page).toHaveLength(50);
+    expect(third.isDone).toBe(true);
+    // The same list is readable for one event, and staff who can only see (Travel Lead) still can.
+    expect((await f.lead.query(api.withdrawals.wholeTeamLeaveNoticesPage, { eventId: f.ids.event, paginationOpts: firstPage })).page).toHaveLength(50);
+  });
+
+  it("dismisses exactly the notices named, safely twice, and refuses anyone but a Coach", async () => {
+    const f = await manyNotices(150);
+    const shown = (await page(f, null)).page.map(n => n.noticeId);
+    await expect(f.lead.mutation(api.withdrawals.dismissWholeTeamLeaveNotices, { noticeIds: shown })).rejects.toThrow("Only a Coach");
+    await expect(f.student.mutation(api.withdrawals.dismissWholeTeamLeaveNotices, { noticeIds: shown })).rejects.toThrow("Only a Coach");
+    expect(await f.t.run(ctx => ctx.db.query("wholeTeamLeaveNotices").filter(q => q.neq(q.field("dismissedAt"), undefined)).collect())).toHaveLength(0);
+    await f.coach.mutation(api.withdrawals.dismissWholeTeamLeaveNotices, { noticeIds: shown });
+    await f.coach.mutation(api.withdrawals.dismissWholeTeamLeaveNotices, { noticeIds: shown });
+    const dismissed = await f.t.run(ctx => ctx.db.query("wholeTeamLeaveNotices").filter(q => q.neq(q.field("dismissedAt"), undefined)).collect());
+    expect(dismissed.map(n => n._id).sort()).toEqual([...shown].sort());
+    expect(dismissed.every(n => n.dismissedBy === f.ids.coach.user)).toBe(true);
+    expect((await auditsFor(f.t, shown[0])).map(row => row.action)).toEqual(["dismiss"]);
+    const rest = await page(f, null, 100);
+    expect(rest.page).toHaveLength(100);
+  });
+
+  it("refuses more than 100 notices in one call and a notice from another season, changing nothing", async () => {
+    const f = await manyNotices(101);
+    const all = (await f.t.run(ctx => ctx.db.query("wholeTeamLeaveNotices").collect())).map(n => n._id);
+    await expect(f.coach.mutation(api.withdrawals.dismissWholeTeamLeaveNotices, { noticeIds: all })).rejects.toThrow("up to 100");
+    const otherSeason = await f.t.run(async ctx => {
+      const season = await ctx.db.insert("seasons", { name: "Old", year: 2025, status: "archived", startsAt: 0, permissionVersion: "DRAFT", createdBy: f.ids.coach.user });
+      return ctx.db.insert("wholeTeamLeaveNotices", { seasonId: season, eventId: f.ids.event, studentId: f.ids.student, participantId: f.ids.participant, leftAt: 0 });
+    });
+    await expect(f.coach.mutation(api.withdrawals.dismissWholeTeamLeaveNotices, { noticeIds: [all[0], otherSeason] })).rejects.toThrow("no longer exists");
+    expect(await f.t.run(ctx => ctx.db.query("wholeTeamLeaveNotices").filter(q => q.neq(q.field("dismissedAt"), undefined)).collect())).toHaveLength(0);
+  });
+
+  it("refuses a page size outside 1 to 100", async () => {
+    const f = await manyNotices(3);
+    for (const numItems of [0, -1, 101, 1000]) await expect(page(f, null, numItems)).rejects.toThrow("1 to 100");
+    expect((await page(f, null, 100)).page).toHaveLength(3);
+  });
+
+  it("refuses a raw list of more than 100 ids even when most repeat, and records the reason on each dismissal", async () => {
+    const f = await manyNotices(2);
+    const [a, b] = (await page(f, null)).page.map(n => n.noticeId);
+    await expect(f.coach.mutation(api.withdrawals.dismissWholeTeamLeaveNotices, { noticeIds: [a, ...Array(100).fill(b) as typeof a[]] })).rejects.toThrow("up to 100");
+    expect((await page(f, null)).page).toHaveLength(2);
+    await f.coach.mutation(api.withdrawals.dismissWholeTeamLeaveNotices, { noticeIds: [a, b, a] });
+    const audits = await f.t.run(ctx => ctx.db.query("audit").collect());
+    expect(audits.filter(row => row.entity === "wholeTeamLeaveNotices").map(row => row.reason)).toEqual(["Dismiss all shown", "Dismiss all shown"]);
+  });
+
+  it("reaches every current notice when a page is emptied by dropped rows", async () => {
+    const f = await manyNotices(0);
+    const oldStudent = await f.t.run(async ctx => {
+      const season = await ctx.db.insert("seasons", { name: "Old", year: 2025, status: "archived", startsAt: 0, permissionVersion: "DRAFT", createdBy: f.ids.coach.user });
+      return ctx.db.insert("students", { seasonId: season, legalName: "Old Student", preferredName: "Old", email: "old@example.invalid", subteam: "A", active: true, travelTeam: true, roomCategory: "Boys", roomCategoryLocked: false, allergies: { state: "unknown" }, medications: { state: "unknown" } });
+    });
+    // Newest first: leftAt 0-2 are readable, 3-8 belong to a student from an old season and are dropped.
+    await f.t.run(async ctx => {
+      for (let i = 0; i < 9; i++) await ctx.db.insert("wholeTeamLeaveNotices", { seasonId: f.ids.season, eventId: f.ids.event, studentId: i < 3 || i > 8 ? f.ids.student : oldStudent, participantId: f.ids.participant, leftAt: i });
+      for (let i = 9; i < 12; i++) await ctx.db.insert("wholeTeamLeaveNotices", { seasonId: f.ids.season, eventId: f.ids.event, studentId: f.ids.student, participantId: f.ids.participant, leftAt: i });
+    });
+    const seen: number[] = [];
+    let cursor: string | null = null, sawEmptyUnfinished = false;
+    for (let guard = 0; guard < 20; guard++) {
+      const result: Awaited<ReturnType<typeof page>> = await page(f, cursor, 2);
+      if (result.page.length === 0 && !result.isDone) sawEmptyUnfinished = true;
+      seen.push(...result.page.map(n => n.leftAt));
+      if (result.isDone) break;
+      cursor = result.continueCursor;
+    }
+    expect(sawEmptyUnfinished).toBe(true);
+    expect(seen.sort((x, y) => x - y)).toEqual([0, 1, 2, 9, 10, 11]);
+  });
+
+  it("clears 150 notices in the 100 + 50 calls the screen sends", async () => {
+    const f = await manyNotices(150);
+    const ids = (await f.t.run(ctx => ctx.db.query("wholeTeamLeaveNotices").collect())).map(n => n._id);
+    await f.coach.mutation(api.withdrawals.dismissWholeTeamLeaveNotices, { noticeIds: ids.slice(0, 100) });
+    expect((await page(f, null, 100)).page).toHaveLength(50);
+    await f.coach.mutation(api.withdrawals.dismissWholeTeamLeaveNotices, { noticeIds: ids.slice(100) });
+    expect((await page(f, null)).page).toEqual([]);
   });
 });
 

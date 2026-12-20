@@ -69,3 +69,10 @@ Desktop.ini
 
 # Local PandaCode tooling artifacts
 .pandacode/
+
+# Local screenshots and scratch; keep out of Git
+.playwright-mcp/
+persona-shots/
+shots/
+scratch/
+/.tmp/

@@ -119,6 +119,11 @@ describe('newEventStepOrder', () => {
     [{ shifts: false, noTravel: true, team: true, extras: false }, [0, 1, 2, 5]],
     [{ shifts: false, noTravel: true, team: true, extras: true }, [0, 1, 2, 9, 5]],
     [{ shifts: false, noTravel: false, team: true, extras: false }, [0, 1, 2, 4, 5]],
+    // Help needed from families comes last before Review, after Travel.
+    [{ shifts: false, noTravel: false, team: false, extras: false, volunteers: true }, [0, 1, 2, 9, 4, 10, 5]],
+    [{ shifts: false, noTravel: true, team: false, extras: false, volunteers: true }, [0, 1, 2, 9, 10, 5]],
+    [{ shifts: false, noTravel: true, team: true, extras: true, volunteers: true }, [0, 1, 2, 9, 10, 5]],
+    [{ shifts: false, noTravel: true, team: true, extras: false, volunteers: false }, [0, 1, 2, 5]],
   ])('%o', (choices, order) => {
     expect(newEventStepOrder(choices)).toEqual(order)
   })

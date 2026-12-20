@@ -8,7 +8,7 @@ function PublicLayout({ children }: { children: React.ReactNode }) {
     <header className={styles.header}>
       <div className={styles.headerInner}>
         <Link to="/" className={styles.brand} aria-label={`${brandName} home`}>
-          <img src={brandLogo} alt="" />
+          <img src={brandLogo} width={39} height={34} alt="" />
           <Wordmark />
         </Link>
         <nav className={styles.navigation} aria-label="Public pages">

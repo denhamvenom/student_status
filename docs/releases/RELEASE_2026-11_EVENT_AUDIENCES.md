@@ -1,8 +1,8 @@
 # Release runbook: event audiences, Mentor invitations and recurring meetings (November 2026)
 
-Status: **released November 4, 2026** (PR #65, main `99515ed`). What actually happened is recorded in the [release receipt](releases/RELEASE_2026-11-04_EVENT_AUDIENCES.md). This runbook remains the reference for its steps; it authorizes no further production action.
+Status: **released November 4, 2026** (PR #65, main `99515ed`). What actually happened is recorded in the [release receipt](RELEASE_2026-11-04_EVENT_AUDIENCES.md). This runbook remains the reference for its steps; it authorizes no further production action.
 
-Behavior reference: [EVENT_AUDIENCES_AND_SERIES.md](EVENT_AUDIENCES_AND_SERIES.md) and [EVENT_CALENDAR_SYNC.md](EVENT_CALENDAR_SYNC.md) (section "Recurring series (RRULE)"). Deploy rules: [DEPLOYMENT.md](DEPLOYMENT.md).
+Behavior reference: [EVENT_AUDIENCES_AND_SERIES.md](../EVENT_AUDIENCES_AND_SERIES.md) and [EVENT_CALENDAR_SYNC.md](../EVENT_CALENDAR_SYNC.md) (section "Recurring series (RRULE)"). Deploy rules: [DEPLOYMENT.md](../DEPLOYMENT.md).
 
 ## 1. What's shipping
 
@@ -56,6 +56,8 @@ No required field was added, and no field, table or index was removed.
   - `CONVEX_CLOUD_URL` (built-in)
 
   All of these already exist on production from the October 19 Calendar release (VERIFY with `env list` names only; never print values). **No new env var is required.** Import from Team Calendar works without write enablement, because it only reads.
+
+  (Caution 2026-12-17: `convex env list` prints secret values, including multi-line private keys; never run it raw or pipe it through `cut`. "VERIFY with `env list` names only" above is unsafe as written; check that the variable names exist another way, with the owner's OK. No value is recorded here.)
 - [ ] Frontend builds use the production public `VITE_CONVEX_URL` (Workers Builds setting; VERIFY). No server secret goes in VITE variables.
 
 ### Non-production check results (this runbook's author, Windows, shared dirty checkout, 2026-11-04)
@@ -124,12 +126,14 @@ This follows DEPLOYMENT.md "Prepare an authorized release" and the commands reco
 
 ## 7. Known gaps carried forward
 
-From [KNOWN_GAPS.md](KNOWN_GAPS.md) (sprint-relevant rows) and this runbook:
+From [KNOWN_GAPS.md](../KNOWN_GAPS.md) (sprint-relevant rows) and this runbook:
 
 - The Mentor Home is an interim stack; the designed Mentor home page is not built.
+  - (Stale as of 2026-12-17: the designed Mentor Home page was released 2026-11-07, PR #75, `b790a69`; see [receipt](RELEASE_2026-11-07_MENTOR_HOME.md).)
 - A Travel Lead can add or remove Mentor invitations on Coach-only required events (`mentorInvites.requireInviter`). This is current policy.
 - Events list titles are not links, and the only filter is Show canceled.
 - Virtual (Discord) events always save with no permission form; this is waiting on an owner decision.
+  - (Stale as of 2026-12-17: the owner decided on 2026-11-04 that virtual events never need permission forms; see [DECISIONS.md](../DECISIONS.md#event-audiences-and-recurring-meetings) and [KNOWN_GAPS.md](../KNOWN_GAPS.md).)
 - Tuesday `timeclockOccurrences.recurringEventId` has not been checked against live data (VERIFY).
 - Five tests in the full suite time out under load and pass when run alone.
 - Carried over from previous releases:

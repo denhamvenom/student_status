@@ -8,7 +8,7 @@ import {
   DAY_MS, emptyAssistantScopes,
 } from "../shared/assistant-keys";
 import { audit, viewer, type AppUser } from "./lib/access";
-import { assistantLifetimeValidator, assistantModeValidator, assistantScopesValidator } from "./lib/assistantKeyValidators";
+import { assistantLifetimeValidator, assistantModeValidator, assistantScopesOutValidator, assistantScopesValidator } from "./lib/assistantKeyValidators";
 import { ASSISTANT_KEYS_OFF, assistantError, assistantKeysEnabled } from "./lib/assistantOpKit";
 import { newToken, tokenHash } from "./lib/invitationIdentity";
 import { notifyUsers } from "./lib/notify";
@@ -187,7 +187,7 @@ function redirectTo(consent: Doc<"assistantConsentRequests">, params: Record<str
 const connectView = v.union(
   v.object({
     state: v.literal("ready"), appName: v.string(), appHost: v.string(), expiresAt: v.number(),
-    defaults: v.object({ name: v.string(), lifetime: assistantLifetimeValidator, confirmationMode: assistantModeValidator, scopes: assistantScopesValidator }),
+    defaults: v.object({ name: v.string(), lifetime: assistantLifetimeValidator, confirmationMode: assistantModeValidator, scopes: assistantScopesOutValidator }),
   }),
   v.object({ state: v.union(v.literal("notCoach"), v.literal("expired"), v.literal("notFound"), v.literal("turnedOff")), message: v.string() }),
 );

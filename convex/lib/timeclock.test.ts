@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { assertNoOverlap, chicagoDayBounds, classifiedTime, HOUR_MS } from "./timeclock";
+import { addDaysToDateKey, assertNoOverlap, chicagoDayBounds, classifiedTime, HOUR_MS } from "./timeclock";
+
+describe("addDaysToDateKey", () => {
+  it.each([
+    ["2026-12-17", -92, "2026-09-16"],
+    ["2026-12-17", 0, "2026-12-17"],
+    ["2026-12-31", 1, "2027-01-01"],
+    ["2027-03-01", -1, "2027-02-28"],
+    ["2028-03-01", -1, "2028-02-29"],
+    ["2027-01-01", -1, "2026-12-31"],
+  ])("%s %i days is %s", (key, days, expected) => expect(addDaysToDateKey(key, days)).toBe(expected));
+
+  it("rejects a malformed key", () => expect(() => addDaysToDateKey("2026-1-1", 1)).toThrow("Invalid date key."));
+});
 
 describe("timeclock attendance math", () => {
   it("requires one uninterrupted scheduled hour; separate visits never combine", () => {

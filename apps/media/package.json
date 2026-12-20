@@ -1,0 +1,35 @@
+{
+  "name": "@denham-venom/media",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host localhost",
+    "typecheck": "tsc --noEmit",
+    "build": "bun run typecheck && vite build",
+    "lint": "eslint src public scripts vite.config.ts headers.ts headers.test.ts pwaBuild.ts pwaBuild.test.ts pwaAssets.test.ts serviceWorker.test.ts devSignInGuard.ts devSignInGuard.test.ts killSwitchSw.js",
+    "icons": "bun scripts/generate-icons.mjs",
+    "test": "vitest run --root ../.. apps/media",
+    "check": "bun run lint && bun run test && bun run build",
+    "cloudflare:check": "wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "@convex-dev/auth": "^0.0.100",
+    "convex": "1.46.0",
+    "lucide-react": "^1.55.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "react-router": "7",
+    "zustand": "^5.0.15"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "tailwindcss": "^4.3.3",
+    "typescript": "6",
+    "vite": "^8.3.4",
+    "wrangler": "^4.149.0"
+  }
+}

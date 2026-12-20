@@ -6,8 +6,9 @@ import type { Id } from '../../../convex/_generated/dataModel'
 import { AskCoachButton } from '@/AskCoachButton'
 import { TaskSheetEmailContext } from '@/features/student-home/tiles/TaskSheet'
 import { useLiveSignupSource } from '../event-signup/wizardSource'
-import { toAgendaEvents, type AgendaEvent, type ListedEventRow } from './agenda'
+import { useAgendaEvents, useLegacyEvents } from './useHomeAgenda'
 import type { HomeAttendance, PinnedAnnouncement, StudentHomeSummary } from './contract'
+import { homeCopy } from './copy'
 import { chicagoDateKey } from './format'
 import { StudentHomeView } from './StudentHomeView'
 import type { HomeFinance, HomeTileSource, Loadable, StudentHomeHandlers } from './types'
@@ -38,11 +39,6 @@ function useSteadySummary(current: Loadable<StudentHomeSummary>): Loadable<Stude
   return current === undefined ? last : current
 }
 
-/** app.listEvents rows as Next up / This week events; recomputed only when the rows change. */
-function useAgendaEvents(rows: Loadable<ListedEventRow[]>): Loadable<AgendaEvent[]> {
-  return useMemo(() => rows === undefined || rows instanceof Error ? rows : toAgendaEvents(rows), [rows])
-}
-
 /**
  * Loads every Home source without throwing (useQueries reports errors as values), so one failed
  * query only breaks its own tile. "Try again" drops the tile's subscriptions for a tick and
@@ -61,20 +57,25 @@ function useStudentHomeData(studentId: Id<'students'>, asOfDay: string) {
       attendance: { query: homeAttendanceQuery, args: { studentId } },
       announcements: { query: pinnedQuery, args: {} },
       finance: { query: api.dashboardReports.familyFinance, args: { studentId } },
-      events: { query: api.app.listEvents, args: {} },
     }
     return Object.fromEntries(Object.entries(all).filter(([source]) => !paused.has(source as HomeTileSource)))
   }, [studentId, asOfDay, paused])
   const results = useQueries(queries)
   // A tile can retry several sources in one go (the hero reads the summary and the pinned messages).
-  const retry = useCallback((source: HomeTileSource) => setPaused(previous => previous.has(source) ? previous : new Set([...previous, source])), [])
+  // Next up and This week read the summary's agenda, so retrying them re-runs the summary too.
+  const retry = useCallback((source: HomeTileSource) => setPaused(previous => {
+    const sources = source === 'events' ? ['events', 'summary'] as const : [source]
+    return sources.every(item => previous.has(item)) ? previous : new Set([...previous, ...sources])
+  }), [])
   const summary = useSteadySummary(results.summary as Loadable<StudentHomeSummary>)
+  const legacyEvents = useLegacyEvents(summary, paused.has('events'))
+  const events = useAgendaEvents(summary, legacyEvents)
   return {
     summary,
     attendance: results.attendance as Loadable<HomeAttendance>,
     announcements: results.announcements as Loadable<PinnedAnnouncement[]>,
     finance: toHomeFinance(results.finance as Loadable<FamilyFinance>),
-    events: useAgendaEvents(results.events as Loadable<ListedEventRow[]>),
+    events,
     retry,
   }
 }
@@ -89,6 +90,7 @@ export function StudentHome({ studentId, email }: { studentId: Id<'students'>; e
   // Mounted here, not in the view: the previews render the view without a backend.
   return <div className="flex min-w-0 flex-col gap-2.5 md:mx-auto md:w-full md:max-w-[720px] lg:mx-0 lg:max-w-none lg:gap-4">
     <TaskSheetEmailContext.Provider value={email}><StudentHomeView summary={summary} attendance={attendance} announcements={announcements} finance={finance} events={events} now={now} handlers={handlers} /></TaskSheetEmailContext.Provider>
+    {summary && !(summary instanceof Error) && summary.eventsCut && <p className="m-0 text-[14px] text-vs-text-2">{homeCopy.agenda.cut}</p>}
     <div><AskCoachButton email={email} /></div>
   </div>
 }
