@@ -144,6 +144,40 @@ describe("D-10: Timeclock command receipts", () => {
     expect(continuations.length).toBeGreaterThanOrEqual(1);
   });
 
+  it("after a purge, operator B reusing operator A's key gets nothing of A's", async () => {
+    const f = await fixture();
+    const authB = await f.t.run(async ctx => {
+      const auth = await ctx.db.insert("users", { email: "synthetic-coach-b@example.org", name: "Coach B" });
+      await ctx.db.insert("appUsers", { authUserId: auth, email: "synthetic-coach-b@example.org", name: "Coach B", role: "coach", travelLead: false, financialEdit: false, active: true });
+      return auth;
+    });
+    const coachB = f.t.withIdentity({ subject: `${authB}|test` });
+    vi.setSystemTime(OPEN_AT + 5 * MIN);
+    const manualArgs = { title: "Synthetic unscheduled", durationMs: 60 * MIN, key: "synthetic-manual-shared" };
+    expect((await f.coach.mutation(api.timeclock.createUnscheduled, manualArgs)).ok).toBe(true);
+    vi.setSystemTime(OPEN_AT + 10 * MIN); await tap(f, f.s, f.ids.students[0], "in", "synthetic-in-shared");
+    vi.setSystemTime(END + MIN);
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    const interval = await f.t.run(ctx => ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", f.s).eq("studentId", f.ids.students[0])).first());
+    const correctArgs = { sessionId: f.s, studentId: f.ids.students[0], originalIntervalId: interval!._id, kind: "replace" as const, inAt: START, outAt: START + 15 * MIN, reason: "Synthetic correction", key: "synthetic-correct-shared" };
+    const corrected = await f.coach.mutation(api.timeclock.correctInterval, correctArgs);
+    expect(corrected.ok).toBe(true);
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    vi.setSystemTime(END + 8 * DAY);
+    await f.t.mutation(internal.timeclock.purgeCommandReceipts, {});
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await receipts(f)).toEqual([]);
+
+    const before = await snapshot(f);
+    expect(await coachB.mutation(api.timeclock.createUnscheduled, manualArgs)).toEqual({ ok: false, code: "KEY_REUSED" });
+    expect(await snapshot(f)).toEqual(before);
+    const bReceipts = await receipts(f);
+    expect(bReceipts.map(r => r.key)).toEqual([manualArgs.key]);
+    expect(bReceipts[0].actorId).not.toBe(f.ids.coach);
+    const fromB = await coachB.mutation(api.timeclock.correctInterval, correctArgs);
+    expect(fromB.correctionId).not.toBe(corrected.correctionId);
+  });
+
   it("an idle run with nothing older than 7 days reads at most 5 documents", async () => {
     const f = await fixture();
     await f.t.run(async ctx => { for (let i = 0; i < 20; i++) await ctx.db.insert("timeclockCommands", { actorId: f.ids.coach, key: `synthetic-recent-${i}`, fingerprint: JSON.stringify(["group", f.s]), resultJson: "{}", at: Date.now() - DAY }); });

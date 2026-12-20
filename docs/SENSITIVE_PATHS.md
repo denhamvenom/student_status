@@ -124,7 +124,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `apps/media/public/sw.js`, `killSwitchSw.js`, `pwaBuild.ts`, `apps/media/src/pwa/` (all files), `apps/media/public/manifest.webmanifest` | Media service worker, kill switch build | vite.config.ts:30 `MEDIA_KILL_SWITCH` |
 | `apps/timeclock/public/manifest.webmanifest` | Timeclock manifest (no service worker on main) | - |
 
-## 9 Crons, scheduled jobs and internal mutations on sensitive data (4)
+## 9 Crons, scheduled jobs and internal mutations on sensitive data (5)
 | Path | What it does | Evidence |
 |---|---|---|
 | `convex/crons.ts` | 16 jobs: event archive (hourly), calendar refresh, Zeffy sync, series extend, notification purge, adult-invite purge, digest/reminders/volunteer reminders (hourly), Sheets update (hourly), 4 assistant jobs (expiry reminders, expire requests, unusual-use check, connection cleanup), media upload sweep (30 min), Timeclock command receipt purge (daily) | :7-30 |

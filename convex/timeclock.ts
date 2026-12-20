@@ -272,7 +272,9 @@ export const createUnscheduled = mutation({
     return await command(ctx, actor, args.key, JSON.stringify(["manual", args.title, args.durationMs]), async () => {
       const title = args.title.trim();
       // Idempotent without its receipt (receipts are purged after 7 days): the event made with this key is returned, never a second one.
-      const prior = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "manual").eq("sourceKey", args.key)).unique();
+      const priors = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "manual").eq("sourceKey", args.key)).take(2);
+      if (priors.length > 1) return fail("KEY_REUSED");
+      const prior = priors[0];
       if (prior) {
         const priorSession = await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", prior._id)).unique();
         if (!priorSession || priorSession.openedBy !== actor._id || prior.title !== title || (prior.scheduledEnd ?? 0) - (prior.scheduledStart ?? 0) !== args.durationMs) return fail("KEY_REUSED");
