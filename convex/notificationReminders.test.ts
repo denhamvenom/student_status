@@ -168,3 +168,85 @@ describe("Mentor reminders", () => {
     for (const userId of [m.accepted, m.self, m.declined, m.creator, m.outsider, f.ids.a.userId, f.ids.a.parent]) expect(await f.titles(userId)).toEqual([]);
   });
 });
+
+describe("hourly deadline reminders: read cost", () => {
+  const run = makeFunctionReference<"mutation", { kind: string; now: number; cursor: string | null }, null>("notificationReminders:run");
+
+  it("reads fewer than 20 documents on an idle hour with 250 upcoming events and 500 requirements", async () => {
+    const f = await fixture();
+    const now = Date.parse("2026-10-15T20:00:00Z");
+    await f.t.run(async ctx => {
+      for (let i = 0; i < 250; i++) {
+        // Every deadline is more than 48h away, so nothing is due.
+        const startsAt = now + (10 + i) * DAY;
+        const eventId = await ctx.db.insert("events", { seasonId: f.ids.season, name: `Synthetic ${i}`, type: "Competition", startsAt, endsAt: startsAt + HOUR, destination: "Synthetic Arena", travel: "Charter Bus", overnight: true, roomingEnabled: true, roomDeadline: startsAt - 3 * DAY, feeCents: 0, signupMode: "open", signupClosesAt: startsAt - 5 * DAY, allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false });
+        for (const key of ["a", "b"]) await ctx.db.insert("requirements", { eventId, key, label: `Synthetic ${key}`, dueAt: startsAt - 4 * DAY, kind: "checkoff" });
+      }
+    });
+    const documentsRead = await f.t.run(async ctx => {
+      for (const kind of ["r3SignupCloses", "r4RoomingDeadline", "r5RequirementDue"]) await ctx.runMutation(run, { kind, now, cursor: null });
+      return (await ctx.meta.getTransactionMetrics()).documentsRead.used;
+    });
+    console.info("idle hourly reminder run", { documentsRead });
+    expect(documentsRead).toBeLessThan(20);
+  });
+});
+
+describe("R3/R4/R5 deadline reminders", () => {
+  const deadline = Date.parse("2026-03-10T18:00:00Z");
+  type Seed = (f: Awaited<ReturnType<typeof fixture>>, at: number, kind?: "info") => Promise<{ id: Id<"events">; who: Id<"appUsers"> }>;
+  const kinds: [string, string, Seed][] = [
+    ["R3 sign-up closes", "Sign-up closes soon: Deadline Event", async (f, at) => { const id = await f.event({ name: "Deadline Event", signupClosesAt: at, startsAt: at + 5 * DAY, endsAt: at + 6 * DAY }); return { id, who: f.ids.c.userId }; }],
+    ["R4 rooming deadline", "Choose a room: Deadline Event", async (f, at) => { const id = await f.event({ name: "Deadline Event", overnight: true, roomingEnabled: true, roomDeadline: at, startsAt: at + 5 * DAY, endsAt: at + 6 * DAY }); await f.join(id, f.ids.a.id); return { id, who: f.ids.a.userId }; }],
+    ["R5 requirement due", "Due soon: Bring a form", async (f, at, kind) => {
+      const id = await f.event({ name: "Deadline Event", startsAt: at + 5 * DAY, endsAt: at + 6 * DAY });
+      await f.join(id, f.ids.a.id);
+      await f.t.run(ctx => ctx.db.insert("requirements", { eventId: id, key: "form", label: "Bring a form", dueAt: at, kind: kind ?? "checkoff" }));
+      return { id, who: f.ids.a.userId };
+    }],
+  ];
+
+  // Sent on the first hourly run with 48h or less left (never earlier, never twice); nothing when less than 24h was left at first sight.
+  it.each(kinds)("%s is sent once, at the first hour within 48h", async (_label, title, seed) => {
+    const f = await fixture();
+    const { who } = await seed(f, deadline);
+    await f.runAt(new Date(deadline - 48 * HOUR - 60_000).toISOString()); // just outside the window
+    expect(await f.titles(who)).toEqual([]);
+    await f.runAt(new Date(deadline - 48 * HOUR).toISOString());
+    expect(await f.titles(who)).toEqual([title]);
+    await f.runAt(new Date(deadline - 47 * HOUR).toISOString());
+    await f.runAt(new Date(deadline - 25 * HOUR).toISOString());
+    expect(await f.titles(who)).toEqual([title]);
+  });
+
+  it.each(kinds)("%s sends nothing when the deadline is 24h or less away at first sight", async (_label, _title, seed) => {
+    const f = await fixture();
+    const { who } = await seed(f, deadline);
+    await f.runAt(new Date(deadline - 24 * HOUR).toISOString());
+    await f.runAt(new Date(deadline - 2 * HOUR).toISOString());
+    expect(await f.titles(who)).toEqual([]);
+  });
+
+  it("R5 never sends for a 'something to know' requirement", async () => {
+    const f = await fixture();
+    const { who } = await kinds[2][2](f, deadline, "info");
+    await f.runAt(new Date(deadline - 36 * HOUR).toISOString());
+    expect(await f.titles(who)).toEqual([]);
+  });
+
+  it("an archived event, and an event in another season, send no deadline reminders", async () => {
+    const f = await fixture();
+    const at = deadline;
+    const archived = await f.event({ name: "Archived Event", archived: true, signupClosesAt: at, roomingEnabled: true, roomDeadline: at, startsAt: at + DAY, endsAt: at + 2 * DAY });
+    await f.join(archived, f.ids.a.id);
+    await f.t.run(async ctx => {
+      const otherSeason = await ctx.db.insert("seasons", { name: "Other", year: 2026, status: "archived", startsAt: 0, permissionVersion: "v1", createdBy: f.ids.coach });
+      const other = await ctx.db.insert("events", { seasonId: otherSeason, name: "Other Season Event", type: "Competition", startsAt: at + DAY, endsAt: at + 2 * DAY, destination: "Synthetic", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false });
+      await ctx.db.insert("requirements", { eventId: other, key: "x", label: "Other thing", dueAt: at, kind: "checkoff" });
+      await ctx.db.insert("participants", { eventId: other, studentId: f.ids.a.id, status: "confirmed", createdAt: 0, updatedAt: 0 });
+      await ctx.db.insert("requirements", { eventId: archived, key: "y", label: "Archived thing", dueAt: at, kind: "checkoff" });
+    });
+    await f.runAt(new Date(at - 36 * HOUR).toISOString());
+    for (const userId of [f.ids.a.userId, f.ids.c.userId, f.ids.a.parent]) expect(await f.titles(userId)).toEqual([]);
+  });
+});

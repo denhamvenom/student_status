@@ -10,7 +10,7 @@ import { M3_DAYS_BEFORE, mentorInviteReminderDue, remindsMentorTomorrow } from "
 import { notifyUsers, parentUserIdsForStudents, studentUserIds } from "./lib/notify";
 import { permissionAccepted } from "./lib/permissionCoverage";
 import {
-  chicagoDateKey, chicagoDayWindow, deadlineReminderDue, formatChicagoDay, formatChicagoTime, R2_DAYS_BEFORE, remindersDue, shouldSendUnpaidReminder, type ReminderKind,
+  chicagoDateKey, chicagoDayWindow, deadlineReminderDue, deadlineReminderRange, formatChicagoDay, formatChicagoTime, R2_DAYS_BEFORE, remindersDue, shouldSendUnpaidReminder, type ReminderKind,
 } from "./lib/reminderSchedule";
 
 /**
@@ -22,7 +22,6 @@ const EVENTS_PER_PAGE = 25;
 const PEOPLE_PER_PAGE = 100;
 const STUDENTS_PER_PAGE = 25;
 const CHARGES_PER_STUDENT = 100;
-const REQUIREMENTS_PER_EVENT = 50;
 
 const kind = v.union(v.literal("r1EventTomorrow"), v.literal("r2PermissionMissing"), v.literal("r3SignupCloses"), v.literal("r4RoomingDeadline"), v.literal("r5RequirementDue"), v.literal("r6UnpaidBalance"), v.literal("r7SetupUnfinished"));
 type RunArgs = { kind: ReminderKind; now: number; cursor: string | null };
@@ -49,6 +48,20 @@ export const hourly = internalMutation({
   },
 });
 
+/**
+ * One page of the events a kind could act on, read through the index of the field it tests so an hour with nothing due reads
+ * almost nothing: R3/R4 by their deadline field (24h to 48h away), R1/R2 by start time (tomorrow, or 1 to 3 days out).
+ */
+function eventsPage(ctx: MutationCtx, seasonId: Id<"seasons">, args: RunArgs) {
+  const paginationOpts = { numItems: EVENTS_PER_PAGE, cursor: args.cursor };
+  const range = deadlineReminderRange(args.now);
+  if (args.kind === "r3SignupCloses") return ctx.db.query("events").withIndex("by_seasonId_and_archived_and_signupClosesAt", q => q.eq("seasonId", seasonId).eq("archived", false).gt("signupClosesAt", range.after).lte("signupClosesAt", range.upTo)).paginate(paginationOpts);
+  if (args.kind === "r4RoomingDeadline") return ctx.db.query("events").withIndex("by_seasonId_and_archived_and_roomDeadline", q => q.eq("seasonId", seasonId).eq("archived", false).gt("roomDeadline", range.after).lte("roomDeadline", range.upTo)).paginate(paginationOpts);
+  const first = chicagoDayWindow(args.now, 1).start;
+  const last = chicagoDayWindow(args.now, args.kind === "r2PermissionMissing" ? Math.max(...R2_DAYS_BEFORE) : 1).end;
+  return ctx.db.query("events").withIndex("by_seasonId_and_archived_and_startsAt", q => q.eq("seasonId", seasonId).eq("archived", false).gte("startsAt", first).lt("startsAt", last)).paginate(paginationOpts);
+}
+
 /** One page of the reminder's driving list: upcoming events (R1–R5) or active students (R6/R7). */
 export const run = internalMutation({
   args: { kind, now: v.number(), cursor: v.union(v.string(), v.null()) }, returns: v.null(),
@@ -64,10 +77,25 @@ export const run = internalMutation({
       if (!page.isDone) await ctx.scheduler.runAfter(0, runRef, { ...args, cursor: page.continueCursor });
       return null;
     }
-    const page = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false).gte("endsAt", args.now)).paginate({ numItems: EVENTS_PER_PAGE, cursor: args.cursor });
+    if (args.kind === "r5RequirementDue") {
+      // Only requirements due inside the reminder window are read; their events are checked one by one (the window is a day wide).
+      const range = deadlineReminderRange(args.now);
+      const page = await ctx.db.query("requirements").withIndex("by_dueAt", q => q.gt("dueAt", range.after).lte("dueAt", range.upTo)).paginate({ numItems: EVENTS_PER_PAGE, cursor: args.cursor });
+      for (const requirement of page.page) {
+        // "Something to know" requirements are notes, not tasks, so they never send a due reminder.
+        if (requirement.kind === "info" || requirement.dueAt === undefined || !deadlineReminderDue(args.now, requirement.dueAt)) continue;
+        const event = await ctx.db.get(requirement.eventId);
+        if (event && event.seasonId === season._id && !event.archived && event.endsAt >= args.now && live(event)) {
+          await ctx.scheduler.runAfter(0, eventRef, { kind: args.kind, eventId: event._id, now: args.now, cursor: null, tag: String(requirement.dueAt), requirementId: requirement._id });
+        }
+      }
+      if (!page.isDone) await ctx.scheduler.runAfter(0, runRef, { ...args, cursor: page.continueCursor });
+      return null;
+    }
+    const page = await eventsPage(ctx, season._id, args);
     for (const event of page.page) {
-      if (!live(event)) continue;
-      const start = (tag: string, requirementId?: Id<"requirements">) => ctx.scheduler.runAfter(0, eventRef, { kind: args.kind, eventId: event._id, now: args.now, cursor: null, tag, ...(requirementId ? { requirementId } : {}) });
+      if (!live(event) || event.endsAt < args.now) continue;
+      const start = (tag: string) => ctx.scheduler.runAfter(0, eventRef, { kind: args.kind, eventId: event._id, now: args.now, cursor: null, tag });
       if (args.kind === "r1EventTomorrow") {
         const tomorrow = chicagoDayWindow(args.now, 1);
         if (within(event.startsAt, tomorrow)) await start(tomorrow.dateKey);
@@ -78,10 +106,6 @@ export const run = internalMutation({
         if (event.signupMode !== "assigned" && event.signupClosesAt !== undefined && deadlineReminderDue(args.now, event.signupClosesAt)) await start(String(event.signupClosesAt));
       } else if (args.kind === "r4RoomingDeadline") {
         if (event.roomingEnabled && event.roomDeadline !== undefined && deadlineReminderDue(args.now, event.roomDeadline)) await start(String(event.roomDeadline));
-      } else if (args.kind === "r5RequirementDue") {
-        const requirements = await ctx.db.query("requirements").withIndex("by_eventId", q => q.eq("eventId", event._id)).take(REQUIREMENTS_PER_EVENT);
-        // "Something to know" requirements are notes, not tasks, so they never send a due reminder.
-        for (const requirement of requirements) if (requirement.kind !== "info" && requirement.dueAt !== undefined && deadlineReminderDue(args.now, requirement.dueAt)) await start(String(requirement.dueAt), requirement._id);
       }
     }
     if (!page.isDone) await ctx.scheduler.runAfter(0, runRef, { ...args, cursor: page.continueCursor });
@@ -149,9 +173,9 @@ export const runMentorInvites = internalMutation({
     const season = await activeSeasonOrNull(ctx);
     if (!season) return null;
     const window = chicagoDayWindow(args.now, M3_DAYS_BEFORE);
-    const page = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false).gte("endsAt", Math.max(args.now, window.start))).paginate({ numItems: EVENTS_PER_PAGE, cursor: args.cursor });
+    const page = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_startsAt", q => q.eq("seasonId", season._id).eq("archived", false).gte("startsAt", window.start).lt("startsAt", window.end)).paginate({ numItems: EVENTS_PER_PAGE, cursor: args.cursor });
     for (const event of page.page) {
-      if (!live(event) || !within(event.startsAt, window)) continue;
+      if (!live(event) || event.endsAt < Math.max(args.now, window.start)) continue;
       const invites = await ctx.db.query("eventMentorInvites").withIndex("by_eventId", q => q.eq("eventId", event._id)).take(MAX_MEETING_MENTORS);
       const place = event.destination.trim();
       for (const invite of invites) {
