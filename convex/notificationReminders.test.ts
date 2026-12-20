@@ -172,7 +172,7 @@ describe("Mentor reminders", () => {
 describe("hourly deadline reminders: read cost", () => {
   const run = makeFunctionReference<"mutation", { kind: string; now: number; cursor: string | null }, null>("notificationReminders:run");
 
-  it("reads fewer than 20 documents on an idle hour with 250 upcoming events and 500 requirements", async () => {
+  it("reads only the season row per kind (3 documents) on an idle hour with 250 upcoming events and 500 requirements", async () => {
     const f = await fixture();
     const now = Date.parse("2026-10-15T20:00:00Z");
     await f.t.run(async ctx => {
@@ -188,7 +188,29 @@ describe("hourly deadline reminders: read cost", () => {
       return (await ctx.meta.getTransactionMetrics()).documentsRead.used;
     });
     console.info("idle hourly reminder run", { documentsRead });
-    expect(documentsRead).toBeLessThan(20);
+    expect(documentsRead).toBeLessThanOrEqual(3);
+  });
+});
+
+describe("R2 permission form missing", () => {
+  // Wed 2026-01-14 5 PM CST. R2 reaches events 3 days and 1 day out, once, only when the event needs a permission form.
+  const at5pm = "2026-01-14T23:00:00Z";
+  it.each([
+    ["3 days away", "2026-01-17T16:00:00Z", true, true],
+    ["1 day away", "2026-01-15T16:00:00Z", true, true],
+    ["2 days away", "2026-01-16T16:00:00Z", true, false],
+    ["1 day away but no permission form needed", "2026-01-15T16:00:00Z", false, false],
+  ])("%s", async (_label, startsAt, permissionRequired, expected) => {
+    const f = await fixture();
+    const start = Date.parse(startsAt);
+    const id = await f.event({ name: "Form Event", permissionRequired, startsAt: start, endsAt: start + 4 * HOUR });
+    await f.join(id, f.ids.a.id);
+    await f.runAt("2026-01-14T22:00:00Z"); // 4 PM: not R2's hour
+    expect(await f.titles(f.ids.a.parent)).toEqual([]);
+    await f.runAt(at5pm);
+    await f.runAt(at5pm);
+    expect(await f.titles(f.ids.a.parent)).toEqual(expected ? ["Permission form needed"] : []);
+    for (const userId of [f.ids.a.userId, f.ids.b.parent]) expect(await f.titles(userId)).toEqual([]);
   });
 });
 
@@ -232,6 +254,16 @@ describe("R3/R4/R5 deadline reminders", () => {
     const { who } = await kinds[2][2](f, deadline, "info");
     await f.runAt(new Date(deadline - 36 * HOUR).toISOString());
     expect(await f.titles(who)).toEqual([]);
+  });
+
+  it("a cancelled event sends no deadline reminder of any kind", async () => {
+    const f = await fixture();
+    const at = deadline;
+    const cancelled = await f.event({ name: "Cancelled Event", cancelled: true, signupClosesAt: at, overnight: true, roomingEnabled: true, roomDeadline: at, startsAt: at + DAY, endsAt: at + 2 * DAY });
+    await f.join(cancelled, f.ids.a.id);
+    await f.t.run(ctx => ctx.db.insert("requirements", { eventId: cancelled, key: "z", label: "Cancelled thing", dueAt: at, kind: "checkoff" }));
+    await f.runAt(new Date(at - 36 * HOUR).toISOString());
+    for (const userId of [f.ids.a.userId, f.ids.c.userId, f.ids.a.parent]) expect(await f.titles(userId)).toEqual([]);
   });
 
   it("an archived event, and an event in another season, send no deadline reminders", async () => {
