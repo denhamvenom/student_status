@@ -8,6 +8,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { activeSeason, audit, ownStudent, requireRole, requireSeasonProfileWritable, viewer } from "./lib/access";
 import { emailKey, tokenHash, verifiedParent } from "./lib/invitationIdentity";
+import { scheduleVolunteerRecheckForParents } from "./lib/volunteerNotices";
 import { inviteTokenSecret, issueInviteToken, pendingTokenHash } from "./lib/inviteToken";
 import { parentInviteEmailConfiguration } from "./lib/parentInviteEmail";
 
@@ -285,6 +286,8 @@ export const revokeFamilyLink = mutation({
       }
     }
     await audit(ctx, actor, "familyLinks", link._id, "revoke", true, false);
+    // The Parent may no longer qualify for volunteer spots: check only their own sign-ups now (the daily sweep is the backstop).
+    await scheduleVolunteerRecheckForParents(ctx, [link.parentUserId]);
     return null;
   },
 });
