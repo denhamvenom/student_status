@@ -14,37 +14,59 @@ const finishRef = makeFunctionReference<"mutation">("zeffy:finish");
 const applyRef = makeFunctionReference<"mutation">("zeffy:applyPayment");
 const missingRef = makeFunctionReference<"mutation">("zeffy:missingCampaign");
 const paymentFailureRef = makeFunctionReference<"mutation">("zeffy:paymentFailure");
-const captureCampaignRef = makeFunctionReference<"mutation">("zeffy:captureCampaign");
-const studentsPageRef = makeFunctionReference<"query">("zeffy:studentsPage");
+const captureCampaignsRef = makeFunctionReference<"mutation">("zeffy:captureCampaigns");
+const applyPaymentsRef = makeFunctionReference<"mutation">("zeffy:applyPayments");
+const activeLinksPageRef = makeFunctionReference<"query">("zeffy:activeLinksPage");
+const linkedStudentsRef = makeFunctionReference<"query">("zeffy:linkedStudents");
+const digestPageRef = makeFunctionReference<"query">("zeffy:digestPage");
+const CAPTURE_BATCH = 100;
+const APPLY_BATCH = 50;
 const lookupRef = makeFunctionReference<"query">("zeffy:lookup");
 const scheduledActorRef = makeFunctionReference<"query">("zeffy:scheduledActor");
 type StudentRow = { id: Id<"students">; seasonId: Id<"seasons">; name: string; url: string | null; revision: number; active: boolean };
 type MappingRow = { campaignId: string; canonicalUrl: string; studentId: Id<"students">; seasonId: Id<"seasons"> };
-type Snapshot = { activeSeasonId: Id<"seasons">; seasonStartsAt: number; students: StudentRow[]; mappings: MappingRow[]; payments: Array<{ paymentId: string; amountCents: number; campaignId: string }> };
+type Snapshot = { activeSeasonId: Id<"seasons">; seasonStartsAt: number; studentsByUrl: Map<string, StudentRow[]>; mappings: MappingRow[]; payments: Array<{ paymentId: string; amountCents: number; campaignId: string }> };
+type Recorded = Map<string, { amountCents: number; campaignId: string }>;
+/** The parts of an action context the sync uses; exported for tests that measure a whole run inside one transaction. */
+export type SyncCtx = Pick<ActionCtx, "runQuery" | "runMutation">;
 
 function chunks<T>(items: T[], size: number): T[][] { const out: T[][] = []; for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size)); return out; }
 
-/** Reads the season, every student (in small pages), and only the payment records and page links that the fetched Zeffy data refers to. */
-async function loadSnapshot(ctx: ActionCtx, campaigns: ZeffyCampaign[], payments: ZeffyPayment[]): Promise<Snapshot> {
-  const season = await ctx.runQuery(snapshotRef, {}) as { activeSeasonId: Id<"seasons">; seasonStartsAt: number };
-  const students: StudentRow[] = []; let cursor: string | null = null;
-  for (let guard = 0; guard < 1000; guard++) {
-    const page = await ctx.runQuery(studentsPageRef, { paginationOpts: { numItems: 500, cursor } }) as { page: StudentRow[]; isDone: boolean; continueCursor: string };
-    students.push(...page.page);
-    if (page.isDone) break;
+async function allPages<T>(ctx: SyncCtx, ref: typeof digestPageRef, numItems: number): Promise<T[]> {
+  const out: T[] = []; let cursor: string | null = null;
+  for (;;) {
+    const page = await ctx.runQuery(ref, { paginationOpts: { numItems, cursor } }) as { page: T[]; isDone: boolean; continueCursor: string };
+    out.push(...page.page);
+    if (page.isDone) return out;
     cursor = page.continueCursor;
   }
-  const mappings = new Map<string, MappingRow>(); const known: Snapshot["payments"] = [];
+}
+
+/** Every recorded payment's id, amount and page, read from the bucketed digest (at most 64 documents). */
+async function loadRecorded(ctx: SyncCtx): Promise<Recorded> {
+  const recorded: Recorded = new Map();
+  for (const bucket of await allPages<Array<{ paymentId: string; amountCents: number; campaignId: string }>>(ctx, digestPageRef, 16)) for (const e of bucket) recorded.set(e.paymentId, { amountCents: e.amountCents, campaignId: e.campaignId });
+  return recorded;
+}
+
+/** Reads the season, the students linked to the fetched pages (by index), and only the payment records and page links that the fetched Zeffy data refers to. */
+async function loadSnapshot(ctx: SyncCtx, campaigns: ZeffyCampaign[], payments: ZeffyPayment[]): Promise<Snapshot> {
+  const season = await ctx.runQuery(snapshotRef, {}) as { activeSeasonId: Id<"seasons">; seasonStartsAt: number };
+  const mappings = new Map<string, MappingRow>(); const known: Snapshot["payments"] = []; const studentsByUrl = new Map<string, StudentRow[]>();
   const urls = [...new Set(campaigns.map(c => canonicalZeffyUrl(c.url)).filter((u): u is string => !!u))];
+  for (const chunk of chunks(urls, 100)) for (const row of await ctx.runQuery(linkedStudentsRef, { canonicalUrls: chunk }) as Array<{ canonicalUrl: string; students: StudentRow[] }>) studentsByUrl.set(row.canonicalUrl, row.students);
+  // Recorded payments with no open review item are in the digest; only the rest are looked up one by one.
+  const recorded = await loadRecorded(ctx);
+  for (const payment of payments) { const r = recorded.get(payment.id); if (r) known.push({ paymentId: payment.id, ...r }); }
   const campaignIds = [...new Set([...campaigns.map(c => c.id), ...payments.map(p => p.campaign_id)])];
-  const paymentIds = payments.map(p => p.id);
+  const paymentIds = payments.filter(p => !recorded.has(p.id)).map(p => p.id);
   const batches = Math.max(Math.ceil(paymentIds.length / 200), Math.ceil(campaignIds.length / 100), Math.ceil(urls.length / 100));
   const idChunks = chunks(paymentIds, 200), campaignChunks = chunks(campaignIds, 100), urlChunks = chunks(urls, 100);
   for (let i = 0; i < batches; i++) {
     const found = await ctx.runQuery(lookupRef, { paymentIds: idChunks[i] ?? [], campaignIds: campaignChunks[i] ?? [], canonicalUrls: urlChunks[i] ?? [] }) as { payments: Snapshot["payments"]; mappings: MappingRow[] };
     known.push(...found.payments); for (const m of found.mappings) mappings.set(m.campaignId, m);
   }
-  return { ...season, students, mappings: [...mappings.values()], payments: known };
+  return { ...season, studentsByUrl, mappings: [...mappings.values()], payments: known };
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -84,7 +106,8 @@ async function listAll(path: "campaigns" | "payments"): Promise<unknown[]> {
   throw new Error(`Zeffy has more records than one check can handle. Nothing was added. Ask whoever manages the app for help.`);
 }
 
-async function fetchData() {
+/** Every Zeffy campaign and payment, parsed and checked for duplicates. Exported for tests. */
+export async function fetchData(): Promise<{ campaigns: ZeffyCampaign[]; payments: ZeffyPayment[] }> {
   const campaigns = (await listAll("campaigns")).map(parseCampaign);
   const payments = (await listAll("payments")).map(parsePayment);
   const ids = new Set<string>();
@@ -103,10 +126,10 @@ export const preview = action({ args: {}, returns: v.object({ safeToRun: v.boole
   const paymentCampaigns = new Set(payments.map(payment => payment.campaign_id));
   const pendingCampaigns = new Set(payments.filter(payment => !byPayment.has(payment.id)).map(payment => payment.campaign_id));
   const exceptions: Array<{ code: string; message: string; campaignId?: string; paymentId?: string }> = [];
-  const resolved = new Map<string, { status: string; studentId?: typeof snapshot.students[number]["id"]; studentName?: string; unlinked: boolean }>();
+  const resolved = new Map<string, { status: string; studentId?: Id<"students">; studentName?: string; unlinked: boolean }>();
   for (const campaign of campaigns) {
     const canonical = canonicalZeffyUrl(campaign.url);
-    const matches = snapshot.students.filter(s => canonical && canonicalZeffyUrl(s.url ?? "") === canonical);
+    const matches = canonical ? snapshot.studentsByUrl.get(canonical) ?? [] : [];
     const mapping = snapshot.mappings.find(m => m.campaignId === campaign.id);
     const conflict = snapshot.mappings.some(m => m.canonicalUrl === canonical && m.campaignId !== campaign.id);
     const valid = canonical && campaign.category === "PeerToPeerCampaign" && campaign.currency.toLowerCase() === "usd" && matches.length === 1 && matches[0].active && matches[0].seasonId === snapshot.activeSeasonId && !conflict && (!mapping || mapping.studentId === matches[0].id && mapping.seasonId === matches[0].seasonId && mapping.canonicalUrl === canonical);
@@ -130,25 +153,42 @@ export const preview = action({ args: {}, returns: v.object({ safeToRun: v.boole
   return { safeToRun: true, campaigns: campaigns.map(c => ({ campaignId: c.id, url: c.url, title: c.title, studentId: resolved.get(c.id)?.studentId, studentName: resolved.get(c.id)?.studentName, status: resolved.get(c.id)?.status ?? "review" })), paymentCount: payments.length, eligibleCount: rows.filter(r => r.outcome === "eligible").length, reviewCount: rows.filter(r => r.outcome === "review").length, exceptions, rows };
 } });
 
-async function sync(ctx: ActionCtx, actorId: Id<"appUsers">): Promise<{ started: boolean; reason?: string }> {
+/**
+ * One Zeffy check. Zeffy still sends every payment, but a payment already recorded with the same amount and page and no
+ * refund, dispute or other warning is counted unchanged without a database call (D-5). Everything else goes to
+ * applyPayments in batches; that mutation re-checks each payment by id, so a stale or missing digest only costs reads.
+ */
+export async function sync(ctx: SyncCtx, actorId: Id<"appUsers">, loadZeffy: typeof fetchData = fetchData): Promise<{ started: boolean; reason?: string }> {
   const runId = await ctx.runMutation(beginRef, { actorId }) as Id<"zeffyRuns"> | null;
   if (!runId) return { started: false, reason: "Zeffy checks are off, not set up, or already running." };
   const totals = { credited: 0, unchanged: 0, review: 0 };
   try {
-    const { campaigns, payments } = await fetchData();
-    const snapshot = await loadSnapshot(ctx, [], []);
-    const currentLinks = new Set(snapshot.students.filter(s => s.active && s.seasonId === snapshot.activeSeasonId).map(s => canonicalZeffyUrl(s.url ?? "")).filter((url): url is string => !!url));
-    for (const campaign of campaigns) if (currentLinks.has(canonicalZeffyUrl(campaign.url) ?? "")) await ctx.runMutation(captureCampaignRef, { runId, campaign });
+    const { campaigns, payments } = await loadZeffy();
+    const currentLinks = new Set(await allPages<string>(ctx, activeLinksPageRef, 200));
+    const toCapture = campaigns.filter(campaign => currentLinks.has(canonicalZeffyUrl(campaign.url) ?? ""));
+    for (const chunk of chunks(toCapture, CAPTURE_BATCH)) await ctx.runMutation(captureCampaignsRef, { runId, campaigns: chunk });
+    const recorded = await loadRecorded(ctx);
     const byId = new Map(campaigns.map(c => [c.id, c]));
+    const pending: Array<{ campaign?: ZeffyCampaign; payment: ZeffyPayment }> = [];
     for (const payment of payments) {
-      const campaign = byId.get(payment.campaign_id);
-      if (!campaign) { await ctx.runMutation(missingRef, { runId, campaignId: payment.campaign_id, paymentId: payment.id }); totals.review++; continue; }
-      try {
-        const result = await ctx.runMutation(applyRef, { runId, campaign, payment }) as keyof typeof totals;
-        totals[result]++;
-      } catch {
-        await ctx.runMutation(paymentFailureRef, { runId, campaignId: campaign.id, paymentId: payment.id });
-        totals.review++;
+      const campaign = byId.get(payment.campaign_id); const known = recorded.get(payment.id);
+      if (campaign && known && known.amountCents === payment.amount && known.campaignId === payment.campaign_id && !paymentSafety(payment)) { totals.unchanged++; continue; }
+      pending.push({ campaign, payment });
+    }
+    for (const chunk of chunks(pending, APPLY_BATCH)) {
+      let outcomes: Array<keyof typeof totals> | null = null;
+      try { outcomes = await ctx.runMutation(applyPaymentsRef, { runId, items: chunk }) as Array<keyof typeof totals>; } catch { outcomes = null; }
+      if (outcomes) { for (const outcome of outcomes) totals[outcome]++; continue; }
+      // The batch rolled back as a whole; redo it one payment at a time so only the failing payment is held for review.
+      for (const { campaign, payment } of chunk) {
+        if (!campaign) { await ctx.runMutation(missingRef, { runId, campaignId: payment.campaign_id, paymentId: payment.id }); totals.review++; continue; }
+        try {
+          const result = await ctx.runMutation(applyRef, { runId, campaign, payment }) as keyof typeof totals;
+          totals[result]++;
+        } catch {
+          await ctx.runMutation(paymentFailureRef, { runId, campaignId: campaign.id, paymentId: payment.id });
+          totals.review++;
+        }
       }
     }
     await ctx.runMutation(finishRef, { runId, ...totals });
