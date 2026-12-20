@@ -312,13 +312,20 @@ export const selectConsole = mutation({
   },
 });
 
+/**
+ * The console's selected open session. `session.title` (the occurrence title) was added so an active kiosk does not
+ * subscribe to todayEvents just for the heading; it is optional in the validator so the return stays a superset of
+ * the earlier shape.
+ */
 export const consoleStatus = query({
-  args: { profileId: v.string() }, returns: v.object({ revision: v.number(), selectedSessionId: v.union(sessionId, v.null()), session: v.union(v.null(), v.object({ state: v.literal("open"), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), revision: v.number() })) }),
+  args: { profileId: v.string() }, returns: v.object({ revision: v.number(), selectedSessionId: v.union(sessionId, v.null()), session: v.union(v.null(), v.object({ state: v.literal("open"), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), revision: v.number(), title: v.optional(v.string()) })) }),
   handler: async (ctx, args) => {
     await operator(ctx); assertProfileId(args.profileId);
     const console = await ctx.db.query("timeclockConsoles").withIndex("by_profileId", q => q.eq("profileId", args.profileId)).unique();
     const session = console?.selectedSessionId ? await ctx.db.get(console.selectedSessionId) : null;
-    return { revision: console?.revision ?? 0, selectedSessionId: session?.state === "open" ? session._id : null, session: session?.state === "open" ? { state: session.state, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, effectiveEnd: session.effectiveEnd, revision: session.revision } : null };
+    if (session?.state !== "open") return { revision: console?.revision ?? 0, selectedSessionId: null, session: null };
+    const occurrence = await ctx.db.get(session.occurrenceId);
+    return { revision: console?.revision ?? 0, selectedSessionId: session._id, session: { state: session.state, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, effectiveEnd: session.effectiveEnd, revision: session.revision, ...(occurrence ? { title: occurrence.title } : {}) } };
   },
 });
 
