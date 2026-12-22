@@ -449,7 +449,7 @@ export type JoinResult = "joined" | "already" | "notOpen" | "full";
  */
 export async function acceptMeeting(ctx: MutationCtx, mentor: AppUser, event: Doc<"events">, answers: MentorAnswers, now: number, seriesSignupId?: Id<"mentorSeriesSignups">): Promise<JoinResult> {
   const rows = await mentorInviteRows(ctx, event._id, mentor._id);
-  const fields = { ...answersFor(event, answers), answeredAt: now, ...(seriesSignupId ? { seriesSignupId } : {}) };
+  const fields = { ...answersFor(event, answers), answeredAt: now, eventEndsAt: event.endsAt, ...(seriesSignupId ? { seriesSignupId } : {}) };
   if (rows.length) {
     const was = rows[0].status;
     for (const row of rows) await ctx.db.patch(row._id, { status: "accepted", respondedAt: was === "accepted" ? row.respondedAt ?? now : now, ...fields });
