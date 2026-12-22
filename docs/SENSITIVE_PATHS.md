@@ -132,6 +132,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/eventArchive.ts`, `notificationDigest.ts`, `notificationReminders.ts`, `volunteerNotices.ts`, `notifications.ts` (under `convex/`) | Scheduled targets (archive, notification sends) | crons.ts:7,11,14,15,17 |
 | `convex/feeBulkWorker.ts`, `feeMappingWorker.ts`, `feePriorityWorker.ts`, `financialOperationsWorker.ts` (under `convex/`) | Scheduled money workers | - |
 | `convex/seasonTransition.ts`, `seasonTransitionReview.ts`, `seasonConfirmation.ts`, `subteamMigration.ts`, `historicalCorrections.ts`, `timeclockHistoryImport.ts` (under `convex/`) | Bulk data migrations / transitions | - |
+| `convex/lib/attendanceReports.ts`, `convex/lib/attendanceTotals.ts`, `convex/attendanceReportMaintenance.ts` | Attendance projections and the per-student totals behind the Attendance spreadsheet (scheduled rebuild and fill workers) | `continueSession`, `continueSeason`, `continueStudentTotals` |
 
 ## 10 Assistant and connector surfaces (8)
 | Path | What it does | Evidence |

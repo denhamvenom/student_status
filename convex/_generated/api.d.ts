@@ -97,6 +97,7 @@ import type * as lib_assistantTimes from "../lib/assistantTimes.js";
 import type * as lib_assistantVolunteerOps from "../lib/assistantVolunteerOps.js";
 import type * as lib_attendanceReportView from "../lib/attendanceReportView.js";
 import type * as lib_attendanceReports from "../lib/attendanceReports.js";
+import type * as lib_attendanceTotals from "../lib/attendanceTotals.js";
 import type * as lib_authRedirect from "../lib/authRedirect.js";
 import type * as lib_calendarAuth from "../lib/calendarAuth.js";
 import type * as lib_calendarDates from "../lib/calendarDates.js";
@@ -380,6 +381,7 @@ declare const fullApi: ApiFromModules<{
   "lib/assistantVolunteerOps": typeof lib_assistantVolunteerOps;
   "lib/attendanceReportView": typeof lib_attendanceReportView;
   "lib/attendanceReports": typeof lib_attendanceReports;
+  "lib/attendanceTotals": typeof lib_attendanceTotals;
   "lib/authRedirect": typeof lib_authRedirect;
   "lib/calendarAuth": typeof lib_calendarAuth;
   "lib/calendarDates": typeof lib_calendarDates;
