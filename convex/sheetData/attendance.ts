@@ -25,17 +25,23 @@ const pageResult = v.object({
   isDone: v.boolean(), cursor: v.union(v.string(), v.null()),
 });
 
-/** Whether the season's attendance reports are ready (same gate as the app), the meetings held in each group, and whether the per-student totals are filled. */
+/**
+ * Whether the season's attendance reports are ready (same gate as the app), the meetings held in each group, whether the per-student totals are
+ * filled, and a stamp of the newest report change. Whatever changes a closed meeting's numbers sets its report state's updatedAt; clock taps at an
+ * open meeting write no report state.
+ */
 export const gate = internalQuery({
   args: { seasonId: v.id("seasons") },
-  returns: v.object({ ready: v.boolean(), held: heldValidator, totals: v.boolean() }),
+  returns: v.object({ ready: v.boolean(), held: heldValidator, totals: v.boolean(), stamp: v.union(v.string(), v.null()) }),
   handler: async (ctx, args) => {
     const season = await ctx.db.get(args.seasonId);
     if (!season) throw new ConvexError("This season no longer exists.");
     const state = (await teamReportAttendanceGate(ctx, season._id, season.year)).state;
     const held = async (category: "Required" | "Other" | "Outreach") => await reportAggregate.count(ctx, { namespace: attendanceNamespace(season._id, "held", category) });
+    const latest = await ctx.db.query("timeclockSessionReportStates").withIndex("by_seasonId_and_updatedAt", q => q.eq("seasonId", season._id)).order("desc").first();
+    const stamp = latest ? `${latest._id}:${latest.reportGeneration}:${latest.updatedAt}` : null;
     // Same rule as the app's breakdown: only updating or failed reports withhold counts.
-    return { ready: state !== "updating" && state !== "failed", held: { required: await held("Required"), other: await held("Other"), outreach: await held("Outreach") }, totals: await studentTotalsReady(ctx) };
+    return { ready: state !== "updating" && state !== "failed", held: { required: await held("Required"), other: await held("Other"), outreach: await held("Outreach") }, totals: await studentTotalsReady(ctx), stamp };
   },
 });
 
@@ -85,10 +91,10 @@ export const studentPage = internalQuery({
   }),
 });
 
-type GateResult = { ready: boolean; held: Data["held"]; totals: boolean };
+type GateResult = { ready: boolean; held: Data["held"]; totals: boolean; stamp: string | null };
 type StudentPage = { rows: Data["students"][number][]; isDone: boolean; cursor: string | null };
 
-/** Active students' attendance. Throws (so the file keeps its last numbers) while the season's attendance reports are updating or failed. */
+/** Active students' attendance. Throws (so the file keeps its last numbers) while the season's attendance reports are updating or failed, or when one changed during the load. */
 export const load: SheetLoader<Data> = async (ctx, args) => {
   const before: GateResult = await ctx.runQuery(internal.sheetData.attendance.gate, { seasonId: args.seasonId });
   if (!before.ready) throw new ConvexError(ATTENDANCE_NOT_READY);
@@ -102,8 +108,8 @@ export const load: SheetLoader<Data> = async (ctx, args) => {
     if (result.isDone) break;
     cursor = result.cursor;
   }
-  // The numbers come from several queries, so check the reports did not start updating meanwhile.
+  // The numbers come from several queries, so check no report started updating or changed meanwhile.
   const after: GateResult = await ctx.runQuery(internal.sheetData.attendance.gate, { seasonId: args.seasonId });
-  if (!after.ready || JSON.stringify(after.held) !== JSON.stringify(before.held)) throw new ConvexError(ATTENDANCE_NOT_READY);
+  if (!after.ready || JSON.stringify(after.held) !== JSON.stringify(before.held) || after.stamp !== before.stamp) throw new ConvexError(ATTENDANCE_NOT_READY);
   return { held: before.held, students };
 };

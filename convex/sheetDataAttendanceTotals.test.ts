@@ -11,7 +11,7 @@ import { ensureStudentTotals, startStudentTotals, TOTALS_FILL_STALLED_MS, TOTALS
 import { updateSessionAggregate, updateStudentAttendanceAggregate } from "./lib/reportAggregates";
 import schema from "./schema";
 import { attendanceTabs } from "./sheetKinds/attendance";
-import { load } from "./sheetData/attendance";
+import { ATTENDANCE_NOT_READY, load } from "./sheetData/attendance";
 
 const modules = import.meta.glob("./**/*.ts");
 const hour = 3_600_000;
@@ -157,6 +157,73 @@ describe("attendance spreadsheet from per-student totals", () => {
     expect((await expectSameFile(f)).get("001")).toBe(4.5);
     expect(Object.fromEntries(await expectSameFile(f, season))).toEqual({ "000": 0 });
   }, 60_000);
+});
+
+describe("attendance spreadsheet while something happens during a load", () => {
+  /** Six students are two pages of the loader. The renamed meeting is not the latest one written. */
+  async function twoPages() {
+    const f = await fixture(6);
+    const everyone = f.ids.students.map(student => ({ student, ms: 2 * hour }));
+    const team = await meeting(f, "Team meeting", at("2027-01-12"), everyone);
+    await meeting(f, "Build meeting", at("2027-01-19"), everyone);
+    return { f, team };
+  }
+  /** Loads the file, running `between` after the first page of students and before the second. */
+  async function loadWith(f: Fixture, between: () => Promise<void>) {
+    let calls = 0;
+    const ctx = { runQuery: async (ref: FunctionReference<"query", "internal">, args: Record<string, unknown>) => {
+      const result = await f.t.query(ref, args);
+      if (++calls === 2) await between(); // 1 is the first gate read, 2 the first page.
+      return result;
+    } } as unknown as ActionCtx;
+    const data = await load(ctx, { seasonId: f.ids.season, eventId: null });
+    expect(calls).toBe(4);
+    return data;
+  }
+  const buildMinutes = (data: Awaited<ReturnType<typeof loadWith>>) => data.students.map(student => student.buildMinutes);
+  const later = () => vi.setSystemTime(Date.now() + 60_000);
+  type Team = Awaited<ReturnType<typeof twoPages>>["team"];
+
+  it.each([
+    { name: "a closed meeting is renamed", change: async (f: Fixture, team: Team) => {
+      await f.t.run(async ctx => {
+        await ctx.db.patch((await ctx.db.get(team.session))!.occurrenceId, { title: "Build meeting" });
+        await invalidateAttendanceSession(ctx, team.session);
+      });
+    }, minutes: 240 },
+    { name: "a closed meeting is corrected", change: async (f: Fixture, team: Team) => {
+      expect(await f.coach.mutation(api.timeclock.correctInterval, { sessionId: team.session, studentId: f.ids.students[0], kind: "replace", originalIntervalId: team.intervals[0], inAt: team.start, outAt: team.start + hour, reason: "Synthetic correction", key: "during-load-correction" })).toMatchObject({ ok: true });
+    }, minutes: 120 },
+  ])("keeps the last file when $name and rebuilt during the load", async ({ change, minutes }) => {
+    const { f, team } = await twoPages();
+    await expect(loadWith(f, async () => { later(); await change(f, team); await finish(f); })).rejects.toThrow(ATTENDANCE_NOT_READY);
+    // The rebuild was over by the last check, so the next update builds the file.
+    expect(buildMinutes(await loadWith(f, async () => {}))).toContain(minutes);
+  });
+
+  it("builds the same file when nothing changes", async () => {
+    const { f } = await twoPages();
+    const data = await loadWith(f, async () => { later(); });
+    expect(data).toEqual(await loadFrom(f, f.ids.season));
+    expect(data.students.map(student => [student.totalMs, student.buildMinutes])).toEqual(f.ids.students.map(() => [4 * hour, 120]));
+  });
+
+  it("builds the file while students clock in at an open meeting", async () => {
+    const { f } = await twoPages();
+    const now = Date.now();
+    const occurrenceId = await f.t.run(async ctx => {
+      for (const studentId of f.ids.students) await ctx.db.patch(studentId, { firstName: "Synthetic", lastName: "Student", structuredNameReviewed: true });
+      return await ctx.db.insert("timeclockOccurrences", { seasonId: f.ids.season, source: "manual", sourceKey: "open-now", title: "Team meeting", allDay: false, scheduledStart: now, scheduledEnd: now + 2 * hour, cancelled: false, observedAt: now, revision: 1, needsReview: false });
+    });
+    const opened = await f.coach.mutation(api.timeclock.openOccurrence, { occurrenceId, key: "during-load-open" });
+    const sessionId = opened.sessionId as Id<"timeclockSessions">;
+    const before = await loadFrom(f, f.ids.season);
+    const data = await loadWith(f, async () => {
+      later();
+      expect(await f.coach.mutation(api.timeclock.clockGroup, { sessionId, mode: "in", expectedRevision: 1, expected: [{ studentId: f.ids.students[0], intervalId: null }], key: "during-load-clock-in" })).toMatchObject({ ok: true, count: 1 });
+    });
+    expect(data).toEqual(before);
+  });
 });
 
 describe("filling the per-student totals", () => {
