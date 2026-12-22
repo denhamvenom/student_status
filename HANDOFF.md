@@ -39,7 +39,6 @@ December 22, 2026 | main `761c970`
 
 ## Next
 
-- Test follow-up (test only, not started): seven more tests can fail now and then because of a random rate-limit time window, as the two invitation tests fixed in #164 did: two in `timeclockPin`, and one each in `timeclock`, `app`, `adminContact`, `coachContact` and `assistantOAuth`.
 - The owner checks the Zeffy review list (after #110 and #153).
 - PR #140 (removes `attendanceOperations.workspace`, `withdrawals.wholeTeamLeaveNotices`, `app.readinessEvents`, `app.studentDashboard`, kept by Phase 1 for old copies of the app): hold until on or after December 26, 2026, because the service worker keeps installed phone apps on old code until they reload. Merge and deploy need the owner's OK.
 - Removal PR for what Phase 2a deprecated, about December 27, 2026 or later, with the owner's OK; the list and what must change first are in the receipt. Then re-score with rubric v1.1.
