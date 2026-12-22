@@ -73,7 +73,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 |---|---|---|
 | `convex/finance.ts`, `convex/financeOperations.ts`, `convex/financialSources.ts`, `convex/lib/money.ts` | Core ledger, sources, money math | - |
 | `convex/feeDefinitions.ts`, `convex/feePayments.ts`, `convex/chargeAdmin.ts` | Fees, payments, charges | - |
-| `convex/zeffy.ts`, `convex/zeffyActions.ts`, `convex/lib/zeffy.ts` | Zeffy donation import (`https://api.zeffy.com/api/v1`) | zeffyActions.ts:7,45; cron crons.ts:9 |
+| `convex/zeffy.ts`, `convex/zeffyActions.ts`, `convex/lib/zeffy.ts`, `convex/lib/zeffyDigest.ts`, `convex/lib/zeffyLinks.ts` | Zeffy donation import (`https://api.zeffy.com/api/v1`); the recorded-payment digest that lets a check skip unchanged payments, and the fundraiser-link key lookup that finds a page's student | zeffyActions.ts:7,45; cron crons.ts:9 |
 | `convex/financeAdmin.ts`, `financeDetails.ts`, `financeExport.ts`, `financeChangeBackfill.ts`, `financeReportMaintenance.ts`, `financialAllocation.ts`, `financialOperationsWorker.ts`, `paymentAdministration.ts`, `feeBulk.ts`, `feeBulkWorker.ts`, `feeMappingWorker.ts`, `feePriorities.ts`, `feePriorityWorker.ts`, `historicalFinancialCorrections.ts`, `withdrawals.ts` (all under `convex/`) | Finance admin, export, allocation, bulk fee workers, payment admin, historical corrections, withdrawal refunds | - |
 | `convex/fundraisers.ts`, `convex/fundraiserLinks.ts`, `convex/fundraiserPosting.ts`, `convex/lib/fundraisingMath.ts` | Fundraisers and team money lines | `src/TeamMoney.tsx` uses `api.fundraisers` |
 | `convex/lib/` money helpers: financeChanges, financeRow, financeRows, financeSummaries, financialAllocation, financialSources, financialWithdrawal, feeBulkMoney, feeDefinitions, chargeCorrection, chargeObligation, seasonFinance, seasonTransitionFinance | Money helpers | - |
@@ -127,7 +127,8 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 ## 9 Crons, scheduled jobs and internal mutations on sensitive data (5)
 | Path | What it does | Evidence |
 |---|---|---|
-| `convex/crons.ts` | 15 jobs: event archive (hourly), calendar refresh, Zeffy sync, series extend, notification purge, adult-invite purge, digest/reminders/volunteer reminders (hourly), Sheets update (hourly), 4 assistant jobs (expiry reminders, expire requests, unusual-use check, connection cleanup), media upload sweep (30 min) | :7-28 |
+| `convex/crons.ts` | 16 jobs: event archive (hourly), calendar refresh, Zeffy sync, series extend, notification purge, adult-invite purge, digest/reminders/volunteer reminders (hourly), Sheets update (hourly), 4 assistant jobs (expiry reminders, expire requests, unusual-use check, connection cleanup), media upload sweep (30 min), Timeclock command receipt purge (daily) | :7-30 |
+| `convex/timeclock.ts` (`purgeCommandReceipts`) | Daily purge of Timeclock command receipts (D-10): older than 7 days and only when the command can no longer apply twice (its session is closed or gone, or the command kind is idempotent without a receipt); bounded self-continuing batches | crons.ts:30 |
 | `convex/eventArchive.ts`, `notificationDigest.ts`, `notificationReminders.ts`, `volunteerNotices.ts`, `notifications.ts` (under `convex/`) | Scheduled targets (archive, notification sends) | crons.ts:7,11,14,15,17 |
 | `convex/feeBulkWorker.ts`, `feeMappingWorker.ts`, `feePriorityWorker.ts`, `financialOperationsWorker.ts` (under `convex/`) | Scheduled money workers | - |
 | `convex/seasonTransition.ts`, `seasonTransitionReview.ts`, `seasonConfirmation.ts`, `subteamMigration.ts`, `historicalCorrections.ts`, `timeclockHistoryImport.ts` (under `convex/`) | Bulk data migrations / transitions | - |

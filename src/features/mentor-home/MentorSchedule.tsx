@@ -82,7 +82,7 @@ function ScheduleTabs({ tab, onChange, idPrefix }: { tab: ScheduleTab; onChange:
  */
 export function MentorSchedule({ createHint }: { createHint: string }) {
   const now = useNow()
-  const { data, handlers } = useMentorHomeData(now)
+  const { data, handlers } = useMentorHomeData()
   const location = useLocation()
   const navigate = useNavigate()
   const idPrefix = useId()
