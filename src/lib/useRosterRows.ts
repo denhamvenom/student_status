@@ -8,7 +8,7 @@ export type EnrichedRosterRow = typeof api.coachRoster.rowsByIds._returnType[num
 
 /**
  * The enriched rows of these students, asked in parallel requests of 20 ids (`coachRoster.rowsByIds`). `ready` is true once
- * every request has answered. `settled` says the id list is final (every directory page loaded); the last complete rows stay shown
+ * every request has answered. `settled` says the id list is final (every overview page loaded); the last complete rows stay shown
  * while changed chunks reload (`rosterRowsToShow`). useQueries re-subscribes whenever it gets a new object, and callers pass a new id array whenever
  * they re-render, so the requests are rebuilt only when the ids or `asOf` change (a new object each render looped until React
  * stopped it, the same failure the Events list counts had in December 2026).
