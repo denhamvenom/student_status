@@ -1,8 +1,8 @@
 // What each Team roster student still needs, worked out once so the chips, their counts, the filter,
 // the Copy reminder text and Export list all agree. Pure functions; no server calls.
 
-import { gradeLabel } from '@/lib/rosterSort'
-import { balanceDueCents, firstRegistrationLabel, permissionLabel, missingProfileItems, needsAttention, type RequirementRow } from '@/lib/rosterRequirements'
+import { gradeLabel } from '../../lib/rosterSort'
+import { balanceDueCents, firstRegistrationLabel, permissionLabel, missingProfileItems, needsAttention, type RequirementRow } from '../../lib/rosterRequirements'
 
 export { balanceDueCents, firstRegistrationLabel, permissionLabel, missingProfileItems, needsAttention, type RequirementRow }
 
