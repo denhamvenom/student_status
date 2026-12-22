@@ -3,7 +3,7 @@ import { mutation } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { activeSeason, requireRole, viewer } from "./lib/access";
 import { correctedIntervals, invalidateAttendanceSession } from "./lib/attendanceReports";
-import { chicagoDayBounds } from "./lib/timeclock";
+import { chicagoDayBounds, MAX_EVENT_MS } from "./lib/timeclock";
 import { timeclockTransitionLocked } from "./lib/timeclockTransition";
 
 const row = v.object({ studentId: v.id("students"), inAt: v.number(), outAt: v.number() });
@@ -34,7 +34,7 @@ export const importOccurrence = mutation({
     if (occurrence.revision !== input.expectedRevision || occurrence.scheduledStart !== input.expectedScheduledStart || occurrence.scheduledEnd !== input.expectedScheduledEnd) throw new ConvexError("Calendar occurrence changed after review.");
     const start = occurrence.scheduledStart;
     const end = occurrence.scheduledEnd;
-    if (start === undefined || end === undefined || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > now || end - start > 18 * 60 * 60 * 1000) throw new ConvexError("Historical scheduled window is invalid or not complete.");
+    if (start === undefined || end === undefined || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > now || end - start > MAX_EVENT_MS) throw new ConvexError("Historical scheduled window is invalid or not complete.");
     if (!/^[a-f0-9]{64}$/i.test(input.sourceSha256)) throw new ConvexError("A SHA-256 source fingerprint is required.");
     const reason = input.reason.trim();
     if (reason.length < 10 || reason.length > 1000) throw new ConvexError("An import reason of 10–1000 characters is required.");
