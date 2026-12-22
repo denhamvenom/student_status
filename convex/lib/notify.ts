@@ -13,7 +13,10 @@ import { isQuietHours, nextQuietHoursEnd } from "./quietHours";
  */
 export const MAX_TITLE = 120;
 export const MAX_BODY = 500;
-const MAX_BATCH = 1000;
+/** Recipients handled in one transaction; notifications.notifyBatch continues with the rest. */
+const MAX_BATCH = 200;
+/** Notifications in one push.deliverBatch job. Each may read about 110 small documents there (up to 100 of them for the badge count), so 50 stays far below the transaction limits. */
+const DELIVER_BATCH = 50;
 const MAX_SUBSCRIPTIONS = 50;
 
 export type NotifyArgs = {
@@ -27,7 +30,11 @@ export type NotifyArgs = {
   dedupeKey?: string;
 };
 
-/** Inbox row for every user (the inbox is the record); push is scheduled unless disabled or deferred. */
+/**
+ * Inbox row for every user (the inbox is the record). Push is scheduled in batches, only for people with a push device.
+ * Quiet hours hold a push until they end; whether that person has a device is decided then, since they may add one meanwhile.
+ * Returns the rows made in this transaction only: an audience above MAX_BATCH continues in notifications.notifyBatch.
+ */
 export async function notifyUsers(ctx: MutationCtx, args: NotifyArgs): Promise<Id<"notifications">[]> {
   if (!args.url.startsWith("/") || args.url.startsWith("//") || args.url.includes("\\")) throw new ConvexError("Notification links must be paths inside the app.");
   const title = args.title.trim().slice(0, MAX_TITLE);
@@ -39,7 +46,9 @@ export async function notifyUsers(ctx: MutationCtx, args: NotifyArgs): Promise<I
   if (allUserIds.length > MAX_BATCH) await ctx.scheduler.runAfter(0, internal.notifications.notifyBatch, { ...args, urgent, userIds: allUserIds.slice(MAX_BATCH) });
   const now = Date.now();
   const quiet = !urgent && isQuietHours(now);
+  const deliverAfter = quiet ? nextQuietHoursEnd(now) : undefined;
   const created: Id<"notifications">[] = [];
+  const toDeliver: Id<"notifications">[] = [];
   for (const userId of userIds) {
     const recipient = await ctx.db.get(userId);
     if (!recipient?.active) continue;
@@ -47,16 +56,17 @@ export async function notifyUsers(ctx: MutationCtx, args: NotifyArgs): Promise<I
     if (dedupeKey && await ctx.db.query("notifications").withIndex("by_dedupeKey", q => q.eq("dedupeKey", dedupeKey)).first()) continue;
     const prefs = await ctx.db.query("notificationPreferences").withIndex("by_userId", q => q.eq("userId", userId)).unique();
     const disabled = prefs?.disabledCategories.includes(args.category) ?? false;
-    const deliverAfter = !disabled && quiet ? nextQuietHoursEnd(now) : undefined;
+    const push = !disabled && (deliverAfter !== undefined || await ctx.db.query("pushSubscriptions").withIndex("by_userId", q => q.eq("userId", userId)).first() !== null);
     const notificationId = await ctx.db.insert("notifications", {
       userId, title, body, url: args.url, category: args.category, urgent, createdAt: now, dedupeKey,
-      pushStatus: disabled ? "skipped" : deliverAfter !== undefined ? "deferred" : "pending",
-      ...(deliverAfter !== undefined ? { deliverAfter } : {}),
+      pushStatus: !push ? "skipped" : deliverAfter !== undefined ? "deferred" : "pending",
+      ...(push && deliverAfter !== undefined ? { deliverAfter } : {}),
     });
     created.push(notificationId);
-    if (disabled) continue;
-    if (deliverAfter !== undefined) await ctx.scheduler.runAt(deliverAfter, internal.push.deliver, { notificationId });
-    else await ctx.scheduler.runAfter(0, internal.push.deliver, { notificationId });
+    if (push) toDeliver.push(notificationId);
+  }
+  for (let i = 0; i < toDeliver.length; i += DELIVER_BATCH) {
+    await ctx.scheduler.runAt(deliverAfter ?? now, internal.push.deliverBatch, { notificationIds: toDeliver.slice(i, i + DELIVER_BATCH) });
   }
   return created;
 }

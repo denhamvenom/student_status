@@ -7,7 +7,7 @@ import schema from "./schema";
 import { notifyEventScheduleChange, notifyPermissionNeedsAttention, notifyRoomUpdate, notifyWithdrawalDecision } from "./lib/notificationTriggers";
 
 const modules = import.meta.glob("./**/*.ts");
-// Wed 2026-01-14 16:00 Chicago: outside quiet hours, so pushes are "pending" rather than "deferred".
+// Wed 2026-01-14 16:00 Chicago: outside quiet hours, so pushes are not "deferred" (nobody here has a push device, so they are "skipped").
 const NOW = Date.parse("2026-01-14T22:00:00Z");
 const DAY = 86_400_000;
 
@@ -77,7 +77,7 @@ describe("schedule notifications", () => {
     await f.join(eventId, [0, 1, 2]);
     await f.coach.mutation(api.eventCalendar.update, { eventId, cancelled: true });
     expect(await f.recipients()).toEqual(["parentA", "parentB", "s0", "s1", "s2"]);
-    for (const row of await f.inbox()) expect(row).toMatchObject({ category: "schedule", urgent: true, pushStatus: "pending", url: `/events/${eventId}`, title: "Canceled: Synthetic Regional" });
+    for (const row of await f.inbox()) expect(row).toMatchObject({ category: "schedule", urgent: true, pushStatus: "skipped", url: `/events/${eventId}`, title: "Canceled: Synthetic Regional" });
   });
 
   it.each([
