@@ -26,4 +26,6 @@ crons.cron("check assistant key use", "40 * * * *", assistantRefs.checkUnusualUs
 crons.cron("clean up connected app sign-ins", "50 * * * *", assistantRefs.cleanupConnections, {});
 // Venom Media video uploads (IMPLEMENTATION.md 6.7): aborts expired R2 upload sessions and fails and cleans up checks that never finished. A no-op while R2 is not set up or nothing has expired.
 crons.interval("abort expired media uploads", { minutes: 30 }, internal.media.uploads.sweep, {});
+// Daily at 10:00 UTC (4-5 AM Chicago): deletes Timeclock command receipts older than 7 days once their command cannot apply twice (D-10).
+crons.cron("delete old timeclock command receipts", "0 10 * * *", internal.timeclock.purgeCommandReceipts, {});
 export default crons;

@@ -63,6 +63,18 @@ export async function invalidateAttendanceSession(ctx: MutationCtx, sessionId: I
   if(session.state !== "open") await ctx.scheduler.runAfter(0,internal.attendanceReportMaintenance.continueSession,{sessionId,expectedGeneration:reportGeneration,expectedSessionRevision:session.revision,expectedPhase:"originals",expectedCursor:null});
 }
 
+/**
+ * For clock taps (D-6, owner 2026-12-18): an open session's report state holds no value a tap changes, and no
+ * report reads it until the session closes (open meetings are shown from their intervals), so a tap on an open
+ * session writes nothing here. Closing the session invalidates and re-projects it (closeSession). A tap that
+ * touches a session that is no longer open still invalidates it, as before.
+ */
+export async function invalidateAttendanceSessionAfterTap(ctx: MutationCtx, sessionId: Id<"timeclockSessions">) {
+  const session=await ctx.db.get(sessionId);
+  if(!session||session.state==="open")return;
+  await invalidateAttendanceSession(ctx,sessionId);
+}
+
 export async function discoverReportMember(ctx:MutationCtx,sessionId:Id<"timeclockSessions">,studentId:Id<"students">,reportGeneration:number) {
   const previous=await ctx.db.query("timeclockAttendanceReportMembers").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",sessionId).eq("studentId",studentId)).unique();
   if(previous?.reportGeneration===reportGeneration)return;
