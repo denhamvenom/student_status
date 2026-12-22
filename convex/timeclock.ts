@@ -3,7 +3,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import { activeSeason, requireRole, timeclockOperator, viewer, type AppUser } from "./lib/access";
-import { addDaysToDateKey, assertIdempotencyKey, assertNoOverlap, assertProfileId, chicagoDateKey, chicagoDayBounds, classifiedTime, HALF_HOUR_MS, MAX_ALL_DAY_SPAN_DAYS, MAX_CARRY_IN_MS, MAX_EXTENSION_MS, MAX_GROUP_SIZE } from "./lib/timeclock";
+import { addDaysToDateKey, assertIdempotencyKey, assertNoOverlap, assertProfileId, chicagoDateKey, chicagoDayBounds, classifiedTime, HALF_HOUR_MS, MAX_ALL_DAY_SPAN_DAYS, MAX_CARRY_IN_MS, MAX_CLOCK_INS_PER_STUDENT, MAX_CORRECTIONS_PER_STUDENT, MAX_EXTENSION_MS, MAX_GROUP_SIZE } from "./lib/timeclock";
 import { verifyTimeclockPin } from "./lib/timeclockPin";
 import { requireTimeclockSeasonWritable, timeclockTransitionLocked } from "./lib/timeclockTransition";
 import { invalidateAttendanceSession, invalidateAttendanceSessionAfterTap } from "./lib/attendanceReports";
@@ -475,6 +475,11 @@ export const clockGroup = mutation({
       if (args.mode !== "out") {
         const alreadyOpen = await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_outAt", q => q.eq("sessionId", session._id).eq("outAt", undefined)).take(MAX_GROUP_SIZE + 1);
         if (alreadyOpen.length + args.expected.length > MAX_GROUP_SIZE) return fail("EVENT_CAPACITY", { limit: MAX_GROUP_SIZE });
+        // Checked for the whole request before any write, so a refusal changes nobody and a transfer keeps its source open.
+        for (const { studentId: student } of args.expected) {
+          const clockIns = await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", student)).take(MAX_CLOCK_INS_PER_STUDENT);
+          if (clockIns.length >= MAX_CLOCK_INS_PER_STUDENT) return fail("CLOCK_IN_LIMIT", { studentId: student, limit: MAX_CLOCK_INS_PER_STUDENT });
+        }
       }
       const changedSessions = new Set<Id<"timeclockSessions">>();
       for (let i = 0; i < args.expected.length; i++) {
@@ -589,6 +594,8 @@ export async function applyIntervalCorrection(ctx: MutationCtx, actor: AppUser, 
       const otherOriginals = await ctx.db.query("timeclockIntervals").withIndex("by_studentId_and_inAt", q => q.eq("studentId", args.studentId)).take(501);
       const otherCorrections = await ctx.db.query("timeclockCorrections").withIndex("by_studentId_and_at", q => q.eq("studentId", args.studentId)).take(501);
       if (otherOriginals.length > 500 || otherCorrections.length > 500) return fail("HISTORY_LIMIT");
+      // The scan above is complete here, so this counts every correction saved for this meeting.
+      if (otherCorrections.filter(x => x.sessionId === session._id).length >= MAX_CORRECTIONS_PER_STUDENT) return fail("HISTORY_LIMIT");
       const otherSessionIds = new Set<Id<"timeclockSessions">>([...otherOriginals.map(x => x.sessionId), ...otherCorrections.map(x => x.sessionId)]);
       otherSessionIds.delete(session._id);
       for (const otherSessionId of otherSessionIds) {
