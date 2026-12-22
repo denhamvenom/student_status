@@ -1,9 +1,7 @@
-// How the Team roster loads: the light rows in pages of 100 (`coachRoster.directory`), and the enriched rows of the ids already
-// loaded in parallel requests of 20. Pure helpers, so the number of round trips and the chunking can be tested without a browser.
+// How the Team roster loads: the light rows in pages of up to 500 (`coachRoster.overview`), and the enriched rows of the ids
+// already loaded in parallel requests of 20. Pure helpers, so the number of round trips and the chunking can be tested without a browser.
 
-/** Students per directory request (the server refuses more than 100, `coachRoster.directory`). */
-export const ROSTER_DIRECTORY_PAGE = 100
-/** Students per `coachRoster.overview` page (server cap OVERVIEW_PAGE_MAX). The screen switches to it in a follow-up PR; it then needs 2 round trips at 120 students. */
+/** Students per `coachRoster.overview` page (the server refuses more than this, OVERVIEW_PAGE_MAX). */
 export const ROSTER_OVERVIEW_PAGE = 500
 /** Student ids per enriched-rows request (the server refuses more than 20, `coachRoster.rowsByIds`). */
 export const ROSTER_CHUNK_SIZE = 20
@@ -16,13 +14,12 @@ export function chunkStudentIds<T>(ids: readonly T[], size = ROSTER_CHUNK_SIZE):
 }
 
 /**
- * Round trips in a row (each waits for the one before) until the table can show, on the directory path: one per page of 100,
- * then one for the enriched rows of the last page. The chunks of an earlier page go out together with the next page, so 120
- * students take 3: page 1; page 2 with the first 5 chunks; the last chunk. The first page is asked at the same time as the
- * next-transition query.
+ * Round trips in a row (each waits for the one before) until the table can show: one per page of light rows, then one for the
+ * enriched rows of the last page. A team of up to 500 takes 2: the page, then every chunk together. The first page is asked at
+ * the same time as the next-transition query.
  */
 export function rosterRoundTrips(studentCount: number): number {
-  const pages = Math.max(1, Math.ceil(studentCount / ROSTER_DIRECTORY_PAGE))
+  const pages = Math.max(1, Math.ceil(studentCount / ROSTER_OVERVIEW_PAGE))
   return pages + (studentCount > 0 ? 1 : 0)
 }
 
@@ -45,7 +42,7 @@ export function mergeRosterChunks<Row>(results: readonly ChunkResult<Row>[]): { 
 
 /**
  * What the screen shows while chunks reload (a student was added, archived or removed, so later chunks changed). Once the roster
- * has been complete once (`settled` is the directory having every page and every chunk having answered), the last complete rows
+ * has been complete once (`settled` is the light rows having every page, and every chunk has answered), the last complete rows
  * stay up until the new ones are complete: the table and the chips come from the same rows, so counts still match the table, and
  * "Loading roster…" shows only on first load.
  */
