@@ -1,11 +1,12 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import rateLimiter from "@convex-dev/rate-limiter/test";
 import { createTest as convexTest } from "../testUtils";
 import { api } from "./_generated/api";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
+afterEach(() => { vi.useRealTimers(); });
 
 async function fixture() {
   const t = convexTest(schema, modules); rateLimiter.register(t);
@@ -144,6 +145,9 @@ describe("server boundaries", () => {
   });
 
   it("applies the shared per-account code limit to team join requests", async () => {
+    // Attempts are counted in windows that start at a random offset, so the clock must not move between them.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-19T12:00:00Z"));
     const f = await fixture();
     const authJoiner = await f.t.run(ctx => ctx.db.insert("users", { email: "limited@example.org", name: "Limited" }));
     const joiner = f.t.withIdentity({ subject: `${authJoiner}|sessionA` });

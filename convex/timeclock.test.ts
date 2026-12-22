@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTest as convexTest } from "../testUtils";
 import rateLimiter from "@convex-dev/rate-limiter/test";
 import { api, internal } from "./_generated/api";
@@ -10,6 +10,7 @@ import { chicagoDayBounds } from "./lib/timeclock";
 import { advanceTimeclockSeasonBoundary, finalizeTimeclockSeasonBoundary } from "./lib/timeclockTransition";
 
 const modules = import.meta.glob("./**/*.ts");
+afterEach(() => { vi.useRealTimers(); });
 
 async function fixture() {
   const t = convexTest(schema, modules);
@@ -516,6 +517,9 @@ describe("group clock-in unlock", () => {
   }));
 
   it("counts wrong unlock PINs toward the operator PIN rate limit", () => withPin(async () => {
+    // Attempts are counted in windows that start at a random offset, so the clock must not move between them.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-19T12:00:00Z"));
     const f = await unlockFixture();
     for (let i = 0; i < 5; i++) expect(await f.mentor.mutation(api.timeclock.unlockGroupClock, { profileId: profile, sessionId: f.ids.sessionA, pin: "000000" })).toMatchObject({ ok: false, code: "PIN_INVALID" });
     expect(await f.mentor.mutation(api.timeclock.unlockGroupClock, { profileId: profile, sessionId: f.ids.sessionA, pin })).toMatchObject({ ok: false, code: "PIN_RATE_LIMITED" });

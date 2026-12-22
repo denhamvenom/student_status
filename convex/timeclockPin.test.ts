@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTest as convexTest } from "../testUtils";
 import rateLimiter from "@convex-dev/rate-limiter/test";
 import { api } from "./_generated/api";
@@ -9,6 +9,7 @@ const modules = import.meta.glob("./**/*.ts");
 const syntheticPin = "246810";
 const priorPin = process.env.TIMECLOCK_OPERATOR_PIN;
 afterEach(() => { if (priorPin === undefined) delete process.env.TIMECLOCK_OPERATOR_PIN; else process.env.TIMECLOCK_OPERATOR_PIN = priorPin; });
+afterEach(() => { vi.useRealTimers(); });
 
 async function fixture() {
   const t = convexTest(schema, modules);
@@ -35,6 +36,9 @@ describe("operator PIN", () => {
   });
 
   it("persists failed attempts and throttles the operator", async () => {
+    // Attempts are counted in windows that start at a random offset, so the clock must not move between them.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-19T12:00:00Z"));
     process.env.TIMECLOCK_OPERATOR_PIN = syntheticPin;
     const f = await fixture();
     for (let i = 0; i < 5; i++) {
@@ -47,6 +51,9 @@ describe("operator PIN", () => {
   });
 
   it("limits wrong PINs team-wide across operator accounts on every PIN path", async () => {
+    // Attempts are counted in windows that start at a random offset, so the clock must not move between them.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-19T12:00:00Z"));
     process.env.TIMECLOCK_OPERATOR_PIN = syntheticPin;
     const f = await fixture();
     const operator = async (n: number) => {

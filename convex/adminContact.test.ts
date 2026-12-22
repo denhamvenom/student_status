@@ -9,7 +9,7 @@ import schema from "./schema";
 import { markRoomCategoryReview } from "./lib/profileCorrections";
 
 const modules = import.meta.glob("./**/*.ts");
-afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 function configure() {
   vi.stubEnv("PARENT_INVITE_EMAIL_ENABLED", "true"); vi.stubEnv("RESEND_API_KEY", "synthetic");
@@ -115,6 +115,9 @@ describe("Contact admin request", () => {
   });
 
   it("returns tooManyRequests after three requests in an hour", async () => {
+    // Attempts are counted in windows that start at a random offset, so the clock must not move between them.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-19T12:00:00Z"));
     const f = await fixture();
     for (let i = 0; i < 3; i++) expect((await f.coach.mutation(api.adminContact.request, { topic: "tooManyDrivers" })).status).toBe("notSent");
     expect(await f.coach.mutation(api.adminContact.request, { topic: "tooManyDrivers" })).toEqual({ status: "tooManyRequests" });
