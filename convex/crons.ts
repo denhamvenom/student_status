@@ -24,6 +24,6 @@ crons.cron("expire assistant requests", "20 * * * *", assistantRefs.expirePendin
 crons.cron("check assistant key use", "40 * * * *", assistantRefs.checkUnusualUse, {});
 // Hourly; removes expired connected-app sign-in records and registered apps nobody connected within 7 days.
 crons.cron("clean up connected app sign-ins", "50 * * * *", assistantRefs.cleanupConnections, {});
-// Venom Media video uploads (IMPLEMENTATION.md 6.7): aborts expired R2 upload sessions and fails and cleans up checks that never finished. A no-op while R2 is not set up or nothing has expired.
+// Venom Media (IMPLEMENTATION.md 6.2, 6.7): aborts expired R2 upload sessions, fails and cleans up checks and team Drive copies that never finished, and retries deletes R2 did not confirm. A no-op when nothing is due; while R2 is not set up it only fails stale Drive copies.
 crons.interval("abort expired media uploads", { minutes: 30 }, internal.media.uploads.sweep, {});
 export default crons;

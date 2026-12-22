@@ -1,18 +1,23 @@
 /// <reference types="vite/client" />
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import rateLimiter from "@convex-dev/rate-limiter/test";
 import { makeFunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
+import { exportPKCS8, generateKeyPair } from "jose";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import * as mediaAccessModule from "./mediaAccess";
 import { api } from "./_generated/api";
 import { FAKE_R2_ENV, FakeR2 } from "../testR2Fake";
+import { FAKE_DRIVE, FakeDrive } from "../testDriveFake";
+import { cameraJpeg, canvasJpeg } from "../testImageBytes";
 
 // IMPLEMENTATION.md 3.5: every public function in convex/mediaAccess.ts and convex/media/**/*.ts must be in MATRIX. Each one is
 // called as every role below its minimum and must be refused with an access refusal, and called as its minimum role and must
 // work. Later milestones add one line to MATRIX per new function.
+
+const DRIVE_FILE = "fileMatrixPhoto001";
 
 const modules = import.meta.glob("./**/*.ts");
 const mediaModules = import.meta.glob(["./media/**/*.ts", "!./media/**/*.test.ts"], { eager: true }) as Record<string, Record<string, unknown>>;
@@ -22,7 +27,7 @@ const RANK = { signedOut: 0, none: 1, editor: 2, studentEditor: 2, reviewer: 3, 
 type Persona = keyof typeof RANK;
 type MinPersona = Exclude<Persona, "studentEditor">;
 const PERSONAS = Object.keys(RANK) as Persona[];
-type Ids = { target: Id<"appUsers">; student: Id<"students">; session: Id<"uploadSessions">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates"> };
+type Ids = { target: Id<"appUsers">; student: Id<"students">; session: Id<"uploadSessions">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates">; photo: Id<"mediaAssets">; picture: Id<"_storage"> };
 type Entry = { min: MinPersona; args: (ids: Ids) => Record<string, unknown> };
 
 /** The access refusals a caller can get: viewer() sign-in checks, requireRole and requireMediaRole. Anything else (such as a bad-arguments error) is not a refusal. */
@@ -47,6 +52,11 @@ const MATRIX: Record<string, Entry> = {
   "media/uploads:recordPart": { min: "editor", args: ids => ({ sessionId: ids.session, partNumber: 1, etag: '"abc123"' }) },
   "media/uploads:complete": { min: "editor", args: ids => ({ sessionId: ids.session }) },
   "media/uploads:abort": { min: "editor", args: ids => ({ sessionId: ids.session }) },
+  // The team Drive library (M5). The Drive file and the uploaded picture are seeded below; ownership is checked in convex/media/library.test.ts.
+  "media/library:snapshot": { min: "editor", args: () => ({ driveFileId: DRIVE_FILE }) },
+  "media/library:generateUploadUrl": { min: "editor", args: () => ({}) },
+  "media/library:uploadVariant": { min: "editor", args: ids => ({ assetId: ids.photo, target: "ig_feed", storageId: ids.picture }) },
+  "media/library:myAssets": { min: "editor", args: () => page },
   "media/directory:list": { min: "editor", args: () => page },
   "media/directory:favorites": { min: "editor", args: () => ({}) },
   "media/directory:search": { min: "editor", args: () => ({ text: "matrix" }) },
@@ -62,14 +72,20 @@ const MATRIX: Record<string, Entry> = {
   "media/templates:restore": { min: "reviewer", args: ids => ({ templateId: ids.archivedTemplate, expectedRevision: 2 }) },
 };
 
-// The upload functions call R2 once the role check passes, so the whole file runs against the in-memory fake and with fake settings.
-// Fake timers keep the check that `complete` schedules from running on its own.
+// The upload and library functions call R2 and Google once the role check passes, so the whole file runs against the in-memory fakes and with
+// fake settings. Fake timers keep what `complete` and `snapshot` schedule from running on its own.
+let driveKey = "";
+beforeAll(async () => { driveKey = await exportPKCS8((await generateKeyPair("RS256", { extractable: true })).privateKey); });
 let fakeR2: FakeR2;
 beforeEach(() => {
   vi.useFakeTimers();
   fakeR2 = new FakeR2();
-  vi.stubGlobal("fetch", fakeR2.fetch);
-  for (const [name, value] of Object.entries(FAKE_R2_ENV)) vi.stubEnv(name, value);
+  const fakeDrive = new FakeDrive();
+  fakeDrive.addFolder(FAKE_DRIVE.testFolderId, FAKE_DRIVE.driveId);
+  fakeDrive.addFile(DRIVE_FILE, FAKE_DRIVE.testFolderId, cameraJpeg());
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) => (/\.googleapis\.com\//.test(input) ? fakeDrive.fetch(input, init) : fakeR2.fetch(input, init)));
+  const driveEnv = { MEDIA_DRIVE_ID: FAKE_DRIVE.driveId, MEDIA_DRIVE_SA_EMAIL: FAKE_DRIVE.email, MEDIA_DRIVE_SA_KEY: driveKey, MEDIA_DRIVE_TEST_FOLDER_ID: FAKE_DRIVE.testFolderId, MEDIA_DRIVE_SCOPE: "test" };
+  for (const [name, value] of Object.entries({ ...FAKE_R2_ENV, ...driveEnv })) vi.stubEnv(name, value);
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
@@ -119,7 +135,14 @@ async function seed() {
   const started = await editor.client.action(api.media.uploads.start, { name: "seed.mp4", mimeType: "video/mp4", bytes: 1000 });
   const { urls } = await editor.client.action(api.media.uploads.partUrls, { sessionId: started.sessionId, partNumbers: [1] });
   await fakeR2.putPart(urls[0].url, new Uint8Array(1000));
-  return { t, clients, ids: { target: target.userId, student: pupilRecord, session: started.sessionId, org, template, archivedOrg, archivedTemplate } };
+  // A ready team Drive photo, and a freshly uploaded picture of it (the test backend keeps no content type, so it is written as the real one would).
+  const photo = await t.run(ctx => ctx.db.insert("mediaAssets", { source: "drive", name: "matrix.jpg", mimeType: "image/jpeg", kind: "image", bytes: 10, backend: "convex", state: "ready", createdBy: coach.userId, createdAt: Date.now() }));
+  const picture = await t.run(async ctx => {
+    const id = await ctx.storage.store(new Blob([Uint8Array.from(canvasJpeg(1080, 1350))], { type: "image/jpeg" }));
+    await ctx.db.patch(id as never, { contentType: "image/jpeg" } as never);
+    return id;
+  });
+  return { t, clients, ids: { target: target.userId, student: pupilRecord, session: started.sessionId, org, template, archivedOrg, archivedTemplate, photo, picture } };
 }
 type Client = Record<"query" | "mutation" | "action", (ref: never, args: never) => Promise<unknown>>;
 const asClient = (client: unknown) => client as Client;

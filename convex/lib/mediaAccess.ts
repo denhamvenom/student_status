@@ -98,6 +98,15 @@ export function canPhoneUpload(stored: Pick<Doc<"appUsers">, "role" | "parentSta
 }
 
 /**
+ * Pure rule for who may make a picture from an asset (IMPLEMENTATION.md 3.5, `library.uploadVariant`): their own, anything copied from the
+ * team Drive (every Editor shares it), or any asset for a Reviewer and up.
+ */
+export function canUseAsset(userId: Id<"appUsers">, mediaRole: MediaRole, asset: Pick<Doc<"mediaAssets">, "createdBy" | "source">): boolean {
+  if (mediaRole === "none") return false;
+  return asset.createdBy === userId || asset.source === "drive" || RANK[mediaRole] >= RANK.reviewer;
+}
+
+/**
  * Subteam label for a new post (IMPLEMENTATION.md 7). Later milestones (posts.create) must reuse this. Only a Student gets one,
  * from that Student's own record; a Parent or adult gets none, and never their child's subteam.
  */
