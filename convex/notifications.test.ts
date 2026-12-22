@@ -34,13 +34,14 @@ beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe("notifyUsers", () => {
-  it("inserts one inbox row per distinct user and pushes immediately outside quiet hours", async () => {
+  it("inserts one inbox row per distinct user and pushes immediately outside quiet hours, only to people with a device", async () => {
     vi.setSystemTime(OPEN_NOW);
     const f = await fixture();
+    await f.a.mutation(api.push.saveSubscription, sub("https://fcm.googleapis.com/fcm/send/1"));
     const created = await f.t.run(ctx => notifyUsers(ctx, { ...base, userIds: [f.ids.a, f.ids.a, f.ids.b] }));
     expect(created).toHaveLength(2);
     const rows = await f.t.run(ctx => ctx.db.query("notifications").take(10));
-    expect(rows.map(r => r.pushStatus)).toEqual(["pending", "pending"]);
+    expect(rows.map(r => r.pushStatus)).toEqual(["pending", "skipped"]);
   });
 
   it("keeps disabled categories in the inbox but skips push", async () => {
@@ -56,6 +57,7 @@ describe("notifyUsers", () => {
   it("defers non-urgent pushes in quiet hours; urgent and schedule bypass", async () => {
     vi.setSystemTime(QUIET_NOW);
     const f = await fixture();
+    await f.a.mutation(api.push.saveSubscription, sub("https://fcm.googleapis.com/fcm/send/1"));
     await f.t.run(async ctx => {
       await notifyUsers(ctx, { ...base, userIds: [f.ids.a] });
       await notifyUsers(ctx, { ...base, userIds: [f.ids.a], urgent: true });
@@ -136,7 +138,9 @@ describe("subscriptions", () => {
   it("delivery without VAPID configuration marks the notification skipped", async () => {
     vi.setSystemTime(OPEN_NOW);
     const f = await fixture();
+    await f.a.mutation(api.push.saveSubscription, sub("https://fcm.googleapis.com/fcm/send/1"));
     const [id] = await f.t.run(ctx => notifyUsers(ctx, { ...base, userIds: [f.ids.a] }));
+    expect((await f.t.run(ctx => ctx.db.get(id)))?.pushStatus).toBe("pending");
     await f.t.mutation(internal.push.deliver, { notificationId: id });
     expect((await f.t.run(ctx => ctx.db.get(id)))?.pushStatus).toBe("skipped");
   });

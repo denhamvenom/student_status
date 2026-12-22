@@ -39,3 +39,5 @@
 .titleLink:focus-visible {
   text-decoration: underline;
 }
+/* The "Show more events" button keeps focus while a page loads, so it is marked, not disabled. */
+.more[aria-disabled="true"] { cursor: default; opacity: .7; }
