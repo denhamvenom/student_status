@@ -101,7 +101,7 @@ describe("mentorClockedIn.mySubteamClockedIn", () => {
       return { auth };
     });
     const result = await f.as(odd).query(api.mentorClockedIn.mySubteamClockedIn, { asOf: f.ids.now });
-    expect(result).toEqual({ subteams: [], totalCount: 0, truncated: false });
+    expect(result).toEqual({ subteams: [], totalCount: 0, truncated: false, nextChangeAt: expect.any(Number) });
   });
 
   it("allows a Parent with a Mentor grant (their subteams only)", async () => {

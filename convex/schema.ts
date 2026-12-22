@@ -267,8 +267,14 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   eventSeriesCalendarClaims: defineTable({ calendarMasterId: v.string(), seriesId: v.id("eventSeries") }).index("by_calendarMasterId", ["calendarMasterId"]).index("by_seriesId", ["seriesId"]),
   // Mentor sign-up answers (canDriveStudents when the event has travel, needsHotelRoom when it is overnight) and, for a series
   // meeting, the series sign-up that put the Mentor on it (seriesSignupId).
-  eventMentorInvites: defineTable({ eventId: v.id("events"), mentorUserId: v.id("appUsers"), source: v.union(v.literal("individual"), v.literal("subteam"), v.literal("self")), status: v.union(v.literal("invited"), v.literal("accepted"), v.literal("declined")), invitedBy: v.id("appUsers"), createdAt: v.number(), respondedAt: v.optional(v.number()), canDriveStudents: v.optional(v.boolean()), needsHotelRoom: v.optional(v.boolean()), answeredAt: v.optional(v.number()), seriesSignupId: v.optional(v.id("mentorSeriesSignups")) })
-    .index("by_eventId", ["eventId"]).index("by_eventId_and_mentorUserId", ["eventId", "mentorUserId"]).index("by_mentorUserId_and_status", ["mentorUserId", "status"]),
+  eventMentorInvites: defineTable({ eventId: v.id("events"), mentorUserId: v.id("appUsers"), source: v.union(v.literal("individual"), v.literal("subteam"), v.literal("self")), status: v.union(v.literal("invited"), v.literal("accepted"), v.literal("declined")), invitedBy: v.id("appUsers"), createdAt: v.number(), respondedAt: v.optional(v.number()), canDriveStudents: v.optional(v.boolean()), needsHotelRoom: v.optional(v.boolean()), answeredAt: v.optional(v.number()), seriesSignupId: v.optional(v.id("mentorSeriesSignups")),
+    // The event's endsAt, copied here so Mentor Home reads only invites for events that have not ended (efficiency P2-2). Kept in step by
+    // eventArchive.scheduleEventArchive (every writer of an event's end calls it); rows from before it existed have none.
+    eventEndsAt: v.optional(v.number()) })
+    .index("by_eventId", ["eventId"]).index("by_eventId_and_mentorUserId", ["eventId", "mentorUserId"]).index("by_mentorUserId_and_status", ["mentorUserId", "status"])
+    .index("by_mentorUserId_and_status_and_eventEndsAt", ["mentorUserId", "status", "eventEndsAt"])
+    // Finds rows with no value yet (eventEndsAt undefined sorts first): eventArchive.sweep probes it, stampInviteEnds fills them in.
+    .index("by_eventEndsAt", ["eventEndsAt"]),
   // One Mentor's sign-up for a repeating series: every meeting ("all"), just the chosen ones ("one"), or the next `count`
   // meetings ("next"). coveredKeys: occurrence keys a one/next sign-up covers; skippedKeys: meetings the Mentor skipped.
   mentorSeriesSignups: defineTable({
@@ -403,7 +409,7 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   // that session stays open and the console still selects it; removed when the session closes or the console switches.
   timeclockGroupUnlocks: defineTable({ actorId: v.id("appUsers"), sessionId: v.id("timeclockSessions"), profileId: v.string(), grantedAt: v.number() })
     .index("by_actorId_and_sessionId_and_profileId", ["actorId", "sessionId", "profileId"]).index("by_sessionId", ["sessionId"]).index("by_profileId", ["profileId"]),
-  timeclockCommands: defineTable({ actorId: v.id("appUsers"), key: v.string(), fingerprint: v.string(), resultJson: v.string(), at: v.number() }).index("by_actorId_and_key", ["actorId", "key"]),
+  timeclockCommands: defineTable({ actorId: v.id("appUsers"), key: v.string(), fingerprint: v.string(), resultJson: v.string(), at: v.number() }).index("by_actorId_and_key", ["actorId", "key"]).index("by_at", ["at"]),
   timeclockExtensions: defineTable({ sessionId: v.id("timeclockSessions"), actorId: v.id("appUsers"), at: v.number(), addedMs: v.number(), previousEnd: v.number(), newEnd: v.number(), commandKey: v.string() }).index("by_sessionId_and_at", ["sessionId", "at"]),
   timeclockCorrections: defineTable({ sessionId: v.id("timeclockSessions"), studentId: v.id("students"), originalIntervalId: v.optional(v.id("timeclockIntervals")), targetCorrectionId: v.optional(v.id("timeclockCorrections")), kind: v.union(v.literal("add"), v.literal("replace"), v.literal("void")), inAt: v.optional(v.number()), outAt: v.optional(v.number()), reason: v.string(), actorId: v.id("appUsers"), at: v.number(), commandKey: v.string() }).index("by_sessionId_and_studentId", ["sessionId", "studentId"]).index("by_studentId_and_at", ["studentId", "at"]).index("by_originalIntervalId", ["originalIntervalId"]).index("by_targetCorrectionId", ["targetCorrectionId"]),
   roomGroups: defineTable({ eventId: v.id("events"), category, name: v.string(), finalized: v.boolean(), adultFifthException: v.boolean(), needsReview: v.boolean(), createdBy: v.id("appUsers") })
