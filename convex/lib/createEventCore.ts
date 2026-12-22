@@ -163,7 +163,7 @@ export async function createEventCore(ctx: MutationCtx, user: Doc<"appUsers">, s
   for (const studentId of input.audienceStudentIds ?? []) await ctx.db.insert("eventAudienceStudents", { eventId: id, studentId });
   const invites = input.mentorInvites ?? [];
   const createdAt = Date.now();
-  for (const invite of invites) await ctx.db.insert("eventMentorInvites", { eventId: id, mentorUserId: invite.mentorUserId, source: invite.source, status: "invited", invitedBy: user._id, createdAt });
+  for (const invite of invites) await ctx.db.insert("eventMentorInvites", { eventId: id, mentorUserId: invite.mentorUserId, source: invite.source, status: "invited", invitedBy: user._id, createdAt, eventEndsAt: eventFields.endsAt });
   if (calendarChoice) await ctx.scheduler.runAfter(0, internal.eventCalendar.push, { eventId: id, revision: 1 });
   await scheduleEventArchive(ctx, id);
   await audit(ctx, user, "events", id, "create", null, eventFields);

@@ -68,7 +68,7 @@ export function ParentHome({ studentId, studentName, email }: { studentId: Id<'s
   const setupIsOpen = setupOpen(setupNext)
   return <div className="flex min-w-0 flex-col gap-3 md:mx-auto md:max-w-[720px] lg:max-w-none">
     {setupIsOpen && setupNext && <FinishSetupCard studentName={studentName} next={setupNext} onOpen={() => openSetup()} />}
-    <TaskSheetEmailContext.Provider value={email}><ParentHomeView studentName={studentName} now={now} summary={summary} announcements={results.announcements as Loadable<ParentPinnedAnnouncement[]>} finance={results.finance as Loadable<ParentHomeFinance>} events={events} retry={retry} setupOpen={setupIsOpen} setupNext={setupNext} firstLinkReady={firstLinkReady} onOpenSetup={openSetup} renderRoomStatus={eventId => <ParentRoomStatus eventId={eventId as Id<'events'>} studentId={studentId} studentName={studentName} />} volunteer={<ParentVolunteer now={now} />} /></TaskSheetEmailContext.Provider>
+    <TaskSheetEmailContext.Provider value={email}><ParentHomeView studentName={studentName} now={now} summary={summary} announcements={results.announcements as Loadable<ParentPinnedAnnouncement[]>} finance={results.finance as Loadable<ParentHomeFinance>} events={events} retry={retry} setupOpen={setupIsOpen} setupNext={setupNext} firstLinkReady={firstLinkReady} onOpenSetup={openSetup} renderRoomStatus={eventId => <ParentRoomStatus eventId={eventId as Id<'events'>} studentId={studentId} studentName={studentName} />} volunteer={<ParentVolunteer />} /></TaskSheetEmailContext.Provider>
     {summary && !(summary instanceof Error) && summary.eventsCut && <p className="m-0 text-[14px] text-vs-text-2">{homeCopy.agenda.cut}</p>}
     <div><AskCoachButton email={email} /></div>
   </div>

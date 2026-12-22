@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
-import { useQueries } from 'convex/react'
+import { useId } from 'react'
 import { api } from '../../../convex/_generated/api'
 import { DashboardTile } from '@/components/dashboard/DashboardTile'
 import { TileError } from '@/components/dashboard/TileErrorBoundary'
@@ -8,22 +7,14 @@ import { mentorHomeCopy } from '@/copy/mentor-home-copy'
 import type { ClockedInData } from './contract'
 import { hereGroups, hereScopeLine, type HereGroup } from './logic'
 import { blockHeading } from './rows'
+import { useBoundaryQuery } from './useBoundaryQuery'
 
 const copy = mentorHomeCopy
+const clockedInQuery = api.mentorClockedIn.mySubteamClockedIn
 
-/** mentorClockedIn.mySubteamClockedIn with the time rounded down to the minute; "Try again" re-subscribes (same as Home). */
-export function useClockedIn(now: number) {
-  const asOf = Math.floor(now / 60_000) * 60_000
-  const [paused, setPaused] = useState(false)
-  useEffect(() => {
-    if (!paused) return
-    const timer = window.setTimeout(() => setPaused(false), 0)
-    return () => window.clearTimeout(timer)
-  }, [paused])
-  const queries = useMemo(() => Object.fromEntries(paused ? [] : [['here', { query: api.mentorClockedIn.mySubteamClockedIn, args: { asOf } }]]), [paused, asOf])
-  const results = useQueries(queries)
-  const retry = useCallback(() => setPaused(true), [])
-  return { data: results.here as ClockedInData | Error | undefined, retry }
+/** mentorClockedIn.mySubteamClockedIn; its time follows the server's `nextChangeAt`, not the clock; "Try again" re-subscribes (same as Home). */
+export function useClockedIn() {
+  return useBoundaryQuery<ClockedInData>(clockedInQuery)
 }
 
 /** One subteam: "Programming · 3 clocked in" and each student with the time they clocked in; "nobody clocked in" when empty. */

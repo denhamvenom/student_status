@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { useMutation, useQueries } from 'convex/react'
 import type { FunctionReturnType } from 'convex/server'
@@ -12,9 +12,11 @@ import type { MentorHomeData } from './contract'
 import { pinKey, subteamsLine, unreadPinned } from './logic'
 import type { MentorActions } from './MentorSignupWizard'
 import { MentorHomeBlocks, MentorHomeView, PinnedBannerView, type MentorHomeHandlers } from './MentorHomeView'
+import { useBoundaryQuery } from './useBoundaryQuery'
 import { useClockedIn } from './WhoIsHere'
 
 const copy = mentorHomeCopy
+const mentorHomeQuery = api.mentorHome.mentorHome
 
 /** The Mentor's own sign-up mutations (Home, Schedule and the event page share them). The server re-checks every rule. */
 export function useMentorActions(): MentorActions {
@@ -37,23 +39,15 @@ export function useMentorActions(): MentorActions {
   }), [signUp, withdraw, skip, leaveSeries, updateAnswers, respond])
 }
 
-/** The Mentor Home query and the Mentor's own sign-up actions (shared with Schedule and the Travel Lead's My schedule). */
-export function useMentorHomeData(now: number) {
-  // Queries can't read the clock: pass the time rounded down to the minute (the server still re-checks in mutations).
-  const asOf = Math.floor(now / 60_000) * 60_000
-  // "Try again" drops the subscription for one render, then subscribes again (same pattern as Parent Home).
-  const [paused, setPaused] = useState(false)
-  useEffect(() => {
-    if (!paused) return
-    const timer = window.setTimeout(() => setPaused(false), 0)
-    return () => window.clearTimeout(timer)
-  }, [paused])
-  const queries = useMemo(() => Object.fromEntries(paused ? [] : [['home', { query: api.mentorHome.mentorHome, args: { asOf } }]]), [paused, asOf])
-  const results = useQueries(queries)
+/**
+ * The Mentor Home query and the Mentor's own sign-up actions (shared with Schedule and the Travel Lead's My schedule). The query's
+ * time follows the server's `nextChangeAt`, not the clock (useBoundaryQuery); the screen's own `now` only draws it.
+ */
+export function useMentorHomeData() {
+  const { data, retry } = useBoundaryQuery<MentorHomeData>(mentorHomeQuery)
   const actions = useMentorActions()
-  const retry = useCallback(() => setPaused(true), [])
   const handlers = useMemo<MentorHomeHandlers>(() => ({ ...actions, retry }), [actions, retry])
-  return { data: results.home as MentorHomeData | Error | undefined, handlers }
+  return { data, handlers }
 }
 
 // Dismissed pinned messages are remembered on this device per signed-in user, by id and pin time only (no message text), newest 50.
@@ -91,8 +85,8 @@ export function PinnedBanner({ userId }: { userId: string }) {
 /** Mentor Home: the Home query (mentorHome.mentorHome), Who's here now (mentorClockedIn.mySubteamClockedIn) and the pinned banner. */
 export function MentorHome({ name, userId, email }: { name: string; userId: string; email?: string }) {
   const now = useNow()
-  const { data, handlers } = useMentorHomeData(now)
-  const here = useClockedIn(now)
+  const { data, handlers } = useMentorHomeData()
+  const here = useClockedIn()
   return <MentorHomeView name={name} now={now} data={data} handlers={handlers} here={here} email={email} banner={<PinnedBanner key={userId} userId={userId} />} />
 }
 
@@ -103,8 +97,8 @@ export function MentorHome({ name, userId, email }: { name: string; userId: stri
 export function TravelLeadSchedule() {
   const id = useId()
   const now = useNow()
-  const { data, handlers } = useMentorHomeData(now)
-  const here = useClockedIn(now)
+  const { data, handlers } = useMentorHomeData()
+  const here = useClockedIn()
   return <section aria-labelledby={id} className="mb-6 flex min-w-0 flex-col gap-3 font-sans text-vs-text md:max-w-[720px]">
     <h2 id={id} className="m-0!">{copy.mySchedule}</h2>
     <MentorHomeBlocks now={now} data={data} handlers={handlers} here={here} />
@@ -114,8 +108,7 @@ export function TravelLeadSchedule() {
 /** About you, in the Mentor's More menu: their subteams, Edit my profile and Team report. */
 export function MentorAboutYou({ onNavigate, className }: { onNavigate: () => void; className?: string }) {
   const id = useId()
-  const now = useNow()
-  const { data } = useMentorHomeData(now)
+  const { data } = useMentorHomeData()
   const subteams = data === undefined ? copy.about.loading : data instanceof Error ? null : subteamsLine(data.subteams)
   return <section aria-labelledby={id} className={className}>
     <h3 id={id}>{copy.about.title}</h3>

@@ -5,6 +5,7 @@ import { internal } from "./_generated/api";
 import { activeSeason, requireRole, viewer } from "./lib/access";
 import { buildDayFromTitle, discoverReportMember, invalidateAttendanceSession, projectAttendanceMember, requiredForSession, outreachForSession } from "./lib/attendanceReports";
 import { updateSessionAggregate } from "./lib/reportAggregates";
+import { rebuildStudentTotals, startStudentTotals, totalsFill, TOTALS_FILL_STUDENTS } from "./lib/attendanceTotals";
 
 const phase=v.union(v.literal("originals"),v.literal("corrections"),v.literal("verify"));
 const cursor=v.union(v.string(),v.null());
@@ -64,7 +65,9 @@ export const start=mutation({
     if(previous?.state==="running")return previous._id;
     const id=previous?previous._id:await ctx.db.insert("attendanceReportBackfills",{seasonId:season._id,state:"running",cursor:null,processed:0,updatedAt:Date.now()});
     if(previous)await ctx.db.patch(id,{state:"running",cursor:null,processed:0,updatedAt:Date.now(),lastError:undefined});
-    await ctx.scheduler.runAfter(0,internal.attendanceReportMaintenance.continueSeason,{backfillId:id,expectedCursor:null});return id;
+    await ctx.scheduler.runAfter(0,internal.attendanceReportMaintenance.continueSeason,{backfillId:id,expectedCursor:null});
+    // Recalculate also rebuilds the per-student hours from the summaries; until that is done the spreadsheet sums the summaries itself.
+    await startStudentTotals(ctx,"running");return id;
   },
 });
 
@@ -87,6 +90,28 @@ export const processSeasonPage=internalMutation({
       for(const session of page.page)await invalidateAttendanceSession(ctx,session._id);
       await ctx.db.patch(state._id,{state:page.isDone?"complete":"running",cursor:page.isDone?null:page.continueCursor,processed:state.processed+page.page.length,updatedAt:Date.now()});
       if(!page.isDone)await ctx.scheduler.runAfter(0,internal.attendanceReportMaintenance.continueSeason,{backfillId:state._id,expectedCursor:page.continueCursor});
+    return null;
+  },
+});
+
+/**
+ * One step of the per-student clocked-time fill (attendanceStudentTotals): a few students, each replaced by the sum of its summaries. Started by
+ * the scheduled spreadsheet update (ensureStudentTotals) and by Recalculate attendance; nobody runs it by hand. A step scheduled by an older or
+ * duplicate chain finds a different cursor and stops.
+ */
+export const continueStudentTotals=internalMutation({
+  args:{expectedCursor:cursor},returns:v.null(),
+  handler:async(ctx,args):Promise<null>=>{
+    const fill=await totalsFill(ctx);
+    if(!fill||fill.state==="complete"||fill.cursor!==args.expectedCursor)return null;
+    const page=await ctx.db.query("students").paginate({numItems:TOTALS_FILL_STUDENTS,cursor:fill.cursor});
+    let found=0;
+    for(const student of page.page)if(await rebuildStudentTotals(ctx,student))found++;
+    // A finished week of projections should leave nothing to correct: a count here means some write to the summaries bypassed the projection.
+    // Logged by each step, so a check that stops partway still leaves a trace.
+    if(fill.state==="checking"&&found>0)console.warn("Attendance totals were different from the attendance records and were corrected",{students:found});
+    await ctx.db.patch(fill._id,{state:page.isDone?"complete":fill.state,cursor:page.isDone?null:page.continueCursor,processed:fill.processed+page.page.length,corrected:fill.corrected+found,updatedAt:Date.now()});
+    if(!page.isDone)await ctx.scheduler.runAfter(0,internal.attendanceReportMaintenance.continueStudentTotals,{expectedCursor:page.continueCursor});
     return null;
   },
 });

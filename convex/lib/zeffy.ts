@@ -1,6 +1,11 @@
 export interface ZeffyCampaign { id: string; url: string; title: string; category: string; currency: string }
 export interface ZeffyPayment { id: string; created: number; amount: number; currency: string; status: string; type: string; refund_status: string; refund_count: number; has_dispute: boolean; campaign_id: string; campaign_type: string; campaign_category: string; items: Array<{ type: string; amount: number; currency: string }> }
 
+/**
+ * Students store this function's result as fundraiserLinkKey (see zeffyLinkKey in lib/zeffyLinks.ts) so a Zeffy check
+ * finds a page's student by index. If these rules change, the stored keys are stale: clear them in the same release so
+ * keyLegacyLinks (zeffy.ts) re-keys students on the next checks.
+ */
 export function canonicalZeffyUrl(value: string): string | null {
   try {
     const url = new URL(value.trim());
