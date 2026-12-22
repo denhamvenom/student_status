@@ -12,8 +12,13 @@ const MAX_DEVICES = 10;
 
 /** Network calls running at once in a batch. */
 const SEND_CONCURRENCY = 20;
-/** One silent push service must not hold up the rest: 50 people with 10 devices each stay under 5 minutes, half the action limit. */
-const SEND_TIMEOUT_MS = 10_000;
+/** Ends a connection that goes silent. It does not cover a response that drips bytes or is cut off, which web-push never settles. */
+const SOCKET_TIMEOUT_MS = 10_000;
+/**
+ * Hard limit for one send, whatever the push service does. The largest batch (50 people with 10 devices each, 20 at once) is
+ * 25 rounds of 15 seconds, so at most 6 minutes 15 seconds of sending: below the 10-minute action limit.
+ */
+const SEND_LIMIT_MS = 15_000;
 
 const pushItem = v.object({
   notificationId: v.id("notifications"),
@@ -22,6 +27,13 @@ const pushItem = v.object({
   payload: v.object({ title: v.string(), body: v.string(), url: v.string(), category: notificationCategoryValidator, tag: v.string(), badgeCount: v.number(), notificationId: v.id("notifications") }),
 });
 type PushItem = Infer<typeof pushItem>;
+
+/** Settles with the send, or rejects at the hard limit. The race keeps handling the send, so a late rejection is never unhandled. */
+async function withinLimit<T>(send: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Web Push send took too long.")), SEND_LIMIT_MS); });
+  try { return await Promise.race([send, limit]); } finally { clearTimeout(timer); }
+}
 
 /** Sends every item to its devices and reports once. A device, payload or person that fails never stops the others. */
 async function sendItems(ctx: ActionCtx, items: PushItem[]) {
@@ -44,9 +56,9 @@ async function sendItems(ctx: ActionCtx, items: PushItem[]) {
       }
       sends.push(async () => {
         try {
-          await webpush.sendNotification({ endpoint, keys: { p256dh, auth } }, body, {
-            TTL: TTL_SECONDS, urgency: item.urgent ? "high" : "normal", timeout: SEND_TIMEOUT_MS, vapidDetails: { subject, publicKey, privateKey },
-          });
+          await withinLimit(webpush.sendNotification({ endpoint, keys: { p256dh, auth } }, body, {
+            TTL: TTL_SECONDS, urgency: item.urgent ? "high" : "normal", timeout: SOCKET_TIMEOUT_MS, vapidDetails: { subject, publicKey, privateKey },
+          }));
           results[index].succeededEndpoints.push(endpoint);
         } catch (error) {
           const status = (error as { statusCode?: number }).statusCode;

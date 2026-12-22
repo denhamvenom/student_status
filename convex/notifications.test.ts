@@ -138,7 +138,9 @@ describe("subscriptions", () => {
   it("delivery without VAPID configuration marks the notification skipped", async () => {
     vi.setSystemTime(OPEN_NOW);
     const f = await fixture();
+    await f.a.mutation(api.push.saveSubscription, sub("https://fcm.googleapis.com/fcm/send/1"));
     const [id] = await f.t.run(ctx => notifyUsers(ctx, { ...base, userIds: [f.ids.a] }));
+    expect((await f.t.run(ctx => ctx.db.get(id)))?.pushStatus).toBe("pending");
     await f.t.mutation(internal.push.deliver, { notificationId: id });
     expect((await f.t.run(ctx => ctx.db.get(id)))?.pushStatus).toBe("skipped");
   });

@@ -15,7 +15,8 @@ import { chicagoDayStart, formatDate, formatDateTime, useCoarseNow } from './tim
 
 /**
  * The requests waiting for this Coach; undefined while loading. The menu badge, the Home notice and the requests page share
- * one live query: its argument changes once a day, and requests that expired since are hidden here by the coarse clock.
+ * one live query: its argument changes once a day, and requests that expired since are hidden here by the
+ * coarse clock, less than 10 minutes after they expire (see useCoarseNow).
  */
 export function usePendingRequests(): AssistantPendingRequestSummary[] | undefined {
   const now = useCoarseNow()

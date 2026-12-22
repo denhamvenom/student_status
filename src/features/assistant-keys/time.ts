@@ -11,6 +11,7 @@ const roundDown = (stepMs: number) => Math.floor(Date.now() / stepMs) * stepMs
 /**
  * The browser's clock, rounded down to a step. Queries cannot read the clock, so the screen passes it in.
  * Rounding keeps every part of the screen on the same value, so they share one live query.
+ * The value can be almost two steps old: it is rounded down, and the timer starts when the screen opens.
  */
 export function useCoarseNow(stepMs = 5 * 60 * 1000): number {
   const [now, setNow] = useState(() => roundDown(stepMs))

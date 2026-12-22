@@ -52,7 +52,7 @@ async function deliverNotifications(ctx: MutationCtx, notificationIds: Id<"notif
       if (item) items.push(item);
     } catch (error) {
       // One person's bad data must not stop the others in the batch.
-      console.error(`Push for notification ${notificationId} could not be prepared.`, error);
+      console.error(`Push for notification ${notificationId} could not be prepared: ${error instanceof Error ? error.message : "unknown error"}`);
       await ctx.db.patch(notificationId, { pushStatus: "failed" });
     }
   }

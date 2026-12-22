@@ -164,6 +164,28 @@ describe("notification fan-out", () => {
     expect((await f.t.run(ctx => ctx.db.query("pushSubscriptions").collect())).map(device => device.endpoint)).toEqual([endpointOf(8)]);
   });
 
+  it("a send that never settles, or fails only after its limit, does not hold up the others", async () => {
+    const f = await fixture(4, 4);
+    network.mockImplementation(device => {
+      if (device.endpoint === endpointOf(0)) return new Promise(() => {});
+      // Too late to count: neither a dead device nor an unhandled rejection (Vitest fails the run on one).
+      if (device.endpoint === endpointOf(1)) return new Promise((_, reject) => { setTimeout(() => reject(Object.assign(new Error("Gone"), { statusCode: 410 })), 20_000); });
+      return Promise.resolve({ statusCode: 201, body: "", headers: {} });
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await f.notify();
+    await vi.waitFor(() => expect(network).toHaveBeenCalledTimes(4), { timeout: 4_000 });
+    expect((await f.rows()).map(row => row.pushStatus)).toEqual(["pending", "pending", "pending", "pending"]);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.waitFor(async () => expect((await f.rows()).map(row => row.pushStatus)).toEqual(["failed", "failed", "sent", "sent"]), { timeout: 4_000 });
+    // Reported by the send itself, long before the 15-minute stuck check.
+    expect(Date.now() - OPEN_NOW).toBeLessThan(60_000);
+    await f.finish();
+    warn.mockRestore();
+    expect((await f.rows()).map(row => row.pushStatus)).toEqual(["failed", "failed", "sent", "sent"]);
+    expect(await f.t.run(ctx => ctx.db.query("pushSubscriptions").collect())).toHaveLength(4);
+  });
+
   it("rows whose send never reports end as failed after 15 minutes", async () => {
     const f = await fixture(2, 2);
     const ids = await f.notify();

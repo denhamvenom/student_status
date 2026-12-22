@@ -42,7 +42,7 @@ describe('requests waiting for the Coach', () => {
     expect(new Set(args)).toEqual(new Set([Date.parse('2026-10-14T05:00:00Z')]))
   })
 
-  it('an expired request leaves the badge and the list within five minutes, and a new one appears', () => {
+  it('an expired request leaves the badge and the list at the next clock step, and a new one appears', () => {
     server = [request('old', START + 12 * MINUTE), request('kept', START + 24 * 60 * MINUTE)]
     expect(show(AssistantNavBadge)).toContain('aria-hidden="true">2<')
     expect(page()).toContain('Preview old')
