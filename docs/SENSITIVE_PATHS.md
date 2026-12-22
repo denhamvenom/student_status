@@ -53,7 +53,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/sheetExports.ts`, `convex/sheetExportActions.ts`, `convex/sheetArchiveActions.ts` | `GOOGLE_SHEETS_EXPORT_ENABLED`; `GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL` / `_PRIVATE_KEY` (secret) | sheetExports.ts:28,29,516, sheetExportActions.ts:48,156, sheetArchiveActions.ts:22 |
 | `convex/lib/parentInviteEmail.ts` | `PARENT_INVITE_EMAIL_ENABLED`, `RESEND_API_KEY` (secret), `PARENT_INVITE_EMAIL_FROM`, `PARENT_INVITE_EMAIL_REPLY_TO`, `PARENT_INVITE_APP_ORIGIN`, `SITE_URL` | :7-11, :18 |
 | `convex/zeffy.ts`, `convex/zeffyActions.ts` | `ZEFFY_API_KEY` (secret) | zeffy.ts:19,32,47,64; zeffyActions.ts:40 |
-| `convex/push.ts`, `convex/pushNode.ts` | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (secret), `VAPID_SUBJECT` | push.ts:17,104; pushNode.ts:22 |
+| `convex/push.ts`, `convex/pushNode.ts` | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (secret), `VAPID_SUBJECT` | push.ts:20,181; pushNode.ts:30 |
 | `convex/lib/timeclockPin.ts` | `TIMECLOCK_OPERATOR_PIN` (secret) | :23 |
 | `convex/lib/maintenanceAccess.ts` | `SIGN_IN_MAINTENANCE_COACH_EMAIL` | :6 |
 | `convex/lib/permissionSigningMode.ts` | `PERMISSION_REAL_SIGNING_ENABLED`, `PERMISSION_REAL_SIGNING_CLOUD_URL`, `CONVEX_CLOUD_URL` | :32-34 |
@@ -112,7 +112,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/eventCalendar.ts`, `calendar.ts`, `eventSeries.ts`, `eventSeriesCalendar.ts` (under `convex/`) | Google Calendar read/write (write only on prod + flag) | eventCalendar.ts:63 `writeEnabled`; fetch eventCalendar.ts:171-516, eventSeriesCalendar.ts:46-409, eventSeries.ts:724,780 |
 | `convex/lib/googleSheets.ts`, `sheetExports.ts`, `sheetExportActions.ts`, `sheetExportData.ts`, `sheetArchive.ts`, `sheetArchiveActions.ts`, `lib/sheet*.ts`, `lib/driveLinks.ts` | Google Sheets/Drive team reports (hourly) | googleSheets.ts:45; crons.ts:19 |
 | `convex/parentEmailAuth.ts`, `parentInviteEmail.ts`, `adultInviteEmail.ts`, `adminContact.ts`, `coachContact.ts`, `lib/parentInviteEmail.ts` | Resend email (`https://api.resend.com/emails`) | parentEmailAuth.ts:197, parentInviteEmail.ts:88, adultInviteEmail.ts:104, adminContact.ts:120, coachContact.ts:124 |
-| `convex/pushNode.ts`, `push.ts`, `lib/pushEndpoint.ts`, `lib/notify.ts` | Web push (`web-push`, node action) | pushNode.ts:1-2,42 |
+| `convex/pushNode.ts`, `push.ts`, `lib/pushEndpoint.ts`, `lib/notify.ts` | Web push (`web-push`, node action) | pushNode.ts:1-2,47 |
 | `convex/zeffyActions.ts` | Zeffy API pull | :7, :45 |
 | `wrangler.jsonc`, `apps/timeclock/wrangler.jsonc`, `apps/media/wrangler.jsonc`, `public/_headers`, `apps/timeclock/public/_headers`, `apps/media/headers.ts` | Cloudflare deploy config and security headers/CSP | - |
 

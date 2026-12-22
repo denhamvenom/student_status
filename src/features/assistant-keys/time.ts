@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { chicagoDateString, chicagoMidnight } from '../../../shared/chicago-time'
 
 const dateFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'America/Chicago' })
 const dateTimeFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Chicago' })
@@ -19,3 +20,6 @@ export function useCoarseNow(stepMs = 5 * 60 * 1000): number {
   }, [stepMs])
   return now
 }
+
+/** Midnight in Chicago at the start of the day containing `ms`: a query argument that stays the same all day. */
+export const chicagoDayStart = (ms: number) => chicagoMidnight(chicagoDateString(ms))
