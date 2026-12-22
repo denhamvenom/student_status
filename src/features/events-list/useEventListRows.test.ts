@@ -9,13 +9,13 @@ const listArgs: unknown[] = []
 let pageAnswer: unknown
 let listAnswer: unknown
 vi.mock('convex/react', () => ({
-  useQueries: (queries: Record<string, { query: unknown; args: unknown }>) => { requests.push(queries); return Object.keys(queries).length ? { page0: pageAnswer } : {} },
+  useQueries: (queries: Record<string, { query: unknown; args: unknown }>) => { requests.push(queries); return Object.fromEntries(Object.keys(queries).map(key => [key, pageAnswer])) },
   useQuery: (_query: unknown, args: unknown) => { listArgs.push(args); return args === 'skip' ? undefined : listAnswer },
 }))
 
 const { useEventListRows } = await import('./useEventListRows')
 const nameOf = (request: { query: unknown }) => getFunctionName(request.query as Parameters<typeof getFunctionName>[0])
-const pageRequests = () => requests.filter(request => request.page0).map(request => request.page0)
+const pageRequests = () => requests.flatMap(request => Object.values(request))
 
 const row = (id: string, startsAt: number) => ({ event: { _id: id, startsAt }, participation: null })
 const page = (rows: ReturnType<typeof row>[]) => ({ rows, nextAfter: null, cut: false })
@@ -68,7 +68,7 @@ describe('Events list page queries', () => {
   it('hands useQueries the same object on every re-render (a new one each render would never settle)', () => {
     pageAnswer = page([row('a', 10)])
     render('coach')
-    const staff = requests.filter(request => request.page0)
+    const staff = requests.filter(request => Object.keys(request).length > 0)
     expect(staff.length).toBeGreaterThanOrEqual(3)
     expect(new Set(staff).size).toBe(1)
   })

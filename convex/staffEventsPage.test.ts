@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-// Efficiency plan P2-10b: the Coach, Travel Lead and Mentor Events list reads a 60-day window and pages beyond it
+// Efficiency plan P2-10b: the Coach and Travel Lead Events list reads a 60-day window and pages beyond it
 // (app.staffEventsPage), with the same rows as app.listEvents for each role. Synthetic data only.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTest } from "../testUtils";
@@ -139,6 +139,54 @@ describe("staff Events list pages", () => {
   it.each(["student", "parent"] as const)("is refused to a %s", async who => {
     const f = await fixture();
     await expect(f[who].query(api.app.staffEventsPage, { asOfDay: DAY })).rejects.toThrow("staff");
+  });
+
+  // A Mentor's rows are an exact list of keys: no fee, no creator, no Calendar state, whichever query they come from.
+  it.each(["listEvents", "staffEventsPage"] as const)("gives a Mentor only the minimized event from app.%s", async name => {
+    const f = await fixture();
+    await f.t.run(ctx => f.insert(ctx, "Synced event", NOW + DAY_MS, { feeCents: 4500, calendarEventId: "synthetic-calendar-id", calendarSyncState: "synced", calendarEtag: "synthetic-etag", calendarRevision: 3, onsite: true }));
+    const rows = name === "listEvents" ? await f.mentor.query(api.app.listEvents, {}) : (await f.mentor.query(api.app.staffEventsPage, { asOfDay: DAY })).rows;
+    expect(rows).toHaveLength(1);
+    expect(Object.keys(rows[0]).sort()).toEqual(["event", "participation"]);
+    expect(Object.keys(rows[0].event).sort()).toEqual(["_id", "cancelled", "destination", "endsAt", "enrollmentState", "locationType", "mediaSupportRequested", "name", "onsite", "startsAt", "type"]);
+  });
+
+  /** A Parent with a staff grant, in a session where they chose to act as `acting` (or chose nothing). */
+  async function parentWithGrant(f: Fixture, grant: "mentor" | "travelLead", acting: "mentor" | "travelLead" | null) {
+    const ids = await f.t.run(async ctx => {
+      const email = "staff-grant@example.invalid";
+      const userId = await ctx.db.insert("users", { email });
+      const appUserId = await ctx.db.insert("appUsers", { authUserId: userId, email, name: "Synthetic staff-grant", role: "parent", parentStaffAccess: grant, travelLead: false, financialEdit: false, active: true });
+      const sessionId = await ctx.db.insert("authSessions", { userId, expirationTime: NOW + DAY_MS });
+      if (acting) await ctx.db.insert("operatingRoles", { sessionId, userId: appUserId, role: acting, accessRevision: 0 });
+      return { userId, sessionId };
+    });
+    return f.t.withIdentity({ subject: `${ids.userId}|${ids.sessionId}` });
+  }
+
+  it.each([
+    ["a Mentor grant acting as Mentor", "mentor", "mentor", false],
+    ["a Travel Lead grant acting as Mentor", "travelLead", "mentor", false],
+    ["a Travel Lead grant acting as Travel Lead", "travelLead", "travelLead", true],
+  ] as const)("gives a Parent with %s the rows of that role", async (_label, grant, acting, full) => {
+    const f = await fixture();
+    await f.t.run(ctx => f.insert(ctx, "Team night", NOW + DAY_MS, { feeCents: 4500 }));
+    const viewer = await parentWithGrant(f, grant, acting);
+    const [row] = (await viewer.query(api.app.staffEventsPage, { asOfDay: DAY })).rows;
+    expect("createdBy" in row).toBe(full);
+    expect("feeCents" in row.event).toBe(full);
+  });
+
+  it("is refused to a Parent with a staff grant and no role chosen", async () => {
+    const f = await fixture();
+    const viewer = await parentWithGrant(f, "travelLead", null);
+    await expect(viewer.query(api.app.staffEventsPage, { asOfDay: DAY })).rejects.toThrow("staff");
+  });
+
+  it.each(["coach", "travel", "mentor"] as const)("is refused to a deactivated %s account", async who => {
+    const f = await fixture();
+    await f.t.run(ctx => ctx.db.patch(f.ids[who].appUserId, { active: false }));
+    await expect(f[who].query(api.app.staffEventsPage, { asOfDay: DAY })).rejects.toThrow("inactive");
   });
 
   it("refuses a signed-out caller", async () => {

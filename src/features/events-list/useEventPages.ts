@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQueries } from 'convex/react'
-import type { FunctionReference } from 'convex/server'
+import { getFunctionName, type FunctionReference } from 'convex/server'
 import { chicagoDateKey } from '../student-home/format'
 import { useNow } from '../student-home/useNow'
 
@@ -12,6 +12,10 @@ export type EventPages<Row> =
   | { state: 'loading' }
   /** The first page failed, for example on a backend from before the page query: the list falls back to app.listEvents. */
   | { state: 'unavailable' }
+  /**
+   * `more`: later events are not loaded yet ("Show more events"). `loadingMore`: pages are loading, and the rows on screen are
+   * the last ones that answered; `showMore` does nothing until they do. `moreFailed`: a page after the first failed.
+   */
   | { state: 'ready'; rows: Row[]; more: boolean; loadingMore: boolean; moreFailed: boolean; cut: boolean; showMore: () => void }
 
 const NO_PAGES: readonly number[] = []
@@ -36,6 +40,10 @@ export function eventPageArgs<Base extends { asOfDay: string }>(base: Base, afte
  * events" adds the next page. Every page stays subscribed, so rows stay live. Pages start over when the Chicago day or `key`
  * (the chosen student, for a Parent) changes. `extra` holds the query's other arguments and must be stable (a constant or
  * memoized) for the same `key`.
+ *
+ * Changing a page's arguments makes Convex answer `undefined` until the server replies ("Show more events" bounds the page that
+ * was last, and a new day changes every page). So the pages that last answered stay subscribed, and on screen, until the new
+ * ones answer; they are only ever reused for the same query and `key`.
  */
 export function useEventPages<Page extends EventPageShape>(
   query: FunctionReference<'query', 'public', { asOfDay: string; after?: number; through?: number }, Page>,
@@ -49,17 +57,29 @@ export function useEventPages<Page extends EventPageShape>(
   const [later, setLater] = useState<{ scope: string; afters: readonly number[]; clicked: number }>({ scope, afters: NO_PAGES, clicked: 0 })
   const afters = later.scope === scope ? later.afters : NO_PAGES
   const clicked = later.scope === scope ? later.clicked : 0
+  const name = getFunctionName(query)
+  const wanted = useMemo(() => eventPageArgs({ asOfDay, ...extra }, afters), [asOfDay, extra, afters])
+  // The page arguments that last answered in full, for this query and key.
+  const [settled, setSettled] = useState<{ name: string; key: string; args: readonly object[] } | null>(null)
+  const held = settled && settled.name === name && settled.key === key ? settled.args : null
+  const heldDiffers = !!held && JSON.stringify(held) !== JSON.stringify(wanted)
+  const extraHeld = heldDiffers ? held : null
   const queries = useMemo(() => {
     const request: Parameters<typeof useQueries>[0] = {}
     if (!enabled) return request
-    eventPageArgs({ asOfDay, ...extra }, afters).forEach((args, index) => { request[`page${index}`] = { query, args } })
+    // Keyed by the arguments, so an unchanged page keeps its subscription.
+    for (const args of [...wanted, ...(extraHeld ?? [])]) request[JSON.stringify(args)] = { query, args: args as Record<string, never> }
     return request
-  }, [enabled, query, asOfDay, extra, afters])
+  }, [enabled, query, wanted, extraHeld])
   const results = useQueries(queries) as Record<string, Page | Error | undefined>
-  const pages = [undefined, ...afters].map((_, index) => results[`page${index}`])
-  const first = pages[0]
-  const last = pages[pages.length - 1]
-  const nextAfter = last && !(last instanceof Error) ? last.nextAfter : null
+  const read = (args: object) => results[JSON.stringify(args)]
+  const wantedPages = wanted.map(read)
+  const first = wantedPages[0]
+  const answered = enabled && !(first instanceof Error) && wantedPages.every(page => page !== undefined)
+  // Set during render, so React renders again before painting and never shows a gap.
+  if (answered && (!held || heldDiffers)) setSettled({ name, key, args: wanted })
+  const last = wantedPages[wantedPages.length - 1]
+  const nextAfter = answered && last && !(last instanceof Error) ? last.nextAfter : null
   const addPage = useCallback((byClick: boolean) => {
     if (nextAfter === null) return
     setLater(previous => {
@@ -75,11 +95,15 @@ export function useEventPages<Page extends EventPageShape>(
   const autoMore = enabled && lastEmpty && nextAfter !== null && afters.length - clicked < AUTO_EMPTY_PAGES
   useEffect(() => { if (autoMore) addPage(false) }, [autoMore, addPage])
   if (!enabled) return { state: 'off' }
-  if (first === undefined) return { state: 'loading' }
   if (first instanceof Error) return { state: 'unavailable' }
-  const loaded = pages.filter((page): page is Page => !!page && !(page instanceof Error))
+  const shown = answered ? wantedPages : (held ?? []).map(read)
+  const shownFirst = shown[0]
+  if (!shownFirst || shownFirst instanceof Error) return { state: 'loading' }
+  const shownLast = shown[shown.length - 1]
+  const loaded = shown.filter((page): page is Page => !!page && !(page instanceof Error))
   // A few hundred rows at most, so they are merged on each render: without repeats and soonest first.
   const seen = new Set<string>()
   const rows = loaded.flatMap(page => page.rows).filter(row => !seen.has(row.event._id) && !!seen.add(row.event._id)).sort((a, b) => a.event.startsAt - b.event.startsAt)
-  return { state: 'ready', rows, more: nextAfter !== null && !autoMore, loadingMore: last === undefined || autoMore, moreFailed: last instanceof Error, cut: loaded.some(page => page.cut), showMore }
+  const more = !!shownLast && !(shownLast instanceof Error) && shownLast.nextAfter !== null
+  return { state: 'ready', rows, more, loadingMore: !answered || autoMore, moreFailed: shown.slice(1).some(page => page instanceof Error), cut: loaded.some(page => page.cut), showMore }
 }

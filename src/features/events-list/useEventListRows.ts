@@ -9,9 +9,9 @@ const qListEvents = api.app.listEvents
 export type EventListRow = FunctionReturnType<typeof qListEvents>[number] | FamilyEventRow
 
 /**
- * Where the Events list gets its rows. Students and Parents read app.familyEventsPage; Coaches, Travel Leads and Mentors read
- * app.staffEventsPage (both page by page). If the first page fails (a backend from before the page queries, between a site
- * publish and the backend deploy), the list falls back to app.listEvents, which stays available for that. `undefined` while loading.
+ * Where the Events list gets its rows. Students and Parents read app.familyEventsPage; Coaches and Travel Leads read
+ * app.staffEventsPage (both page by page; Mentors have no Events screen). If the first page fails (a backend from before the
+ * page queries, between a site publish and the backend deploy), the list falls back to app.listEvents. `undefined` while loading.
  */
 export function useEventListRows(role: 'student' | 'parent' | 'coach' | 'mentor' | undefined, studentId: Id<'students'> | null) {
   const family = role === 'student' || role === 'parent'

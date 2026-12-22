@@ -61,9 +61,9 @@ export const listEvents = query({
 });
 
 /**
- * The current event list for this viewer (the signed-in viewer, or an assistant key's Coach). The staff Events screen moved to
- * the windowed `app.staffEventsPage` (efficiency plan P2-10b); this stays unchanged for one release for cached clients, Home,
- * the event pickers and the assistant connector.
+ * The current event list for this viewer (the signed-in viewer, or an assistant key's Coach). The Coach and Travel Lead Events
+ * list reads the windowed `app.staffEventsPage` (efficiency plan P2-10b). `app.listEvents` stays: event pickers, Home's
+ * older-backend fallback and the assistant connector use it.
  */
 export async function listEventsFor(ctx: QueryCtx, user: Doc<"appUsers">) {
     const season = await activeSeason(ctx);
@@ -79,22 +79,24 @@ export async function listEventsFor(ctx: QueryCtx, user: Doc<"appUsers">) {
     return studentListRows(await studentEventViews(ctx, student, events));
 }
 
-/** A Coach, Travel Lead or Mentor: the roles whose Events list shows every current event (every other role is a Student or Parent). */
+/** A Coach, Travel Lead or Mentor: the roles that get every current event (every other role is a Student or Parent). */
 function isStaffListViewer(user: Doc<"appUsers">) {
   return user.role === "coach" || user.role === "mentor";
 }
 
 /**
- * The staff event-list rows, one rule for app.listEvents and app.staffEventsPage. A Mentor (not a Travel Lead) gets the Mentor
- * projection. Coach and Travel Lead get the stored event and who created it (name and role label only), read once per creator
- * and series. Rows keep the input order.
+ * The staff event-list rows, one rule for app.listEvents and app.staffEventsPage. Coach and Travel Lead get the stored event and
+ * who created it (name and role label only), read once per creator and series. Anyone else gets the Mentor projection, so the
+ * full rows need the shared staff rule. Rows keep the input order.
  */
 async function staffListRows(ctx: QueryCtx, user: Doc<"appUsers">, events: readonly Doc<"events">[]) {
-  if (user.role === "mentor" && !user.travelLead) return events.filter(x => !x.archived).map(event => ({ event: mentorEvent(event), participation: null }));
-  const caches = creatorCaches();
-  const rows = [];
-  for (const event of events) if (!event.archived) rows.push({ event, participation: null, createdBy: await eventCreatorFor(ctx, event, caches) });
-  return rows;
+  if (isCoachOrTravelLead(user)) {
+    const caches = creatorCaches();
+    const rows = [];
+    for (const event of events) if (!event.archived) rows.push({ event, participation: null, createdBy: await eventCreatorFor(ctx, event, caches) });
+    return rows;
+  }
+  return events.filter(x => !x.archived).map(event => ({ event: mentorEvent(event), participation: null }));
 }
 
 /** The browser's day, validated for an Events page (the same rule for the family and staff lists). */
@@ -165,7 +167,8 @@ export const familyEventsPage = query({
 });
 
 /**
- * The Coach, Travel Lead and Mentor Events list, one page at a time (efficiency plan P2-10b): the same paging contract as
+ * The Coach and Travel Lead Events list, one page at a time (efficiency plan P2-10b; Mentors have no Events screen, and get the
+ * same minimized rows as from app.listEvents): the same paging contract as
  * familyEventsPage (the first page is the 60-day window on the browser's Chicago day, "Show more events" sends `after`, fixed
  * `through` bounds keep loaded pages stable, `cut` reports a page that no longer fits) over the same events, with app.listEvents'
  * rows for the role (staffListRows). Access is the same as listEvents; the role comes from the server, never from an argument.

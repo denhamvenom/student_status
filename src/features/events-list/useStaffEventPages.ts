@@ -10,7 +10,7 @@ export type StaffEventPages = EventPages<StaffEventRow>
 const staffPage = api.app.staffEventsPage
 
 /**
- * The Coach, Travel Lead and Mentor Events list, page by page (app.staffEventsPage), with the same "Show more events" behaviour as
+ * The Coach and Travel Lead Events list (Mentors have none), page by page (app.staffEventsPage), with the same "Show more events" behaviour as
  * the Student and Parent list. If the first page fails (a backend from before staffEventsPage) the state is `unavailable` and the
  * screen falls back to app.listEvents.
  */
