@@ -29,7 +29,7 @@ Owner-approved October 26–27 for the redesigned Student Home. Strings live in 
 
 ## Events list and Home events window (December 18)
 
-Students and Parents (efficiency plan P1-5, owner decision D-11). The Events list shows events starting in the next 60 days (and those under way) first, then more on request; Home reads the same 60 days plus every later one-off event (not repeating meetings). Strings live in `src/lib/live-copy.ts` (`events`) and `src/features/student-home/copy.ts` (`agenda.cut`).
+Students and Parents (efficiency plan P1-5, owner decision D-11); Coaches, Travel Leads and Mentors get the same paging and wording on their Events list (P2-10b). The Events list shows events starting in the next 60 days (and those under way) first, then more on request; Home reads the same 60 days plus every later one-off event (not repeating meetings). Strings live in `src/lib/live-copy.ts` (`events`) and `src/features/student-home/copy.ts` (`agenda.cut`).
 
 | Place | Words | Avoid |
 |---|---|---|
