@@ -15,6 +15,9 @@ export const mediaAssetErrorCodeValidator = v.union(
   v.literal("location_found"), v.literal("upload_expired"), v.literal("storage"), v.literal("network"), v.literal("unknown"),
 );
 export type MediaAssetErrorCode = "type_not_allowed" | "too_large" | "size_mismatch" | "bad_header" | "metadata_found" | "location_found" | "upload_expired" | "storage" | "network" | "unknown";
+/** Where an image or video variant is published (IMPLEMENTATION.md 4, `mediaVariants.target`). */
+export const mediaVariantTargetValidator = v.union(v.literal("ig_feed"), v.literal("ig_story"), v.literal("ig_reel"), v.literal("fb_reel"), v.literal("fb_photo"), v.literal("fb_story"));
+export type MediaVariantTarget = "ig_feed" | "ig_story" | "ig_reel" | "fb_reel" | "fb_photo" | "fb_story";
 export const uploadSessionStateValidator = v.union(v.literal("uploading"), v.literal("completing"), v.literal("done"), v.literal("aborted"));
 
 /** The six directory groups (IMPLEMENTATION.md 4, `directoryOrgs.category`). Keep in step with DIRECTORY_CATEGORIES in mediaFields.ts. */

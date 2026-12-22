@@ -156,6 +156,8 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 export type R2Client = {
   createMultipartUpload(key: string, contentType: string): Promise<string>;
   listParts(key: string, uploadId: string): Promise<R2Part[]>;
+  /** One part sent by the server itself (a copy from the team Drive), signed with the hash of these exact bytes. Returns the part's ETag. */
+  uploadPart(key: string, uploadId: string, partNumber: number, bytes: Uint8Array, signal?: AbortSignal): Promise<string>;
   completeMultipartUpload(key: string, uploadId: string, parts: ReadonlyArray<{ partNumber: number; etag: string }>): Promise<void>;
   abortMultipartUpload(key: string, uploadId: string): Promise<void>;
   /** The object size, or null when there is no such object. */
@@ -184,7 +186,7 @@ export function createR2Client(config: R2Config, deps: R2Deps = {}): R2Client {
   const objectPath = (key: string) => `/${config.bucket}/${key}`;
 
   /** One header-signed request. Returns the response; a transport error becomes `network`, an error status is mapped by the caller. */
-  async function send(method: string, key: string, query: QueryPairs, body?: string, signal?: AbortSignal, extraHeaders: Record<string, string> = {}): Promise<Response> {
+  async function send(method: string, key: string, query: QueryPairs, body?: string | Uint8Array, signal?: AbortSignal, extraHeaders: Record<string, string> = {}): Promise<Response> {
     const payloadHash = body === undefined ? EMPTY_SHA256 : await sha256Hex(body);
     const path = objectPath(key);
     const at = now(); // one clock read: the x-amz-date header and the signature must name the same second
@@ -195,7 +197,7 @@ export function createR2Client(config: R2Config, deps: R2Deps = {}): R2Client {
     const queryText = canonicalQuery(query);
     const url = `https://${host}${uriEncode(path, true)}${queryText ? `?${queryText}` : ""}`;
     try {
-      return await doFetch(url, { method, headers: { ...sendHeaders, authorization }, body, signal });
+      return await doFetch(url, { method, headers: { ...sendHeaders, authorization }, body: body instanceof Uint8Array ? buffer(body) : body, signal });
     } catch {
       // The thrown error can carry the URL. Keep nothing of it.
       throw new R2Failure("network");
@@ -266,6 +268,15 @@ export function createR2Client(config: R2Config, deps: R2Deps = {}): R2Client {
       }
       // More listing pages than any real session can have: never treat a cut-off listing as complete.
       throw new R2Failure("unknown");
+    },
+    async uploadPart(key, uploadId, partNumber, bytes, signal) {
+      if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000 || bytes.length < 1) throw new R2Failure("unknown");
+      const response = await send("PUT", key, [["partNumber", String(partNumber)], ["uploadId", uploadId]], bytes, signal);
+      await okOrFail(response);
+      const etag = response.headers.get("etag");
+      await response.body?.cancel();
+      if (!etag) throw new R2Failure("unknown");
+      return etag;
     },
     async completeMultipartUpload(key, uploadId, parts) {
       const body = `<CompleteMultipartUpload>${[...parts].sort((a, b) => a.partNumber - b.partNumber).map(part => `<Part><PartNumber>${part.partNumber}</PartNumber><ETag>${encodeXml(part.etag)}</ETag></Part>`).join("")}</CompleteMultipartUpload>`;

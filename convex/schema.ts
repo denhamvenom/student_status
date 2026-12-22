@@ -7,7 +7,7 @@ import { consentProfileV2Validator } from "./consentProfileV2Schema";
 import { adminContactTopicValidator } from "./lib/adminContact";
 import { answerValue, questionKind } from "./lib/eventSignupExtras";
 import { sheetFileKind, sheetFolder } from "./lib/sheetKinds";
-import { directoryCategoryValidator, mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaMimeTypeValidator, mediaRoleValidator, uploadSessionStateValidator } from "./lib/mediaValidators";
+import { directoryCategoryValidator, mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaVariantTargetValidator, mediaMimeTypeValidator, mediaRoleValidator, uploadSessionStateValidator } from "./lib/mediaValidators";
 import { assistantApprovalValidator, assistantJobFields, assistantRequestStatusValidator, assistantScopesValidator, assistantStoredModeValidator } from "./lib/assistantKeyValidators";
 
 const role = v.union(v.literal("coach"), v.literal("mentor"), v.literal("parent"), v.literal("student"));
@@ -508,9 +508,11 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     updatedBy: v.id("appUsers"), updatedAt: v.number(),
   }).index("by_key", ["key"]),
   /**
-   * Venom Media assets (IMPLEMENTATION.md 4). M4a creates only `source: "upload"` video rows in R2 (`backend: "r2"`).
-   * `r2Key` is server-only: never returned to a client, never logged, never in an audit row or an error.
-   * `sha256` is set by the server check, so it is unset until the asset is `ready`. `deleteAfter` is the time the sweeper acts on the row:
+   * Venom Media assets (IMPLEMENTATION.md 4). Phone uploads are `source: "upload"` video rows in R2 (`backend: "r2"`). Copies taken from the team
+   * Shared Drive are `source: "drive"`: images in Convex storage (`storageId`), videos in R2 (`r2Key`).
+   * `r2Key` and `r2UploadId` are server-only: never returned to a client, never logged, never in an audit row or an error.
+   * `r2UploadId` is set only while a Drive video is being copied into R2 (a phone upload keeps its id in `uploadSessions`).
+   * `sha256` is computed by the server, so it is unset until the asset is `ready`. `deleteAfter` is the time the sweeper acts on the row:
    * an `uploading` asset past it (its session expired and was never closed) or a `checking` asset past it is failed and its object deleted; a `failed` asset that still has `r2Key` has its object deleted.
    * A failed delete adds to `sweepFailures` and moves `deleteAfter` out with a growing wait. Every way an upload fails keeps `r2Key`
    * (a finished object may exist even when R2's answer was lost) and sets `deleteAfter` to now, so the object is deleted, not orphaned.
@@ -523,10 +525,20 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     width: v.optional(v.number()), height: v.optional(v.number()), durationMs: v.optional(v.number()),
     bytes: v.number(), sha256: v.optional(v.string()),
     backend: v.union(v.literal("convex"), v.literal("r2")),
-    storageId: v.optional(v.id("_storage")), r2Key: v.optional(v.string()),
+    storageId: v.optional(v.id("_storage")), r2Key: v.optional(v.string()), r2UploadId: v.optional(v.string()),
     state: mediaAssetStateValidator, errorCode: v.optional(mediaAssetErrorCodeValidator),
     createdBy: v.id("appUsers"), createdAt: v.number(), deleteAfter: v.optional(v.number()), sweepFailures: v.optional(v.number()),
-  }).index("by_createdBy_and_createdAt", ["createdBy", "createdAt"]).index("by_driveFileId_and_driveMd5", ["driveFileId", "driveMd5"]).index("by_state_and_deleteAfter", ["state", "deleteAfter"]),
+  }).index("by_createdBy_and_createdAt", ["createdBy", "createdAt"]).index("by_driveFileId_and_driveMd5", ["driveFileId", "driveMd5"]).index("by_state_and_deleteAfter", ["state", "deleteAfter"]).index("by_storageId", ["storageId"]),
+  /**
+   * One publishable version of an asset (IMPLEMENTATION.md 4). Image variants are canvas re-encodes kept in Convex storage (`storageId`);
+   * video variants are in R2 (`r2Key`, server-only). `sha256` is computed by the server.
+   */
+  mediaVariants: defineTable({
+    assetId: v.id("mediaAssets"), target: mediaVariantTargetValidator, origin: v.union(v.literal("canvas"), v.literal("video")),
+    storageId: v.optional(v.id("_storage")), r2Key: v.optional(v.string()),
+    mimeType: mediaMimeTypeValidator, width: v.number(), height: v.number(), bytes: v.number(), sha256: v.string(),
+    issues: v.array(v.string()), createdBy: v.id("appUsers"), createdAt: v.number(),
+  }).index("by_assetId_and_target", ["assetId", "target"]).index("by_storageId", ["storageId"]),
   /**
    * One R2 multipart upload (IMPLEMENTATION.md 6.7). `r2Key` and `r2UploadId` are server-only. `parts` holds the ETags the browser reported, as a
    * resume hint only: completion uses R2's own ListParts (A-H1). `sweepFailures` counts failed abort attempts by the sweeper.
