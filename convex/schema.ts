@@ -313,7 +313,9 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     /** Number of signups, kept in step by lib/volunteerData.ts so counts never scan signups. */
     filled: v.number(),
     removedAt: v.optional(v.number()), removedBy: v.optional(v.id("appUsers")),
-  }).index("by_jobId_and_removedAt", ["jobId", "removedAt"]).index("by_removedAt_and_startsAt", ["removedAt", "startsAt"]),
+  }).index("by_jobId_and_removedAt", ["jobId", "removedAt"]).index("by_removedAt_and_startsAt", ["removedAt", "startsAt"])
+    // Slots with times of their own that have not ended, without reading past ones (efficiency P2-3). "event" slots have no endsAt: they follow their event.
+    .index("by_seasonId_and_removedAt_and_endsAt", ["seasonId", "removedAt", "endsAt"]),
   volunteerSignups: defineTable({
     slotId: v.id("volunteerSlots"), jobId: v.id("volunteerJobs"), userId: v.id("appUsers"), createdAt: v.number(),
     /** Set when a Coach or Travel Lead added this Parent by hand. */

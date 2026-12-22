@@ -91,7 +91,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/travel.ts`, `convex/rooms.ts`, `convex/lib/transportation.ts` | Travel, rooming, drivers (minors' locations) | - |
 | `convex/setupWizard.ts`, `firstRegistration.ts`, `studentHome.ts`, `app.ts`, `workflowSummaries.ts`, `admin.ts` (under `convex/`) | Wizards and home queries returning PII | medical/emergency grep hits |
 | `convex/retentionReview.ts`, `convex/retentionSchema.ts`, `convex/lib/retention.ts` | Data-retention review / deletion | - |
-| `convex/volunteer.ts`, `convex/volunteerStaff.ts`, `convex/lib/volunteerData.ts`, `convex/lib/volunteerSlots.ts` | Volunteer sign-ups (parent names/contact) | `src/features/volunteer` uses `api.volunteer`, `api.volunteerStaff` |
+| `convex/volunteer.ts`, `convex/volunteerStaff.ts`, `convex/lib/volunteerData.ts`, `convex/lib/volunteerSlots.ts`, `convex/lib/volunteerUpcoming.ts` | Volunteer sign-ups (parent names/contact) | `src/features/volunteer` uses `api.volunteer`, `api.volunteerStaff` |
 | `convex/media/directory.ts` | Media contact directory (`list`, `search`, `upsert`, `archive`, `verify`) | :59-287 |
 | `src/lib/field-trip-pdf.ts`, `src/ConsentProfileV2Form.tsx`, `src/CoachStudentRecord.tsx`, `src/lib/adult-invite-csv.ts`, `shared/adult-invite-rows.ts` | Client PII rendering, consent PDF, CSV import | - |
 
