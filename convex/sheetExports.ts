@@ -4,6 +4,7 @@ import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { env, internalMutation, internalQuery, query, mutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { audit, isCoachOrTravelLead, requireRole, viewer } from "./lib/access";
+import { ensureStudentTotals } from "./lib/attendanceTotals";
 import { EVENT_DAYS_AHEAD, MAX_FILES_PER_RUN, eventKindApplies, eventQualifies, eventRefreshable, eventWindowEnds } from "./lib/sheetEvents";
 import { folderVisible, sheetFileKind, sheetFolder, type SheetFileKind, type SheetFolder } from "./lib/sheetKinds";
 import { readySheetKinds, sheetKind } from "./lib/sheetRegistry";
@@ -135,6 +136,8 @@ async function beginRun(ctx: MutationCtx, trigger: "schedule" | "button" | "serv
     if (latest.leaseExpiresAt > now) return { status: "alreadyUpdating" };
     await ctx.db.patch(latest._id, { state: "partial", finishedAt: now });
   } else if (trigger === "schedule" && latest?.trigger === "schedule" && now - latest.startedAt < 50 * 60_000) return { status: "skipped" };
+  // The Attendance file's per-student hours fill themselves (and are re-checked weekly) from here. This update does not wait for them.
+  if (trigger === "schedule") await ensureStudentTotals(ctx);
   // A refresh of past events plans its own batch of event files; every other run plans the team files and the events in the window.
   const planned = refresh === undefined ? await planRun(ctx, season._id, now) : await planRefresh(ctx, season._id, now, refresh);
   const { pending } = planned;
