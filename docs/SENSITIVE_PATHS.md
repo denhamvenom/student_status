@@ -32,7 +32,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 |---|---|---|
 | `convex/lib/access.ts` | Core role/identity/per-record access | Importers: `viewer` 87 files, `audit` 74, `activeSeason` 70, `requireRole` 40, `isCoachOrTravelLead` 32, `AppUser` 29, `studentAccess` 17, `ownStudent` 10, `timeclockOperator` 4, `privateStudent` 4, `requireSeasonProfileWritable` 4, `publicStudent` 3, `identity` 2, `linkedStudents` 2; 1 each: `maybeViewer`, `operatingRole`, `grantedBackgroundActor`, `mentorStudent`, `mentorEvent`, `studentGroups`, `availableRoles`, `maybeTimeclockOperator`; `requireCoachOrTravelLead` 0 |
 | `convex/lib/staffRule.ts` | `isCoachOrTravelLead` source | 3 importers |
-| `convex/lib/eventVisibility.ts` | Student/parent event visibility; date-window reads and the shared per-student visibility pass for Student Home and the family Events list (`seasonEventRange`, `studentEventViews`, `studentListRows`, `parentListRows`; efficiency plan P1-5). Accepted leak: `familyEventsPage` works out paging positions before the audience filter, so a Student or Parent can infer that events they may not see exist and roughly when; never their names, ids or signups | `requireStudentOrParentCanSeeEvent` 3, `eventVisibleFor` 2, `parentLinkedStudentsOrNull` 2; `seasonEventRange` 2 (`app.familyEventsPage`, `studentHome` Home reads) |
+| `convex/lib/eventVisibility.ts` | Student/parent event visibility; date-window reads and the shared per-student visibility pass for Student Home and the family Events list, and the date-window reads for the staff Events list (`seasonEventRange`, `studentEventViews`, `studentListRows`, `parentListRows`; efficiency plan P1-5). Accepted leak: `familyEventsPage` works out paging positions before the audience filter, so a Student or Parent can infer that events they may not see exist and roughly when; never their names, ids or signups | `requireStudentOrParentCanSeeEvent` 3, `eventVisibleFor` 2, `parentLinkedStudentsOrNull` 2; `seasonEventRange` 3 (`app.familyEventsPage`, `app.staffEventsPage`, `studentHome` Home reads) |
 | `convex/lib/eventAudience.ts`, `convex/lib/eventAudienceRules.ts` | Event audience eligibility | `studentCanAccessEvent` 3; `resolveAudience` 9, `studentInAudience` 4 |
 | `convex/lib/archivedEventAccess.ts` | Family access to archived events | `requireFamilyEventAccess` 3 |
 | `convex/lib/volunteerAudience.ts` | Parent-to-volunteer-event access | `eventIsForParent` 2, `currentStudentsOfParent` 2 |
@@ -73,7 +73,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 |---|---|---|
 | `convex/finance.ts`, `convex/financeOperations.ts`, `convex/financialSources.ts`, `convex/lib/money.ts` | Core ledger, sources, money math | - |
 | `convex/feeDefinitions.ts`, `convex/feePayments.ts`, `convex/chargeAdmin.ts` | Fees, payments, charges | - |
-| `convex/zeffy.ts`, `convex/zeffyActions.ts`, `convex/lib/zeffy.ts` | Zeffy donation import (`https://api.zeffy.com/api/v1`) | zeffyActions.ts:7,45; cron crons.ts:9 |
+| `convex/zeffy.ts`, `convex/zeffyActions.ts`, `convex/lib/zeffy.ts`, `convex/lib/zeffyDigest.ts`, `convex/lib/zeffyLinks.ts` | Zeffy donation import (`https://api.zeffy.com/api/v1`); the recorded-payment digest that lets a check skip unchanged payments, and the fundraiser-link key lookup that finds a page's student | zeffyActions.ts:7,45; cron crons.ts:9 |
 | `convex/financeAdmin.ts`, `financeDetails.ts`, `financeExport.ts`, `financeChangeBackfill.ts`, `financeReportMaintenance.ts`, `financialAllocation.ts`, `financialOperationsWorker.ts`, `paymentAdministration.ts`, `feeBulk.ts`, `feeBulkWorker.ts`, `feeMappingWorker.ts`, `feePriorities.ts`, `feePriorityWorker.ts`, `historicalFinancialCorrections.ts`, `withdrawals.ts` (all under `convex/`) | Finance admin, export, allocation, bulk fee workers, payment admin, historical corrections, withdrawal refunds | - |
 | `convex/fundraisers.ts`, `convex/fundraiserLinks.ts`, `convex/fundraiserPosting.ts`, `convex/lib/fundraisingMath.ts` | Fundraisers and team money lines | `src/TeamMoney.tsx` uses `api.fundraisers` |
 | `convex/lib/` money helpers: financeChanges, financeRow, financeRows, financeSummaries, financialAllocation, financialSources, financialWithdrawal, feeBulkMoney, feeDefinitions, chargeCorrection, chargeObligation, seasonFinance, seasonTransitionFinance | Money helpers | - |
@@ -91,7 +91,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/travel.ts`, `convex/rooms.ts`, `convex/lib/transportation.ts` | Travel, rooming, drivers (minors' locations) | - |
 | `convex/setupWizard.ts`, `firstRegistration.ts`, `studentHome.ts`, `app.ts`, `workflowSummaries.ts`, `admin.ts` (under `convex/`) | Wizards and home queries returning PII | medical/emergency grep hits |
 | `convex/retentionReview.ts`, `convex/retentionSchema.ts`, `convex/lib/retention.ts` | Data-retention review / deletion | - |
-| `convex/volunteer.ts`, `convex/volunteerStaff.ts`, `convex/lib/volunteerData.ts`, `convex/lib/volunteerSlots.ts` | Volunteer sign-ups (parent names/contact) | `src/features/volunteer` uses `api.volunteer`, `api.volunteerStaff` |
+| `convex/volunteer.ts`, `convex/volunteerStaff.ts`, `convex/lib/volunteerData.ts`, `convex/lib/volunteerSlots.ts`, `convex/lib/volunteerUpcoming.ts` | Volunteer sign-ups (parent names/contact) | `src/features/volunteer` uses `api.volunteer`, `api.volunteerStaff` |
 | `convex/media/directory.ts` | Media contact directory (`list`, `search`, `upsert`, `archive`, `verify`) | :59-287 |
 | `src/lib/field-trip-pdf.ts`, `src/ConsentProfileV2Form.tsx`, `src/CoachStudentRecord.tsx`, `src/lib/adult-invite-csv.ts`, `shared/adult-invite-rows.ts` | Client PII rendering, consent PDF, CSV import | - |
 
@@ -124,13 +124,15 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `apps/media/public/sw.js`, `killSwitchSw.js`, `pwaBuild.ts`, `apps/media/src/pwa/` (all files), `apps/media/public/manifest.webmanifest` | Media service worker, kill switch build | vite.config.ts:30 `MEDIA_KILL_SWITCH` |
 | `apps/timeclock/public/manifest.webmanifest` | Timeclock manifest (no service worker on main) | - |
 
-## 9 Crons, scheduled jobs and internal mutations on sensitive data (4)
+## 9 Crons, scheduled jobs and internal mutations on sensitive data (5)
 | Path | What it does | Evidence |
 |---|---|---|
-| `convex/crons.ts` | 15 jobs: event archive (hourly), calendar refresh, Zeffy sync, series extend, notification purge, adult-invite purge, digest/reminders/volunteer reminders (hourly), Sheets update (hourly), 4 assistant jobs (expiry reminders, expire requests, unusual-use check, connection cleanup), media upload sweep (30 min) | :7-28 |
+| `convex/crons.ts` | 16 jobs: event archive (hourly), calendar refresh, Zeffy sync, series extend, notification purge, adult-invite purge, digest/reminders/volunteer reminders (hourly), Sheets update (hourly), 4 assistant jobs (expiry reminders, expire requests, unusual-use check, connection cleanup), media upload sweep (30 min), Timeclock command receipt purge (daily) | :7-30 |
+| `convex/timeclock.ts` (`purgeCommandReceipts`) | Daily purge of Timeclock command receipts (D-10): older than 7 days and only when the command can no longer apply twice (its session is closed or gone, or the command kind is idempotent without a receipt); bounded self-continuing batches | crons.ts:30 |
 | `convex/eventArchive.ts`, `notificationDigest.ts`, `notificationReminders.ts`, `volunteerNotices.ts`, `notifications.ts` (under `convex/`) | Scheduled targets (archive, notification sends) | crons.ts:7,11,14,15,17 |
 | `convex/feeBulkWorker.ts`, `feeMappingWorker.ts`, `feePriorityWorker.ts`, `financialOperationsWorker.ts` (under `convex/`) | Scheduled money workers | - |
 | `convex/seasonTransition.ts`, `seasonTransitionReview.ts`, `seasonConfirmation.ts`, `subteamMigration.ts`, `historicalCorrections.ts`, `timeclockHistoryImport.ts` (under `convex/`) | Bulk data migrations / transitions | - |
+| `convex/lib/attendanceReports.ts`, `convex/lib/attendanceTotals.ts`, `convex/attendanceReportMaintenance.ts` | Attendance projections and the per-student totals behind the Attendance spreadsheet (scheduled rebuild and fill workers) | `continueSession`, `continueSeason`, `continueStudentTotals` |
 
 ## 10 Assistant and connector surfaces (8)
 | Path | What it does | Evidence |

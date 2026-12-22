@@ -2,6 +2,7 @@ import { paginationOptsValidator, paginationResultValidator } from "convex/serve
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { activeSeason, audit, requireRole, studentAccess, viewer } from "./lib/access";
+import { zeffyLinkKey } from "./lib/zeffyLinks";
 
 function validatedUrl(value: string): string | undefined {
   const url = value.trim();
@@ -79,7 +80,7 @@ export const importLinks = mutation({
     let updated = 0;
     for (const { student, url, revision } of prepared) {
       if (student.fundraiserUrl === url) continue;
-      await ctx.db.patch(student._id, { fundraiserUrl: url, fundraiserLinkRevision: revision + 1 });
+      await ctx.db.patch(student._id, { fundraiserUrl: url, fundraiserLinkKey: zeffyLinkKey(url), fundraiserLinkRevision: revision + 1 });
       await audit(ctx, actor, "students", student._id, "importFundraiserLink", { hasLink: !!student.fundraiserUrl, revision }, { hasLink: !!url, revision: revision + 1 });
       updated++;
     }
