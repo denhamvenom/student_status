@@ -198,6 +198,8 @@ import type * as lib_volunteerSlots from "../lib/volunteerSlots.js";
 import type * as lib_wholeTeam from "../lib/wholeTeam.js";
 import type * as lib_withdrawalState from "../lib/withdrawalState.js";
 import type * as lib_zeffy from "../lib/zeffy.js";
+import type * as lib_zeffyDigest from "../lib/zeffyDigest.js";
+import type * as lib_zeffyLinks from "../lib/zeffyLinks.js";
 import type * as media_access from "../media/access.js";
 import type * as media_directory from "../media/directory.js";
 import type * as media_templates from "../media/templates.js";
@@ -479,6 +481,8 @@ declare const fullApi: ApiFromModules<{
   "lib/wholeTeam": typeof lib_wholeTeam;
   "lib/withdrawalState": typeof lib_withdrawalState;
   "lib/zeffy": typeof lib_zeffy;
+  "lib/zeffyDigest": typeof lib_zeffyDigest;
+  "lib/zeffyLinks": typeof lib_zeffyLinks;
   "media/access": typeof media_access;
   "media/directory": typeof media_directory;
   "media/templates": typeof media_templates;
