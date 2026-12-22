@@ -105,11 +105,12 @@ export const continueStudentTotals=internalMutation({
     const fill=await totalsFill(ctx);
     if(!fill||fill.state==="complete"||fill.cursor!==args.expectedCursor)return null;
     const page=await ctx.db.query("students").paginate({numItems:TOTALS_FILL_STUDENTS,cursor:fill.cursor});
-    let corrected=fill.corrected;
-    for(const student of page.page)if(await rebuildStudentTotals(ctx,student))corrected++;
+    let found=0;
+    for(const student of page.page)if(await rebuildStudentTotals(ctx,student))found++;
     // A finished week of projections should leave nothing to correct: a count here means some write to the summaries bypassed the projection.
-    if(page.isDone&&fill.state==="checking"&&corrected>0)console.warn("Attendance totals were different from the attendance records and were corrected",{students:corrected});
-    await ctx.db.patch(fill._id,{state:page.isDone?"complete":fill.state,cursor:page.isDone?null:page.continueCursor,processed:fill.processed+page.page.length,corrected,updatedAt:Date.now()});
+    // Logged by each step, so a check that stops partway still leaves a trace.
+    if(fill.state==="checking"&&found>0)console.warn("Attendance totals were different from the attendance records and were corrected",{students:found});
+    await ctx.db.patch(fill._id,{state:page.isDone?"complete":fill.state,cursor:page.isDone?null:page.continueCursor,processed:fill.processed+page.page.length,corrected:fill.corrected+found,updatedAt:Date.now()});
     if(!page.isDone)await ctx.scheduler.runAfter(0,internal.attendanceReportMaintenance.continueStudentTotals,{expectedCursor:page.continueCursor});
     return null;
   },

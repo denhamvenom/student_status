@@ -378,6 +378,7 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   timeclockAttendanceReportMembers: defineTable({ sessionId: v.id("timeclockSessions"), studentId: v.id("students"), reportGeneration: v.number(), projectedGeneration: v.optional(v.number()) }).index("by_sessionId_and_studentId", ["sessionId", "studentId"]).index("by_sessionId_and_reportGeneration", ["sessionId", "reportGeneration"]),
   // Per-student clocked time at held sessions (closed, reviewed, more than zero), in total and by Chicago week (Monday key, oldest first): the Attendance
   // spreadsheet's hours. One entry per week of the season with clocked time. Kept by projectAttendanceMember; see convex/lib/attendanceTotals.ts.
+  // Any future deletion of a student or of attendance records must delete this row too.
   attendanceStudentTotals: defineTable({ seasonId: v.id("seasons"), studentId: v.id("students"), totalMs: v.number(), weeks: v.array(v.object({ week: v.string(), ms: v.number() })) }).index("by_seasonId_and_studentId", ["seasonId", "studentId"]),
   // One row ("v1"): the fill of attendanceStudentTotals. "running": not every student is filled, so nothing reads the totals. "checking": the weekly comparison
   // with the summaries; the totals stay in use. corrected: students whose stored totals were different in this pass (after the first fill it should be 0).

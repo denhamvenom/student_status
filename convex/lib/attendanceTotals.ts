@@ -22,7 +22,7 @@ export type StudentTotals = { totalMs: number; weeks: { week: string; ms: number
 
 /** Students per fill step. Each reads its own summaries (one per attended session of its season). */
 export const TOTALS_FILL_STUDENTS = 4;
-/** A fill with no step for this long has stopped; the next scheduled spreadsheet update starts it again. */
+/** A fill with no step for this long has stopped. Nothing restarts it at that moment: the next scheduled spreadsheet update (5 AM or 6 PM) after that does. */
 export const TOTALS_FILL_STALLED_MS = 60 * 60_000;
 /** How often the finished totals are compared with the summaries again. */
 export const TOTALS_RECHECK_MS = 7 * 86_400_000;

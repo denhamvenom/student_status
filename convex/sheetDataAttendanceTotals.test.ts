@@ -100,6 +100,12 @@ describe("attendance spreadsheet from per-student totals", () => {
     await meeting(f, "Park Outreach", at("2026-11-01"), [{ student: b, ms: 1.5 * hour }]);
     await meeting(f, "Build meeting", at("2027-01-12"), [{ student: a, ms: 1.5 * hour }, { student: d, ms: hour + 59_999 }]);
     const last = await meeting(f, "Thursday", at("2026-12-03"), [{ student: c, ms: hour }, { student: d, ms: 2 * hour }]);
+    // Cancelled while open, with time already clocked: none of it counts.
+    const cancelled = await openMeeting(f, "Cancelled", at("2026-10-15"), [{ student: a, ms: hour }, { student: c, ms: hour }]);
+    await f.t.mutation(internal.timeclock.continueClose, { sessionId: cancelled.session, expectedRevision: 1, at: cancelled.start + hour, reason: "calendar_cancelled", cancelled: true });
+    await finish(f);
+    const uncounted = await f.t.run(ctx => ctx.db.query("timeclockAttendanceSummaries").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", cancelled.session)).collect());
+    expect(uncounted.map(row => [row.sessionState, row.totalMs])).toEqual([["cancelled", hour], ["cancelled", hour]]);
     expect(Object.fromEntries(await expectSameFile(f))).toMatchObject({ "000": 3.5, "001": 2, "002": 1 });
 
     // Corrections: a missing visit added, a time replaced, a visit removed (that student's only time that week).
@@ -224,6 +230,8 @@ describe("filling the per-student totals", () => {
   it("restarts a stopped fill, reads one row when there is nothing to do, and corrects wrong totals at the weekly check", async () => {
     const f = await unfilled();
     const ensure = (later: number) => { vi.setSystemTime(Date.now() + later); return f.t.run(async ctx => { await ensureStudentTotals(ctx); return (await ctx.meta.getTransactionMetrics()).documentsRead.used; }); };
+    // The first fill writes every student's totals: that is not a correction, so nothing is logged.
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
     await start(f);
     await step(f, null);
     const stopped = (await fill(f))!.cursor;
@@ -235,14 +243,33 @@ describe("filling the per-student totals", () => {
     expect(await ensure(DAY)).toBe(1);
     expect((await fill(f))!.state).toBe("complete");
 
-    // A wrong row (some future write that bypasses the projection). The totals stay in use while the check runs.
-    await f.t.run(async ctx => { const row = (await ctx.db.query("attendanceStudentTotals").first())!; await ctx.db.patch(row._id, { totalMs: row.totalMs + hour }); });
-    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(warned).not.toHaveBeenCalled();
+
+    // A wrong row in each of the two steps (some future write that bypasses the projection). The totals stay in use while the check runs.
+    await f.t.run(async ctx => {
+      for (const studentId of [f.ids.students[0], f.ids.students[TOTALS_FILL_STUDENTS]]) {
+        const row = (await ctx.db.query("attendanceStudentTotals").withIndex("by_seasonId_and_studentId", q => q.eq("seasonId", f.ids.season).eq("studentId", studentId)).unique())!;
+        await ctx.db.patch(row._id, { totalMs: row.totalMs + hour });
+      }
+    });
+    await ensure(TOTALS_RECHECK_MS);
+    expect((await fill(f))!.state).toBe("checking");
+    expect(await f.t.query(internal.sheetData.attendance.gate, { seasonId: f.ids.season })).toMatchObject({ totals: true });
+    // The first step logs what it corrected before the pass is over, so a pass that stops here still leaves a trace.
+    await step(f, null);
+    expect((await fill(f))!.state).toBe("checking");
+    expect(warned).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("corrected"), { students: 1 });
+    await finish(f);
+    expect(await fill(f)).toMatchObject({ state: "complete", corrected: 2 });
+    expect(warned.mock.calls.map(call => call[1])).toEqual([{ students: 1 }, { students: 1 }]);
+
+    // Nothing wrong: the next check logs nothing.
+    warned.mockClear();
     await ensure(TOTALS_RECHECK_MS);
     expect((await fill(f))!.state).toBe("checking");
     await finish(f);
-    expect(await fill(f)).toMatchObject({ state: "complete", corrected: 1 });
-    expect(warned).toHaveBeenCalledWith(expect.stringContaining("corrected"), { students: 1 });
+    expect(await fill(f)).toMatchObject({ state: "complete", corrected: 0 });
+    expect(warned).not.toHaveBeenCalled();
     await expectSameFile(f);
   });
 
