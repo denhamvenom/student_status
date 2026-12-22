@@ -67,7 +67,7 @@ export const continueBackfill = internalMutation({
         await ctx.scheduler.runAfter(250, internal.financeReportMaintenance.continueBackfill, { backfillId: state._id, expectedCursor: state.cursor });
         return null;
       }
-      for (const student of page.page) await refreshStudentFinance(ctx, student._id);
+      for (const student of page.page) await refreshStudentFinance(ctx, student._id, undefined, { rewriteAggregates: true });
       if (page.isDone) {
         verifyingCoverage = true;
         const students = await ctx.db.query("students").withIndex("by_seasonId", q => q.eq("seasonId", state.seasonId)).take(501);
