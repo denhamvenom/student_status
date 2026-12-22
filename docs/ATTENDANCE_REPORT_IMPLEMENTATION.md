@@ -20,6 +20,10 @@ Responses are `ready`, `updating` or `failed`. Verified totals are null until se
 - `timeclockSessionReportStates`: session coverage, generation/revision, state, originals/corrections/verify phase, cursor, processed count and sanitized failure metadata. The season/updatedAt index supports report freshness.
 - `timeclockAttendanceReportMembers`: deduplicated student/session work membership, reused across generations, with projected-generation marker.
 - `attendanceReportBackfills`: durable season enumeration state, cursor, processed count and sanitized failure metadata.
+- `attendanceStudentTotals`: one row per season and student with clocked time at held sessions, in total and by Chicago week. Written with each summary by `projectAttendanceMember`; read only by the Attendance spreadsheet.
+- `attendanceStudentTotalsBackfills`: one row for the fill of those totals (`running`, `checking`, `complete`). The scheduled spreadsheet update starts it and compares the totals with the summaries every 7 days. A fill that stopped restarts at the next scheduled spreadsheet update (5 AM or 6 PM) once it has had no step for an hour; wrong rows are corrected and logged ("Attendance totals were different"). Recalculate attendance also rebuilds them. Nobody runs it by hand. Why it is safe beside live projections: `convex/lib/attendanceTotals.ts`.
+
+After redeploying over a backend rollback, a Coach chooses Recalculate attendance, because attendance saved while the older version ran is not in the stored totals. The same applies to the shared development deployment after another branch was synced over it.
 
 `@convex-dev/aggregate` stores held/pending/failed session counts and per-student qualifying counts, partitioned by season and weekday. Duration buckets remain in individual summaries; aggregate duration totals are not implemented. Summary and aggregate replacements are transactional. Pending or failed finalized sessions gate all verified totals, including cancellation/review rebuilds while old student contributions are being removed.
 

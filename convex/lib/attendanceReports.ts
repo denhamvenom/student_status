@@ -4,6 +4,7 @@ import { internal } from "../_generated/api";
 import { assertNoOverlap, classifiedTime } from "./timeclock";
 import { requiredFromSchedule, verifiedKickoffAt } from "./requiredMeetingDay";
 import { updateSessionAggregate, updateStudentAttendanceAggregate, type AttendanceWeekday } from "./reportAggregates";
+import { updateStudentTotals } from "./attendanceTotals";
 
 export const outreachFromTitle = (title: string) => /outreach/i.test(title);
 export const outreachForSession = (session: Doc<"timeclockSessions">, title: string) => session.outreachOverride ?? outreachFromTitle(title);
@@ -80,6 +81,7 @@ export async function projectAttendanceMember(ctx:MutationCtx,session:Doc<"timec
   if(previous)await ctx.db.patch(id,fields);
   const next=await ctx.db.get(id);if(!next)throw new Error("Attendance projection unavailable.");
   await updateStudentAttendanceAggregate(ctx,previous,next);
+  await updateStudentTotals(ctx,previous,next);
 }
 
 /** A new draft season with no sessions has complete empty coverage at activation. */

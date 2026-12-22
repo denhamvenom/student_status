@@ -104,7 +104,7 @@ Tab and column names are in `docs/LANGUAGE_SPREADSHEETS.md` ("Team spreadsheets 
 - **Adult roster** (General): Adults tab with Name, Role, Travel Lead, Subteams, Email, Phone, Students (linked). Active Coaches, Mentors and Parents (a Parent with Mentor or Travel Lead access shows as Mentor or Travel Lead).
 - **Drivers** (General): Drivers tab with seats, vehicle, Can tow, Approved, Active.
 - **Readiness** (General): one row per active student with the same readiness as the Team roster.
-- **Attendance** (General): Summary, By subteam and Weekly hours. Throws a plain message while the season's attendance reports are updating.
+- **Attendance** (General): Summary, By subteam and Weekly hours. Throws a plain message while the season's attendance reports are updating. Hours come from stored per-student totals (`attendanceStudentTotals`); until those are filled, which the scheduled update starts by itself, they are summed from each session's summary.
 - **Volunteers** (General, owner decision December 17, 2026): Spots and Families tabs. Every live volunteer spot this season (Volunteer lists and event jobs, past ones included; removed jobs and spots are left out) and the Parents who signed up. Names only: Parent names and their current students, never a phone number, email or address. Status is Open, Full, Started, Past, Event canceled or No date. There is no per-event Volunteers file. Read by `sheetData/volunteers.ts` (a page of job ids, then one query per job).
 - **Money** (Money): Balances, Fees and Fundraising tabs. Same readiness gate as the finance CSV export.
 - **Health** (Health): Students and Adults tabs.
