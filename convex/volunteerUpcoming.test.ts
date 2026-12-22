@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTest } from "../testUtils";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -12,8 +12,15 @@ import { cardsBoundary } from "../src/features/volunteer/parent/boundary";
 
 const modules = import.meta.glob("./**/*.ts");
 const MIN = 60_000, HOUR = 3_600_000, DAY = 24 * HOUR;
-/** Everything is placed relative to this minute, so the fixture reads the same on any day. */
-const T0 = Math.ceil(Date.now() / MIN) * MIN;
+/**
+ * The clock is frozen (Date only), so no test here depends on when it runs: T0 is Wednesday, February 10, 2027 at 14:00 in Chicago, in a
+ * season that started September 1, 2026. Fixtures are written with the clock at the season start, so the season's and accounts'
+ * `_creationTime` are before every sign-up, then the clock moves to T0.
+ */
+const SEASON_START = Date.parse("2026-09-01T05:00:00Z");
+const T0 = Date.parse("2027-02-10T20:00:00Z");
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(T0); });
+afterEach(() => { vi.useRealTimers(); });
 
 /**
  * The two queries as they were before efficiency plan P2-3 (the season's newest 300 event jobs, the newest 200 and 100 sign-ups),
@@ -81,20 +88,22 @@ async function legacyMySignups(ctx: QueryCtx, asOf: number) {
 }
 
 /**
- * Synthetic data. `past` adds a season's worth of finished things (40 past events with jobs, 100 past sign-ups in this season and
- * 200 in two earlier seasons); the part that is still ahead is the same either way.
+ * Synthetic data; the part that is still ahead is the same whatever the options. `others` adds finished things that are not parentA's
+ * sign-ups this season: 40 past events with jobs, other Parents' sign-ups, and 200 of parentA's sign-ups from two earlier seasons.
+ * `ownPast` adds 100 of parentA's own finished sign-ups from this season (40 on past events, 60 on finished list slots).
  */
-async function build(past: boolean) {
+async function build({ others = false, ownPast = false }: { others?: boolean; ownPast?: boolean } = {}) {
+  vi.setSystemTime(SEASON_START);
   const t = createTest(schema, modules);
   const ids = await t.run(async ctx => {
     const account = async (name: string, role: "coach" | "parent") => {
       const auth = await ctx.db.insert("users", { email: `${name}@synthetic.test`, name });
       const user = await ctx.db.insert("appUsers", { authUserId: auth, email: `${name}@synthetic.test`, name, role, travelLead: false, financialEdit: false, active: true });
-      const session = await ctx.db.insert("authSessions", { userId: auth, expirationTime: Date.now() + 30 * DAY });
+      const session = await ctx.db.insert("authSessions", { userId: auth, expirationTime: T0 + 30 * DAY });
       return { auth, user, session };
     };
     const coach = await account("coach", "coach"), parentA = await account("parentA", "parent"), parentB = await account("parentB", "parent");
-    const season = await ctx.db.insert("seasons", { name: "Synthetic", year: 2026, status: "active", startsAt: Date.parse("2026-09-01"), endsAt: T0 + 400 * DAY, permissionVersion: "DRAFT", createdBy: coach.user });
+    const season = await ctx.db.insert("seasons", { name: "Synthetic", year: 2026, status: "active", startsAt: SEASON_START, endsAt: T0 + 400 * DAY, permissionVersion: "DRAFT", createdBy: coach.user });
     const old1 = await ctx.db.insert("seasons", { name: "Old 1", year: 2025, status: "archived", startsAt: 0, permissionVersion: "DRAFT", createdBy: coach.user });
     const old2 = await ctx.db.insert("seasons", { name: "Old 2", year: 2024, status: "archived", startsAt: 0, permissionVersion: "DRAFT", createdBy: coach.user });
     const student = async (name: string, subteam: string) => await ctx.db.insert("students", { seasonId: season, legalName: name, preferredName: name, email: `${name}@synthetic.test`, subteam, active: true, travelTeam: false, roomCategoryLocked: false, allergies: { state: "none" }, medications: { state: "none" } });
@@ -122,7 +131,8 @@ async function build(past: boolean) {
     const l2 = await job(season, "list", "Cleanup", [{ kind: "day", startsAt: T0 - HOUR, endsAt: T0 + HOUR, filled: 1 }, { kind: "week", startsAt: day(9), endsAt: day(9) + 3 * HOUR }]);
     await signup(parentA, l2.slotIds[0], l2.jobId, T0 - 2 * DAY);
     // Removed list, removed slot, list of another season.
-    await job(season, "list", "Removed list", [{ kind: "day", startsAt: day(2), endsAt: day(2) + HOUR }], undefined, true);
+    const gone = await job(season, "list", "Removed list", [{ kind: "day", startsAt: day(2), endsAt: day(2) + HOUR }], undefined, true);
+    await signup(parentA, gone.slotIds[0], gone.jobId, T0 - DAY);            // on a removed job: not listed
     const l3 = await job(season, "list", "One slot removed", [{ kind: "day", startsAt: day(2), endsAt: day(2) + HOUR }, { kind: "day", startsAt: day(3), endsAt: day(3) + HOUR, removed: true }]);
     await signup(parentA, l3.slotIds[1], l3.jobId, T0 - DAY);               // on a removed slot: not listed
     const lOld = await job(old1, "list", "Last year", [{ kind: "day", startsAt: day(2), endsAt: day(2) + HOUR }]);
@@ -167,24 +177,30 @@ async function build(past: boolean) {
     const mj = await job(season, "eventJob", "Moved job", [{ kind: "event" }], moved);
     await signup(parentA, mj.slotIds[0], mj.jobId, T0 - DAY);
 
-    if (past) {
+    if (others || ownPast) {
       for (let i = 0; i < 40; i++) {
         const endsAt = T0 - (i + 1) * DAY, startsAt = endsAt - 3 * HOUR;
         const e = await event(`Past event ${i}`, startsAt, endsAt, { audienceKind: "everyone", archived: true });
         const pj = await job(season, "eventJob", `Past job ${i}`, [{ kind: "event" }, { kind: "time", startsAt, endsAt: startsAt + HOUR }], e);
-        await signup(parentA, pj.slotIds[0], pj.jobId, startsAt - DAY);
-        await signup(parentB, pj.slotIds[1], pj.jobId, startsAt - DAY);
+        if (ownPast) await signup(parentA, pj.slotIds[0], pj.jobId, startsAt - DAY);
+        if (others) await signup(parentB, pj.slotIds[1], pj.jobId, startsAt - DAY);
       }
-      // 60 finished weekly slots of a list, A on every one, in this season; 100 in each of two earlier seasons.
-      const finished = await job(season, "list", "Finished weekly list", Array.from({ length: 60 }, (_, i) => ({ kind: "week" as const, startsAt: T0 - (i + 2) * 7 * DAY, endsAt: T0 - (i + 2) * 7 * DAY + 3 * HOUR })));
-      for (const [i, slotId] of finished.slotIds.entries()) await signup(parentA, slotId, finished.jobId, T0 - (i + 2) * 7 * DAY - DAY);
+    }
+    if (ownPast) {
+      // 60 finished slots of a list in this season, A on every one.
+      const finished = await job(season, "list", "Finished list", Array.from({ length: 60 }, (_, i) => ({ kind: "day" as const, startsAt: T0 - (i + 2) * DAY, endsAt: T0 - (i + 2) * DAY + 3 * HOUR })));
+      for (const [i, slotId] of finished.slotIds.entries()) await signup(parentA, slotId, finished.jobId, T0 - (i + 3) * DAY);
+    }
+    if (others) {
+      // 100 slots in each of two earlier seasons, A on every one, signed up before this season existed.
       for (const old of [old1, old2]) {
-        const earlier = await job(old, "list", "Earlier season list", Array.from({ length: 100 }, (_, i) => ({ kind: "day" as const, startsAt: T0 - (i + 1) * DAY - 400 * DAY, endsAt: T0 - (i + 1) * DAY - 400 * DAY + HOUR })));
-        for (const [i, slotId] of earlier.slotIds.entries()) await signup(parentA, slotId, earlier.jobId, T0 - (i + 1) * DAY - 401 * DAY);
+        const earlier = await job(old, "list", "Earlier season list", Array.from({ length: 100 }, (_, i) => ({ kind: "day" as const, startsAt: SEASON_START - (i + 2) * DAY, endsAt: SEASON_START - (i + 2) * DAY + HOUR })));
+        for (const [i, slotId] of earlier.slotIds.entries()) await signup(parentA, slotId, earlier.jobId, SEASON_START - (i + 3) * DAY);
       }
     }
     return { parentA, parentB };
   });
+  vi.setSystemTime(T0);
   const as = (p: { auth: Id<"users">; session: Id<"authSessions"> }) => t.withIdentity({ subject: `${p.auth}|${p.session}` });
   return { t, parentA: as(ids.parentA), parentB: as(ids.parentB) };
 }
@@ -204,8 +220,8 @@ const SAMPLE_TIMES = [0, 20 * MIN, 90 * MIN, 25 * HOUR, 2 * DAY + 5 * HOUR, 3 * 
 
 describe("Parent volunteer reads: same answers as before", () => {
   // The same data with and without the past: both must equal what the old queries return (which ignore the past once it is filtered out).
-  it.each([["early in the season", false], ["late in the season, with a lot behind it", true]])("openJobs and mySignups equal the old answers, %s", async (_name, past) => {
-    const f = await build(past);
+  it.each([["early in the season", {}], ["late in the season, with a lot behind it", { others: true, ownPast: true }]])("openJobs and mySignups equal the old answers, %s", async (_name, options) => {
+    const f = await build(options);
     for (const [who, parent] of [["parentA", f.parentA], ["parentB", f.parentB]] as const) {
       for (const asOf of SAMPLE_TIMES) {
         const next = await parent.query(api.volunteer.openJobs, { asOf });
@@ -218,7 +234,7 @@ describe("Parent volunteer reads: same answers as before", () => {
   });
 
   it("covers the cases that matter (the data is not trivially empty)", async () => {
-    const f = await build(false);
+    const f = await build();
     const open = await f.parentA.query(api.volunteer.openJobs, { asOf: T0 });
     expect(open.lists.map(l => l.title)).toEqual(["Snacks", "One slot removed", "Tie two", "Tie one", "Cleanup"]);
     const titles = open.events.flatMap(group => group.jobs.map(job => job.title));
@@ -237,41 +253,111 @@ describe("Parent volunteer reads: same answers as before", () => {
     expect(mine.map(row => row.title)).toEqual(expect.arrayContaining(["Cleanup", "Canceled job", "Lag job", "Moved job", "Greeter", "Lunch", "Snacks"]));
     expect(mine.find(row => row.title === "Canceled job")).toMatchObject({ eventCanceled: true });
     expect(mine.map(row => row.title)).not.toContain("Last year");
+    expect(mine.map(row => row.title)).not.toContain("Removed list");
+    expect(mine.map(row => row.title)).not.toContain("One slot removed");
     const b = await f.parentB.query(api.volunteer.openJobs, { asOf: T0 });
     expect(b.events.flatMap(g => g.jobs).map(j => j.title)).toContain("Build job");
   });
 });
 
-describe("Parent volunteer reads: documents read stay flat over the season", () => {
-  it("reads the same number of documents early and late in the season", async () => {
-    const early = await build(false), late = await build(true);
-    const read = async (f: Fixture) => ({
-      open: await measured(f.parentA, async ctx => await ctx.runQuery(api.volunteer.openJobs, { asOf: T0 })),
-      mine: await measured(f.parentA, async ctx => await ctx.runQuery(api.volunteer.mySignups, { asOf: T0 })),
-      oldOpen: await measured(f.parentA, ctx => legacyOpenJobs(ctx, T0)),
-      oldMine: await measured(f.parentA, ctx => legacyMySignups(ctx, T0)),
+/** A season, one Parent with a current student, and the Coach; the clock is left at the season start so the caller can write its data. */
+async function bare() {
+  vi.setSystemTime(SEASON_START);
+  const t = createTest(schema, modules);
+  const ids = await t.run(async ctx => {
+    const coach = await ctx.db.insert("appUsers", { authUserId: await ctx.db.insert("users", { email: "c@synthetic.test" }), email: "c@synthetic.test", name: "C", role: "coach", travelLead: false, financialEdit: false, active: true });
+    const auth = await ctx.db.insert("users", { email: "p@synthetic.test" });
+    const parent = await ctx.db.insert("appUsers", { authUserId: auth, email: "p@synthetic.test", name: "P", role: "parent", travelLead: false, financialEdit: false, active: true });
+    const session = await ctx.db.insert("authSessions", { userId: auth, expirationTime: T0 + 30 * DAY });
+    const season = await ctx.db.insert("seasons", { name: "S", year: 2026, status: "active", startsAt: SEASON_START, endsAt: T0 + 900 * DAY, permissionVersion: "DRAFT", createdBy: coach });
+    const student = await ctx.db.insert("students", { seasonId: season, legalName: "s", preferredName: "s", email: "s@synthetic.test", subteam: "Other", active: true, travelTeam: false, roomCategoryLocked: false, allergies: { state: "none" }, medications: { state: "none" } });
+    await ctx.db.insert("familyLinks", { parentUserId: parent, studentId: student, seasonId: season, active: true, createdBy: coach });
+    return { auth, session, coach, parent, season };
+  });
+  return { t, ids, parent: t.withIdentity({ subject: `${ids.auth}|${ids.session}` }) };
+}
+
+/** Reads of both queries for one Parent at `asOf`. */
+async function readBoth(parent: Fixture["parentA"], asOf = T0) {
+  return {
+    open: await measured(parent, async ctx => await ctx.runQuery(api.volunteer.openJobs, { asOf })),
+    mine: await measured(parent, async ctx => await ctx.runQuery(api.volunteer.mySignups, { asOf })),
+  };
+}
+const counts = (r: Awaited<ReturnType<typeof readBoth>>) => ({ openJobs: [r.open.documentsRead, r.open.databaseQueries], mySignups: [r.mine.documentsRead, r.mine.databaseQueries] });
+
+/**
+ * A Parent with `upcoming` sign-ups ahead and `past` finished ones this season (half on list slots, half on past events). What is ahead is
+ * the same for every Parent: one list of 30 daily slots.
+ */
+async function typicalParent(upcoming: number, past: number) {
+  const f = await bare();
+  await f.t.run(async ctx => {
+    const { coach, parent, season } = f.ids;
+    const jobOf = async (kind: "list" | "eventJob", title: string, eventId?: Id<"events">) => await ctx.db.insert("volunteerJobs", { seasonId: season, kind, ...(eventId ? { eventId } : {}), title, capacity: 2, createdBy: coach, createdAt: SEASON_START });
+    const slotOf = async (jobId: Id<"volunteerJobs">, startsAt: number) => await ctx.db.insert("volunteerSlots", { jobId, seasonId: season, kind: "day", startsAt, endsAt: startsAt + HOUR, allDay: false, capacity: 2, filled: 0 });
+    const hold = async (slotId: Id<"volunteerSlots">, jobId: Id<"volunteerJobs">) => { await ctx.db.insert("volunteerSignups", { slotId, jobId, userId: parent, createdAt: T0 - 90 * DAY }); };
+    const ahead = await jobOf("list", "Ahead");
+    for (let i = 0; i < 30; i++) { const slot = await slotOf(ahead, T0 + (i + 3) * DAY); if (i < upcoming) await hold(slot, ahead); }
+    const done = await jobOf("list", "Done");
+    for (let i = 0; i < Math.ceil(past / 2); i++) await hold(await slotOf(done, T0 - (i + 2) * DAY), done);
+    for (let i = 0; i < Math.floor(past / 2); i++) {
+      const endsAt = T0 - (i + 2) * DAY;
+      const eventId = await ctx.db.insert("events", { seasonId: season, name: `Past ${i}`, type: "Team", startsAt: endsAt - HOUR, endsAt, destination: "Site", travel: "Own", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: true, audienceKind: "everyone" });
+      const job = await jobOf("eventJob", `Past job ${i}`, eventId);
+      await hold(await ctx.db.insert("volunteerSlots", { jobId: job, seasonId: season, eventId, kind: "event", allDay: false, capacity: 2, filled: 0 }), job);
+    }
+  });
+  vi.setSystemTime(T0);
+  return f;
+}
+
+describe("Parent volunteer reads: what they follow", () => {
+  it("other people's sign-ups, past events and earlier seasons add nothing", async () => {
+    const fixtures = { without: await build(), others: await build({ others: true }), othersAndOwnPast: await build({ others: true, ownPast: true }) };
+    const results: Record<string, unknown> = {};
+    for (const [name, f] of Object.entries(fixtures)) {
+      const oldOpen = await measured(f.parentA, ctx => legacyOpenJobs(ctx, T0)), oldMine = await measured(f.parentA, ctx => legacyMySignups(ctx, T0));
+      results[name] = { now: counts(await readBoth(f.parentA)), originMain: { openJobs: [oldOpen.documentsRead, oldOpen.databaseQueries], mySignups: [oldMine.documentsRead, oldMine.databaseQueries] } };
+    }
+    console.info("season history [documents, queries]", JSON.stringify(results));
+    expect(counts(await readBoth(fixtures.others.parentA))).toEqual(counts(await readBoth(fixtures.without.parentA)));
+  });
+
+  it("other Parents taking spots on many slots changes nothing that is read", async () => {
+    const f = await build();
+    const before = await readBoth(f.parentA);
+    await f.t.run(async ctx => {
+      const slots = await ctx.db.query("volunteerSlots").collect();
+      for (let n = 0; n < 10; n++) {
+        const userId = await ctx.db.insert("appUsers", { authUserId: await ctx.db.insert("users", { email: `o${n}@synthetic.test` }), email: `o${n}@synthetic.test`, name: "Other", role: "parent", travelLead: false, financialEdit: false, active: true });
+        for (const slot of slots) await ctx.db.insert("volunteerSignups", { slotId: slot._id, jobId: slot.jobId, userId, createdAt: T0 - DAY });
+      }
     });
-    const [a, b] = [await read(early), await read(late)];
-    console.info("documents read (early -> late season)", JSON.stringify({
-      openJobs: { before: [a.oldOpen.documentsRead, b.oldOpen.documentsRead], after: [a.open.documentsRead, b.open.documentsRead] },
-      mySignups: { before: [a.oldMine.documentsRead, b.oldMine.documentsRead], after: [a.mine.documentsRead, b.mine.documentsRead] },
-      databaseQueries: { openJobs: [a.open.databaseQueries, b.open.databaseQueries], mySignups: [a.mine.databaseQueries, b.mine.databaseQueries] },
-    }));
-    expect(b.open.documentsRead).toBe(a.open.documentsRead);
-    expect(b.mine.documentsRead).toBe(a.mine.documentsRead);
-    expect(b.open.databaseQueries).toBe(a.open.databaseQueries);
-    expect(b.mine.databaseQueries).toBe(a.mine.databaseQueries);
-    // And the old queries really did grow (the test would pass trivially if the fixture's past were invisible to them).
-    expect(b.oldOpen.documentsRead).toBeGreaterThan(a.oldOpen.documentsRead);
-    expect(b.oldMine.documentsRead).toBeGreaterThan(a.oldMine.documentsRead);
-    expect(b.open.documentsRead).toBeLessThan(b.oldOpen.documentsRead);
-    expect(b.mine.documentsRead).toBeLessThan(b.oldMine.documentsRead);
+    expect(counts(await readBoth(f.parentA))).toEqual(counts(before));
+  });
+
+  it("grows only with the Parent's own sign-ups this season (5 and 30 of them)", async () => {
+    const few = await typicalParent(3, 2), many = await typicalParent(10, 20);
+    const results: Record<string, unknown> = {};
+    for (const [name, f] of [["5 own sign-ups (3 ahead, 2 past)", few], ["30 own sign-ups (10 ahead, 20 past)", many]] as const) {
+      const now = await readBoth(f.parent);
+      const oldOpen = await measured(f.parent, ctx => legacyOpenJobs(ctx, T0)), oldMine = await measured(f.parent, ctx => legacyMySignups(ctx, T0));
+      results[name] = { now: counts(now), originMain: { openJobs: [oldOpen.documentsRead, oldOpen.databaseQueries], mySignups: [oldMine.documentsRead, oldMine.databaseQueries] } };
+      expect(now.mine.result).toEqual(oldMine.result);
+    }
+    console.info("typical Parent [documents, queries]", JSON.stringify(results));
+    const [a, b] = [await readBoth(few.parent), await readBoth(many.parent)];
+    expect(b.mine.documentsRead).toBeGreaterThan(a.mine.documentsRead);
+    // Per own sign-up: the row and its slot, and its job and event only while it can still be listed.
+    expect(a.mine.documentsRead).toBeLessThan(30);
+    expect(b.mine.documentsRead).toBeLessThan(90);
   });
 });
 
 describe("nextChangeAt and the screen's argument sets", () => {
   it("is the next slot start, event end, cancel cutoff or Chicago midnight, rounded up to the minute", async () => {
-    const f = await build(false);
+    const f = await build();
     const open = await f.parentA.query(api.volunteer.openJobs, { asOf: T0 });
     const cutoffs = open.lists.flatMap(l => l.slots).concat(open.events.flatMap(g => g.jobs.flatMap(j => j.slots))).flatMap(s => [s.startsAt, ...(s.mine && s.cancelBy !== null ? [s.cancelBy + 1] : [])]);
     const expected = Math.min(...cutoffs.filter(x => x > T0).map(x => Math.ceil(x / MIN) * MIN));
@@ -287,22 +373,26 @@ describe("nextChangeAt and the screen's argument sets", () => {
   });
 
   it("is capped at the next Chicago midnight when nothing is coming up", async () => {
-    const t = createTest(schema, modules);
-    const ids = await t.run(async ctx => {
-      const auth = await ctx.db.insert("users", { email: "p@synthetic.test" });
-      const coach = await ctx.db.insert("appUsers", { authUserId: await ctx.db.insert("users", { email: "c@synthetic.test" }), email: "c@synthetic.test", name: "C", role: "coach", travelLead: false, financialEdit: false, active: true });
-      const parent = await ctx.db.insert("appUsers", { authUserId: auth, email: "p@synthetic.test", name: "P", role: "parent", travelLead: false, financialEdit: false, active: true });
-      const session = await ctx.db.insert("authSessions", { userId: auth, expirationTime: Date.now() + DAY });
-      const season = await ctx.db.insert("seasons", { name: "S", year: 2026, status: "active", startsAt: 0, endsAt: T0 + 400 * DAY, permissionVersion: "DRAFT", createdBy: coach });
-      const student = await ctx.db.insert("students", { seasonId: season, legalName: "s", preferredName: "s", email: "s@synthetic.test", subteam: "Other", active: true, travelTeam: false, roomCategoryLocked: false, allergies: { state: "none" }, medications: { state: "none" } });
-      await ctx.db.insert("familyLinks", { parentUserId: parent, studentId: student, seasonId: season, active: true, createdBy: coach });
-      return { auth, session };
-    });
-    const parent = t.withIdentity({ subject: `${ids.auth}|${ids.session}` });
-    const open = await parent.query(api.volunteer.openJobs, { asOf: T0 });
+    const f = await bare();
+    vi.setSystemTime(T0);
+    const open = await f.parent.query(api.volunteer.openJobs, { asOf: T0 });
     expect(open).toMatchObject({ lists: [], events: [] });
-    expect(open.nextChangeAt).toBeGreaterThan(T0);
-    expect(open.nextChangeAt! - T0).toBeLessThanOrEqual(25 * HOUR);
+    expect(open.nextChangeAt).toBe(Date.parse("2027-02-11T06:00:00Z"));
+  });
+
+  it("late in the evening, takes a start before Chicago midnight and then midnight, not a later start", async () => {
+    const lateEvening = Date.parse("2027-02-11T05:30:00Z"), midnight = lateEvening + 30 * MIN; // 23:30 in Chicago
+    const f = await bare();
+    await f.t.run(async ctx => {
+      const jobId = await ctx.db.insert("volunteerJobs", { seasonId: f.ids.season, kind: "list", title: "Night watch", capacity: 2, createdBy: f.ids.coach, createdAt: SEASON_START });
+      for (const startsAt of [lateEvening + 20 * MIN, lateEvening + 40 * MIN]) await ctx.db.insert("volunteerSlots", { jobId, seasonId: f.ids.season, kind: "day", startsAt, endsAt: startsAt + HOUR, allDay: false, capacity: 2, filled: 0 });
+    });
+    vi.setSystemTime(lateEvening);
+    const first = await f.parent.query(api.volunteer.openJobs, { asOf: lateEvening });
+    expect(first.nextChangeAt).toBe(lateEvening + 20 * MIN);
+    const second = await f.parent.query(api.volunteer.openJobs, { asOf: first.nextChangeAt! });
+    expect(second.lists[0].slots).toHaveLength(1);
+    expect(second.nextChangeAt).toBe(midnight);
   });
 
   /**
@@ -321,7 +411,7 @@ describe("nextChangeAt and the screen's argument sets", () => {
   }
 
   it("changes arguments at most once per boundary in an hour, and not at all when nothing changes", async () => {
-    const f = await build(true);
+    const f = await build({ others: true, ownPast: true });
     // Quiet hour: the next slot or cutoff is far off, so the arguments never change.
     const quiet = Math.ceil((T0 + 12 * HOUR) / MIN) * MIN;
     const before = await f.parentA.query(api.volunteer.openJobs, { asOf: quiet });
@@ -344,37 +434,37 @@ describe("nextChangeAt and the screen's argument sets", () => {
 
 /**
  * A season with more still ahead than one read looks at: one list with `slotCount` slots, one by one hour (soonest first), and `eventCount`
- * whole-team events, each with one job, one hour apart. The Parent holds the first and a far-ahead slot and event job of each.
+ * whole-team events, each with one job, one hour apart. The Parent holds the first and a far-ahead slot and event job of each. With
+ * `hiddenFirst`, the soonest-ending event and timed slot of all are on a Mentors-only event this Parent is never shown.
  */
-async function crowded(slotCount: number, eventCount: number) {
-  const t = createTest(schema, modules);
-  const ids = await t.run(async ctx => {
-    const authCoach = await ctx.db.insert("users", { email: "c@synthetic.test" });
-    const coach = await ctx.db.insert("appUsers", { authUserId: authCoach, email: "c@synthetic.test", name: "C", role: "coach", travelLead: false, financialEdit: false, active: true });
-    const auth = await ctx.db.insert("users", { email: "p@synthetic.test" });
-    const parent = await ctx.db.insert("appUsers", { authUserId: auth, email: "p@synthetic.test", name: "P", role: "parent", travelLead: false, financialEdit: false, active: true });
-    const session = await ctx.db.insert("authSessions", { userId: auth, expirationTime: Date.now() + DAY });
-    const season = await ctx.db.insert("seasons", { name: "S", year: 2026, status: "active", startsAt: 0, endsAt: T0 + 900 * DAY, permissionVersion: "DRAFT", createdBy: coach });
-    const student = await ctx.db.insert("students", { seasonId: season, legalName: "s", preferredName: "s", email: "s@synthetic.test", subteam: "Other", active: true, travelTeam: false, roomCategoryLocked: false, allergies: { state: "none" }, medications: { state: "none" } });
-    await ctx.db.insert("familyLinks", { parentUserId: parent, studentId: student, seasonId: season, active: true, createdBy: coach });
+async function crowded(slotCount: number, eventCount: number, hiddenFirst = false) {
+  const f = await bare();
+  await f.t.run(async ctx => {
+    const { coach, parent, season } = f.ids;
+    const eventOf = async (name: string, startsAt: number, endsAt: number, audienceKind: "everyone" | "mentorsOnly") => await ctx.db.insert("events", { seasonId: season, name, type: "Team", startsAt, endsAt, destination: "Site", travel: "Own", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false, audienceKind });
+    if (hiddenFirst) {
+      const eventId = await eventOf("Hidden", T0 + 10 * MIN, T0 + 20 * MIN, "mentorsOnly");
+      const jobId = await ctx.db.insert("volunteerJobs", { seasonId: season, kind: "eventJob", eventId, title: "Hidden job", capacity: 2, createdBy: coach, createdAt: T0 });
+      await ctx.db.insert("volunteerSlots", { jobId, seasonId: season, eventId, kind: "time", startsAt: T0 + 10 * MIN, endsAt: T0 + 20 * MIN, allDay: false, capacity: 2, filled: 0 });
+    }
     const list = await ctx.db.insert("volunteerJobs", { seasonId: season, kind: "list", title: "Long list", capacity: 2, createdBy: coach, createdAt: T0 });
     const listSlots: Id<"volunteerSlots">[] = [];
     for (let i = 0; i < slotCount; i++) listSlots.push(await ctx.db.insert("volunteerSlots", { jobId: list, seasonId: season, kind: "day", startsAt: T0 + (i + 1) * HOUR, endsAt: T0 + (i + 1) * HOUR + 30 * MIN, allDay: false, capacity: 2, filled: 0 }));
     const eventJobs: { job: Id<"volunteerJobs">; slot: Id<"volunteerSlots"> }[] = [];
     for (let i = 0; i < eventCount; i++) {
       const startsAt = T0 + (i + 1) * HOUR;
-      const event = await ctx.db.insert("events", { seasonId: season, name: `Event ${i}`, type: "Team", startsAt, endsAt: startsAt + 30 * MIN, destination: "Site", travel: "Own", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false, audienceKind: "everyone" });
-      const job = await ctx.db.insert("volunteerJobs", { seasonId: season, kind: "eventJob", eventId: event, title: `Job ${i}`, capacity: 2, createdBy: coach, createdAt: T0 });
-      eventJobs.push({ job, slot: await ctx.db.insert("volunteerSlots", { jobId: job, seasonId: season, eventId: event, kind: "event", allDay: false, capacity: 2, filled: 0 }) });
+      const eventId = await eventOf(`Event ${i}`, startsAt, startsAt + 30 * MIN, "everyone");
+      const job = await ctx.db.insert("volunteerJobs", { seasonId: season, kind: "eventJob", eventId, title: `Job ${i}`, capacity: 2, createdBy: coach, createdAt: T0 });
+      eventJobs.push({ job, slot: await ctx.db.insert("volunteerSlots", { jobId: job, seasonId: season, eventId, kind: "event", allDay: false, capacity: 2, filled: 0 }) });
     }
     const hold = async (slotId: Id<"volunteerSlots">, jobId: Id<"volunteerJobs">) => { await ctx.db.insert("volunteerSignups", { slotId, jobId, userId: parent, createdAt: T0 - HOUR }); };
     await hold(listSlots[0], list);
     await hold(listSlots[slotCount - 1], list);
     await hold(eventJobs[0].slot, eventJobs[0].job);
     await hold(eventJobs[eventCount - 1].slot, eventJobs[eventCount - 1].job);
-    return { auth, session };
   });
-  return t.withIdentity({ subject: `${ids.auth}|${ids.session}` });
+  vi.setSystemTime(T0);
+  return f.parent;
 }
 
 describe("Parent volunteer reads: a crowded season is cut soonest-first, and says so", () => {
@@ -405,16 +495,24 @@ describe("Parent volunteer reads: a crowded season is cut soonest-first, and say
     expect(open.result.events[open.result.events.length - 1].event.name).toBe(`Event ${MAX_UPCOMING_EVENTS - 1}`);
     // The first change is the first slot start (T0 + 1 h), inside the window.
     expect(open.result.nextChangeAt).toBe(T0 + HOUR);
-    // mySignups keeps the sign-ups inside the window and leaves out the ones beyond it.
-    const titles = mine.result.map(row => row.title);
-    expect(titles).toContain("Job 0");
-    expect(titles).not.toContain(`Job ${MAX_UPCOMING_EVENTS + 49}`);
-    expect(mine.result.filter(row => row.title === "Long list").map(row => row.startsAt)).toEqual([T0 + HOUR]);
+    // mySignups reads the Parent's own sign-ups, so a window does not cut them.
+    expect(mine.result.map(row => row.title)).toEqual(expect.arrayContaining(["Job 0", `Job ${MAX_UPCOMING_EVENTS + 49}`]));
+    expect(mine.result.filter(row => row.title === "Long list").map(row => row.startsAt)).toEqual([T0 + HOUR, T0 + (MAX_UPCOMING_SLOTS + 50) * HOUR]);
     // Reads at (and past) the cap stay under a stated bound: 4,096 queries and 16,384 documents are Convex's per-transaction limits.
     console.info("reads past the window (cut)", JSON.stringify({ openJobs: { documentsRead: open.documentsRead, databaseQueries: open.databaseQueries }, mySignups: { documentsRead: mine.documentsRead, databaseQueries: mine.databaseQueries } }));
     expect(open.documentsRead).toBeLessThan(2_000);
-    expect(open.databaseQueries).toBeLessThan(2_400);
-    expect(mine.documentsRead).toBeLessThan(2_000);
-    expect(mine.databaseQueries).toBeLessThan(2_400);
+    expect(open.databaseQueries).toBeLessThan(1_400);
+    // mySignups follows the four sign-ups, not the crowded season.
+    expect(mine.documentsRead).toBeLessThan(40);
+    expect(mine.databaseQueries).toBeLessThan(40);
+  }, 120_000);
+
+  it("never takes nextChangeAt from a row the Parent is not shown, even when the window is cut at it", async () => {
+    const parent = await crowded(MAX_UPCOMING_SLOTS + 50, MAX_UPCOMING_EVENTS + 50, true);
+    const open = await parent.query(api.volunteer.openJobs, { asOf: T0 });
+    expect(open.truncated).toBe(true);
+    expect(open.events.map(group => group.event.name)).not.toContain("Hidden");
+    // The hidden event and time slot end at T0 + 20 min; the first thing this Parent is shown to change starts at T0 + 1 h.
+    expect(open.nextChangeAt).toBe(T0 + HOUR);
   }, 120_000);
 });

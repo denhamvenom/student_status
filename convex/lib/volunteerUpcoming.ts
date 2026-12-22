@@ -4,8 +4,9 @@ import type { QueryCtx } from "../_generated/server";
 import { MAX_JOBS_PER_EVENT } from "./volunteerSlots";
 
 /**
- * Reads for the Parent volunteer card that look only at what is still ahead (efficiency plan P2-3). Past events, past slots
- * and old sign-ups are never read, so the cost follows what is coming up, not the length of the season.
+ * Reads for the Parent volunteer card that look only at what is still ahead (efficiency plan P2-3), plus the Parent's own sign-ups
+ * of this season. Other people's sign-ups, past events and earlier seasons are not read, so the cost follows what is coming up and
+ * the Parent's own sign-ups, not the length of the season.
  *
  * Nothing here is stored: the end of an event can move (Calendar edits, Coach edits) and "event" slots follow it, so every
  * answer is read from the rows themselves through indexes that put the not-yet-ended rows in a range.
@@ -15,15 +16,23 @@ type Season = Doc<"seasons">;
 const MINUTE_MS = 60_000;
 
 /**
- * How many not-yet-ended slots with times of their own, and how many not-yet-ended events, one read looks at. The range is cut soonest
- * first (the indexes are in end-time order), so a cut drops only the farthest-future rows and never the next ones. Sized well above
- * a real season: production has about 50 students and about 22 events in a season; a busy season might have 200 events and a few
- * weekly lists of up to 60 slots each (a few hundred slots). 600 slots and 400 events leave room for double that, and keep the
- * work per row (job get, sign-up probe per slot, jobs probe and audience check per event) far under Convex's per-transaction limits
- * (see the read counts at the cap in volunteerUpcoming.test.ts).
+ * How many not-yet-ended slots with times of their own, and how many not-yet-ended events, one openJobs read looks at. The range is cut
+ * soonest first (the indexes are in end-time order), so a cut drops only the farthest-future rows and never the next ones. Time slots of
+ * event jobs share the slot window with list slots. Sized well above a real season: production has about 50 students and about 22 events
+ * in a season; a busy season might have 200 events and a few weekly lists of up to 60 slots each.
+ *
+ * These caps bound how many slots and events are looked at, not the work for each one: an event can have MAX_JOBS_PER_EVENT jobs, each
+ * with many time slots, so a full window of such events could still be too much for one transaction. With one job per event, the read
+ * counts at the cap are in volunteerUpcoming.test.ts.
  */
 export const MAX_UPCOMING_SLOTS = 600;
 export const MAX_UPCOMING_EVENTS = 400;
+
+/**
+ * The newest sign-ups of one Parent in one season that a read looks at. Far above what one family takes (tens in a season). Past it the
+ * oldest are not looked at: nothing throws, and a spot signed up for that long ago would not be listed or marked as theirs.
+ */
+export const MAX_OWN_SIGNUPS = 300;
 
 export type Window<T> = { rows: T[]; truncated: boolean };
 
@@ -38,12 +47,11 @@ export async function upcomingTimedSlots(ctx: QueryCtx, season: Season, now: num
 }
 
 /**
- * This season's events that have not ended (`endsAt > now`), soonest end first, at most MAX_UPCOMING_EVENTS (`truncated` says more were
- * left out). `archived` picks the flag: the server archives an event once it has ended, so `false` is the normal case; `true` with a future
- * end is the short window before the hourly sweep puts a moved-later event right (mySignups still lists a Parent's spot there, as it always has).
+ * This season's events that have not ended (`endsAt > now`) and are not archived, soonest end first, at most MAX_UPCOMING_EVENTS
+ * (`truncated` says more were left out).
  */
-export async function upcomingEvents(ctx: QueryCtx, season: Season, now: number, archived: boolean): Promise<Window<Doc<"events">>> {
-  const rows = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", archived).gt("endsAt", now)).take(MAX_UPCOMING_EVENTS + 1);
+export async function upcomingEvents(ctx: QueryCtx, season: Season, now: number): Promise<Window<Doc<"events">>> {
+  const rows = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false).gt("endsAt", now)).take(MAX_UPCOMING_EVENTS + 1);
   return cut(rows, MAX_UPCOMING_EVENTS);
 }
 
@@ -57,9 +65,12 @@ export async function liveJobsOfEvent(ctx: QueryCtx, eventId: Id<"events">): Pro
   return jobs.filter(job => job.kind === "eventJob");
 }
 
-/** The viewer's own sign-up for one slot, if any. One index probe; reads a row only when the viewer holds the slot. */
-export async function signupOf(ctx: QueryCtx, slotId: Id<"volunteerSlots">, userId: Id<"appUsers">): Promise<Doc<"volunteerSignups"> | null> {
-  return await ctx.db.query("volunteerSignups").withIndex("by_slotId_and_userId", q => q.eq("slotId", slotId).eq("userId", userId)).first();
+/**
+ * The viewer's own sign-ups for this season, newest first, at most MAX_OWN_SIGNUPS. A job belongs to a season only after the season
+ * exists, so every sign-up for this season's jobs was made after the season row: earlier seasons' sign-ups are outside the range.
+ */
+export async function ownSignups(ctx: QueryCtx, userId: Id<"appUsers">, season: Season): Promise<Doc<"volunteerSignups">[]> {
+  return await ctx.db.query("volunteerSignups").withIndex("by_userId_and_createdAt", q => q.eq("userId", userId).gte("createdAt", season._creationTime)).order("desc").take(MAX_OWN_SIGNUPS);
 }
 
 /** The first moment after `now` that starts a new Chicago calendar day. */

@@ -7,7 +7,7 @@ import {
   byStart, currentStudentsOfParent, deleteSignup, eventIsForParent, eventLoader, eventOpenForVolunteers, insertSignup, isCurrentParent, labelFor, liveSlots, notifyJobStaff, parentSlotView, requireVolunteerParent, slotTimes, volunteerNow,
 } from "./lib/volunteerData";
 import { cancelDeadline, canCancel, MAX_SLOTS_PER_SIGNUP } from "./lib/volunteerSlots";
-import { liveJobsOfEvent, nextChangeAt, signupOf, upcomingEvents, upcomingTimedSlots } from "./lib/volunteerUpcoming";
+import { liveJobsOfEvent, nextChangeAt, ownSignups, upcomingEvents, upcomingTimedSlots } from "./lib/volunteerUpcoming";
 
 /**
  * Parent side of volunteering. Only a linked Parent of an active student on this season's roster (a Parent with staff access
@@ -42,16 +42,20 @@ export const access = query({
  * with counts ("1 of 2 filled") and whether the viewer already holds the slot. An event job shows only the event's name,
  * start, end and place. A job without its own time slots has one slot that follows the event's times.
  *
- * Reads only what is still ahead (efficiency plan P2-3), so the cost does not grow as the season goes on: slots that have not
- * ended come from an index on their end time (lists), events that have not ended come from the events index and their jobs from
- * the jobs-by-event index (event jobs), and the viewer's own sign-up is looked up per listed slot. Past events, past slots and the
- * viewer's old sign-ups are never read. Instead of the old "newest 50 lists and 300 event jobs" caps, it looks at the soonest
- * MAX_UPCOMING_SLOTS slots and MAX_UPCOMING_EVENTS events still ahead (see lib/volunteerUpcoming.ts); if a season ever has more than that,
- * the farthest-future ones are left out and `truncated` is true. The card has no place to say so yet, so it only shows what is soonest.
+ * Reads only what is still ahead (efficiency plan P2-3), plus the viewer's own sign-ups of this season (for `mine`), so the cost does
+ * not grow with other people's sign-ups, past events or earlier seasons: slots that have not ended come from an index on their end time
+ * (lists), and events that have not ended come from the events index with their jobs from the jobs-by-event index (event jobs).
+ * Instead of the old "newest 50 lists and 300 event jobs" caps, it looks at the soonest MAX_UPCOMING_SLOTS slots and
+ * MAX_UPCOMING_EVENTS events still ahead (see lib/volunteerUpcoming.ts).
  *
- * `truncated` and `nextChangeAt` (both new, optional so an older screen still validates) is the next moment the answer changes on its own: a slot starts,
- * an event ends or a cancel cutoff passes, rounded up to the minute and no later than the next Chicago midnight. A screen that moves
- * `asOf` only when that time passes does not re-run this query on a timer. A `asOf` that follows the clock still works.
+ * `truncated` (new, optional) is true when a season has more than that and the farthest-future ones are left out. The card has no place
+ * to say so yet, so it only shows what is soonest.
+ *
+ * `nextChangeAt` (new, optional so an older screen still validates) is the next moment the listed answer changes on its own: a listed
+ * slot starts, a listed event ends or the viewer's cancel cutoff passes, rounded up to the minute and no later than the next Chicago
+ * midnight. It comes only from what this Parent is shown, so it says nothing about anything else. (When a window is cut, a row that
+ * slides into it is picked up at the next such moment.) A screen that moves `asOf` only when that time passes does not re-run this
+ * query on a timer. An `asOf` that follows the clock still works.
  */
 export const openJobs = query({
   args: { asOf: v.number() },
@@ -60,6 +64,7 @@ export const openJobs = query({
     const { user, season } = await requireVolunteerParent(ctx);
     const now = volunteerNow(args.asOf, season, user);
     const loadEvent = eventLoader(ctx);
+    const mine = new Map((await ownSignups(ctx, user._id, season)).map(signup => [signup.slotId, signup]));
     // The moments the listed answer changes by itself, for nextChangeAt.
     const boundaries: number[] = [];
 
@@ -68,11 +73,10 @@ export const openJobs = query({
       for (const slot of candidates) {
         const times = slotTimes(slot, await eventOf(slot.eventId));
         if (!times || times.startsAt <= now) continue;
-        const mine = await signupOf(ctx, slot._id, user._id);
-        const view = parentSlotView(slot, times, mine ?? undefined, now);
+        const view = parentSlotView(slot, times, mine.get(slot._id), now);
         slots.push({ times, view });
         boundaries.push(times.startsAt);
-        if (mine) boundaries.push(cancelDeadline(times.startsAt) + 1);
+        if (view.mine) boundaries.push(cancelDeadline(times.startsAt) + 1);
       }
       if (!slots.length) return null;
       slots.sort((a, b) => byStart(a.times, b.times));
@@ -96,7 +100,7 @@ export const openJobs = query({
     // Event jobs: events that have not ended, then the jobs of those that Parents can see.
     let students: Doc<"students">[] | undefined;
     const groups: { event: Doc<"events">; jobs: NonNullable<Awaited<ReturnType<typeof jobWithSlots>>>[]; newest: number }[] = [];
-    const upcoming = await upcomingEvents(ctx, season, now, false);
+    const upcoming = await upcomingEvents(ctx, season, now);
     for (const event of upcoming.rows) {
       if (!eventOpenForVolunteers(event, season, now)) continue;
       const jobs = await liveJobsOfEvent(ctx, event._id);
@@ -117,9 +121,6 @@ export const openJobs = query({
     // Soonest first; events that start together keep the order of their newest job, as before.
     groups.sort((a, b) => a.event.startsAt - b.event.startsAt || b.newest - a.newest);
     const events = groups.map(({ event, jobs }) => ({ event: { eventId: event._id, name: event.name, startsAt: event.startsAt, endsAt: event.endsAt, place: event.destination }, jobs }));
-    // When a window was cut, the farthest rows join it as the soonest ones end, so the first end in the window is a change too (rows are in end order).
-    if (timed.truncated) boundaries.push(timed.rows[0].endsAt!);
-    if (upcoming.truncated) boundaries.push(upcoming.rows[0].endsAt);
     return { lists: lists.map(l => l.view), events, nextChangeAt: nextChangeAt(now, boundaries), ...(timed.truncated || upcoming.truncated ? { truncated: true as const } : {}) };
   },
 });
@@ -134,13 +135,10 @@ const mySignupView = v.object({
 /**
  * The viewer's own signups that have not ended, soonest first. Nobody else's.
  *
- * Like openJobs it reads only what is still ahead: slots that have not ended (with times of their own, from the end-time index, or
- * following an event that has not ended) are probed for the viewer's sign-up, so the viewer's sign-ups from earlier seasons and from
- * past events are never read. The result is a plain list (kept as it was so an open copy of the app still reads it), so it carries
- * no `nextChangeAt`: each row has `endsAt` and `cancelBy`, which is all the screen needs to know when the list changes by itself.
- * It looks at the same windows as openJobs (the soonest MAX_UPCOMING_SLOTS slots and MAX_UPCOMING_EVENTS events still ahead). A sign-up
- * beyond them (far-future, in a season with more than that) is left out until it comes inside; a bare list has nowhere to say so. When
- * a window is cut, openJobs' `nextChangeAt` already includes the moment it slides, and the screen waits for the earlier of the two.
+ * Starts from the viewer's own sign-ups of this season (see ownSignups), so it reads only their slots, jobs and events: other people's
+ * sign-ups on other slots, other events and earlier seasons do not re-run it or add to its cost. A sign-up whose own slot times are over
+ * is dropped before its job or event is read. The result is a plain list (kept as it was so an open copy of the app still reads it), so
+ * it carries no `nextChangeAt`: each row has `endsAt` and `cancelBy`, which is all the screen needs to know when the list changes by itself.
  */
 export const mySignups = query({
   args: { asOf: v.number() }, returns: v.array(mySignupView),
@@ -148,42 +146,26 @@ export const mySignups = query({
     const { user, season } = await requireVolunteerParent(ctx);
     const now = volunteerNow(args.asOf, season, user);
     const loadEvent = eventLoader(ctx);
-    const held: { signup: Doc<"volunteerSignups">; slot: Doc<"volunteerSlots">; event?: Doc<"events">; job?: Doc<"volunteerJobs"> }[] = [];
-    for (const slot of (await upcomingTimedSlots(ctx, season, now)).rows) {
-      const signup = await signupOf(ctx, slot._id, user._id);
-      if (signup) held.push({ signup, slot });
-    }
-    // Slots that follow their event. The archived flag is read both ways: a moved-later event is archived for a moment until the sweep repairs it, and its spots still count.
-    for (const archived of [false, true]) {
-      for (const event of (await upcomingEvents(ctx, season, now, archived)).rows) {
-        for (const job of await liveJobsOfEvent(ctx, event._id)) {
-          for (const slot of await liveSlots(ctx, job._id)) {
-            if (slot.kind !== "event") continue;
-            const signup = await signupOf(ctx, slot._id, user._id);
-            if (signup) held.push({ signup, slot, event, job });
-          }
-        }
-      }
-    }
     const rows = [];
-    for (const { signup, slot, event: known, job: knownJob } of held) {
-      const job = knownJob ?? await ctx.db.get(signup.jobId);
-      if (!job || job.removedAt !== undefined || job.seasonId !== season._id) continue;
-      const event = known ?? await loadEvent(slot.eventId);
+    for (const signup of await ownSignups(ctx, user._id, season)) {
+      const slot = await ctx.db.get(signup.slotId);
+      if (!slot || slot.removedAt !== undefined) continue;
+      // Slots of kind "event" follow their event, so only that read says whether they are over.
+      if (slot.kind !== "event" && (slot.endsAt === undefined || slot.endsAt <= now)) continue;
+      const event = await loadEvent(slot.eventId);
       const times = slotTimes(slot, event);
       if (!times || times.endsAt <= now) continue;
+      const job = await ctx.db.get(signup.jobId);
+      if (!job || job.removedAt !== undefined || job.seasonId !== season._id) continue;
       rows.push({
-        order: { createdAt: signup.createdAt, creation: signup._creationTime },
-        row: {
-          signupId: signup._id, slotId: slot._id, jobId: job._id, jobKind: job.kind, title: job.title, note: job.note ?? null, place: job.place ?? null,
-          event: event ? { eventId: event._id, name: event.name, startsAt: event.startsAt, endsAt: event.endsAt, place: event.destination } : null,
-          slotKind: slot.kind, startsAt: times.startsAt, endsAt: times.endsAt, allDay: slot.allDay,
-          canCancel: canCancel(times.startsAt, now), cancelBy: cancelDeadline(times.startsAt), eventCanceled: event?.cancelled === true, addedByStaff: signup.addedBy !== undefined,
-        },
+        signupId: signup._id, slotId: slot._id, jobId: job._id, jobKind: job.kind, title: job.title, note: job.note ?? null, place: job.place ?? null,
+        event: event ? { eventId: event._id, name: event.name, startsAt: event.startsAt, endsAt: event.endsAt, place: event.destination } : null,
+        slotKind: slot.kind, startsAt: times.startsAt, endsAt: times.endsAt, allDay: slot.allDay,
+        canCancel: canCancel(times.startsAt, now), cancelBy: cancelDeadline(times.startsAt), eventCanceled: event?.cancelled === true, addedByStaff: signup.addedBy !== undefined,
       });
     }
-    // Soonest first; spots that start together keep the order they were signed up in, newest first, as before.
-    return rows.sort((a, b) => byStart(a.row, b.row) || b.order.createdAt - a.order.createdAt || b.order.creation - a.order.creation).map(r => r.row);
+    // Soonest first; spots that start together keep the order they were signed up in, newest first.
+    return rows.sort(byStart);
   },
 });
 
