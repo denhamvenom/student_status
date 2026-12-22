@@ -42,7 +42,7 @@ export function mergeRosterChunks<Row>(results: readonly ChunkResult<Row>[]): { 
 
 /**
  * What the screen shows while chunks reload (a student was added, archived or removed, so later chunks changed). Once the roster
- * has been complete once (`settled` is the light rows having every page, and every chunk has answered), the last complete rows
+ * has been complete once (every light-row page loaded, which is `settled`, and every chunk answered), the last complete rows
  * stay up until the new ones are complete: the table and the chips come from the same rows, so counts still match the table, and
  * "Loading roster…" shows only on first load.
  */
