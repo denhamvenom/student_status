@@ -3,7 +3,8 @@ import type { api } from '../../../../convex/_generated/api'
 import type { Id } from '../../../../convex/_generated/dataModel'
 
 /** volunteer.openJobs: what a Parent can sign up for (counts only, never other people). */
-export type OpenJobs = FunctionReturnType<typeof api.volunteer.openJobs>
+/** `nextChangeAt` and `truncated` are optional here because a backend from before they were added does not send them. `truncated` is true when a season had more upcoming slots or events than one read looks at (the farthest-future ones are left out). */
+export type OpenJobs = Omit<FunctionReturnType<typeof api.volunteer.openJobs>, 'nextChangeAt' | 'truncated'> & { nextChangeAt?: number; truncated?: true }
 export type VolunteerJob = OpenJobs['lists'][number]
 export type VolunteerSlot = VolunteerJob['slots'][number]
 export type EventJobs = OpenJobs['events'][number]
