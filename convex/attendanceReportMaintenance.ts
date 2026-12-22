@@ -1,7 +1,6 @@
 import { savedPublicError, publicErrorResult } from './lib/publicErrors';
 import { v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { activeSeason, requireRole, viewer } from "./lib/access";
 import { discoverReportMember, invalidateAttendanceSession, projectAttendanceMember, sessionReportFacts } from "./lib/attendanceReports";
@@ -31,23 +30,15 @@ export const continueSession=internalMutation({
  */
 export const DISCOVERY_ROWS_PER_STEP=100;
 /**
- * Most students projected per step: a 30-student meeting takes three projection steps. A student rewrites up to six report aggregates, and the
- * cost of each grows with the student's earlier meetings: 72 to 192 database queries in most of a season, and at worst about 350 when all six
- * aggregate trees split or merge at once. Convex stops a transaction at 4,096 queries, and a page over that would fail again on every retry, so
- * even a page of worst-case students has to fit: 10 x 350 plus about 200 for the session itself is 3,700. Measure again before raising it, or
- * before adding an aggregate.
+ * Students projected per step: a 30-student meeting takes six projection steps. Five, for three reasons:
+ * - Database queries: a student rewrites up to six report aggregates, which costs 72 to 192 queries in most of a season and about 350 at worst.
+ *   Five worst-case students and the session itself stay under half of the 4,096 queries Convex allows per transaction.
+ * - Code time: each student is up to 12 calls into the aggregate component, and Convex allows one second of code per transaction. The finance
+ *   rebuild also takes five students per step, with ten calls each.
+ * - Failure handling: continueSession marks the meeting failed in the same transaction as the failed page, so a page must leave it room.
+ * A page over a limit would fail again on every retry, so measure again before raising this or adding an aggregate.
  */
-export const STUDENTS_PER_STEP=10;
-/**
- * Second guard: a step takes no further student once it could pass half of Convex's per-transaction limits (4,096 database queries, 32,000
- * documents and 16 MiB read). Each line leaves room for one worst-case student and the session's own writes. Safety does not depend on it,
- * because Convex does not document whether these counters include the queries made inside the aggregate component.
- */
-export const STEP_BUDGET={databaseQueries:4096/2-550,documentsRead:32000/2-1500,bytesRead:(8-1.5)*2**20};
-async function stepIsFull(ctx:MutationCtx) {
-  const used=await ctx.meta.getTransactionMetrics();
-  return used.databaseQueries.used>STEP_BUDGET.databaseQueries||used.documentsRead.used>STEP_BUDGET.documentsRead||used.bytesRead.used>STEP_BUDGET.bytesRead;
-}
+export const STUDENTS_PER_STEP=5;
 
 /** A nested page transaction rolls back projection, aggregates and cursor together on failure. */
 export const processSessionPage=internalMutation({
@@ -69,17 +60,11 @@ export const processSessionPage=internalMutation({
         nextPhase=page.isDone?"verify":"corrections";nextCursor=page.isDone?null:page.continueCursor;
       }else{
         const page=await ctx.db.query("timeclockAttendanceReportMembers").withIndex("by_sessionId_and_reportGeneration",q=>q.eq("sessionId",session._id).eq("reportGeneration",state.reportGeneration)).paginate({numItems:STUDENTS_PER_STEP,cursor:state.cursor});
-        let first=true,full=false;
         for(const member of page.page){
-          // Projected by an earlier step that stopped partway through this page.
-          if(member.projectedGeneration===state.reportGeneration)continue;
-          if(!first&&await stepIsFull(ctx)){full=true;break}
-          first=false;
           await projectAttendanceMember(ctx,session,facts,member.studentId,state.reportGeneration);
           await ctx.db.patch(member._id,{projectedGeneration:state.reportGeneration});processed++;
         }
-        // A full step keeps its cursor: the next one reads the same page again and skips the students already projected.
-        done=page.isDone&&!full;nextCursor=full?state.cursor:done?null:page.continueCursor;
+        done=page.isDone;nextCursor=done?null:page.continueCursor;
       }
       await ctx.db.patch(state._id,{state:done?"ready":"rebuilding",phase:nextPhase,cursor:nextCursor,processed,updatedAt:Date.now(),lastError:undefined});
       if(done){const next=await ctx.db.get(state._id);if(!next)throw new Error("Attendance report state unavailable.");await updateSessionAggregate(ctx,state,next)}

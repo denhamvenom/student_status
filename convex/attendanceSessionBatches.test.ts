@@ -12,7 +12,7 @@ import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { discoverReportMember, invalidateAttendanceSession, projectAttendanceMember, sessionReportFacts } from "./lib/attendanceReports";
 import { attendanceNamespace, reportAggregate, studentAttendanceNamespace, studentBuildMinutesNamespace, studentWeekendBuildMinutesNamespace, updateSessionAggregate } from "./lib/reportAggregates";
-import { STEP_BUDGET, STUDENTS_PER_STEP } from "./attendanceReportMaintenance";
+import { STUDENTS_PER_STEP } from "./attendanceReportMaintenance";
 
 const modules = import.meta.glob("./**/*.ts");
 // Each test projects 30 students through the real aggregate component, which can pass the default 5 seconds when the whole suite runs.
@@ -41,10 +41,10 @@ async function fixture(count = STUDENTS, t = createTest(schema, modules)) {
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-async function addSession(f: Fixture, name: string, start = START) {
+async function addSession(f: Fixture, name: string, start = START, { title = `${name} Build day`, requiredOverride = true } = {}) {
   return await f.t.run(async ctx => {
-    const occurrenceId = await ctx.db.insert("timeclockOccurrences", { seasonId: f.ids.season, source: "manual", sourceKey: name, title: `${name} Build day`, allDay: false, cancelled: false, observedAt: start, revision: 1, needsReview: false });
-    return await ctx.db.insert("timeclockSessions", { seasonId: f.ids.season, occurrenceId, state: "open", scheduledStart: start, scheduledEnd: start + 3 * HOUR, effectiveEnd: start + 3 * HOUR, extensionMs: 0, openedAt: start, openedBy: f.ids.coach, revision: 1, needsReview: false, requiredOverride: true });
+    const occurrenceId = await ctx.db.insert("timeclockOccurrences", { seasonId: f.ids.season, source: "manual", sourceKey: name, title, allDay: false, cancelled: false, observedAt: start, revision: 1, needsReview: false });
+    return await ctx.db.insert("timeclockSessions", { seasonId: f.ids.season, occurrenceId, state: "open", scheduledStart: start, scheduledEnd: start + 3 * HOUR, effectiveEnd: start + 3 * HOUR, extensionMs: 0, openedAt: start, openedBy: f.ids.coach, revision: 1, needsReview: false, requiredOverride });
   });
 }
 const interval = (ctx: MutationCtx, f: Fixture, sessionId: Id<"timeclockSessions">, studentId: Id<"students">, inAt: number, outAt?: number) =>
@@ -85,7 +85,7 @@ async function stored(f: Fixture, sessionId: Id<"timeclockSessions">) {
       const total = await ctx.db.query("attendanceStudentTotals").withIndex("by_seasonId_and_studentId", q => q.eq("seasonId", f.ids.season).eq("studentId", studentId)).unique();
       const member = await ctx.db.query("timeclockAttendanceReportMembers").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", sessionId).eq("studentId", studentId)).unique();
       const counts: Record<string, number> = {};
-      for (const day of ["all", "other", "Required", "Other", "Outreach", "BuildWeekday", "BuildSaturday", "BuildSunday"] as const) counts[day] = await reportAggregate.count(ctx, { namespace: studentAttendanceNamespace(f.ids.season, studentId, day) });
+      for (const day of ["all", "Tuesday", "other", "Required", "Other", "Outreach", "BuildWeekday", "BuildSaturday", "BuildSunday"] as const) counts[day] = await reportAggregate.count(ctx, { namespace: studentAttendanceNamespace(f.ids.season, studentId, day) });
       const { _id, _creationTime, sessionId: _session, studentId: _student, seasonId: _season, ...summary } = row ?? {} as NonNullable<typeof row>;
       void [_id, _creationTime, _session, _student, _season];
       students.push({
@@ -95,23 +95,26 @@ async function stored(f: Fixture, sessionId: Id<"timeclockSessions">) {
       });
     }
     const sessions: Record<string, number> = {};
-    for (const metric of ["held", "pending", "failed"] as const) for (const day of ["all", "Required", "BuildSaturday"] as const) sessions[`${metric} ${day}`] = await reportAggregate.count(ctx, { namespace: attendanceNamespace(f.ids.season, metric, day) });
+    for (const metric of ["held", "pending", "failed"] as const) for (const day of ["all", "Required", "Other", "Outreach", "BuildSaturday"] as const) sessions[`${metric} ${day}`] = await reportAggregate.count(ctx, { namespace: attendanceNamespace(f.ids.season, metric, day) });
     return { students, sessions };
   });
 }
+const NO_COUNTS = { all: 0, Tuesday: 0, other: 0, Required: 0, Other: 0, Outreach: 0, BuildWeekday: 0, BuildSaturday: 0, BuildSunday: 0 };
+/** The team's meeting counts: the given ones, and zero for every other. */
+const sessionCounts = (some: Record<string, number>) => ({ ...Object.fromEntries(["held", "pending", "failed"].flatMap(metric => ["all", "Required", "Other", "Outreach", "BuildSaturday"].map(day => [`${metric} ${day}`, 0]))), ...some });
 /** One finished meeting against values worked out from the plan, not from the projection. */
 function expectFinished(actual: Awaited<ReturnType<typeof stored>>, expected: Expected[], generation: number) {
-  expect(actual.sessions).toEqual({ "held all": 1, "held Required": 1, "held BuildSaturday": 1, "pending all": 0, "pending Required": 0, "pending BuildSaturday": 0, "failed all": 0, "failed Required": 0, "failed BuildSaturday": 0 });
+  expect(actual.sessions).toEqual(sessionCounts({ "held all": 1, "held Required": 1, "held BuildSaturday": 1 }));
   for (const [i, { minutes, qualifies }] of expected.entries()) {
     const row = actual.students[i], one = qualifies ? 1 : 0;
     expect(row.summary, `student ${i}`).toMatchObject({ totalMs: minutes * MIN, scheduledMs: minutes * MIN, earlyMs: 0, extendedMs: 0, qualifies, required: true, outreach: false, buildDay: "saturday", reportGeneration: generation, sessionState: "closed", needsReview: false });
     expect(row.total, `student ${i}`).toEqual({ totalMs: minutes * MIN, weeks: minutes ? [{ week: WEEK, ms: minutes * MIN }] : [] });
-    expect(row.counts, `student ${i}`).toEqual({ all: one, other: one, Required: one, Other: 0, Outreach: 0, BuildWeekday: 0, BuildSaturday: one, BuildSunday: 0 });
+    expect(row.counts, `student ${i}`).toEqual({ ...NO_COUNTS, all: one, other: one, Required: one, BuildSaturday: one });
     expect([row.build, row.weekend, row.projected], `student ${i}`).toEqual([minutes, minutes, generation]);
   }
 }
 
-/** The old way: discover everyone, then one student per transaction, then mark the session ready. */
+/** The old way: discover everyone, then one student per transaction. */
 async function projectOneByOne(f: Fixture, sessionId: Id<"timeclockSessions">, upTo = STUDENTS) {
   const generation = (await reportState(f, sessionId)).reportGeneration;
   await f.t.run(async ctx => { for (const id of f.ids.students) await discoverReportMember(ctx, sessionId, id, generation); });
@@ -128,14 +131,24 @@ async function projectOneByOne(f: Fixture, sessionId: Id<"timeclockSessions">, u
   return cursor;
 }
 
+/** The whole old way: every student one by one, then the session marked ready. Never runs the queued steps. */
+async function rebuildOneByOne(f: Fixture, sessionId: Id<"timeclockSessions">) {
+  await projectOneByOne(f, sessionId);
+  await f.t.run(async ctx => {
+    const state = (await ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId", q => q.eq("sessionId", sessionId)).unique())!;
+    await ctx.db.patch(state._id, { state: "ready" });
+    await updateSessionAggregate(ctx, state, (await ctx.db.get(state._id))!);
+  });
+}
+
 describe("closing a meeting in batches", () => {
-  it("closes 30 students in at most 5 steps with the same values as one student at a time", async () => {
+  it("closes 30 students in at most 8 steps with the same values as one student at a time", async () => {
     const f = await fixture(), sessionId = await addSession(f, "Synthetic");
     await attend(f, sessionId);
     await close(f, sessionId);
     expect(await reportState(f, sessionId)).toMatchObject({ state: "rebuilding" });
     await finish(f);
-    expect(await steps(f)).toBeLessThanOrEqual(5);
+    expect(await steps(f)).toBeLessThanOrEqual(8);
     expect(await reportState(f, sessionId)).toMatchObject({ state: "ready", processed: STUDENTS, cursor: null });
     const batched = await stored(f, sessionId);
     expectFinished(batched, planned(), 1);
@@ -143,13 +156,42 @@ describe("closing a meeting in batches", () => {
     const old = await fixture(), oldSession = await addSession(old, "Synthetic");
     await attend(old, oldSession);
     await close(old, oldSession);
-    await projectOneByOne(old, oldSession);
-    await old.t.run(async ctx => {
-      const state = (await ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId", q => q.eq("sessionId", oldSession)).unique())!;
-      await ctx.db.patch(state._id, { state: "ready" });
-      await updateSessionAggregate(ctx, state, (await ctx.db.get(state._id))!);
-    });
+    await rebuildOneByOne(old, oldSession);
     expect(batched).toEqual(await stored(old, oldSession));
+  });
+
+  const TUESDAY = START - 4 * DAY;
+  type Kind = { name: string; start?: number; title?: string; requiredOverride?: boolean; change?: { state?: "cancelled"; needsReview?: boolean }; held: Record<string, number>; counted: string[]; build: boolean };
+  it.each<Kind>([
+    { name: "an Outreach meeting", title: "Synthetic Outreach", held: { "held all": 1, "held Outreach": 1 }, counted: ["all", "other", "Outreach"], build: false },
+    { name: "a plain Tuesday meeting that is not Build", start: TUESDAY, title: "Synthetic meeting", requiredOverride: false, held: { "held all": 1, "held Other": 1 }, counted: ["all", "Tuesday", "Other"], build: false },
+    // These two are first projected as a normal meeting, so every page also has to take its students' earlier values out again.
+    { name: "a meeting marked needs review", change: { needsReview: true }, held: {}, counted: [], build: true },
+    { name: "a cancelled meeting", change: { state: "cancelled", needsReview: true }, held: {}, counted: [], build: true },
+  ])("gives $name the same values as one student at a time", async ({ start = START, title, requiredOverride, change, held, counted, build }) => {
+    const run = async (rebuild: (f: Fixture, sessionId: Id<"timeclockSessions">) => Promise<unknown>) => {
+      const f = await fixture(), sessionId = await addSession(f, "Synthetic", start, { title, requiredOverride });
+      await attend(f, sessionId, start);
+      await close(f, sessionId, start + 3 * HOUR);
+      await rebuild(f, sessionId);
+      if (change) {
+        expect((await stored(f, sessionId)).sessions["held all"]).toBe(1);
+        await f.t.run(async ctx => { await ctx.db.patch(sessionId, { ...change, revision: 3 }); await invalidateAttendanceSession(ctx, sessionId); });
+        await rebuild(f, sessionId);
+      }
+      expect(await reportState(f, sessionId)).toMatchObject({ state: "ready" });
+      return await stored(f, sessionId);
+    };
+    const batched = await run(finish);
+    expect(batched.sessions).toEqual(sessionCounts(held));
+    for (const [i, { minutes, qualifies }] of planned().entries()) {
+      const row = batched.students[i], counts = qualifies ? Object.fromEntries(counted.map(day => [day, 1])) : {};
+      expect(row.summary, `student ${i}`).toMatchObject({ totalMs: minutes * MIN, qualifies, buildDay: build ? "saturday" : null, sessionState: change?.state ?? "closed", needsReview: change?.needsReview ?? false });
+      expect(row.counts, `student ${i}`).toEqual({ ...NO_COUNTS, ...counts });
+      expect([row.build, row.weekend], `student ${i}`).toEqual([0, 0]);
+      expect(row.total, `student ${i}`).toEqual(change ? { totalMs: 0, weeks: [] } : { totalMs: minutes * MIN, weeks: [{ week: WEEK, ms: minutes * MIN }] });
+    }
+    expect(batched).toEqual(await run(rebuildOneByOne));
   });
 
   it("stays rebuilding between pages and shows no finished totals", async () => {
@@ -179,7 +221,7 @@ describe("closing a meeting in batches", () => {
     expect(failed.sessions).toMatchObject({ "held all": 0, "pending all": 0, "failed all": 1 });
     for (const [i, row] of failed.students.entries()) {
       if (i < STUDENTS_PER_STEP) expect(row.projected, `student ${i}`).toBe(1);
-      else expect(row, `student ${i}`).toEqual({ summary: null, total: null, projected: null, counts: { all: 0, other: 0, Required: 0, Other: 0, Outreach: 0, BuildWeekday: 0, BuildSaturday: 0, BuildSunday: 0 }, build: 0, weekend: 0 });
+      else expect(row, `student ${i}`).toEqual({ summary: null, total: null, projected: null, counts: NO_COUNTS, build: 0, weekend: 0 });
     }
     await f.t.run(ctx => ctx.db.delete(overlap));
     await f.coach.mutation(api.attendanceReportMaintenance.start, {});
@@ -319,44 +361,17 @@ describe("cost of one step", () => {
     expect(await reportState(f, sessionId)).toMatchObject({ state: "rebuilding", phase: "verify", processed: 0 });
     return { f, sessionId };
   }
-  /** Runs the projection by hand and returns what each step used. */
-  async function project(f: Fixture, sessionId: Id<"timeclockSessions">) {
-    const used = [];
-    for (let i = 0; i < 10; i++) {
-      const state = await reportState(f, sessionId);
-      if (state.state !== "rebuilding") break;
-      used.push(await f.t.run(async ctx => {
-        await ctx.runMutation(internal.attendanceReportMaintenance.continueSession, { sessionId, expectedGeneration: state.reportGeneration, expectedSessionRevision: state.sessionRevision, expectedPhase: state.phase, expectedCursor: state.cursor });
-        return await ctx.meta.getTransactionMetrics();
-      }));
-      expect((await reportState(f, sessionId)).processed).toBeGreaterThan(state.processed);
-    }
-    // Leftover queued steps of the hand-driven chain find a newer state and change nothing.
-    await finish(f);
+  it("fits a page of worst-case students in half of the limits", async () => {
+    const { f, sessionId } = await worstPage(), state = await reportState(f, sessionId);
+    const used = await f.t.run(async ctx => {
+      await ctx.runMutation(internal.attendanceReportMaintenance.continueSession, { sessionId, expectedGeneration: state.reportGeneration, expectedSessionRevision: state.sessionRevision, expectedPhase: state.phase, expectedCursor: state.cursor });
+      return await ctx.meta.getTransactionMetrics();
+    });
     expect(await reportState(f, sessionId)).toMatchObject({ state: "ready", processed: STUDENTS_PER_STEP });
     const after = await stored(f, sessionId);
     expect(after.students.every(row => row.counts.all === MEETINGS && row.counts.BuildSaturday === MEETINGS && row.build === MEETINGS * 180 && row.weekend === MEETINGS * 180 && row.projected === 2)).toBe(true);
-    return used;
-  }
-
-  it("fits a full page of worst-case students in one transaction without the early stop", async () => {
-    const { f, sessionId } = await worstPage();
-    const saved = { ...STEP_BUDGET };
-    Object.assign(STEP_BUDGET, { databaseQueries: Infinity, documentsRead: Infinity, bytesRead: Infinity });
-    try {
-      const used = await project(f, sessionId);
-      expect(used).toHaveLength(1);
-      // More than 3,300 shows the history really is the expensive one; 3,700 keeps a margin under the limit of 4,096.
-      expect(used[0].databaseQueries.used).toBeGreaterThan(3_300);
-      expect(used[0].databaseQueries.used).toBeLessThan(3_700);
-      for (const [name, limit] of Object.entries(LIMITS)) expect(used[0][name as keyof typeof LIMITS].used, name).toBeLessThan(limit);
-    } finally { Object.assign(STEP_BUDGET, saved); }
-  });
-
-  it("stops an expensive page at half of the limits and finishes it in the next steps", async () => {
-    const { f, sessionId } = await worstPage();
-    const used = await project(f, sessionId);
-    expect(used.length).toBeGreaterThan(1);
-    for (const step of used) for (const [name, limit] of Object.entries(LIMITS)) expect(step[name as keyof typeof LIMITS].used, name).toBeLessThan(limit / 2);
+    // More than 1,700 shows the history really is the expensive one.
+    expect(used.databaseQueries.used).toBeGreaterThan(1_700);
+    for (const [name, limit] of Object.entries(LIMITS)) expect(used[name as keyof typeof LIMITS].used, name).toBeLessThan(limit / 2);
   });
 });
