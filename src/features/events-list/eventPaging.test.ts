@@ -38,10 +38,13 @@ vi.mock('convex/react', () => ({
     const entries = Object.entries(queries)
     if (!entries.length) return {}
     const name = getFunctionName(entries[0][1].query)
-    for (const id of answered) if (id.startsWith(`${name} `) && !(id.slice(name.length + 1) in queries)) answered.delete(id)
+    // Answers belong to the arguments, never to the request key, so new arguments under an old key are unanswered too.
+    const idOf = (args: Args) => `${name} ${JSON.stringify(args)}`
+    const subscribed = new Set(entries.map(([, { args }]) => idOf(args)))
+    for (const id of answered) if (id.startsWith(`${name} `) && !subscribed.has(id)) answered.delete(id)
     return Object.fromEntries(entries.map(([key, { args }]) => {
       sent.push(args)
-      const id = `${name} ${key}`
+      const id = idOf(args)
       if (holding && !answered.has(id)) return [key, undefined]
       answered.add(id)
       return [key, failing(args) ? new Error('Synthetic failure') : serve(args)]
