@@ -82,13 +82,20 @@ export async function discoverReportMember(ctx:MutationCtx,sessionId:Id<"timeclo
   else await ctx.db.insert("timeclockAttendanceReportMembers",{sessionId,studentId,reportGeneration});
 }
 
-export async function projectAttendanceMember(ctx:MutationCtx,session:Doc<"timeclockSessions">,studentId:Id<"students">,generation:number) {
+/** What every student's summary of one session shares, so a page of students reads the event and the season once. */
+export type SessionReportFacts = { required: boolean; buildDay: ReturnType<typeof buildDayFromTitle>; outreach: boolean; occurrenceTitle: string };
+export async function sessionReportFacts(ctx:QueryCtx|MutationCtx,session:Doc<"timeclockSessions">):Promise<SessionReportFacts> {
+  const occurrence=await ctx.db.get(session.occurrenceId);if(!occurrence)throw new Error("Attendance source event is unavailable.");
+  const outreach=outreachForSession(session,occurrence.title);
+  return {required:await requiredForSession(ctx,session,outreach),buildDay:buildDayFromTitle(occurrence.title,session.scheduledStart),outreach,occurrenceTitle:occurrence.title};
+}
+
+/** `facts` must come from the same transaction as `session`: a title or season read earlier could already be out of date. */
+export async function projectAttendanceMember(ctx:MutationCtx,session:Doc<"timeclockSessions">,facts:SessionReportFacts,studentId:Id<"students">,generation:number) {
   if(session.state === "open")throw new Error("Open attendance is provisional.");
   const evidence=await attendanceEvidence(ctx,session,studentId,Number.MAX_SAFE_INTEGER);
   const previous=await ctx.db.query("timeclockAttendanceSummaries").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",session._id).eq("studentId",studentId)).unique();
-  const occurrence=await ctx.db.get(session.occurrenceId);if(!occurrence)throw new Error("Attendance source event is unavailable.");
-  const outreach=outreachForSession(session,occurrence.title);
-  const fields={required:await requiredForSession(ctx,session,outreach),buildDay:buildDayFromTitle(occurrence.title,session.scheduledStart),outreach,occurrenceTitle:occurrence.title,sessionId:session._id,studentId,seasonId:session.seasonId,scheduledStart:session.scheduledStart,weekday:attendanceWeekday(session.scheduledStart),...evidence,sessionRevision:session.revision,reportGeneration:generation,sessionState:session.state,needsReview:session.needsReview,version:1 as const};
+  const fields={...facts,sessionId:session._id,studentId,seasonId:session.seasonId,scheduledStart:session.scheduledStart,weekday:attendanceWeekday(session.scheduledStart),...evidence,sessionRevision:session.revision,reportGeneration:generation,sessionState:session.state,needsReview:session.needsReview,version:1 as const};
   const id=previous?previous._id:await ctx.db.insert("timeclockAttendanceSummaries",fields);
   if(previous)await ctx.db.patch(id,fields);
   const next=await ctx.db.get(id);if(!next)throw new Error("Attendance projection unavailable.");

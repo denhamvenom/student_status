@@ -1,9 +1,10 @@
 import { savedPublicError, publicErrorResult } from './lib/publicErrors';
 import { v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
+import type { MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { activeSeason, requireRole, viewer } from "./lib/access";
-import { buildDayFromTitle, discoverReportMember, invalidateAttendanceSession, projectAttendanceMember, requiredForSession, outreachForSession } from "./lib/attendanceReports";
+import { discoverReportMember, invalidateAttendanceSession, projectAttendanceMember, sessionReportFacts } from "./lib/attendanceReports";
 import { updateSessionAggregate } from "./lib/reportAggregates";
 import { rebuildStudentTotals, startStudentTotals, totalsFill, TOTALS_FILL_STUDENTS } from "./lib/attendanceTotals";
 
@@ -24,6 +25,30 @@ export const continueSession=internalMutation({
   },
 });
 
+/**
+ * Clock rows (intervals or corrections) read per step to find who attended. Finding a student costs one read and one write, so this can be
+ * far larger than the projection page.
+ */
+export const DISCOVERY_ROWS_PER_STEP=100;
+/**
+ * Most students projected per step: a 30-student meeting takes three projection steps. A student rewrites up to six report aggregates, and the
+ * cost of each grows with the student's earlier meetings: 72 to 192 database queries in most of a season, and at worst about 350 when all six
+ * aggregate trees split or merge at once. Convex stops a transaction at 4,096 queries, and a page over that would fail again on every retry, so
+ * even a page of worst-case students has to fit: 10 x 350 plus about 200 for the session itself is 3,700. Measure again before raising it, or
+ * before adding an aggregate.
+ */
+export const STUDENTS_PER_STEP=10;
+/**
+ * Second guard: a step takes no further student once it could pass half of Convex's per-transaction limits (4,096 database queries, 32,000
+ * documents and 16 MiB read). Each line leaves room for one worst-case student and the session's own writes. Safety does not depend on it,
+ * because Convex does not document whether these counters include the queries made inside the aggregate component.
+ */
+export const STEP_BUDGET={databaseQueries:4096/2-550,documentsRead:32000/2-1500,bytesRead:(8-1.5)*2**20};
+async function stepIsFull(ctx:MutationCtx) {
+  const used=await ctx.meta.getTransactionMetrics();
+  return used.databaseQueries.used>STEP_BUDGET.databaseQueries||used.documentsRead.used>STEP_BUDGET.documentsRead||used.bytesRead.used>STEP_BUDGET.bytesRead;
+}
+
 /** A nested page transaction rolls back projection, aggregates and cursor together on failure. */
 export const processSessionPage=internalMutation({
   args:pageArgs,returns:v.null(),
@@ -31,24 +56,30 @@ export const processSessionPage=internalMutation({
     const state=await ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId",q=>q.eq("sessionId",args.sessionId)).unique();
     const session=await ctx.db.get(args.sessionId);
     if(!state||!session||state.state!=="rebuilding"||state.reportGeneration!==args.expectedGeneration||state.sessionRevision!==args.expectedSessionRevision||session.revision!==args.expectedSessionRevision||state.phase!==args.expectedPhase||state.cursor!==args.expectedCursor)return null;
-    const occurrence=await ctx.db.get(session.occurrenceId);if(!occurrence)throw new Error("Attendance source event is unavailable.");
-    if(state.occurrenceTitle!==occurrence.title||state.buildDay!==buildDayFromTitle(occurrence.title,session.scheduledStart)||state.required!==await requiredForSession(ctx,session,outreachForSession(session,occurrence.title))){await invalidateAttendanceSession(ctx,session._id);return null;}
+    const facts=await sessionReportFacts(ctx,session);
+    if(state.occurrenceTitle!==facts.occurrenceTitle||state.buildDay!==facts.buildDay||state.required!==facts.required){await invalidateAttendanceSession(ctx,session._id);return null;}
       let nextPhase=state.phase,nextCursor:string|null,done=false,processed=state.processed;
       if(state.phase==="originals"){
-        const page=await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",session._id)).paginate({numItems:20,cursor:state.cursor});
-        for(const row of page.page)await discoverReportMember(ctx,session._id,row.studentId,state.reportGeneration);
+        const page=await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",session._id)).paginate({numItems:DISCOVERY_ROWS_PER_STEP,cursor:state.cursor});
+        for(const studentId of new Set(page.page.map(row=>row.studentId)))await discoverReportMember(ctx,session._id,studentId,state.reportGeneration);
         nextPhase=page.isDone?"corrections":"originals";nextCursor=page.isDone?null:page.continueCursor;
       }else if(state.phase==="corrections"){
-        const page=await ctx.db.query("timeclockCorrections").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",session._id)).paginate({numItems:20,cursor:state.cursor});
-        for(const row of page.page)await discoverReportMember(ctx,session._id,row.studentId,state.reportGeneration);
+        const page=await ctx.db.query("timeclockCorrections").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",session._id)).paginate({numItems:DISCOVERY_ROWS_PER_STEP,cursor:state.cursor});
+        for(const studentId of new Set(page.page.map(row=>row.studentId)))await discoverReportMember(ctx,session._id,studentId,state.reportGeneration);
         nextPhase=page.isDone?"verify":"corrections";nextCursor=page.isDone?null:page.continueCursor;
       }else{
-        const page=await ctx.db.query("timeclockAttendanceReportMembers").withIndex("by_sessionId_and_reportGeneration",q=>q.eq("sessionId",session._id).eq("reportGeneration",state.reportGeneration)).paginate({numItems:1,cursor:state.cursor});
+        const page=await ctx.db.query("timeclockAttendanceReportMembers").withIndex("by_sessionId_and_reportGeneration",q=>q.eq("sessionId",session._id).eq("reportGeneration",state.reportGeneration)).paginate({numItems:STUDENTS_PER_STEP,cursor:state.cursor});
+        let first=true,full=false;
         for(const member of page.page){
-          await projectAttendanceMember(ctx,session,member.studentId,state.reportGeneration);
+          // Projected by an earlier step that stopped partway through this page.
+          if(member.projectedGeneration===state.reportGeneration)continue;
+          if(!first&&await stepIsFull(ctx)){full=true;break}
+          first=false;
+          await projectAttendanceMember(ctx,session,facts,member.studentId,state.reportGeneration);
           await ctx.db.patch(member._id,{projectedGeneration:state.reportGeneration});processed++;
         }
-        done=page.isDone;nextCursor=done?null:page.continueCursor;
+        // A full step keeps its cursor: the next one reads the same page again and skips the students already projected.
+        done=page.isDone&&!full;nextCursor=full?state.cursor:done?null:page.continueCursor;
       }
       await ctx.db.patch(state._id,{state:done?"ready":"rebuilding",phase:nextPhase,cursor:nextCursor,processed,updatedAt:Date.now(),lastError:undefined});
       if(done){const next=await ctx.db.get(state._id);if(!next)throw new Error("Attendance report state unavailable.");await updateSessionAggregate(ctx,state,next)}
