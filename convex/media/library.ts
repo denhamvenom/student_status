@@ -3,12 +3,12 @@ import { paginationOptsValidator, paginationResultValidator } from "convex/serve
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { action, env, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { action, env, internalMutation, internalQuery, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { audit } from "../lib/access";
 import { canUseAsset, requireMediaRole } from "../lib/mediaAccess";
 import {
-  assetMessage, checkPictureShape, COPY_LIMIT_PER_HOUR, COPY_STALE_MS, DAILY_COPY_BYTES, FRESH_UPLOAD_MS, isImageTarget, libraryError, pictureError,
-  UPLOAD_URL_LIMIT_PER_HOUR, type ImageTarget,
+  assetMessage, checkPictureShape, COPY_LIMIT_PER_HOUR, COPY_STALE_MS, DAILY_COPY_BYTES, DAILY_PICTURE_BYTES, isImageTarget, libraryError,
+  PICTURE_LIMIT_PER_HOUR, pictureError, type ImageTarget,
 } from "../lib/mediaLibrary";
 import { CANVAS_JPEG_MAX_BYTES, checkCanvasJpeg, IMAGE_SOURCE_MAX_BYTES } from "../lib/mediaSpec";
 import { CHECK_STALE_MS, cleanAssetName, DAY_MS, HOUR_MS, isVideoType, MAX_VIDEO_BYTES } from "../lib/mediaUpload";
@@ -18,7 +18,8 @@ import { r2EnvConfigured } from "../lib/r2Env";
 import { driveConfigured, DriveFailure, driveFromEnv, type DriveFile } from "./drive";
 
 // The team Drive library (IMPLEMENTATION.md 6.2, 3.5). `snapshot` takes a checked copy of a Drive file: the live file is looked up, one row is
-// made, and the copy runs in the background (libraryNode.ts). `uploadVariant` takes the browser's re-encoded picture.
+// made, and the copy runs in the background (libraryNode.ts). `uploadVariant` takes the browser's re-encoded picture as bytes: no public function
+// accepts a storage id, so a client can never name a stored file to be read, kept or deleted.
 // Every public function needs Editor or higher; an action checks that through a guarded internal function before anything else.
 // Nothing here returns `r2Key`, `r2UploadId`, a storage id, a checksum or a Drive id, and nothing logs. The Drive file id is kept only on the
 // row and in the audit row.
@@ -26,7 +27,8 @@ import { driveConfigured, DriveFailure, driveFromEnv, type DriveFile } from "./d
 const limiter = new RateLimiter(components.rateLimiter, {
   mediaDriveCopies: { kind: "fixed window", rate: COPY_LIMIT_PER_HOUR, period: HOUR_MS },
   mediaDriveBytes: { kind: "fixed window", rate: DAILY_COPY_BYTES, period: DAY_MS },
-  mediaPictureUploads: { kind: "fixed window", rate: UPLOAD_URL_LIMIT_PER_HOUR, period: HOUR_MS },
+  mediaPictureUploads: { kind: "fixed window", rate: PICTURE_LIMIT_PER_HOUR, period: HOUR_MS },
+  mediaPictureBytes: { kind: "fixed window", rate: DAILY_PICTURE_BYTES, period: DAY_MS },
 });
 
 /** How many rows of one Drive file version are looked at for reuse, newest first. A ready copy stops new rows, so it is among the newest. */
@@ -67,60 +69,51 @@ export const snapshot = action({
   },
 });
 
-/** An upload URL for one re-encoded picture, to be registered with `uploadVariant`. */
-export const generateUploadUrl = mutation({
-  args: {},
-  returns: v.string(),
-  handler: async ctx => {
-    const { user } = await requireMediaRole(ctx, "editor");
-    const allowance = await limiter.limit(ctx, "mediaPictureUploads", { key: user._id });
-    if (!allowance.ok) throw libraryError("too_many_uploads");
-    return await ctx.storage.generateUploadUrl();
-  },
-});
-
 type VariantResult = { variantId: Id<"mediaVariants">; width: number; height: number; issues: string[] };
-type NewUpload = { userId: Id<"appUsers">; contentType: string | null; bytes: number };
-type Picture = { ok: true; width: number; height: number; bytes: number; sha256: string; issues: string[] } | { ok: false; code: PictureRejection };
-type PictureRejection = "type_not_allowed" | "too_large" | "bad_header" | "metadata_found" | "bad_dimensions" | "upload_not_found";
-const pictureRejection = v.union(v.literal("type_not_allowed"), v.literal("too_large"), v.literal("bad_header"), v.literal("metadata_found"), v.literal("bad_dimensions"), v.literal("upload_not_found"));
+type Picture = { ok: true; width: number; height: number; sha256: string; issues: string[] } | { ok: false; code: PictureRejection };
+type PictureRejection = "too_large" | "bad_header" | "metadata_found" | "bad_dimensions";
+const pictureRejection = v.union(v.literal("too_large"), v.literal("bad_header"), v.literal("metadata_found"), v.literal("bad_dimensions"));
 
-/** The server's checks of one uploaded picture: its declared type and size, then the bytes themselves. */
-async function inspectPicture(read: () => Promise<Blob | null>, upload: NewUpload, target: ImageTarget): Promise<Picture> {
-  if (upload.contentType !== "image/jpeg") return { ok: false, code: "type_not_allowed" };
-  if (upload.bytes > CANVAS_JPEG_MAX_BYTES) return { ok: false, code: "too_large" };
-  const blob = await read();
-  if (!blob) return { ok: false, code: "upload_not_found" };
-  const bytes = new Uint8Array(await blob.arrayBuffer());
+/** The server's checks of one picture's bytes. Nothing is stored before they pass. */
+async function inspectPicture(bytes: Uint8Array<ArrayBuffer>, target: ImageTarget): Promise<Picture> {
   const check = checkCanvasJpeg(bytes);
   if (!check.ok) return { ok: false, code: check.code };
   const shape = checkPictureShape(target, check);
   if (!shape.ok) return { ok: false, code: "bad_dimensions" };
-  return { ok: true, width: check.width, height: check.height, bytes: bytes.length, sha256: await sha256Hex(bytes), issues: shape.issues };
+  return { ok: true, width: check.width, height: check.height, sha256: await sha256Hex(bytes), issues: shape.issues };
 }
 
-/** Registers a picture the browser uploaded as one publishable version of an asset. A picture that fails a check is deleted. */
+/**
+ * Saves the browser's re-encoded picture as one publishable version of an asset. The bytes arrive as the argument (the default runtime takes 16 MiB;
+ * a Node action only 5 MiB, so this stays here). Order: the gate, then the checks in memory, then the file is stored, then the row is written.
+ */
 export const uploadVariant = action({
-  args: { assetId: v.id("mediaAssets"), target: mediaVariantTargetValidator, storageId: v.id("_storage") },
+  args: { assetId: v.id("mediaAssets"), target: mediaVariantTargetValidator, image: v.bytes() },
   returns: v.object({ variantId: v.id("mediaVariants"), width: v.number(), height: v.number(), issues: v.array(v.string()) }),
   handler: async (ctx, args): Promise<VariantResult> => {
-    // Refuses WITHOUT touching the file when the caller may not use the asset, or the file is not a new, unclaimed upload.
-    const upload: NewUpload = await ctx.runQuery(internal.media.library.variantGate, { ...args, now: Date.now() });
-    const { target } = args;
-    if (!isImageTarget(target)) throw libraryError("bad_target"); // already refused by the gate; this narrows the type
+    const { assetId, target } = args;
     try {
-      const picture = await inspectPicture(() => ctx.storage.get(args.storageId), upload, target);
+      // Role, asset, target, size and both limits are decided before the bytes are looked at.
+      const userId: Id<"appUsers"> = await ctx.runMutation(internal.media.library.variantGate, { assetId, target, bytes: args.image.byteLength });
+      if (!isImageTarget(target)) throw libraryError("bad_target"); // already refused by the gate; this narrows the type
+      const image = new Uint8Array(args.image);
+      const picture = await inspectPicture(image, target);
       if (!picture.ok) {
-        await ctx.runMutation(internal.media.library.auditRejectedPicture, { assetId: args.assetId, userId: upload.userId, target, code: picture.code });
+        await ctx.runMutation(internal.media.library.auditRejectedPicture, { assetId, userId, target, code: picture.code, bytes: image.length });
         throw pictureError(picture.code);
       }
-      const { width, height, bytes, sha256, issues } = picture;
-      const variantId: Id<"mediaVariants"> = await ctx.runMutation(internal.media.library.saveVariant, { ...args, width, height, bytes, sha256, issues, now: Date.now() });
-      return { variantId, width, height, issues };
+      const { width, height, sha256, issues } = picture;
+      const storageId = await ctx.storage.store(new Blob([image], { type: "image/jpeg" }));
+      try {
+        const variantId: Id<"mediaVariants"> = await ctx.runMutation(internal.media.library.saveVariant, { assetId, target, storageId, width, height, bytes: image.length, sha256, issues });
+        return { variantId, width, height, issues };
+      } catch (error) {
+        // Refused, failed or the answer was lost: the file just stored goes, unless the row was written after all.
+        await ctx.runMutation(internal.media.library.dropUnclaimedFile, { storageId, picture: { assetId, userId, target, bytes: image.length } });
+        throw error;
+      }
     } catch (error) {
-      // Every way out without a saved version removes the file, unless a row has claimed it in the meantime.
-      await ctx.runMutation(internal.media.library.dropUnclaimedFile, { storageId: args.storageId });
-      throw error instanceof ConvexError ? error : libraryError("unknown");
+      throw error instanceof ConvexError ? error : pictureError("unknown");
     }
   },
 });
@@ -144,7 +137,8 @@ export const myAssets = query({
         id: asset._id, source: asset.source, name: asset.name, kind: asset.kind, mimeType: asset.mimeType, state: asset.state,
         message: asset.state === "failed" ? assetMessage(asset.source, asset.errorCode ?? "unknown") : null,
         bytes: asset.bytes, width: asset.width ?? null, height: asset.height ?? null, durationMs: asset.durationMs ?? null, createdAt: asset.createdAt,
-        previewUrl: asset.state === "ready" && asset.kind === "image" && asset.storageId ? await ctx.storage.getUrl(asset.storageId) : null,
+        // None for a team Drive original: it may carry GPS, and a storage link never expires. M6 adds a read that strips the metadata first.
+        previewUrl: asset.source !== "drive" && asset.state === "ready" && asset.kind === "image" && asset.storageId ? await ctx.storage.getUrl(asset.storageId) : null,
       }))),
     };
   },
@@ -273,67 +267,86 @@ export const finishVideoCopy = internalMutation({
 });
 
 /**
- * The copy cannot finish. `removed` says whether R2 confirmed that neither the unfinished upload nor an object is left. If not, the row keeps
- * its key and upload id and is due for the sweeper now. A row the sweeper failed first only has its key dropped.
+ * The copy cannot finish. This is recorded BEFORE anything is deleted in R2, as `discardUpload` in uploads.ts does, and the answer says whether
+ * the caller may delete `upload`. False when the row is `checking` or `ready`: the step that recorded the video succeeded and only its answer was
+ * lost, so the object is the good one. True when the row is failed (now or already) or gone. A failed row keeps the ids, or takes the ones passed
+ * in when it has none (`recordCopyUpload` never committed), and is due for the sweeper until `clearCopyUpload` says they are gone. A different
+ * upload already on the row is never overwritten; the passed one is then the caller's to delete.
  */
 export const failCopy = internalMutation({
-  args: { assetId: v.id("mediaAssets"), code: mediaAssetErrorCodeValidator, removed: v.boolean() },
+  args: { assetId: v.id("mediaAssets"), code: mediaAssetErrorCodeValidator, upload: v.union(v.object({ r2Key: v.string(), r2UploadId: v.string() }), v.null()) },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const asset = await ctx.db.get(args.assetId);
+    if (!asset) return true;
+    if (asset.source !== "drive") return false;
+    if (asset.state !== "snapshotting" && asset.state !== "failed") return Boolean(args.upload && asset.r2Key && asset.r2Key !== args.upload.r2Key);
+    const taken = !asset.r2Key && args.upload ? { r2Key: args.upload.r2Key, r2UploadId: args.upload.r2UploadId } : {};
+    if (asset.state === "failed") {
+      if (!asset.r2Key && args.upload) await ctx.db.patch(asset._id, { ...taken, deleteAfter: Date.now() });
+      return true;
+    }
+    await ctx.db.patch(asset._id, { state: "failed", errorCode: args.code, deleteAfter: asset.r2Key || args.upload ? Date.now() : undefined, ...taken });
+    const owner = await ctx.db.get(asset.createdBy);
+    if (owner) await audit(ctx, owner, "mediaAssets", asset._id, "snapshotRejected", null, { code: args.code, bytes: asset.bytes });
+    return true;
+  },
+});
+
+/** R2 confirmed that neither the unfinished upload nor an object is left: a failed row that still holds that key forgets it. */
+export const clearCopyUpload = internalMutation({
+  args: { assetId: v.id("mediaAssets"), r2Key: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const asset = await ctx.db.get(args.assetId);
-    if (!asset || asset.source !== "drive" || (asset.state !== "snapshotting" && asset.state !== "failed")) return null;
-    const gone = args.removed ? { r2Key: undefined, r2UploadId: undefined, deleteAfter: undefined, sweepFailures: undefined } : {};
-    if (asset.state === "failed") {
-      if (args.removed) await ctx.db.patch(asset._id, gone);
-      return null;
-    }
-    await ctx.db.patch(asset._id, { state: "failed", errorCode: args.code, deleteAfter: asset.r2Key ? Date.now() : undefined, ...gone });
-    const owner = await ctx.db.get(asset.createdBy);
-    if (owner) await audit(ctx, owner, "mediaAssets", asset._id, "snapshotRejected", null, { code: args.code, bytes: asset.bytes });
+    if (asset?.state === "failed" && asset.r2Key === args.r2Key) await ctx.db.patch(asset._id, { r2Key: undefined, r2UploadId: undefined, deleteAfter: undefined, sweepFailures: undefined });
     return null;
   },
 });
 
 // ---------- `uploadVariant`'s side ----------
 
-/** True when any Media row already holds this file, so it must not be claimed again or deleted. */
+/** True when any Media row holds this file, so it must not be deleted. */
 async function isClaimed(ctx: QueryCtx, storageId: Id<"_storage">): Promise<boolean> {
   if (await ctx.db.query("mediaAssets").withIndex("by_storageId", q => q.eq("storageId", storageId)).first()) return true;
   return (await ctx.db.query("mediaVariants").withIndex("by_storageId", q => q.eq("storageId", storageId)).first()) !== null;
 }
 
-/** The asset check and the claim check, used before anything is read and again when the version is saved. */
-async function requireUsableUpload(ctx: QueryCtx, args: { assetId: Id<"mediaAssets">; storageId: Id<"_storage">; now: number }) {
+/** The caller may make versions of this asset. Asked before anything is looked at, and again in the transaction that writes the version. */
+async function requireUsableAsset(ctx: QueryCtx, assetId: Id<"mediaAssets">) {
   const { user, role } = await requireMediaRole(ctx, "editor");
-  const asset = await ctx.db.get(args.assetId);
+  const asset = await ctx.db.get(assetId);
   // Someone else's asset and a missing one are answered the same way.
   if (!asset || asset.kind !== "image" || asset.state !== "ready" || !canUseAsset(user._id, role, asset)) throw libraryError("asset_not_found");
-  const file = await ctx.db.system.get("_storage", args.storageId);
-  if (!file || args.now - file._creationTime > FRESH_UPLOAD_MS || await isClaimed(ctx, args.storageId)) throw libraryError("upload_not_found");
-  return { user, file };
+  return { user };
 }
 
-export const variantGate = internalQuery({
-  args: { assetId: v.id("mediaAssets"), target: mediaVariantTargetValidator, storageId: v.id("_storage"), now: v.number() },
-  returns: v.object({ userId: v.id("appUsers"), contentType: v.union(v.string(), v.null()), bytes: v.number() }),
+/** Who may save this picture, and the hourly count and daily size limits. A refusal throws, which also undoes the charges. */
+export const variantGate = internalMutation({
+  args: { assetId: v.id("mediaAssets"), target: mediaVariantTargetValidator, bytes: v.number() },
+  returns: v.id("appUsers"),
   handler: async (ctx, args) => {
-    const { user, file } = await requireUsableUpload(ctx, args);
+    const { user } = await requireUsableAsset(ctx, args.assetId);
     if (!isImageTarget(args.target)) throw libraryError("bad_target");
-    return { userId: user._id, contentType: file.contentType ?? null, bytes: file.size };
+    if (args.bytes === 0) throw pictureError("bad_header");
+    if (args.bytes > CANVAS_JPEG_MAX_BYTES) throw pictureError("too_large");
+    if (!(await limiter.limit(ctx, "mediaPictureUploads", { key: user._id })).ok) throw libraryError("too_many_pictures");
+    if (!(await limiter.limit(ctx, "mediaPictureBytes", { key: user._id, count: args.bytes })).ok) throw libraryError("daily_picture_limit");
+    return user._id;
   },
 });
 
 export const saveVariant = internalMutation({
   args: {
-    assetId: v.id("mediaAssets"), target: mediaVariantTargetValidator, storageId: v.id("_storage"), now: v.number(),
+    assetId: v.id("mediaAssets"), target: mediaVariantTargetValidator, storageId: v.id("_storage"),
     width: v.number(), height: v.number(), bytes: v.number(), sha256: v.string(), issues: v.array(v.string()),
   },
   returns: v.id("mediaVariants"),
   handler: async (ctx, args) => {
-    const { user } = await requireUsableUpload(ctx, args);
+    const { user } = await requireUsableAsset(ctx, args.assetId);
     const variantId = await ctx.db.insert("mediaVariants", {
       assetId: args.assetId, target: args.target, origin: "canvas", storageId: args.storageId, mimeType: "image/jpeg",
-      width: args.width, height: args.height, bytes: args.bytes, sha256: args.sha256, issues: args.issues, createdBy: user._id, createdAt: args.now,
+      width: args.width, height: args.height, bytes: args.bytes, sha256: args.sha256, issues: args.issues, createdBy: user._id, createdAt: Date.now(),
     });
     await audit(ctx, user, "mediaVariants", variantId, "variantUploaded", null, { assetId: args.assetId, target: args.target, bytes: args.bytes, sha256: args.sha256 });
     return variantId;
@@ -341,21 +354,34 @@ export const saveVariant = internalMutation({
 });
 
 export const auditRejectedPicture = internalMutation({
-  args: { assetId: v.id("mediaAssets"), userId: v.id("appUsers"), target: mediaVariantTargetValidator, code: pictureRejection },
+  args: { assetId: v.id("mediaAssets"), userId: v.id("appUsers"), target: mediaVariantTargetValidator, code: pictureRejection, bytes: v.number() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const actor = await ctx.db.get(args.userId);
-    if (actor) await audit(ctx, actor, "mediaAssets", args.assetId, "variantRejected", null, { code: args.code, target: args.target });
+    if (actor) await audit(ctx, actor, "mediaAssets", args.assetId, "variantRejected", null, { code: args.code, target: args.target, bytes: args.bytes });
     return null;
   },
 });
 
-/** Deletes an uploaded file that no Media row holds. Only for a file this code stored, or one that passed the claim check. */
+/**
+ * Deletes a file no Media row holds. ONLY for an id this code has just got back from `ctx.storage.store` (here and in libraryNode.ts), never one
+ * from a client or read from a row. The claim check is what makes a lost answer safe: if the row was written after all, the file stays.
+ * `picture` says which picture did not save; it is audited under the person who sent it, whose role may be gone by now.
+ */
 export const dropUnclaimedFile = internalMutation({
-  args: { storageId: v.id("_storage") },
+  args: {
+    storageId: v.id("_storage"),
+    picture: v.optional(v.object({ assetId: v.id("mediaAssets"), userId: v.id("appUsers"), target: mediaVariantTargetValidator, bytes: v.number() })),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
-    if (await ctx.db.system.get("_storage", args.storageId) && !await isClaimed(ctx, args.storageId)) await ctx.storage.delete(args.storageId);
+    if (!await ctx.db.system.get("_storage", args.storageId) || await isClaimed(ctx, args.storageId)) return null;
+    await ctx.storage.delete(args.storageId);
+    if (args.picture) {
+      const { assetId, userId, target, bytes } = args.picture;
+      const actor = await ctx.db.get(userId);
+      if (actor) await audit(ctx, actor, "mediaAssets", assetId, "variantNotSaved", null, { target, bytes });
+    }
     return null;
   },
 });

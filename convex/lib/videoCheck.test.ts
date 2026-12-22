@@ -79,6 +79,42 @@ describe("checkVideoStream: location data blocks the asset (A-Mc)", () => {
   });
 });
 
+describe("checkVideoStream: a GPS track blocks the asset", () => {
+  /** A track whose sample description (stsd) names these formats, as deep as a real file puts it. */
+  const track = (stsd: Uint8Array) => box("trak", box("mdia", box("minf", box("stbl", stsd))));
+  const describes = (...entries: Uint8Array[]) => track(box("stsd", u32(0), u32(entries.length), ...entries));
+  const entry = (format: string) => box(format, new Uint8Array(6), Uint8Array.from([0, 1]));
+
+  it.each([["gpmd", "a GoPro"], ["camm", "Android camera motion"], ["djmd", "a DJI drone"]])("finds a %s track (%s)", async format => {
+    for (const bytes of [good(describes(entry(format))), good(describes(entry("avc1")), describes(entry("mp4a"), entry(format)))]) {
+      for (const chunk of [bytes.length, 5]) expect(await check(bytes, { chunk })).toMatchObject({ ok: false, code: "location_found" });
+    }
+    expect(await check(concat(ftyp("qt  "), mdat(), moov(describes(entry(format)))), { mimeType: "video/quicktime" })).toMatchObject({ ok: false, code: "location_found" });
+  });
+
+  it("passes an iPhone-like file with picture, sound and a mebx timed metadata track", async () => {
+    const keys = box("keys", u32(0), u32(1), box("mdta", ascii("com.apple.quicktime.still-image-time")));
+    const bytes = good(describes(entry("hvc1")), describes(entry("mp4a")), describes(box("mebx", new Uint8Array(6), Uint8Array.from([0, 1]), keys)));
+    for (const chunk of [bytes.length, 5]) expect((await check(bytes, { chunk })).ok).toBe(true);
+  });
+
+  it("reads the names only of the sample entries, not what is inside them", async () => {
+    expect((await check(good(describes(box("avc1", box("gpmd", new Uint8Array(4))))))).ok).toBe(true);
+  });
+
+  it.each<[string, Uint8Array, boolean]>([
+    ["with nothing in it", box("stsd"), true],
+    ["cut after its version and flags", box("stsd", u32(0)), true],
+    ["cut inside an entry header", box("stsd", u32(0), u32(1), u32(40)), true],
+    ["with an entry longer than the box", box("stsd", u32(0), u32(1), u32(400), ascii("gpmd")), false],
+    ["with an entry shorter than its header", box("stsd", u32(0), u32(1), u32(3), ascii("gpmd")), false],
+  ])("answers for a truncated stsd %s without throwing", async (_name, stsd, ok) => {
+    const verdict = await check(good(track(stsd)));
+    expect(verdict.ok).toBe(ok);
+    if (!verdict.ok) expect(verdict.code).toBe("bad_header");
+  });
+});
+
 describe("checkVideoStream: bad files", () => {
   const cases: Array<[string, Uint8Array]> = [
     ["an empty stream", new Uint8Array(0)],
@@ -224,7 +260,7 @@ describe("checkVideoStream: crafted files cannot waste time (L3)", () => {
 describe("checkVideoStream: fuzz (A-Mc, 6.3 rule 4)", () => {
   // A small seeded generator, so a failing case can be replayed.
   const prng = (seed: number) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 0x100000000; };
-  const valid = good(box("udta", box("name", ascii("clip"))));
+  const valid = good(box("udta", box("name", ascii("clip"))), box("trak", box("mdia", box("minf", box("stbl", box("stsd", u32(0), u32(1), box("avc1", new Uint8Array(8))))))));
 
   it("never throws or hangs on random bytes, and never says ok", async () => {
     const random = prng(1);

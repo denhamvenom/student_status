@@ -51,7 +51,12 @@ const LOCATION_TEXT = ["com.apple.quicktime.location.", "exif:GPS", "GPSLatitude
 const MARKERS: Uint8Array[] = LOCATION_TEXT.flatMap(text => [ascii(text), utf16le(text), utf16be(text)]);
 const MARKER_FIRST_BYTES = new Map<number, Uint8Array[]>();
 for (const marker of MARKERS) MARKER_FIRST_BYTES.set(marker[0], [...(MARKER_FIRST_BYTES.get(marker[0]) ?? []), marker]);
-const CONTAINERS = new Set(["moov", "trak", "mdia", "minf", "udta", "meta", "ilst", "edts", "dinf"]);
+const CONTAINERS = new Set(["moov", "trak", "mdia", "minf", "stbl", "udta", "meta", "ilst", "edts", "dinf"]);
+/**
+ * Sample formats of a track that records GPS: GoPro (gpmd), Android camera motion (camm) and DJI drones (djmd). `mebx`, Apple's timed metadata,
+ * is deliberately not here: every iPhone video has it.
+ */
+const GPS_SAMPLE_ENTRIES = new Set(["gpmd", "camm", "djmd"]);
 
 const fourCC = (bytes: Uint8Array, at: number) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
 const u32 = (bytes: Uint8Array, at: number) => ((bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0;
@@ -99,8 +104,20 @@ const freshFindings = (): Findings => ({ location: false, malformed: false, dura
 /** Shared by every walk of one file: the visit budget, whether it ran out, and the regions already walked in the box being read. */
 type WalkContext = { budget: { left: number; exhausted: boolean }; seen: Set<string> };
 
+/** The entries of an `stsd` box, one box per sample format. Only their names are read. */
+function walkSampleEntries(bytes: Uint8Array, start: number, end: number, found: Findings, ctx: WalkContext): void {
+  let at = start;
+  while (at + 8 <= end) {
+    if (--ctx.budget.left < 0) { ctx.budget.exhausted = true; found.malformed = true; return; }
+    const header = readHeader(bytes, at, end);
+    if (!header) { found.malformed = true; return; }
+    if (GPS_SAMPLE_ENTRIES.has(header.type)) { found.location = true; return; }
+    at += header.size;
+  }
+}
+
 /**
- * Looks for location atoms in one captured box payload. Bounded in depth and, over the whole file, in boxes visited. The location texts are
+ * Looks for location atoms and GPS tracks in one captured box payload. Bounded in depth and, over the whole file, in boxes visited. The location texts are
  * looked for once per captured box before the walk (containsLocationText), so the walk reads structure only and never rescans bytes.
  */
 function walk(bytes: Uint8Array, start: number, end: number, depth: number, found: Findings, ctx: WalkContext): void {
@@ -118,6 +135,10 @@ function walk(bytes: Uint8Array, start: number, end: number, depth: number, foun
       case "loci": // 3GPP location
         found.location = true;
         return;
+      case "stsd": // a version and flags, an entry count (not trusted), then the entries
+        walkSampleEntries(bytes, payload + 8, next, found, ctx);
+        if (found.location) return;
+        break;
       case "mvhd": {
         const version = bytes[payload];
         if (version === 0 && payload + 20 <= next) {

@@ -8,17 +8,20 @@ import type { MediaAssetErrorCode, MediaVariantTarget } from "./mediaValidators"
 export const COPY_LIMIT_PER_HOUR = 60;
 /** Bytes a person may copy from Drive per day. Counted apart from phone uploads. */
 export const DAILY_COPY_BYTES = 2 * 1024 * 1024 * 1024;
-export const UPLOAD_URL_LIMIT_PER_HOUR = 120;
+/** Pictures a person may send to be saved per hour, and their bytes per day. A refused picture counts too. */
+export const PICTURE_LIMIT_PER_HOUR = 120;
+export const DAILY_PICTURE_BYTES = 250_000_000;
 /** A run of the background copy stops between parts after this and schedules the next one. */
 export const COPY_RUN_BUDGET_MS = 6 * 60 * 1000;
 /** A run gives up on a call that is still waiting after this, inside the 10-minute action limit, so it can clean up. */
 export const COPY_RUN_LIMIT_MS = 9 * 60 * 1000;
 export const MAX_COPY_RUNS = 5;
 export const PART_TRIES = 3;
-/** Longer than the longest possible copy (MAX_COPY_RUNS runs of 10 minutes). After this the sweeper fails a copy that is still running. */
-export const COPY_STALE_MS = 60 * 60 * 1000;
-/** A saved picture must be registered this soon after it was uploaded. */
-export const FRESH_UPLOAD_MS = 60 * 60 * 1000;
+/**
+ * After this the sweeper fails a copy that is still running. It only has to outlast ONE run (under the 10-minute action limit) and the wait for
+ * the next one to start, because `continueCopy` renews it each run.
+ */
+export const COPY_STALE_MS = 20 * 60 * 1000;
 
 export type ImageTarget = Extract<MediaVariantTarget, "ig_feed" | "ig_story" | "fb_photo" | "fb_story">;
 export const isImageTarget = (target: MediaVariantTarget): target is ImageTarget =>
@@ -48,32 +51,32 @@ export function checkPictureShape(target: ImageTarget, size: { width: number; he
 
 export type LibraryRefusalCode =
   | "drive_off" | "not_in_library" | "too_many_copies" | "daily_copy_limit"
-  | "asset_not_found" | "bad_target" | "bad_dimensions" | "upload_not_found" | "too_many_uploads";
+  | "asset_not_found" | "bad_target" | "bad_dimensions" | "too_many_pictures" | "daily_picture_limit";
 export type LibraryErrorCode = MediaAssetErrorCode | LibraryRefusalCode;
 
-const LOCATION_MESSAGE = "This video has its location saved in it. Save a copy without location in Drive, then choose that one.";
+const LOCATION_MESSAGE = "This video may have its location saved in it. Choose another one, or ask a Coach for a copy without it.";
 const UNKNOWN_MESSAGE = "The file couldn’t be added. Try again. If it keeps happening, contact a Coach.";
 const PICTURE_MESSAGE = "That picture couldn’t be saved. Reload the page and try again. If it keeps happening, contact a Coach.";
 
 /** The asset codes are worded for a copy from the team Drive; a phone upload keeps its own wording (`assetMessage`). */
 const MESSAGES: Record<LibraryErrorCode, string> = {
-  drive_off: "The team Drive isn’t set up yet. Ask a Coach.",
-  not_in_library: "That file isn’t in the team media folder anymore. Choose another one, or ask a Coach.",
-  too_many_copies: "You’ve added a lot of files this hour. Wait a little while, then try again.",
+  drive_off: "Files can’t be added from the team Drive right now. Ask a Coach.",
+  not_in_library: "That file can’t be used from the team Drive. Choose another one, or ask a Coach.",
+  too_many_copies: "You’ve tried to add a lot of files this hour. Wait a little while, then try again.",
   daily_copy_limit: "You’ve reached today’s limit for adding files from Drive. Try again tomorrow.",
   asset_not_found: "We can’t find that photo. Go back to the Media library and choose it again.",
-  bad_target: "That picture can’t be used for this kind of post. Reload the page and try again.",
+  bad_target: PICTURE_MESSAGE,
   bad_dimensions: "That picture is the wrong shape or size for an Instagram post. Crop it again, then save.",
-  upload_not_found: "The picture didn’t save. Save it again.",
-  too_many_uploads: "You’ve saved a lot of pictures this hour. Wait a little while, then try again.",
+  too_many_pictures: "You’ve tried to save a lot of pictures this hour. Wait a little while, then try again.",
+  daily_picture_limit: "You’ve reached today’s limit for saving pictures. Try again tomorrow.",
   type_not_allowed: "That kind of file can’t be used. Choose a JPG or PNG photo, or an MP4 or MOV video.",
-  too_large: "That file is too big. Photos can be up to 25 MB and videos up to 300 MB. Save a smaller copy in Drive and choose that one.",
-  size_mismatch: "The file changed in Drive while it was being copied. Choose it again.",
+  too_large: "That file is too big (photos up to 25 MB, videos up to 300 MB). Choose a smaller one, or ask a Coach.",
+  size_mismatch: "The file may have changed or moved in Drive while it was being added. Choose it again.",
   bad_header: "That file looks damaged or isn’t what its name says. Open it in Drive to check it, or choose another one.",
   location_found: LOCATION_MESSAGE,
   metadata_found: LOCATION_MESSAGE,
-  storage: "Files can’t be saved right now. Try again in a few minutes. If it keeps happening, contact a Coach.",
-  network: "The connection to the team Drive dropped. Choose the file again.",
+  storage: "The file couldn’t be added right now. Try again in a few minutes. If it keeps happening, contact a Coach.",
+  network: "The file couldn’t be added because a connection failed. Choose it again in a few minutes.",
   upload_expired: UNKNOWN_MESSAGE,
   unknown: UNKNOWN_MESSAGE,
 };
@@ -85,10 +88,10 @@ export function libraryError(code: LibraryErrorCode): ConvexError<LibraryErrorDa
   return new ConvexError({ code, message: MESSAGES[code] });
 }
 
-/** A refused saved picture. The app made that file, so what is wrong inside it is not something the person can fix. */
+/** A picture that could not be saved. The app made that file, so what is wrong inside it, or an unexpected error, is not something the person can fix. */
 export function pictureError(code: LibraryErrorCode): ConvexError<LibraryErrorData> {
-  const insideTheFile = code === "type_not_allowed" || code === "too_large" || code === "bad_header" || code === "metadata_found";
-  return insideTheFile ? new ConvexError({ code, message: PICTURE_MESSAGE }) : libraryError(code);
+  const notTheirs = code === "type_not_allowed" || code === "too_large" || code === "bad_header" || code === "metadata_found" || code === "unknown";
+  return notTheirs ? new ConvexError({ code, message: PICTURE_MESSAGE }) : libraryError(code);
 }
 
 /** The message stored codes turn into: phone-upload wording for a phone upload, Drive wording for everything else. */

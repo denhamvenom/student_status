@@ -16,8 +16,9 @@ import { DriveFailure, driveFromEnv, type DriveClient, type DriveCode, type Driv
 // goes to R2 part by part, over several runs if it has to, then to the same server check a phone upload gets (uploadCheck.ts).
 //
 // The live file is looked up again at the start of every run and again before anything is recorded, so a file that was changed, moved or trashed
-// stops the copy. Any failure ends with the upload aborted, the object deleted and the row `failed` with a mapped code; what R2 did not confirm
-// stays on the row for the sweeper, which also fails a copy whose run was killed. Nothing here logs, and nothing puts a key or URL in an error.
+// stops the copy. A failure is recorded first (the row `failed` with a mapped code, keeping the upload ids) and only then is the upload aborted and
+// the object deleted, so a lost answer from the step that recorded a good video cannot cost that object. What R2 did not confirm stays on the row
+// for the sweeper, which also fails a copy whose run was killed. Nothing here logs, and nothing puts a key or URL in an error.
 
 type Target = { assetId: Id<"mediaAssets">; driveFileId: string; driveMd5: string; mimeType: "image/jpeg" | "image/png" | "video/mp4" | "video/quicktime"; bytes: number };
 type Upload = { r2Key: string; r2UploadId: string };
@@ -150,8 +151,9 @@ export const copy = internalAction({
       if (isVideoType(mimeType)) await copyVideo(ctx, drive, { ...target, mimeType }, args.run, run, limit.signal);
       else await copyImage(ctx, drive, target, limit.signal);
     } catch (error) {
-      const removed = run.upload ? await removeUpload(run.upload) : true;
-      await ctx.runMutation(internal.media.library.failCopy, { assetId: target.assetId, code: errorCodeFor(error), removed });
+      const { assetId } = target;
+      const mayDelete: boolean = await ctx.runMutation(internal.media.library.failCopy, { assetId, code: errorCodeFor(error), upload: run.upload });
+      if (mayDelete && run.upload && await removeUpload(run.upload)) await ctx.runMutation(internal.media.library.clearCopyUpload, { assetId, r2Key: run.upload.r2Key });
     } finally {
       clearTimeout(timer);
     }

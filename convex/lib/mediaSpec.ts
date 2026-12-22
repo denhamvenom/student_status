@@ -5,7 +5,8 @@
 export const IMAGE_SOURCE_MAX_BYTES = 25_000_000;
 export const CANVAS_JPEG_MAX_BYTES = 8_000_000;
 const MAX_SIDE = 30_000;
-const MAX_PIXELS = 100_000_000;
+/** Above the 200-megapixel photos some phones take. */
+const MAX_PIXELS = 210_000_000;
 
 export type ImageSize = { width: number; height: number };
 export type SourceImageCheck = ({ ok: true } & ImageSize) | { ok: false; code: "type_not_allowed" | "too_large" | "bad_header" };
@@ -83,6 +84,13 @@ function jfifProblem(payload: Uint8Array): "bad_header" | "metadata_found" | nul
   return payload.length > 14 || payload[12] !== 0 || payload[13] !== 0 ? "metadata_found" : null;
 }
 
+/** One colour profile, whole, and nothing else: "ICC_PROFILE\0", part 1 of 1, then a profile that states its own length and carries the ICC signature. */
+function isColourProfile(payload: Uint8Array): boolean {
+  if (!startsWith(payload, "ICC_PROFILE\0") || payload[12] !== 1 || payload[13] !== 1) return false;
+  const profile = payload.subarray(14);
+  return startsWith(profile, "acsp", 36) && uint32(profile, 0) === profile.length;
+}
+
 /** DQT: whole tables only, so there is no room for anything else. */
 function quantTablesFit(payload: Uint8Array): boolean {
   let at = 0;
@@ -142,7 +150,7 @@ function scanEnd(bytes: Uint8Array, at: number): number {
 }
 
 /**
- * A browser canvas JPEG and nothing more: JFIF first, an optional colour profile, tables, one frame and its scans. The whole file is walked,
+ * A browser canvas JPEG and nothing more: JFIF first, at most one colour profile, tables, one frame and its scans. The whole file is walked,
  * because a progressive JPEG has several scans and metadata could sit between them or after the end.
  */
 export function checkCanvasJpeg(bytes: Uint8Array): CanvasJpegCheck {
@@ -151,7 +159,7 @@ export function checkCanvasJpeg(bytes: Uint8Array): CanvasJpegCheck {
   if (bytes.length > CANVAS_JPEG_MAX_BYTES) return { ok: false, code: "too_large" };
   if (bytes[0] !== 0xff || bytes[1] !== SOI) return bad;
   let at = 2;
-  let sawJfif = false, scans = 0;
+  let sawJfif = false, sawProfile = false, scans = 0;
   let frame: (ImageSize & { ids: number[] }) | null = null;
   for (;;) {
     const segment = segmentAt(bytes, at);
@@ -168,7 +176,8 @@ export function checkCanvasJpeg(bytes: Uint8Array): CanvasJpegCheck {
       if (problem) return { ok: false, code: problem };
       sawJfif = true;
     } else if (isAppOrComment(marker)) {
-      if (marker !== APP2 || scans > 0 || !startsWith(payload, "ICC_PROFILE\0") || payload.length < 14) return metadata;
+      if (marker !== APP2 || sawProfile || scans > 0 || !isColourProfile(payload)) return metadata;
+      sawProfile = true;
     } else if (marker === DQT) {
       if (!quantTablesFit(payload)) return bad;
     } else if (marker === DHT) {

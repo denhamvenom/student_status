@@ -3,16 +3,18 @@ import { createHash } from "node:crypto";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import rateLimiter from "@convex-dev/rate-limiter/test";
-import { ConvexError } from "convex/values";
+import { getFunctionName, type FunctionReference } from "convex/server";
+import { ConvexError, v } from "convex/values";
 import { exportPKCS8, generateKeyPair } from "jose";
 import { api, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
+import { action, internalAction, type ActionCtx } from "../_generated/server";
 import schema from "../schema";
 import {
-  COPY_LIMIT_PER_HOUR, COPY_STALE_MS, DAILY_COPY_BYTES, FRESH_UPLOAD_MS, libraryError, MAX_COPY_RUNS, UPLOAD_URL_LIMIT_PER_HOUR, type LibraryErrorCode,
+  COPY_LIMIT_PER_HOUR, COPY_STALE_MS, DAILY_COPY_BYTES, DAILY_PICTURE_BYTES, libraryError, MAX_COPY_RUNS, PICTURE_LIMIT_PER_HOUR, pictureError, type LibraryErrorCode,
 } from "../lib/mediaLibrary";
 import { CANVAS_JPEG_MAX_BYTES, IMAGE_SOURCE_MAX_BYTES } from "../lib/mediaSpec";
-import { HOUR_MS, MAX_VIDEO_BYTES, PART_SIZE, uploadMessage } from "../lib/mediaUpload";
+import { DAY_MS, HOUR_MS, MAX_VIDEO_BYTES, PART_SIZE, uploadMessage } from "../lib/mediaUpload";
 import { FAKE_DRIVE, FakeDrive, type FakeDriveRequest } from "../../testDriveFake";
 import { FAKE_R2, FAKE_R2_ENV, FakeR2, type LoggedRequest } from "../../testR2Fake";
 import { ascii, box, concat, ftyp, good, mdat, moov, u32 } from "../../testVideoBytes";
@@ -54,9 +56,41 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
+/** Run around the mutations an action calls: a `before` that throws is a call that never arrived, an `after` that throws is a lost answer. */
+type Hooks = { before?: (name: string) => unknown; after?: (name: string) => unknown };
+type Handled = { _handler: (ctx: ActionCtx, args: unknown) => Promise<never> };
+const hooked = (ctx: ActionCtx, hooks: Hooks): ActionCtx => ({
+  ...ctx,
+  runMutation: (async (ref: FunctionReference<"mutation", "internal">, args: Record<string, unknown>) => {
+    await hooks.before?.(getFunctionName(ref));
+    const result: unknown = await ctx.runMutation(ref, args);
+    await hooks.after?.(getFunctionName(ref));
+    return result;
+  }) as ActionCtx["runMutation"],
+});
+/** The real modules, with the two actions under test given the hooked context. */
+const withHooks = (hooks: Hooks) => ({
+  ...modules,
+  "/convex/media/libraryNode.ts": async () => {
+    const real = await import("./libraryNode");
+    return { copy: internalAction({ args: { assetId: v.id("mediaAssets"), run: v.number() }, handler: (ctx, args) => (real.copy as unknown as Handled)._handler(hooked(ctx, hooks), args) }) };
+  },
+  "/convex/media/library.ts": async () => {
+    const real = await import("./library");
+    const uploadVariant = action({ args: { assetId: v.id("mediaAssets"), target: v.literal("ig_feed"), image: v.bytes() }, handler: (ctx, args) => (real.uploadVariant as unknown as Handled)._handler(hooked(ctx, hooks), args) });
+    return { ...real, uploadVariant };
+  },
+});
+/** Throws at the named mutation, and counts how often it was reached. */
+function failsAt(when: keyof Hooks, mutation: string, first: () => unknown = () => {}) {
+  const seen = { count: 0 };
+  const hooks: Hooks = { [when]: async (name: string) => { if (name !== `media/library:${mutation}`) return; seen.count++; await first(); throw new Error("connection lost"); } };
+  return { hooks, seen };
+}
+
 type Who = "editor" | "other" | "none" | "reviewer" | "kid";
-async function fixture() {
-  const t = convexTest(schema, modules);
+async function fixture(hooks?: Hooks) {
+  const t = convexTest(schema, hooks ? withHooks(hooks) : modules);
   rateLimiter.register(t);
   const person = async (name: string, role: "coach" | "mentor" | "student") => {
     const authUserId = await t.run(ctx => ctx.db.insert("users", { email: `${name}@example.invalid` }));
@@ -239,6 +273,7 @@ describe("a video copy", () => {
 
   it.each<[string, Uint8Array, string]>([
     ["has a location atom", concat(ftyp(), mdat(), moov(box("udta", box("©xyz", u32(0), ascii("+43.0-089.4/"))))), "location_found"],
+    ["has a GPS track", good(box("trak", box("mdia", box("minf", box("stbl", box("stsd", u32(0), u32(1), box("gpmd", new Uint8Array(8)))))))), "location_found"],
     ["is not a video at all", ascii("this is only text, not a video file at all"), "bad_header"],
   ])("fails a video that %s and deletes the object", async (_name, bytes, code) => {
     const f = await fixture();
@@ -474,11 +509,34 @@ describe("limits", () => {
     await snapshot(f, big(fitting + 1), "other");
   });
 
-  it(`hands out ${UPLOAD_URL_LIMIT_PER_HOUR} picture upload addresses an hour per person`, async () => {
+  /** What `uploadVariant` asks first, without moving the bytes. */
+  const gate = (f: Fixture, assetId: Id<"mediaAssets">, bytes: number, who: Who = "editor") => f.clients[who].mutation(internal.media.library.variantGate, { assetId, target: "ig_feed", bytes });
+
+  it(`takes ${PICTURE_LIMIT_PER_HOUR} pictures an hour per person`, async () => {
     const f = await fixture();
-    for (let i = 0; i < UPLOAD_URL_LIMIT_PER_HOUR; i++) await f.clients.editor.mutation(api.media.library.generateUploadUrl, {});
-    expect(await errorData(f.clients.editor.mutation(api.media.library.generateUploadUrl, {}))).toEqual(refusal("too_many_uploads"));
-    await f.clients.other.mutation(api.media.library.generateUploadUrl, {});
+    const assetId = await asset(f, f.ids.editor);
+    for (let i = 0; i < PICTURE_LIMIT_PER_HOUR; i++) await gate(f, assetId, 1000);
+    expect(await errorData(variant(f, assetId, canvasJpeg(1080, 1350)))).toEqual(refusal("too_many_pictures"));
+    expect(await files(f)).toEqual([]);
+    expect(await variants(f)).toEqual([]);
+    await variant(f, await asset(f, f.ids.other), canvasJpeg(1080, 1350), "other");
+    later(HOUR_MS + 1000);
+    await variant(f, assetId, canvasJpeg(1080, 1350));
+  });
+
+  it("takes 250 MB of pictures a day per person, and a refused one is not charged", async () => {
+    const f = await fixture();
+    const assetId = await asset(f, f.ids.editor);
+    const fitting = Math.floor(DAILY_PICTURE_BYTES / CANVAS_JPEG_MAX_BYTES);
+    for (let i = 0; i < fitting; i++) await gate(f, assetId, CANVAS_JPEG_MAX_BYTES);
+    // More refusals than the hourly count allows: had they been charged there, the last call below would be refused.
+    for (let i = 0; i < PICTURE_LIMIT_PER_HOUR; i++) expect(await errorData(gate(f, assetId, CANVAS_JPEG_MAX_BYTES))).toEqual(refusal("daily_picture_limit"));
+    await gate(f, assetId, DAILY_PICTURE_BYTES - fitting * CANVAS_JPEG_MAX_BYTES); // exactly to the limit
+    expect(await errorData(variant(f, assetId, canvasJpeg(1080, 1350)))).toEqual(refusal("daily_picture_limit"));
+    expect(await files(f)).toEqual([]);
+    await gate(f, await asset(f, f.ids.other), CANVAS_JPEG_MAX_BYTES, "other");
+    later(DAY_MS + 1000);
+    await variant(f, assetId, canvasJpeg(1080, 1350));
   });
 });
 
@@ -559,6 +617,101 @@ describe("the sweeper and Drive copies", () => {
   });
 });
 
+describe("a copy whose bookkeeping fails", () => {
+  it("keeps the object of a video that was recorded when only the answer was lost", async () => {
+    const lost = failsAt("after", "finishVideoCopy");
+    const f = await fixture(lost.hooks);
+    addVideo();
+    const asset = await copied(f, VIDEO);
+    expect(lost.seen.count).toBe(1);
+    expect(asset).toMatchObject({ state: "ready", sha256: sha(BIG_VIDEO) });
+    expect(r2.objects.has(asset.r2Key!)).toBe(true);
+    expect(await actions(f)).toEqual(["snapshot", "snapshotReady"]);
+  });
+
+  it("keeps the file of a photo that was recorded when only the answer was lost", async () => {
+    const lost = failsAt("after", "finishImageCopy");
+    const f = await fixture(lost.hooks);
+    const asset = await copied(f, PHOTO);
+    expect(lost.seen.count).toBe(1);
+    expect(asset).toMatchObject({ state: "ready" });
+    expect(await fileBytes(f, asset.storageId!)).toBe(sha(PHOTO_BYTES));
+    expect(await actions(f)).toEqual(["snapshot", "snapshotReady"]);
+  });
+
+  it("removes the upload when it was recorded and the answer was lost", async () => {
+    const lost = failsAt("after", "recordCopyUpload");
+    const f = await fixture(lost.hooks);
+    addVideo();
+    const asset = await copied(f, VIDEO);
+    expect(lost.seen.count).toBe(1);
+    expect(asset.errorCode).toBe("unknown");
+    await nothingLeft(f, asset._id);
+  });
+
+  it("keeps the ids on the row when the upload was never recorded and R2 will not abort it, so the sweeper does", async () => {
+    const lost = failsAt("before", "recordCopyUpload");
+    const f = await fixture(lost.hooks);
+    addVideo();
+    r2.inject(request => request.method === "DELETE", busy, 1);
+    const asset = await copied(f, VIDEO);
+    expect(lost.seen.count).toBe(1);
+    expect(asset).toMatchObject({ state: "failed", errorCode: "unknown", r2Key: expect.any(String), r2UploadId: expect.any(String), deleteAfter: expect.any(Number) });
+    expect(r2.openUploadCount()).toBe(1);
+    later(1000);
+    await f.t.action(internal.media.uploads.sweep, {});
+    await nothingLeft(f, asset._id);
+  });
+
+  it("aborts its own upload and keeps the row's when the row already holds another one", async () => {
+    let started: Id<"mediaAssets"> | null = null;
+    let otherUpload = "";
+    const hooks: Hooks = { before: async name => {
+      if (name !== "media/library:recordCopyUpload") return;
+      otherUpload = await r2Client().createMultipartUpload("v/other", "video/mp4");
+      await f.t.run(ctx => ctx.db.patch(started!, { r2Key: "v/other", r2UploadId: otherUpload }));
+    } };
+    const f = await fixture(hooks);
+    addVideo();
+    started = (await snapshot(f, VIDEO)).assetId;
+    await finish(f);
+    expect(await row(f, started)).toMatchObject({ state: "failed", r2Key: "v/other", r2UploadId: otherUpload, deleteAfter: expect.any(Number) });
+    expect(r2.openUploadCount()).toBe(1); // only the other one
+    later(1000);
+    await f.t.action(internal.media.uploads.sweep, {});
+    await nothingLeft(f, started);
+  });
+
+  const MINE = { r2Key: "v/mine", r2UploadId: "upload-mine" };
+  it.each<[string, AssetExtra, boolean]>([
+    ["is being checked with this object", { state: "checking", r2Key: "v/mine" }, false],
+    ["is ready with this object", { state: "ready", r2Key: "v/mine" }, false],
+    ["is ready with another object", { state: "ready", r2Key: "v/good" }, true],
+    ["is being copied", { state: "snapshotting" }, true],
+    ["was failed already", { state: "failed", errorCode: "unknown" }, true],
+  ])("says whether the upload may be deleted when the row %s", async (_name, extra, mayDelete) => {
+    const f = await fixture();
+    const id = await asset(f, f.ids.editor, { kind: "video", mimeType: "video/mp4", backend: "r2", ...extra });
+    const before = (await row(f, id))!;
+    expect(await f.t.mutation(internal.media.library.failCopy, { assetId: id, code: "network", upload: MINE })).toBe(mayDelete);
+    const after = (await row(f, id))!;
+    if (extra.state === "checking" || extra.state === "ready") expect(after).toEqual(before);
+    else expect(after).toMatchObject({ state: "failed", ...MINE, deleteAfter: expect.any(Number) });
+    // Only a failed row that still holds that very key forgets it.
+    await f.t.mutation(internal.media.library.clearCopyUpload, { assetId: id, r2Key: "v/not-it" });
+    expect(await row(f, id)).toEqual(after);
+    await f.t.mutation(internal.media.library.clearCopyUpload, { assetId: id, r2Key: after.r2Key! });
+    expect((await row(f, id))!.r2Key).toBe(after.state === "failed" ? undefined : after.r2Key);
+  });
+
+  it("lets the upload be deleted when the row is gone", async () => {
+    const f = await fixture();
+    const id = await asset(f, f.ids.editor);
+    await f.t.run(ctx => ctx.db.delete(id));
+    expect(await f.t.mutation(internal.media.library.failCopy, { assetId: id, code: "network", upload: MINE })).toBe(true);
+  });
+});
+
 /** An R2 client as the server makes it, for setting up what a killed run leaves behind. */
 function r2Client() {
   return createR2Client({ accountId: FAKE_R2.accountId, bucket: FAKE_R2.bucket, accessKeyId: FAKE_R2.accessKeyId, secretAccessKey: FAKE_R2.secretAccessKey });
@@ -570,27 +723,30 @@ type AssetExtra = Partial<Doc<"mediaAssets">>;
 const asset = (f: Fixture, createdBy: Id<"appUsers">, extra: AssetExtra = {}) => f.t.run(ctx => ctx.db.insert("mediaAssets", {
   source: "drive", name: "photo.jpg", mimeType: "image/jpeg", kind: "image", bytes: 10, backend: "convex", state: "ready", createdBy, createdAt: Date.now(), ...extra,
 }));
-/** What the browser does with the upload address. The test backend does not keep a content type, so it is written as the real one would. */
-const uploaded = (f: Fixture, bytes: Uint8Array, contentType = "image/jpeg") => f.t.run(async ctx => {
-  const id = await ctx.storage.store(new Blob([Uint8Array.from(bytes)], { type: contentType }));
-  await ctx.db.patch(id as never, { contentType } as never); // a system table, which the types do not let a test write
-  return id;
-});
-const variant = (f: Fixture, assetId: Id<"mediaAssets">, storageId: Id<"_storage">, who: Who = "editor", target: Doc<"mediaVariants">["target"] = "ig_feed") =>
-  f.clients[who].action(api.media.library.uploadVariant, { assetId, target, storageId });
+/** A file already in storage: another feature's, or another row's. */
+const stored = (f: Fixture, bytes: Uint8Array) => f.t.run(ctx => ctx.storage.store(new Blob([Uint8Array.from(bytes)], { type: "image/jpeg" })));
+const variant = (f: Fixture, assetId: Id<"mediaAssets">, bytes: Uint8Array, who: Who = "editor", target: Doc<"mediaVariants">["target"] = "ig_feed") =>
+  f.clients[who].action(api.media.library.uploadVariant, { assetId, target, image: Uint8Array.from(bytes).buffer });
 const variants = (f: Fixture) => f.t.run(ctx => ctx.db.query("mediaVariants").take(20));
-const exists = async (f: Fixture, id: Id<"_storage">) => (await f.t.run(ctx => ctx.db.system.get("_storage", id))) !== null;
+const fileIds = async (f: Fixture) => (await files(f)).map(entry => entry._id);
+/** A canvas JPEG of exactly `length` bytes: the scan data is padded. */
+const paddedJpeg = (length: number) => {
+  const small = canvasJpeg(1080, 1350);
+  return concat(small.subarray(0, small.length - 2), new Uint8Array(length - small.length).fill(1), small.subarray(small.length - 2));
+};
 
 describe("uploadVariant", () => {
-  it("records a checked picture with the server's own size and checksum", async () => {
+  it("stores a checked picture and records the server's own size and checksum", async () => {
     const f = await fixture();
     const assetId = await asset(f, f.ids.editor);
     const bytes = canvasJpeg(1080, 1350);
-    const storageId = await uploaded(f, bytes);
-    const result = await variant(f, assetId, storageId);
+    const result = await variant(f, assetId, bytes);
     expect(result).toEqual({ variantId: result.variantId, width: 1080, height: 1350, issues: [] });
+    const [storageId] = await fileIds(f);
+    expect(await fileIds(f)).toHaveLength(1);
     expect(await variants(f)).toEqual([expect.objectContaining({ _id: result.variantId, assetId, target: "ig_feed", origin: "canvas", storageId, mimeType: "image/jpeg", width: 1080, height: 1350, bytes: bytes.length, sha256: sha(bytes), issues: [], createdBy: f.ids.editor })]);
-    expect(await exists(f, storageId)).toBe(true);
+    expect(await fileBytes(f, storageId)).toBe(sha(bytes));
+    expect(await f.t.run(async ctx => (await ctx.storage.get(storageId))!.type)).toBe("image/jpeg");
     expect(await actions(f)).toEqual(["variantUploaded"]);
   });
 
@@ -600,66 +756,62 @@ describe("uploadVariant", () => {
   ])("accepts %s at %i by %i", async (target, width, height, issues) => {
     const f = await fixture();
     const assetId = await asset(f, f.ids.editor);
-    expect((await variant(f, assetId, await uploaded(f, canvasJpeg(width, height)), "editor", target)).issues).toEqual(issues);
+    expect((await variant(f, assetId, canvasJpeg(width, height), "editor", target)).issues).toEqual(issues);
   });
 
   const app = (marker: number, text: string) => canvasJpeg(1080, 1350, jpegSegment(marker, ascii(text)));
-  it.each<[string, () => Uint8Array, string, LibraryErrorCode]>([
-    ["a PNG", () => png(1080, 1350), "image/png", "type_not_allowed"],
-    ["a type with parameters", () => canvasJpeg(1080, 1350), "image/jpeg; charset=utf-8", "type_not_allowed"],
-    ["bytes over the size cap", () => concat(canvasJpeg(1080, 1350), new Uint8Array(CANVAS_JPEG_MAX_BYTES)), "image/jpeg", "too_large"],
-    ["EXIF", () => app(0xe1, "Exif\0\0synthetic"), "image/jpeg", "metadata_found"],
-    ["GPS in XMP", () => app(0xe1, "http://ns.adobe.com/xap/1.0/\0<exif:GPSLatitude>43,0N</exif:GPSLatitude>"), "image/jpeg", "metadata_found"],
-    ["a comment", () => app(0xfe, "taken at home"), "image/jpeg", "metadata_found"],
-    ["IPTC", () => app(0xed, "Photoshop 3.0\0"), "image/jpeg", "metadata_found"],
-    ["something that is not a JPEG", () => ascii("not a picture at all"), "image/jpeg", "bad_header"],
-    ["a feed picture 319 wide", () => canvasJpeg(319, 319), "image/jpeg", "bad_dimensions"],
-    ["a feed picture 1441 wide", () => canvasJpeg(1441, 1441), "image/jpeg", "bad_dimensions"],
-    ["a feed picture too tall", () => canvasJpeg(1080, 1351), "image/jpeg", "bad_dimensions"],
-    ["a feed picture too wide", () => canvasJpeg(1440, 753), "image/jpeg", "bad_dimensions"],
-  ])("refuses %s, deletes the file and records why", async (_name, bytes, contentType, code) => {
+  it.each<[string, () => Uint8Array, LibraryErrorCode]>([
+    ["a PNG", () => png(1080, 1350), "bad_header"],
+    ["EXIF", () => app(0xe1, "Exif\0\0synthetic"), "metadata_found"],
+    ["GPS in XMP", () => app(0xe1, "http://ns.adobe.com/xap/1.0/\0<exif:GPSLatitude>43,0N</exif:GPSLatitude>"), "metadata_found"],
+    ["a comment", () => app(0xfe, "taken at home"), "metadata_found"],
+    ["IPTC", () => app(0xed, "Photoshop 3.0\0"), "metadata_found"],
+    ["text in a colour profile segment", () => app(0xe2, "ICC_PROFILE\0\u0001\u0001taken at home"), "metadata_found"],
+    ["something that is not a JPEG", () => ascii("not a picture at all"), "bad_header"],
+    ["a feed picture 319 wide", () => canvasJpeg(319, 319), "bad_dimensions"],
+    ["a feed picture 1441 wide", () => canvasJpeg(1441, 1441), "bad_dimensions"],
+    ["a feed picture too tall", () => canvasJpeg(1080, 1351), "bad_dimensions"],
+    ["a feed picture too wide", () => canvasJpeg(1440, 753), "bad_dimensions"],
+  ])("refuses %s, stores nothing and records why", async (_name, make, code) => {
     const f = await fixture();
     const assetId = await asset(f, f.ids.editor);
-    const storageId = await uploaded(f, bytes(), contentType);
-    const data = await errorData(variant(f, assetId, storageId));
-    expect(data).toMatchObject({ code });
-    expect(await exists(f, storageId)).toBe(false);
+    await stored(f, ascii("another feature's file"));
+    const before = await fileIds(f);
+    const bytes = make();
+    expect(await errorData(variant(f, assetId, bytes))).toEqual(pictureError(code).data);
+    expect(await fileIds(f)).toEqual(before);
     expect(await variants(f)).toEqual([]);
     const log = await audits(f);
     expect(log.map(entry => entry.action)).toEqual(["variantRejected"]);
-    expect(JSON.parse(log[0].afterJson!)).toEqual({ code, target: "ig_feed" });
+    expect(log[0]).toMatchObject({ actorId: f.ids.editor, entityId: assetId });
+    expect(JSON.parse(log[0].afterJson!)).toEqual({ code, target: "ig_feed", bytes: bytes.length });
   });
 
-  it.each<["ig_reel" | "fb_reel"]>([["ig_reel"], ["fb_reel"]])("refuses the video target %s and leaves the file alone", async target => {
+  it.each<[string, number, LibraryErrorCode]>([
+    ["no bytes", 0, "bad_header"],
+    ["one byte over 8 MB", CANVAS_JPEG_MAX_BYTES + 1, "too_large"],
+  ])("refuses %s before looking at it", async (_name, length, code) => {
     const f = await fixture();
     const assetId = await asset(f, f.ids.editor);
-    const storageId = await uploaded(f, canvasJpeg(1080, 1920));
-    expect(await errorData(variant(f, assetId, storageId, "editor", target))).toEqual(refusal("bad_target"));
-    expect(await exists(f, storageId)).toBe(true);
+    expect(await errorData(variant(f, assetId, new Uint8Array(length)))).toEqual(pictureError(code).data);
+    expect(await files(f)).toEqual([]);
+    expect(await audits(f)).toEqual([]);
   });
 
-  it.each<[string, (f: Fixture, id: Id<"_storage">) => Promise<unknown>]>([
-    ["already is an asset's photo", (f, id) => asset(f, f.ids.other, { storageId: id })],
-    ["already is a saved version", async (f, id) => {
-      const owner = await asset(f, f.ids.other);
-      await f.t.run(ctx => ctx.db.insert("mediaVariants", { assetId: owner, target: "fb_photo", origin: "canvas", storageId: id, mimeType: "image/jpeg", width: 1, height: 1, bytes: 1, sha256: "x", issues: [], createdBy: f.ids.other, createdAt: 1 }));
-    }],
-    ["was uploaded over an hour ago", async () => later(FRESH_UPLOAD_MS + 1000)],
-  ])("refuses a file that %s and does NOT delete it", async (_name, claim) => {
+  it("accepts a picture of exactly 8,000,000 bytes", async () => {
     const f = await fixture();
     const assetId = await asset(f, f.ids.editor);
-    const storageId = await uploaded(f, ascii("another row's file, which would fail every check"));
-    await claim(f, storageId);
-    expect(await errorData(variant(f, assetId, storageId))).toEqual(refusal("upload_not_found"));
-    expect(await exists(f, storageId)).toBe(true);
+    const bytes = paddedJpeg(CANVAS_JPEG_MAX_BYTES);
+    expect(bytes.length).toBe(8_000_000);
+    await variant(f, assetId, bytes);
+    expect((await variants(f))[0]).toMatchObject({ bytes: 8_000_000, sha256: sha(bytes) });
   });
 
-  it("refuses a file that is not there", async () => {
+  it.each<["ig_reel" | "fb_reel"]>([["ig_reel"], ["fb_reel"]])("refuses the video target %s", async target => {
     const f = await fixture();
     const assetId = await asset(f, f.ids.editor);
-    const storageId = await uploaded(f, canvasJpeg(1080, 1350));
-    await f.t.run(ctx => ctx.storage.delete(storageId));
-    expect(await errorData(variant(f, assetId, storageId))).toEqual(refusal("upload_not_found"));
+    expect(await errorData(variant(f, assetId, canvasJpeg(1080, 1920), "editor", target))).toEqual(refusal("bad_target"));
+    expect(await files(f)).toEqual([]);
   });
 
   it.each<[string, (f: Fixture) => Id<"appUsers">, AssetExtra, Who, boolean]>([
@@ -673,36 +825,65 @@ describe("uploadVariant", () => {
   ])("decides who may use %s", async (_name, owner, extra, who, allowed) => {
     const f = await fixture();
     const assetId = await asset(f, owner(f), extra);
-    const storageId = await uploaded(f, canvasJpeg(1080, 1350));
-    if (allowed) await variant(f, assetId, storageId, who);
-    else expect(await errorData(variant(f, assetId, storageId, who))).toEqual(refusal("asset_not_found"));
+    const saved = variant(f, assetId, canvasJpeg(1080, 1350), who);
+    if (allowed) await saved;
+    else expect(await errorData(saved)).toEqual(refusal("asset_not_found"));
     expect(await variants(f)).toHaveLength(allowed ? 1 : 0);
-    expect(await exists(f, storageId)).toBe(true);
+    expect(await files(f)).toHaveLength(allowed ? 1 : 0);
   });
 
   it("answers a missing asset the same way", async () => {
     const f = await fixture();
     const assetId = await asset(f, f.ids.editor);
     await f.t.run(ctx => ctx.db.delete(assetId));
-    expect(await errorData(variant(f, assetId, await uploaded(f, canvasJpeg(1080, 1350))))).toEqual(refusal("asset_not_found"));
+    expect(await errorData(variant(f, assetId, canvasJpeg(1080, 1350)))).toEqual(refusal("asset_not_found"));
   });
 
-  it("makes one version when two calls race with one file, and keeps the file", async () => {
-    const f = await fixture();
+  it("keeps the file when the version was written and only the answer was lost", async () => {
+    const lost = failsAt("after", "saveVariant");
+    const f = await fixture(lost.hooks);
     const assetId = await asset(f, f.ids.editor);
-    const storageId = await uploaded(f, canvasJpeg(1080, 1350));
-    const results = await Promise.allSettled([variant(f, assetId, storageId), variant(f, assetId, storageId)]);
-    expect(results.map(result => result.status).sort()).toEqual(["fulfilled", "rejected"]);
-    expect(await variants(f)).toHaveLength(1);
-    expect(await exists(f, storageId)).toBe(true);
+    expect(await errorData(variant(f, assetId, canvasJpeg(1080, 1350)))).toEqual(pictureError("unknown").data);
+    expect(lost.seen.count).toBe(1);
+    const [saved] = await variants(f);
+    expect(await fileIds(f)).toEqual([saved.storageId]);
+    expect(await actions(f)).toEqual(["variantUploaded"]);
+  });
+
+  it.each<[string, (f: Fixture, assetId: Id<"mediaAssets">) => Promise<unknown>, unknown]>([
+    ["the caller's role is taken away", (f) => f.t.run(async ctx => { for (const grant of await ctx.db.query("mediaAccess").take(20)) if (grant.userId === f.ids.editor) await ctx.db.delete(grant._id); }), "You do not have access to this. Ask a Coach."],
+    ["the asset is gone", (f, assetId) => f.t.run(ctx => ctx.db.delete(assetId)), refusal("asset_not_found")],
+  ])("removes only the file it just stored when %s before the version is written", async (_name, change, data) => {
+    // The hook runs during the call below, after both are set.
+    const f: Fixture = await fixture({ before: async name => { if (name === "media/library:saveVariant") await change(f, assetId); } });
+    const assetId: Id<"mediaAssets"> = await asset(f, f.ids.editor);
+    const bytes = canvasJpeg(1080, 1350);
+    await stored(f, bytes); // the same bytes, but not this call's file
+    const before = await fileIds(f);
+    expect(await errorData(variant(f, assetId, bytes))).toEqual(data);
+    expect(await fileIds(f)).toEqual(before);
+    expect(await variants(f)).toEqual([]);
+    const log = await audits(f);
+    expect(log.map(entry => entry.action)).toEqual(["variantNotSaved"]);
+    expect(log[0]).toMatchObject({ actorId: f.ids.editor, entityId: assetId });
+    expect(JSON.parse(log[0].afterJson!)).toEqual({ target: "ig_feed", bytes: bytes.length });
+  });
+
+  it("answers an unexpected failure with the picture message and leaves no file", async () => {
+    const lost = failsAt("before", "saveVariant");
+    const f = await fixture(lost.hooks);
+    const assetId = await asset(f, f.ids.editor);
+    expect(await errorData(variant(f, assetId, canvasJpeg(1080, 1350)))).toEqual(pictureError("unknown").data);
+    expect(await files(f)).toEqual([]);
+    expect(await actions(f)).toEqual(["variantNotSaved"]);
   });
 });
 
 describe("myAssets", () => {
   it("lists only the caller's own, newest first, with no server-only field", async () => {
     const f = await fixture();
-    const storageId = await uploaded(f, canvasJpeg(1080, 1350));
-    await asset(f, f.ids.editor, { createdAt: 1, storageId, width: 1080, height: 1350, sha256: "s".repeat(64), driveFileId: PHOTO, driveMd5: "m".repeat(32) });
+    const storageId = await stored(f, canvasJpeg(1080, 1350));
+    await asset(f, f.ids.editor, { createdAt: 1, source: "upload", storageId, width: 1080, height: 1350, sha256: "s".repeat(64), driveFileId: PHOTO, driveMd5: "m".repeat(32) });
     await asset(f, f.ids.editor, { createdAt: 2, source: "upload", kind: "video", mimeType: "video/mp4", backend: "r2", r2Key: "v/secret-key", r2UploadId: "secret-upload", state: "failed", errorCode: "location_found", durationMs: 5000 });
     await asset(f, f.ids.editor, { createdAt: 3, state: "failed", errorCode: "location_found", kind: "video", mimeType: "video/mp4", backend: "r2", r2Key: "v/other-key" });
     await asset(f, f.ids.other, { createdAt: 4 });
@@ -713,6 +894,38 @@ describe("myAssets", () => {
     expect(page.page[2].previewUrl).toEqual(expect.any(String));
     expect(page.page.slice(0, 2).map(item => item.previewUrl)).toEqual([null, null]);
     expect(JSON.stringify(page)).not.toMatch(/secret|other-key|sssss|mmmmm|filePhoto/);
+  });
+
+  it("hands out no address for a team Drive original, which may carry GPS", async () => {
+    const f = await fixture();
+    expect((await copied(f, PHOTO)).storageId).toBeDefined();
+    const page = await f.clients.editor.query(api.media.library.myAssets, { paginationOpts: { numItems: 10, cursor: null } });
+    expect(page.page).toEqual([expect.objectContaining({ source: "drive", state: "ready", previewUrl: null })]);
+  });
+});
+
+describe("what a refusal says", () => {
+  const PICTURE = "That picture couldn’t be saved. Reload the page and try again. If it keeps happening, contact a Coach.";
+  const LOCATION = "This video may have its location saved in it. Choose another one, or ask a Coach for a copy without it.";
+  it.each<[LibraryErrorCode, string]>([
+    ["drive_off", "Files can’t be added from the team Drive right now. Ask a Coach."],
+    ["not_in_library", "That file can’t be used from the team Drive. Choose another one, or ask a Coach."],
+    ["too_many_copies", "You’ve tried to add a lot of files this hour. Wait a little while, then try again."],
+    ["too_many_pictures", "You’ve tried to save a lot of pictures this hour. Wait a little while, then try again."],
+    ["daily_picture_limit", "You’ve reached today’s limit for saving pictures. Try again tomorrow."],
+    ["bad_target", PICTURE],
+    ["too_large", "That file is too big (photos up to 25 MB, videos up to 300 MB). Choose a smaller one, or ask a Coach."],
+    ["location_found", LOCATION],
+    ["metadata_found", LOCATION],
+    ["size_mismatch", "The file may have changed or moved in Drive while it was being added. Choose it again."],
+    ["storage", "The file couldn’t be added right now. Try again in a few minutes. If it keeps happening, contact a Coach."],
+    ["network", "The file couldn’t be added because a connection failed. Choose it again in a few minutes."],
+  ])("for %s", (code, message) => {
+    expect(libraryError(code).data).toEqual({ code, message });
+  });
+
+  it.each<[LibraryErrorCode]>([["type_not_allowed"], ["too_large"], ["bad_header"], ["metadata_found"], ["bad_target"], ["unknown"]])("about a picture, for %s", code => {
+    expect(pictureError(code).data).toEqual({ code, message: PICTURE });
   });
 });
 

@@ -2,8 +2,8 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import rateLimiter from "@convex-dev/rate-limiter/test";
-import { makeFunctionReference } from "convex/server";
-import { ConvexError } from "convex/values";
+import { makeFunctionReference, mutationGeneric } from "convex/server";
+import { ConvexError, v } from "convex/values";
 import { exportPKCS8, generateKeyPair } from "jose";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
@@ -27,7 +27,7 @@ const RANK = { signedOut: 0, none: 1, editor: 2, studentEditor: 2, reviewer: 3, 
 type Persona = keyof typeof RANK;
 type MinPersona = Exclude<Persona, "studentEditor">;
 const PERSONAS = Object.keys(RANK) as Persona[];
-type Ids = { target: Id<"appUsers">; student: Id<"students">; session: Id<"uploadSessions">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates">; photo: Id<"mediaAssets">; picture: Id<"_storage"> };
+type Ids = { target: Id<"appUsers">; student: Id<"students">; session: Id<"uploadSessions">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates">; photo: Id<"mediaAssets"> };
 type Entry = { min: MinPersona; args: (ids: Ids) => Record<string, unknown> };
 
 /** The access refusals a caller can get: viewer() sign-in checks, requireRole and requireMediaRole. Anything else (such as a bad-arguments error) is not a refusal. */
@@ -52,10 +52,9 @@ const MATRIX: Record<string, Entry> = {
   "media/uploads:recordPart": { min: "editor", args: ids => ({ sessionId: ids.session, partNumber: 1, etag: '"abc123"' }) },
   "media/uploads:complete": { min: "editor", args: ids => ({ sessionId: ids.session }) },
   "media/uploads:abort": { min: "editor", args: ids => ({ sessionId: ids.session }) },
-  // The team Drive library (M5). The Drive file and the uploaded picture are seeded below; ownership is checked in convex/media/library.test.ts.
+  // The team Drive library (M5). The Drive file and the photo's row are seeded below; ownership is checked in convex/media/library.test.ts.
   "media/library:snapshot": { min: "editor", args: () => ({ driveFileId: DRIVE_FILE }) },
-  "media/library:generateUploadUrl": { min: "editor", args: () => ({}) },
-  "media/library:uploadVariant": { min: "editor", args: ids => ({ assetId: ids.photo, target: "ig_feed", storageId: ids.picture }) },
+  "media/library:uploadVariant": { min: "editor", args: ids => ({ assetId: ids.photo, target: "ig_feed", image: Uint8Array.from(canvasJpeg(1080, 1350)).buffer }) },
   "media/library:myAssets": { min: "editor", args: () => page },
   "media/directory:list": { min: "editor", args: () => page },
   "media/directory:favorites": { min: "editor", args: () => ({}) },
@@ -89,12 +88,12 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-type Registered = { isQuery?: boolean; isMutation?: boolean; isAction?: boolean; isPublic?: boolean; isInternal?: boolean };
+type Registered = { isQuery?: boolean; isMutation?: boolean; isAction?: boolean; isPublic?: boolean; isInternal?: boolean; exportArgs?: () => string };
 function registeredExports(path: string, moduleExports: Record<string, unknown>) {
   return Object.entries(moduleExports).flatMap(([name, value]) => {
     const fn = value as Registered | undefined;
     const kind: "query" | "mutation" | "action" | null = fn?.isQuery ? "query" : fn?.isMutation ? "mutation" : fn?.isAction ? "action" : null;
-    return kind ? [{ key: `${path}:${name}`, kind, isPublic: fn?.isPublic === true, isInternal: fn?.isInternal === true }] : [];
+    return kind ? [{ key: `${path}:${name}`, kind, isPublic: fn?.isPublic === true, isInternal: fn?.isInternal === true, args: fn!.exportArgs!() }] : [];
   });
 }
 const loaded = [
@@ -103,6 +102,13 @@ const loaded = [
 ];
 const publicFunctions = loaded.filter(fn => fn.isPublic);
 const MATRIX_KIND: Record<string, "query" | "mutation" | "action"> = Object.fromEntries(publicFunctions.map(fn => [fn.key, fn.kind]));
+
+/** True when an argument validator, in its JSON form, takes an id of the `_storage` table at any depth. */
+function takesStorageId(node: unknown): boolean {
+  if (typeof node !== "object" || node === null) return false;
+  const validator = node as { type?: unknown; tableName?: unknown };
+  return (validator.type === "id" && validator.tableName === "_storage") || Object.values(node).some(takesStorageId);
+}
 
 async function seed() {
   const t = convexTest(schema, modules);
@@ -135,14 +141,9 @@ async function seed() {
   const started = await editor.client.action(api.media.uploads.start, { name: "seed.mp4", mimeType: "video/mp4", bytes: 1000 });
   const { urls } = await editor.client.action(api.media.uploads.partUrls, { sessionId: started.sessionId, partNumbers: [1] });
   await fakeR2.putPart(urls[0].url, new Uint8Array(1000));
-  // A ready team Drive photo, and a freshly uploaded picture of it (the test backend keeps no content type, so it is written as the real one would).
+  // A ready team Drive photo, to save a version of.
   const photo = await t.run(ctx => ctx.db.insert("mediaAssets", { source: "drive", name: "matrix.jpg", mimeType: "image/jpeg", kind: "image", bytes: 10, backend: "convex", state: "ready", createdBy: coach.userId, createdAt: Date.now() }));
-  const picture = await t.run(async ctx => {
-    const id = await ctx.storage.store(new Blob([Uint8Array.from(canvasJpeg(1080, 1350))], { type: "image/jpeg" }));
-    await ctx.db.patch(id as never, { contentType: "image/jpeg" } as never);
-    return id;
-  });
-  return { t, clients, ids: { target: target.userId, student: pupilRecord, session: started.sessionId, org, template, archivedOrg, archivedTemplate, photo, picture } };
+  return { t, clients, ids: { target: target.userId, student: pupilRecord, session: started.sessionId, org, template, archivedOrg, archivedTemplate, photo } };
 }
 type Client = Record<"query" | "mutation" | "action", (ref: never, args: never) => Promise<unknown>>;
 const asClient = (client: unknown) => client as Client;
@@ -156,6 +157,18 @@ describe("Media authorization matrix", () => {
     const internal = new Set(loaded.filter(fn => fn.isInternal).map(fn => fn.key));
     expect(Object.keys(MATRIX).filter(key => internal.has(key))).toEqual([]);
     expect(loaded.filter(fn => fn.isInternal && fn.isPublic)).toEqual([]);
+  });
+
+  // A function that takes a storage id from a client can be handed another feature's file, to read, keep or delete. No Media function may.
+  it("has no public function whose arguments take a storage id", () => {
+    expect(publicFunctions.filter(fn => takesStorageId(JSON.parse(fn.args))).map(fn => fn.key)).toEqual([]);
+  });
+
+  it("would see a storage id however deep it sits", () => {
+    const probe = mutationGeneric({ args: { a: v.array(v.object({ b: v.optional(v.union(v.null(), v.id("_storage"))) })) }, handler: async () => null });
+    expect(takesStorageId(JSON.parse((probe as unknown as Required<Registered>).exportArgs()))).toBe(true);
+    const other = mutationGeneric({ args: { a: v.record(v.string(), v.id("mediaAssets")), b: v.bytes() }, handler: async () => null });
+    expect(takesStorageId(JSON.parse((other as unknown as Required<Registered>).exportArgs()))).toBe(false);
   });
 
   const refused = publicFunctions.flatMap(fn => {

@@ -10,7 +10,11 @@ const zeros = (length: number): number[] => new Array<number>(length).fill(0);
 const SOI = [0xff, 0xd8], EOI = [0xff, 0xd9];
 const jfif = (thumbX = 0, thumbY = 0, extra: number[] = []) => segment(0xe0, [...text("JFIF\0"), 1, 2, 0, 0, 1, 0, 1, thumbX, thumbY, ...extra]);
 const JFIF = jfif();
-const ICC = segment(0xe2, [...text("ICC_PROFILE\0"), 1, 1, 9, 9, 9]);
+const uint32 = (value: number) => [value >>> 24, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff];
+/** A colour profile as far as the check reads one: its own length first, `acsp` at offset 36. */
+const profile = (stated = 128, signature = "acsp") => [...uint32(stated), ...zeros(32), ...text(signature), ...zeros(128 - 40)];
+const iccSegment = (body = profile(), sequence = 1, count = 1) => segment(0xe2, [...text("ICC_PROFILE\0"), sequence, count, ...body]);
+const ICC = iccSegment();
 const DQT = segment(0xdb, [0, ...new Array<number>(64).fill(16)]);
 const frame = (marker: number, width: number, height: number) => segment(marker, [8, height >> 8, height & 0xff, width >> 8, width & 0xff, 1, 1, 0x11, 0]);
 const huffman = (table: number) => segment(0xc4, [table, 1, ...zeros(15), 0]);
@@ -28,7 +32,6 @@ const build = (p: Parts) => Uint8Array.from([...p.head, ...p.tables, ...p.firstS
 const PROGRESSIVE = build(parts());
 const BASELINE = Uint8Array.from([...SOI, ...JFIF, ...DQT, ...frame(0xc0, 1080, 1350), ...huffman(0), ...huffman(0x10), ...SOS, ...DATA, ...EOI]);
 
-const uint32 = (value: number) => [value >>> 24, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff];
 const png = (width: number, height: number, depth = 8, colour = 6) =>
   Uint8Array.from([0x89, ...text("PNG\r\n\x1a\n"), ...uint32(13), ...text("IHDR"), ...uint32(width), ...uint32(height), depth, colour, 0, 0, 0, ...uint32(0)]);
 
@@ -79,12 +82,29 @@ describe("checkCanvasJpeg", () => {
     ["a scan header naming no real table", { firstScan: [...segment(0xda, [1, 1, 0x77, 0, 63, 0]), ...DATA] }, "bad_header"],
     ["a scan before the frame", { tables: DQT }, "bad_header"],
     ["no width", { tables: [...DQT, ...frame(0xc0, 0, 8)] }, "bad_header"],
-    ["too many pixels", { tables: [...DQT, ...frame(0xc0, 20000, 6000)] }, "bad_header"],
+    ["too many pixels", { tables: [...DQT, ...frame(0xc0, 20000, 11000)] }, "bad_header"],
     ["no end marker", { tail: [] }, "bad_header"],
     ["junk between scans", { between: [1, 2, 3, 0xff, 0xd8] }, "bad_header"],
     ["no scan at all", { firstScan: [], between: [], secondScan: [] }, "bad_header"],
   ])("refuses %s", (_label, change, code) => {
     expect(checkCanvasJpeg(build(parts(change)))).toEqual({ ok: false, code });
+  });
+
+  it("accepts one small colour profile", () => {
+    expect(checkCanvasJpeg(build(parts({ tables: [...iccSegment(), ...DQT, ...frame(0xc2, 640, 480), ...huffman(0)] })))).toEqual({ ok: true, width: 640, height: 480 });
+  });
+
+  it.each<[string, number[]]>([
+    ["plain text in the segment", iccSegment(text("taken at home, 43.07 north, 89.40 west"))],
+    ["a second colour profile", [...ICC, ...ICC]],
+    ["part 2 of 2", iccSegment(profile(), 2, 2)],
+    ["part 1 of 2", iccSegment(profile(), 1, 2)],
+    ["a profile that states another length", iccSegment(profile(127))],
+    ["bytes after the length the profile states", iccSegment([...profile(), 1, 2, 3])],
+    ["no ICC signature", iccSegment(profile(128, "text"))],
+    ["a segment that ends inside the header", segment(0xe2, text("ICC_PROFILE\0"))],
+  ])("refuses %s", (_label, extra) => {
+    expect(checkCanvasJpeg(build(parts({ tables: [...extra, ...DQT, ...frame(0xc2, 640, 480), ...huffman(0)] })))).toEqual({ ok: false, code: "metadata_found" });
   });
 
   it("refuses anything over 8 MB before reading it", () => {
@@ -99,6 +119,9 @@ describe("checkSourceImage", () => {
     ["a camera JPEG with EXIF", Uint8Array.from([...SOI, ...FORBIDDEN[0][1], ...DQT, ...frame(0xc0, 4032, 3024), ...SOS, ...DATA, ...EOI]), "image/jpeg", 4032, 3024],
     ["a PNG", png(800, 600), "image/png", 800, 600],
     ["the widest allowed PNG", png(30000, 3000), "image/png", 30000, 3000],
+    ["a 108-megapixel phone photo", png(12000, 9000), "image/png", 12000, 9000],
+    ["a 200-megapixel phone photo", png(16320, 12240), "image/png", 16320, 12240],
+    ["exactly 210 megapixels", png(15000, 14000), "image/png", 15000, 14000],
   ])("accepts %s", (_label, bytes, mimeType, width, height) => {
     expect(checkSourceImage(bytes, mimeType)).toEqual({ ok: true, width, height });
   });
@@ -114,7 +137,7 @@ describe("checkSourceImage", () => {
     ["a JPEG with zero height", Uint8Array.from([...SOI, ...frame(0xc0, 8, 0)]), "image/jpeg", "bad_header"],
     ["a zero-width PNG", png(0, 8), "image/png", "bad_header"],
     ["a PNG wider than 30000", png(30001, 10), "image/png", "bad_header"],
-    ["a PNG over 100 megapixels", png(10001, 10000), "image/png", "bad_header"],
+    ["a PNG over 210 megapixels", png(15001, 14000), "image/png", "bad_header"],
     ["a PNG with an impossible bit depth", png(8, 8, 4, 2), "image/png", "bad_header"],
     ["a PNG cut short", png(8, 8).slice(0, 25), "image/png", "bad_header"],
   ])("refuses %s", (_label, bytes, mimeType, code) => {
