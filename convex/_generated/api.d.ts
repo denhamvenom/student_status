@@ -196,6 +196,7 @@ import type * as lib_volunteerData from "../lib/volunteerData.js";
 import type * as lib_volunteerNotices from "../lib/volunteerNotices.js";
 import type * as lib_volunteerOverview from "../lib/volunteerOverview.js";
 import type * as lib_volunteerSlots from "../lib/volunteerSlots.js";
+import type * as lib_volunteerUpcoming from "../lib/volunteerUpcoming.js";
 import type * as lib_wholeTeam from "../lib/wholeTeam.js";
 import type * as lib_withdrawalState from "../lib/withdrawalState.js";
 import type * as lib_zeffy from "../lib/zeffy.js";
@@ -480,6 +481,7 @@ declare const fullApi: ApiFromModules<{
   "lib/volunteerNotices": typeof lib_volunteerNotices;
   "lib/volunteerOverview": typeof lib_volunteerOverview;
   "lib/volunteerSlots": typeof lib_volunteerSlots;
+  "lib/volunteerUpcoming": typeof lib_volunteerUpcoming;
   "lib/wholeTeam": typeof lib_wholeTeam;
   "lib/withdrawalState": typeof lib_withdrawalState;
   "lib/zeffy": typeof lib_zeffy;

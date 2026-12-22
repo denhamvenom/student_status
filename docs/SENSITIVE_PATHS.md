@@ -32,7 +32,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 |---|---|---|
 | `convex/lib/access.ts` | Core role/identity/per-record access | Importers: `viewer` 87 files, `audit` 74, `activeSeason` 70, `requireRole` 40, `isCoachOrTravelLead` 32, `AppUser` 29, `studentAccess` 17, `ownStudent` 10, `timeclockOperator` 4, `privateStudent` 4, `requireSeasonProfileWritable` 4, `publicStudent` 3, `identity` 2, `linkedStudents` 2; 1 each: `maybeViewer`, `operatingRole`, `grantedBackgroundActor`, `mentorStudent`, `mentorEvent`, `studentGroups`, `availableRoles`, `maybeTimeclockOperator`; `requireCoachOrTravelLead` 0 |
 | `convex/lib/staffRule.ts` | `isCoachOrTravelLead` source | 3 importers |
-| `convex/lib/eventVisibility.ts` | Student/parent event visibility; date-window reads and the shared per-student visibility pass for Student Home and the family Events list (`seasonEventRange`, `studentEventViews`, `studentListRows`, `parentListRows`; efficiency plan P1-5). Accepted leak: `familyEventsPage` works out paging positions before the audience filter, so a Student or Parent can infer that events they may not see exist and roughly when; never their names, ids or signups | `requireStudentOrParentCanSeeEvent` 3, `eventVisibleFor` 2, `parentLinkedStudentsOrNull` 2; `seasonEventRange` 2 (`app.familyEventsPage`, `studentHome` Home reads) |
+| `convex/lib/eventVisibility.ts` | Student/parent event visibility; date-window reads and the shared per-student visibility pass for Student Home and the family Events list, and the date-window reads for the staff Events list (`seasonEventRange`, `studentEventViews`, `studentListRows`, `parentListRows`; efficiency plan P1-5). Accepted leak: `familyEventsPage` works out paging positions before the audience filter, so a Student or Parent can infer that events they may not see exist and roughly when; never their names, ids or signups | `requireStudentOrParentCanSeeEvent` 3, `eventVisibleFor` 2, `parentLinkedStudentsOrNull` 2; `seasonEventRange` 3 (`app.familyEventsPage`, `app.staffEventsPage`, `studentHome` Home reads) |
 | `convex/lib/eventAudience.ts`, `convex/lib/eventAudienceRules.ts` | Event audience eligibility | `studentCanAccessEvent` 3; `resolveAudience` 9, `studentInAudience` 4 |
 | `convex/lib/archivedEventAccess.ts` | Family access to archived events | `requireFamilyEventAccess` 3 |
 | `convex/lib/volunteerAudience.ts` | Parent-to-volunteer-event access | `eventIsForParent` 2, `currentStudentsOfParent` 2 |
@@ -53,7 +53,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/sheetExports.ts`, `convex/sheetExportActions.ts`, `convex/sheetArchiveActions.ts` | `GOOGLE_SHEETS_EXPORT_ENABLED`; `GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL` / `_PRIVATE_KEY` (secret) | sheetExports.ts:28,29,516, sheetExportActions.ts:48,156, sheetArchiveActions.ts:22 |
 | `convex/lib/parentInviteEmail.ts` | `PARENT_INVITE_EMAIL_ENABLED`, `RESEND_API_KEY` (secret), `PARENT_INVITE_EMAIL_FROM`, `PARENT_INVITE_EMAIL_REPLY_TO`, `PARENT_INVITE_APP_ORIGIN`, `SITE_URL` | :7-11, :18 |
 | `convex/zeffy.ts`, `convex/zeffyActions.ts` | `ZEFFY_API_KEY` (secret) | zeffy.ts:19,32,47,64; zeffyActions.ts:40 |
-| `convex/push.ts`, `convex/pushNode.ts` | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (secret), `VAPID_SUBJECT` | push.ts:17,104; pushNode.ts:22 |
+| `convex/push.ts`, `convex/pushNode.ts` | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (secret), `VAPID_SUBJECT` | push.ts:20,181; pushNode.ts:42 |
 | `convex/lib/timeclockPin.ts` | `TIMECLOCK_OPERATOR_PIN` (secret) | :23 |
 | `convex/lib/maintenanceAccess.ts` | `SIGN_IN_MAINTENANCE_COACH_EMAIL` | :6 |
 | `convex/lib/permissionSigningMode.ts` | `PERMISSION_REAL_SIGNING_ENABLED`, `PERMISSION_REAL_SIGNING_CLOUD_URL`, `CONVEX_CLOUD_URL` | :32-34 |
@@ -91,7 +91,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/travel.ts`, `convex/rooms.ts`, `convex/lib/transportation.ts` | Travel, rooming, drivers (minors' locations) | - |
 | `convex/setupWizard.ts`, `firstRegistration.ts`, `studentHome.ts`, `app.ts`, `workflowSummaries.ts`, `admin.ts` (under `convex/`) | Wizards and home queries returning PII | medical/emergency grep hits |
 | `convex/retentionReview.ts`, `convex/retentionSchema.ts`, `convex/lib/retention.ts` | Data-retention review / deletion | - |
-| `convex/volunteer.ts`, `convex/volunteerStaff.ts`, `convex/lib/volunteerData.ts`, `convex/lib/volunteerSlots.ts` | Volunteer sign-ups (parent names/contact) | `src/features/volunteer` uses `api.volunteer`, `api.volunteerStaff` |
+| `convex/volunteer.ts`, `convex/volunteerStaff.ts`, `convex/lib/volunteerData.ts`, `convex/lib/volunteerSlots.ts`, `convex/lib/volunteerUpcoming.ts` | Volunteer sign-ups (parent names/contact) | `src/features/volunteer` uses `api.volunteer`, `api.volunteerStaff` |
 | `convex/media/directory.ts` | Media contact directory (`list`, `search`, `upsert`, `archive`, `verify`) | :59-287 |
 | `src/lib/field-trip-pdf.ts`, `src/ConsentProfileV2Form.tsx`, `src/CoachStudentRecord.tsx`, `src/lib/adult-invite-csv.ts`, `shared/adult-invite-rows.ts` | Client PII rendering, consent PDF, CSV import | - |
 
@@ -112,7 +112,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/eventCalendar.ts`, `calendar.ts`, `eventSeries.ts`, `eventSeriesCalendar.ts` (under `convex/`) | Google Calendar read/write (write only on prod + flag) | eventCalendar.ts:63 `writeEnabled`; fetch eventCalendar.ts:171-516, eventSeriesCalendar.ts:46-409, eventSeries.ts:724,780 |
 | `convex/lib/googleSheets.ts`, `sheetExports.ts`, `sheetExportActions.ts`, `sheetExportData.ts`, `sheetArchive.ts`, `sheetArchiveActions.ts`, `lib/sheet*.ts`, `lib/driveLinks.ts` | Google Sheets/Drive team reports (hourly) | googleSheets.ts:45; crons.ts:19 |
 | `convex/parentEmailAuth.ts`, `parentInviteEmail.ts`, `adultInviteEmail.ts`, `adminContact.ts`, `coachContact.ts`, `lib/parentInviteEmail.ts` | Resend email (`https://api.resend.com/emails`) | parentEmailAuth.ts:197, parentInviteEmail.ts:88, adultInviteEmail.ts:104, adminContact.ts:120, coachContact.ts:124 |
-| `convex/pushNode.ts`, `push.ts`, `lib/pushEndpoint.ts`, `lib/notify.ts` | Web push (`web-push`, node action) | pushNode.ts:1-2,42 |
+| `convex/pushNode.ts`, `push.ts`, `lib/pushEndpoint.ts`, `lib/notify.ts` | Web push (`web-push`, node action) | pushNode.ts:1-2,59 |
 | `convex/zeffyActions.ts` | Zeffy API pull | :7, :45 |
 | `wrangler.jsonc`, `apps/timeclock/wrangler.jsonc`, `apps/media/wrangler.jsonc`, `public/_headers`, `apps/timeclock/public/_headers`, `apps/media/headers.ts` | Cloudflare deploy config and security headers/CSP | - |
 
