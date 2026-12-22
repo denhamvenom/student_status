@@ -1,6 +1,6 @@
 # Release 2026-12-22: Efficiency Phase 2a (with the Zeffy unlinked-page change)
 
-**Status: merged to main and deployed to production Convex (amicable-eel-413) on December 20 and 22, 2026, each step with the owner's explicit OK. Main after: `d3a9bb5`. Production function count after: 789.**
+**Status: merged to main and deployed to production Convex (amicable-eel-413) on December 20 and 22, 2026, each step with the owner's explicit OK. Main after: `761c970`. Production function count after: 789.**
 
 Plan, decisions and score: [EFFICIENCY.md](../EFFICIENCY.md) and [DECISIONS.md](../DECISIONS.md#efficiency-audit-and-phase-1-december-18-2026). The owner approved Phase 2a on December 19 and 20, 2026; Phases 3 to 5 are not approved. Before this: [Efficiency Phase 1](RELEASE_2026-12-19_EFFICIENCY_PHASE1.md).
 
@@ -30,6 +30,8 @@ Times are UTC merge times; deploy times are not recorded.
 | 16 | #158 | P2-3: Parent volunteer card | `0529e68` | 2026-12-22 17:41 | yes | 784 |
 | 17 | #157 | P2-10b: staff Events list in pages | `9decfb2` | 2026-12-22 17:44 | yes | 785 |
 | 18 | #160 | P2-15: notifications in batches | `d3a9bb5` | 2026-12-22 17:50 | yes | 789 |
+| 19 | #162 | P2-9b: Team roster screen uses `coachRoster.overview` | `6fb2a58` | 2026-12-22 18:32 | none (frontend only) | 789 (unchanged) |
+| 20 | #163 | P2-13: closed-meeting attendance rebuilt in batches | `761c970` | 2026-12-22 18:39 | yes | 789 (unchanged) |
 
 The refused deploy stopped before upload. The Team roster screen published by #152 calls only functions that were already in production.
 
@@ -41,6 +43,8 @@ The refused deploy stopped before upload. The Team roster screen published by #1
 - **Coach, Zeffy (#110):** payments to team forms and other pages that are not student fundraising pages are skipped. A student fundraising page not connected to a student shows one review item, not one per payment. The summary and footer text say so.
 - **VenomTime (#145):** a tap for a student who is no longer on the active roster now says so and asks to reload VenomTime, instead of locking the kiosk's commands.
 - **Volunteer spots (#148):** a few kinds of change now free a spot only at the daily 4 PM Chicago check (list under D-2 in DECISIONS.md).
+- **Attendance after a meeting closes or is corrected (#163):** "updating" should show for less time. Not measured on a deployment.
+
 ## Backend changes
 
 Numbers are from the PR tests on synthetic data, not measured on production. "Reads" means documents read.
@@ -59,13 +63,18 @@ Numbers are from the PR tests on synthetic data, not measured on production. "Re
 | #146 | Archive safety sweep runs a day | 1,440 | 24 |
 | #150 | "N waiting" requests | one per event card | one per 100 events |
 | #157 | Staff Events, 300 events | 204 reads, 200 events shown | 65 reads for the first 60; all 300 reachable |
-| #152 | Team roster, request rounds at 120 students | about 6 to 9 | 3 (2 after #162) |
+| #152, #162 | Team roster, request rounds at 120 students | about 6 to 9 | 2 (3 between #152 and #162) |
 | #145 | VenomTime activity reads, 60 students after 30 taps | 126 | 66 |
 | #155 | Report-state writes per tap on an open session | 1 | 0 |
 | #155 | Timeclock command receipts kept | forever | about 7 days |
 | #151 | Writes when a finance refresh changes nothing | 11 | 0 |
 | #160 | Notice to 200 people without devices: transactions / reads | 201 / 800 | 1 / 200 |
 | #160 | Notice to 200 people with devices, 20 unread: transactions / reads | 601 / 6,000 | 13 / 6,400 |
+| #163 | Background steps to rebuild a 30-student meeting | 36 | 8 |
+| #163 | Queries, 30 students: close with no earlier meetings / close with 30 earlier / one correction with 30 earlier | 2,271 / 2,811 / 4,033 | 2,069 / 2,609 / 3,831 |
+
+#163 mostly saves function calls and shortens "updating". A correction still rebuilds the whole meeting.
+
 Production calibration (D-8, December 20, 2026, read only, with the owner's OK): production is well below the sizes the rubric assumes and there were no read-limit warnings in the 72 hours before it, so Phase 2a is mostly about staying cheap as the season grows.
 
 ## New indexes, tables and fields
@@ -83,7 +92,7 @@ No indexes were deleted.
 
 ## Compatibility
 
-Public function changes are additive for one release.
+Public function changes are additive for one release. #163 changes no public function, schema or access rule.
 
 - New: `coachRoster.overview` (#152), `workflowSummaries.waitingSignupsForEvents` (#150), `timeclockRoster.clockActivity` (#145), `app.staffEventsPage` (#157).
 - New optional return fields: `nextChangeAt` (Parent summary, Mentor Home, "who is here", `volunteer.openJobs`), `truncated` (`volunteer.openJobs`), and the console status fields VenomTime uses (#145).
@@ -91,7 +100,7 @@ Public function changes are additive for one release.
 
 | Function or use | Still used by |
 | --- | --- |
-| `coachRoster.directory` | the Team roster screen, until #162 |
+| `coachRoster.directory` | no current screen (the Team roster screen stopped calling it in #162) |
 | `coachRoster.list` | no current screen |
 | `timeclockRoster.clockStatus` | VenomTime's fallback when the backend does not offer `clockActivity`; remove the fallback with it |
 | `workflowSummaries.waitingSignups` | no current screen |
@@ -108,11 +117,10 @@ Public function changes are additive for one release.
 - **Zeffy (#110, #153):** the owner checks the Zeffy review list. The first check after the #153 deploy is one larger run that fills the digest.
 - **Mentor invites (#154):** the hourly sweep stamps older invites, normally within the first hour.
 - **Archive (#146):** an event whose own timer is missing archives up to an hour after it ends.
+- **Attendance rebuild (#163):** rolling back is safe at any time. How long one step takes was not measured on a deployment.
 
 ## Not released yet
 
-- [#162](https://github.com/denhamvenom/student_status/pull/162) (P2-9b, the Team roster screen uses `coachRoster.overview`; frontend only): open, reviewed, waits for the owner's merge OK.
-- P2-13 (close a meeting's attendance in batches): built, in review (30 students: 5 background steps instead of 36).
 - P2-4b (skip spreadsheets whose data did not change): parked. It needs change tracking on every write in the app, and after #159 two updates a day are already cheap.
 - Removal of the deprecated functions above: about December 27, 2026 or later, with the owner's OK.
 - [#140](https://github.com/denhamvenom/student_status/pull/140) (Phase 1 removals): on hold until on or after December 26, 2026.
@@ -140,8 +148,10 @@ Review results are from the PR texts and the lead's review records.
 | #158 | Tier 3: both approved with fixes; the security fix was re-checked and approved |
 | #159 | Tier 3: both approved, no High |
 | #160 | Tier 3: all findings fixed; security re-checked and approved. Real push delivery not tested |
+| #162 | Tier 1: one Sonnet review, passed. Not checked in a browser |
+| #163 | Tier 3: Opus correctness and Opus security, no High |
 
-CI results per PR, production dry-run output and the published site builds are not recorded.
+CI results per PR, production dry-run output and the published site builds are not recorded. [#164](https://github.com/denhamvenom/student_status/pull/164), which carries these notes, also fixes two invitation limit tests that failed now and then (test only).
 
 ## Lessons
 

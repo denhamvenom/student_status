@@ -1,10 +1,10 @@
 # Handoff
 
-December 22, 2026 | main `d3a9bb5`
+December 22, 2026 | main `761c970`
 
 ## Student Status
 
-- Latest: Efficiency Phase 2a, PR #110 and PRs #144 to #160 (main `d3a9bb5`, deployed to production Convex amicable-eel-413 on December 20 and 22, 2026; 789 functions). [Receipt](docs/releases/RELEASE_2026-12-22_EFFICIENCY_PHASE2A.md).
+- Latest: Efficiency Phase 2a, PR #110, PRs #144 to #160, #162 and #163 (main `761c970`, deployed to production Convex amicable-eel-413 on December 20 and 22, 2026; 789 functions). [Receipt](docs/releases/RELEASE_2026-12-22_EFFICIENCY_PHASE2A.md).
 - Earlier: [state machine fixes](docs/releases/RELEASE_2026-12-19_STATE_MACHINES.md) (#95, #96) and [Efficiency Phase 1](docs/releases/RELEASE_2026-12-19_EFFICIENCY_PHASE1.md) (#130 to #138), both December 19; [volunteer sign-ups](docs/releases/RELEASE_2026-12-16_VOLUNTEER_SIGNUPS.md) (#123), December 16. Older releases, including team spreadsheets, brand alignment, bulk invites and the Claude connector: CHANGELOG.md and docs/releases/.
 - Receipts for #92, #93, #98, #100-#102 still say "prepared"; their code was on main for the December 15 production deploy (see the Media M1 and M4 receipts). #105 and #107-#109 have no receipts (see DECISIONS.md). Team Calendar meetings (PR #80, main `1e9768b`) has no receipt; its code reached production with the November 8, 2026 deploys from main. Behavior: docs/EVENT_CALENDAR_SYNC.md.
 
@@ -19,8 +19,7 @@ December 22, 2026 | main `d3a9bb5`
 ## In progress
 
 - Active checkout: feature work happens in `wt-*` worktrees made from origin/main (docs/REPOSITORY.md); the shared `student-status-app` checkout is stale and is left alone.
-- Open PRs on December 22: #162 (Team roster screen uses `coachRoster.overview`; reviewed, waits for the owner's merge OK), #161 (draft, Venom Media M5), #140 (draft, on hold, see Next), #129 (volunteer Phase 2 receipt).
-- Efficiency P2-13 (close a meeting's attendance in batches) is built and in review.
+- Open PRs on December 22: #161 (draft, Venom Media M5), #140 (draft, on hold, see Next), #129 (volunteer Phase 2 receipt).
 - Score, baseline and decisions D-1 to D-11: [docs/EFFICIENCY.md](docs/EFFICIENCY.md), [docs/DECISIONS.md](docs/DECISIONS.md#efficiency-audit-and-phase-1-december-18-2026). Last score: 81.7% after Phase 1 (baseline 79.1%).
 
 ## Owner decisions
@@ -40,7 +39,7 @@ December 22, 2026 | main `d3a9bb5`
 
 ## Next
 
-- #162 merge (owner OK) and P2-13 review.
+- Test follow-up (test only, not started): seven more tests can fail now and then because of a random rate-limit time window, as the two invitation tests fixed in #164 did: two in `timeclockPin`, and one each in `timeclock`, `app`, `adminContact`, `coachContact` and `assistantOAuth`.
 - The owner checks the Zeffy review list (after #110 and #153).
 - PR #140 (removes `attendanceOperations.workspace`, `withdrawals.wholeTeamLeaveNotices`, `app.readinessEvents`, `app.studentDashboard`, kept by Phase 1 for old copies of the app): hold until on or after December 26, 2026, because the service worker keeps installed phone apps on old code until they reload. Merge and deploy need the owner's OK.
 - Removal PR for what Phase 2a deprecated, about December 27, 2026 or later, with the owner's OK; the list and what must change first are in the receipt. Then re-score with rubric v1.1.
