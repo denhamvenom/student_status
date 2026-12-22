@@ -139,6 +139,7 @@ import type * as lib_inviteToken from "../lib/inviteToken.js";
 import type * as lib_maintenanceAccess from "../lib/maintenanceAccess.js";
 import type * as lib_mediaAccess from "../lib/mediaAccess.js";
 import type * as lib_mediaFields from "../lib/mediaFields.js";
+import type * as lib_mediaLibrary from "../lib/mediaLibrary.js";
 import type * as lib_mediaSpec from "../lib/mediaSpec.js";
 import type * as lib_mediaUpload from "../lib/mediaUpload.js";
 import type * as lib_mediaValidators from "../lib/mediaValidators.js";
@@ -422,6 +423,7 @@ declare const fullApi: ApiFromModules<{
   "lib/maintenanceAccess": typeof lib_maintenanceAccess;
   "lib/mediaAccess": typeof lib_mediaAccess;
   "lib/mediaFields": typeof lib_mediaFields;
+  "lib/mediaLibrary": typeof lib_mediaLibrary;
   "lib/mediaSpec": typeof lib_mediaSpec;
   "lib/mediaUpload": typeof lib_mediaUpload;
   "lib/mediaValidators": typeof lib_mediaValidators;
