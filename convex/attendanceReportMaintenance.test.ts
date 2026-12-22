@@ -173,7 +173,7 @@ describe("attendance projection maintenance",()=>{
     const open=await fixture("open");
     expect((await open.family.query(api.dashboardReports.familyAttendance,{studentId:open.ids.students[0],asOf:start+hour/2})).sessions[0]).toMatchObject({totalMs:hour/2,scheduledMs:hour/2,provisional:true});
   });
-  it("coalesces actual group in and bulk out invalidation once per session and ignores command replay",async()=>{
+  it("writes no report state for group in, its replay or bulk out on an open session (D-6)",async()=>{
     vi.useFakeTimers();vi.setSystemTime(start+hour/2);
     const oldPin=process.env.TIMECLOCK_OPERATOR_PIN;const pin="synthetic-test-pin-3190";process.env.TIMECLOCK_OPERATOR_PIN=pin;
     try{
@@ -184,13 +184,13 @@ describe("attendance projection maintenance",()=>{
       });
       const args={sessionId:f.ids.session,mode:"in" as const,expectedRevision:1,expected:f.ids.students.map(studentId=>({studentId,intervalId:null})),pin,key:"group-projection-in"};
       expect(await f.coach.mutation(api.timeclock.clockGroup,args)).toMatchObject({ok:true,count:2});
-      const state=await f.t.run(ctx=>ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId",q=>q.eq("sessionId",f.ids.session)).unique());
-      expect(state?.reportGeneration).toBe(1);
+      const reportState=()=>f.t.run(ctx=>ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId",q=>q.eq("sessionId",f.ids.session)).unique());
+      expect(await reportState()).toBeNull();
       expect(await f.coach.mutation(api.timeclock.clockGroup,args)).toMatchObject({ok:true,count:2});
-      expect((await f.t.run(ctx=>ctx.db.get(state!._id)))?.reportGeneration).toBe(1);
+      expect(await reportState()).toBeNull();
       vi.setSystemTime(start+1.5*hour);
       expect(await f.coach.mutation(api.timeclock.clockOutAll,{sessionId:f.ids.session,expectedRevision:1,key:"group-projection-out"})).toMatchObject({ok:true,count:2});
-      expect((await f.t.run(ctx=>ctx.db.get(state!._id)))?.reportGeneration).toBe(2);
+      expect(await reportState()).toBeNull();
     }finally{vi.useRealTimers();if(oldPin===undefined)delete process.env.TIMECLOCK_OPERATOR_PIN;else process.env.TIMECLOCK_OPERATOR_PIN=oldPin}
   });
   it("invalidates actual calendar schedule updates and cancellation with revision fencing",async()=>{
