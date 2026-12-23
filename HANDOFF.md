@@ -1,12 +1,13 @@
 # Handoff
 
-December 19, 2026 | main `8f8d685`
+December 22, 2026 | main `4c26bf0`
 
 ## Student Status
 
-- Since the November 11 usability audit ([#88 receipt](docs/releases/RELEASE_2026-11-10_USABILITY_AUDIT.md)) main gained: Team spreadsheets ([#92](docs/releases/RELEASE_2026-11-12_TEAM_SPREADSHEETS.md), [#93](docs/releases/RELEASE_2026-11-12_TEAM_SPREADSHEETS_ALL.md), event sheet [attendance](docs/releases/RELEASE_2026-11-29_EVENT_SHEET_ATTENDANCE.md) and [backfill](docs/releases/RELEASE_2026-11-29_EVENT_SHEET_BACKFILL.md)), [attendance report months](docs/releases/RELEASE_2026-11-19_ATTENDANCE_REPORT_MONTHS.md), [brand alignment](docs/releases/RELEASE_2026-11-30_BRAND_ALIGNMENT.md), [bulk adult invites](docs/releases/RELEASE_2026-12-01_BULK_ADULT_INVITES.md), event audience edit (#105) and the assistant agent, team money and Claude connector (#107-#109; no receipts, see DECISIONS.md), and the CI `check` workflow (#120).
-- Latest: State machine fixes, PRs #95 and #96 (main `eb51acc`, deployed to production Convex amicable-eel-413 on 2026-12-19; 769 functions). [Receipt](docs/releases/RELEASE_2026-12-19_STATE_MACHINES.md). Before it: Efficiency Phase 1, PRs #130 to #138 (main `4139f92`, deployed to production Convex amicable-eel-413 on 2026-12-19; 760 functions). [Receipt](docs/releases/RELEASE_2026-12-19_EFFICIENCY_PHASE1.md). Before it: Parent volunteer sign-ups, PR #123 (main `2d691bc`, deployed to production Convex amicable-eel-413 on 2026-12-16; 703 functions). [Receipt](docs/releases/RELEASE_2026-12-16_VOLUNTEER_SIGNUPS.md).
-- Receipts for #92, #93, #98, #100-#102 still say "prepared"; their code was on main for the December 15 production deploy (see the Media M1 and M4 receipts). Docs PRs #122 (team instructions, persona kit) and #124 merged December 17. Older releases: CHANGELOG.md and docs/releases/. Team Calendar meetings (PR #80, main `1e9768b`) has no receipt; its code reached production with the November 8, 2026 deploys from main. Behavior: docs/EVENT_CALENDAR_SYNC.md.
+- December 22, three small fixes (#165 to #167; production Convex deployed for #165 and #167; 789 functions): the Attendance spreadsheet keeps its last numbers when a meeting changes during a build, and the next update builds it; VenomTime and the attendance pages share limits of 100 clock-ins and 500 corrections per student and meeting; nine rate limit tests use a fixed date (test only).
+- Latest: Efficiency Phase 2a, PR #110, PRs #144 to #160, #162 and #163 (main `761c970`, deployed to production Convex amicable-eel-413 on December 20 and 22, 2026; 789 functions). [Receipt](docs/releases/RELEASE_2026-12-22_EFFICIENCY_PHASE2A.md).
+- Earlier: [state machine fixes](docs/releases/RELEASE_2026-12-19_STATE_MACHINES.md) (#95, #96) and [Efficiency Phase 1](docs/releases/RELEASE_2026-12-19_EFFICIENCY_PHASE1.md) (#130 to #138), both December 19; [volunteer sign-ups](docs/releases/RELEASE_2026-12-16_VOLUNTEER_SIGNUPS.md) (#123), December 16. Older releases, including team spreadsheets, brand alignment, bulk invites and the Claude connector: CHANGELOG.md and docs/releases/.
+- Receipts for #92, #93, #98, #100-#102 still say "prepared"; their code was on main for the December 15 production deploy (see the Media M1 and M4 receipts). #105 and #107-#109 have no receipts (see DECISIONS.md). Team Calendar meetings (PR #80, main `1e9768b`) has no receipt; its code reached production with the November 8, 2026 deploys from main. Behavior: docs/EVENT_CALENDAR_SYNC.md.
 
 ## Timeclock
 
@@ -18,9 +19,9 @@ December 19, 2026 | main `8f8d685`
 
 ## In progress
 
-- Active checkout: feature work happens in `wt-*` worktrees made from origin/main (docs/REPOSITORY.md); the shared `student-status-app` checkout is stale and is left alone. Open PRs: #140 (draft, removes the four deprecated functions; on hold, see Next), #129 (volunteer Phase 2 receipt), #110 (Zeffy skip unlinked).
-
-- Efficiency Phase 1 (with the dependency and flaky-test fixes) was merged and deployed to production Convex amicable-eel-413 on 2026-12-19 with the owner's OK: PRs #130 to #138, 760 functions after. [Receipt](docs/releases/RELEASE_2026-12-19_EFFICIENCY_PHASE1.md). Score, baseline and decisions D-1 to D-11: [docs/EFFICIENCY.md](docs/EFFICIENCY.md), [docs/DECISIONS.md](docs/DECISIONS.md#efficiency-audit-and-phase-1-december-18-2026). PRs #95 and #96 (state machines) were released the same day: see the receipt above. Re-score after Phase 1: 81.7% overall (Venom Status 74.8, VenomTime 88.5; baseline 79.1%), in docs/EFFICIENCY.md.
+- Active checkout: feature work happens in `wt-*` worktrees made from origin/main (docs/REPOSITORY.md); the shared `student-status-app` checkout is stale and is left alone.
+- Open PRs on December 22: #161 (draft, Venom Media M5), #140 (draft, on hold, see Next), #129 (volunteer Phase 2 receipt).
+- Score, baseline and decisions D-1 to D-11: [docs/EFFICIENCY.md](docs/EFFICIENCY.md), [docs/DECISIONS.md](docs/DECISIONS.md#efficiency-audit-and-phase-1-december-18-2026). Last score: 81.7% after Phase 1 (baseline 79.1%).
 
 ## Owner decisions
 
@@ -39,7 +40,8 @@ December 19, 2026 | main `8f8d685`
 
 ## Next
 
-- PR #140 (removes `attendanceOperations.workspace`, `withdrawals.wholeTeamLeaveNotices`, `app.readinessEvents`, `app.studentDashboard`, kept by Phase 1 for old copies of the app): hold until on or after 2026-12-26, because the service worker keeps installed phone apps on old code until they reload. Merge and deploy need the owner's OK.
-- Efficiency re-score is done (81.7%). Efficiency Phase 2 awaits the owner's go-ahead (the D-8 production calibration goes with it). Phases 3 to 5 are not approved yet.
-- Media package follow-up: done in PR #141, which moved `@convex-dev/auth` in `apps/media` to ^0.0.100 and removed the root `overrides` entry.
+- The owner checks the Zeffy review list (after #110 and #153).
+- PR #140 (removes `attendanceOperations.workspace`, `withdrawals.wholeTeamLeaveNotices`, `app.readinessEvents`, `app.studentDashboard`, kept by Phase 1 for old copies of the app): hold until on or after December 26, 2026, because the service worker keeps installed phone apps on old code until they reload. Merge and deploy need the owner's OK.
+- Removal PR for what Phase 2a deprecated, about December 27, 2026 or later, with the owner's OK; the list and what must change first are in the receipt. Then re-score with rubric v1.1.
+- P2-4b (skip unchanged spreadsheets) is parked. Efficiency Phases 3 to 5 are not approved.
 - The owner picks other work from docs/BACKLOG.md.

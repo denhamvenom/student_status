@@ -3,6 +3,10 @@ export const HOUR_MS = 60 * 60 * 1000;
 export const HALF_HOUR_MS = HOUR_MS / 2;
 export const MAX_EXTENSION_MS = 4 * HOUR_MS;
 export const MAX_GROUP_SIZE = 100;
+/** At most this many clock-ins (and transfers in) per student per meeting. Clocking out is never limited. */
+export const MAX_CLOCK_INS_PER_STUDENT = 100;
+/** At most this many corrections per student per meeting. */
+export const MAX_CORRECTIONS_PER_STUDENT = 500;
 
 export type EffectiveInterval = { inAt: number; outAt: number };
 

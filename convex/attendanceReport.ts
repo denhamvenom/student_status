@@ -6,14 +6,13 @@ import { resolveAudience } from "./lib/eventAudienceRules";
 import { eventVisibleFor, onEventFor, parentLinkedStudentsOrNull } from "./lib/eventVisibility";
 import { buildDayFromTitle, correctedIntervals, outreachForSession, outreachFromTitle, requiredForSession, requiredFromSchedule } from "./lib/attendanceReports";
 import { kickoffBoundaryForCompetitionYear } from "./lib/seasonCalendar";
-import { chicagoDayBounds, classifiedTime } from "./lib/timeclock";
+import { chicagoDayBounds, classifiedTime, MAX_CLOCK_INS_PER_STUDENT, MAX_CORRECTIONS_PER_STUDENT } from "./lib/timeclock";
 import { teamReportAttendanceGate } from "./lib/teamReportAttendance";
 import { eventKind, eventStatus, intervalMinutes, nextMonth, validMonth, type ReportInterval } from "./lib/attendanceReportView";
 
 /** One month never holds more Timeclock sessions or calendar events than this; more is refused rather than cut short. */
 const MAX_SESSIONS = 150;
 const MAX_OCCURRENCES = 250;
-const MAX_INTERVALS = 50;
 
 const statusValidator = v.union(v.literal("neutral"), v.literal("missed"), v.literal("late"), v.literal("early"), v.literal("present"));
 const neutralReasonValidator = v.union(v.literal("notStarted"), v.literal("inProgress"), v.literal("cancelled"), v.literal("underReview"), v.literal("optional"), v.null());
@@ -175,10 +174,10 @@ async function sessionEvent(ctx: QueryCtx, session: Doc<"timeclockSessions">, st
   const build = buildDayFromTitle(title, session.scheduledStart) !== null;
   const required = await requiredForSession(ctx, session, outreach);
   const [originals, corrections] = await Promise.all([
-    ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", studentId)).take(MAX_INTERVALS + 1),
-    ctx.db.query("timeclockCorrections").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", studentId)).take(MAX_INTERVALS + 1),
+    ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", studentId)).take(MAX_CLOCK_INS_PER_STUDENT + 1),
+    ctx.db.query("timeclockCorrections").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", studentId)).take(MAX_CORRECTIONS_PER_STUDENT + 1),
   ]);
-  if (originals.length > MAX_INTERVALS || corrections.length > MAX_INTERVALS) throw new ConvexError("One event has too many clock times to show. Contact a Coach to review this attendance.");
+  if (originals.length > MAX_CLOCK_INS_PER_STUDENT || corrections.length > MAX_CORRECTIONS_PER_STUDENT) throw new ConvexError("One event has too many clock times to show. Contact a Coach to review this attendance.");
   // An open session is still running; its times appear once it closes, the same moment Home counts it.
   // Clock times a Coach must fix (overlapping or incomplete corrections) gray out this one event instead of failing the month.
   let intervals: ReportInterval[] = [];

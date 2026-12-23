@@ -6,7 +6,7 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
-afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 function configure() {
   vi.stubEnv("PARENT_INVITE_EMAIL_ENABLED", "true"); vi.stubEnv("RESEND_API_KEY", "synthetic");
@@ -151,6 +151,9 @@ describe("Ask a Coach", () => {
   });
 
   it("limits each account to three messages an hour, separately per account", async () => {
+    // Attempts are counted in windows that start at a random offset, so the clock must not move between them.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-19T12:00:00Z"));
     configure(); const f = await fixture();
     for (let i = 0; i < 3; i++) expect((await f.parent.mutation(api.coachContact.send, { topic: "money", message: `Hi ${i}` })).status).toBe("queued");
     expect(await f.parent.mutation(api.coachContact.send, { topic: "money", message: "Again" })).toEqual({ status: "tooManyRequests" });
