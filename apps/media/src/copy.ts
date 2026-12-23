@@ -70,6 +70,47 @@ export const empty = {
   media: "No media",
 } as const;
 
+/** The Media library: the team Drive folder's photos and videos (convex/media/library.ts). Refusals of Check now are the server's own words. */
+export const mediaLibrary = {
+  drive: "Team Shared Drive",
+  openDrive: "Open Shared Drive",
+  newTab: " (opens in a new tab)",
+  justNow: "just now",
+  minutesAgo: (count: number) => `${count} min ago`,
+  hoursAgo: (count: number) => `${count} hr ago`,
+  daysAgo: (count: number) => (count === 1 ? "1 day ago" : `${count} days ago`),
+  checkNow: "Check now",
+  updating: "Updating the library…",
+  checkFailed: "The library could not be updated. Try again. If it keeps happening, contact a Coach.",
+  searchLabel: "Search media",
+  searchPlaceholder: "Search…",
+  folders: "Folders",
+  allMedia: "All media",
+  topFolder: "Not in a folder",
+  listLabel: "Photos and videos",
+  video: "Video",
+  shown: (count: number) => (count === 1 ? "1 file shown" : `${count} files shown`),
+  showMore: "Show more media",
+  noMatches: "No matches",
+  noMatchesNote: "Try another word or folder.",
+  showAll: "Show all media",
+  emptyNote: "Add photos or videos to the library folder in the Shared Drive. They show up here within 10 minutes.",
+  offTitle: "The team Drive isn’t connected",
+  offNote: "Ask the person who set up Venom Media to connect it.",
+  notReadTitle: "The team Drive hasn’t been read yet",
+  notReadNote: "It happens by itself. Check back in 10 minutes.",
+  readingTitle: "Reading the team Drive…",
+  readingNote: "Files show up here as they’re found.",
+  readFailedTitle: "The team Drive couldn’t be read",
+  readFailedNote: "Venom Media tries again by itself. If this is still here in an hour, contact a Coach.",
+  folderTitle: "The library folder can’t be opened",
+  folderNote: "It may have been moved, deleted or no longer shared. Contact a Coach.",
+  folderNoteAdmin: "In the Shared Drive, check that the folder is still there and shared with Venom Media. Then choose Check now.",
+  updateFailed: "The last update didn’t finish, so new files may be missing. Venom Media tries again by itself.",
+  stillReading: "Still reading the team Drive. More files are on the way.",
+  loadFailed: "Media library could not load. Try again. If it keeps happening, contact a Coach.",
+} as const;
+
 /** The one plain line under an empty screen that has somewhere to start, or that is not built yet. */
 export const emptyNote = {
   calendar: "Scheduled posts show here. Start with New post.",
