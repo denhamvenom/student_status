@@ -1,6 +1,6 @@
 # Release 2026-12-22: Venom Media M5 Drive library
 
-**Status: not merged, not deployed.** [PR #161](https://github.com/denhamvenom/student_status/pull/161), branch `feat/media-m5-drive-library`, based on main at `456e3eb`. The live run on development is done. Merge and deploy wait for the owner's yes.
+**Status: merged and deployed to production on 2026-12-23 ([PR #161](https://github.com/denhamvenom/student_status/pull/161), merge commit `e286be182b6c993cc2ea4902871c52a9df5d158b`).** The owner approved the merge and the production Convex deploy of #161 only. Branch `feat/media-m5-drive-library`, based on main at `456e3eb`. The deploy to `amicable-eel-413` ran from the clean release worktree on main at `e286be1`, 17:16:40 to 17:17:52 UTC.
 
 Commits on the branch: `52da94f`, `204663b`, `028a481` and `e7538c9` (regenerated Convex API types), then the owner's two changes in `d565d4e`, `0a9ccbf`, `77c98a7` and `41439c3`. Main was merged in `961cbdb`, `e06babf`, `339d1ab` and `75fbf0b`. A small CSS fix for long dialog titles and this note follow.
 
@@ -47,7 +47,7 @@ The server side of the Venom Media Drive library, and one Settings section:
 ## Production impact
 - **New tables:** `mediaVariants` (indexes `by_assetId_and_target` and `by_storageId`) and `mediaPictureLimits` (index `by_userId`).
 - **New field:** `mediaAssets.r2UploadId`. **New index:** `mediaAssets.by_storageId`.
-- **Functions:** 20 new, none removed. Production has 786 functions, equal to main `456e3eb` (checked read-only on Dec 23, 16:39 UTC), so it should have 806 after the deploy.
+- **Functions:** 20 new, none removed. Production had 786 functions before the deploy, equal to main `456e3eb`, and has 806 after it (checked Dec 23, 17:18 UTC).
 - **New optional env names:** `MEDIA_DRIVE_ID`, `MEDIA_DRIVE_SA_EMAIL`, `MEDIA_DRIVE_SA_KEY`, `MEDIA_DRIVE_TEST_FOLDER_ID`, `MEDIA_DRIVE_SCOPE` and `MEDIA_DRIVE_TEAM_CLOUD_URL`.
 - **Production must not get these values before M11.** While they are unset, Drive is off there and a copy is refused with a message.
 - **No new cron.** The existing 30-minute sweep also handles Drive copies that never finished.
@@ -69,9 +69,9 @@ The server side of the Venom Media Drive library, and one Settings section:
 
 - \* Run on the content of `41439c3`, as was the `check:media` build, which passed.
 - The 2 known errors were two missing modules that main also had; PR #156 fixed them.
-- CI `check` was green on `75fbf0b` (Dec 23). The final head adds only the dialog CSS fix and this note; for its CI `check`, see the pull request.
-- The full test suite was not run locally.
-- Development (`third-bandicoot-18`) was synced with the type check on at `77c98a7` (807 to 810 functions) and at `75fbf0b` (810 to 806: only the four functions that PR #140 removed on main). It now differs from production by exactly M5's 20 functions.
+- CI `check` was green on `75fbf0b` (Dec 23). The final head `9206471` adds only the dialog CSS fix and this note; its CI `check` was green (345 files, 6382 tests passed, plus `apps/media` 19 files, 261 passed), and so was CI on merged main `e286be1`.
+- The full local suite on `9206471` had 4 time-outs; see the receipt below.
+- Development (`third-bandicoot-18`) was synced with the type check on at `77c98a7` (807 to 810 functions) and at `75fbf0b` (810 to 806: only the four functions that PR #140 removed on main). Before the production deploy it differed from production by exactly M5's 20 functions; since the deploy the two function lists are the same.
 
 ## Reviews
 First build:
@@ -137,7 +137,7 @@ Run on Dec 22 and 23 on `third-bandicoot-18`, with fictional accounts and synthe
 - Confirm no `MEDIA_DRIVE_*` env names exist on production.
 - Student Status and VenomTime Google sign-in still work.
 - https://students.team8044.org and https://timeclock.team8044.org return 200.
-- **Receipt:** TO FILL (date, merge commit, deploy times, dry run result, check results).
+- **Receipt, 2026-12-23:** PR #161 was opened 2026-12-22 15:19 UTC and merged 2026-12-23 17:04:34 UTC as `e286be1`, from head `9206471`; the merged tree is identical to that head. Production ran main `456e3eb` (786 functions) before the deploy; the only change from `456e3eb` to `e286be1` is #161. Checks on `wt-release` at `e286be1`: `bun install --frozen-lockfile` made no changes; `tsc -p .`, `tsc -p convex`, lint, `apps/media` lint and `check:media` with the placeholder URL exit 0. The full local suite on `9206471` passed 342 of 345 files and 6378 of 6382 tests. The 4 failures were time-outs: 2 in `convex/feeBulk.test.ts`, 1 in `convex/notificationFanout.test.ts` and 1 in `convex/media/library.test.ts`. Targeted reruns passed (`feeBulk` alone, 9 of 9; `library` and `notificationFanout` with a 60 s limit, 149 of 149; `library` alone, 138 of 138), but they are not a clean suite. GitHub's `check` passed all 6382 tests on the same files. The `library.test.ts` time-out is a test weakness, not an app fault: some video-copy tests take close to the 5 s limit, and an overrun also fails the next test. The dry run at 17:04:38 UTC reported no index deletions and four index additions: `mediaAssets.by_storageId`, `mediaPictureLimits.by_userId`, `mediaVariants.by_assetId_and_target` and `mediaVariants.by_storageId`. The deploy, 17:16:40 to 17:17:52 UTC, added the same four and removed none. At 17:18 UTC production had 806 functions, 20 added and none removed, the same function list as development. None of the 80 env names on production starts with `MEDIA_`, so Drive and uploads stay off. https://students.team8044.org and https://timeclock.team8044.org returned 200; on both, the Google sign-in button reached accounts.google.com with no error page and no page errors (nobody signed in). Not checked after the deploy: a full Google sign-in, the scheduled jobs list and the Convex dashboard.
 
 ## Rollback
 Revert the merge commit on main and redeploy main from `wt-release`.
