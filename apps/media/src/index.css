@@ -230,6 +230,10 @@ dialog.modal[open] { animation: fade .15s ease-out; }
 @keyframes fade { from { opacity: 0; } }
 .modal .mb { padding: 24px; display: flex; flex-direction: column; gap: 12px; }
 .modal .mb h2 { font-size: var(--fs-lg); }
+/* The dialog header never wraps: the close button keeps the top right, and a long title, also one without spaces, wraps beside it. */
+.modal .mb > .row.sb { flex-wrap: nowrap; }
+.modal .mb > .row.sb > h2 { min-width: 0; overflow-wrap: anywhere; }
+.modal .mb > .row.sb > .btn { flex: none; align-self: flex-start; }
 .tform { display: flex; flex-direction: column; gap: 16px; }
 .ds-row { display: grid; grid-template-columns: 90px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
 .ds-row strong { font-weight: 600; overflow-wrap: anywhere; }
