@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
 import { CANVAS_JPEG_MAX_BYTES } from "./mediaSpec";
-import { uploadMessage } from "./mediaUpload";
+import { searchTerms } from "./mediaFields";
+import { MAX_NAME_LENGTH, uploadMessage, visibleText } from "./mediaUpload";
 import type { MediaAssetErrorCode, MediaVariantTarget } from "./mediaValidators";
 
 // Rules and messages for the team Drive library (IMPLEMENTATION.md 6.2, 6.3, 3.5). Pure: no database, no Drive, no R2.
@@ -56,6 +57,65 @@ export const PART_TRIES = 3;
  */
 export const COPY_STALE_MS = 20 * 60 * 1000;
 
+const sourceTypes = { "image/jpeg": "image", "image/png": "image", "video/mp4": "video", "video/quicktime": "video" } as const;
+/** The kinds of Drive file the library takes. Everything else is left out of the index and refused by a copy. */
+export type SourceType = keyof typeof sourceTypes;
+export const isSourceType = (value: string): value is SourceType => Object.hasOwn(sourceTypes, value);
+export const sourceKind = (type: SourceType) => sourceTypes[type];
+
+// ---------- The Drive index (IMPLEMENTATION.md 6.5) ----------
+
+const MINUTE_MS = 60 * 1000;
+/** One sync at a time (A-L6). Every batch renews it; a crashed sync is taken over when it runs out. */
+export const INDEX_LEASE_MS = 15 * MINUTE_MS;
+/** A run starts nothing new after this and schedules the next one; a call still waiting at the limit is given up, inside the 10-minute action limit and the lease. */
+export const INDEX_RUN_BUDGET_MS = 4 * MINUTE_MS;
+export const INDEX_RUN_LIMIT_MS = 8 * MINUTE_MS;
+/** Runs in a row before a sync ends and leaves the rest to the next timer. Its progress is saved. */
+export const MAX_INDEX_RUNS = 60;
+/** Bounds of one full walk. A walk that meets one hides nothing and records why. */
+export const MAX_INDEX_FOLDERS = 1_000;
+export const MAX_FOLDER_PAGES = 200;
+/** Tries at one folder, over several runs when the connection fails, before the walk goes on without it. */
+export const MAX_FOLDER_TRIES = 3;
+/** Rows changed in one go when many are hidden, cleared or deleted. */
+export const INDEX_BATCH = 100;
+/** Files looked up in Drive for one batch, and how many at the same time. */
+export const LOOK_BATCH = 25;
+export const LOOKS_AT_ONCE = 5;
+/** After this many failed connections in one batch the rest is not asked: the trouble is not one file. */
+export const MAX_LOOK_FAILURES = 3;
+/** Second and later tries at a missing preview in one run. First tries are limited only by the time a run has. */
+export const PREVIEW_RETRIES_PER_RUN = 20;
+/** Tries for one version of a file. With the waits below they reach about 21 hours, so past the nightly update. */
+export const MAX_PREVIEW_TRIES = 8;
+/** "Refresh library" for the whole team together. The timer updates every 10 minutes anyway. */
+export const INDEX_REFRESHES_PER_HOUR = 6;
+/** A removed file's row is deleted after this. */
+export const PURGE_AFTER_MS = 7 * 24 * 60 * MINUTE_MS;
+
+/** The wait after the `tries`-th try at a preview that Google has not made yet: 10 minutes, doubling. */
+export const previewWaitMs = (tries: number) => 10 * MINUTE_MS * 2 ** (tries - 1);
+/** The wait before a full walk that could not take in everything is done again: 10 minutes, doubling, at most 6 hours. */
+export const walkWaitMs = (failures: number) => Math.min(10 * MINUTE_MS * 2 ** (failures - 1), 6 * 60 * MINUTE_MS);
+
+/** Folder names from the top as one line, for people. Empty for the top itself. */
+export const folderPathText = (names: readonly string[]) => names.map(cleanFolderName).join(" / ");
+export const cleanFolderName = (raw: string) => Array.from(visibleText(raw) || "Untitled folder").slice(0, MAX_NAME_LENGTH).join("");
+
+const wordsOf = (text: string) => text.normalize("NFKC").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+/** Where a word that is really several is cut: robot|Reveal, FRC|Team, IMG|2034, 2026|kickoff. */
+const INNER_WORDS = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/u;
+const MAX_SEARCH_WORDS = 200;
+
+/** What a file is found by: the words of its name (without the ending) and of its folders, whole and cut into their parts. */
+export function driveSearchText(name: string, folderPath: string): string {
+  const words = [...wordsOf(name.replace(/\.(jpe?g|png|mp4|mov)$/i, "")), ...wordsOf(folderPath)];
+  return [...new Set(words.flatMap(word => [word, ...word.split(INNER_WORDS)]).map(word => word.toLowerCase()))].slice(0, MAX_SEARCH_WORDS).join(" ");
+}
+/** What a person typed, cut the same way and capped. Empty when there is nothing to search for. */
+export const driveSearchTerms = (text: string) => searchTerms(wordsOf(text.slice(0, 500).replace(/\.(jpe?g|png|mp4|mov)\s*$/i, "")).join(" "));
+
 export type ImageTarget = Extract<MediaVariantTarget, "ig_feed" | "ig_story" | "fb_photo" | "fb_story">;
 export const isImageTarget = (target: MediaVariantTarget): target is ImageTarget =>
   target === "ig_feed" || target === "ig_story" || target === "fb_photo" || target === "fb_story";
@@ -84,7 +144,8 @@ export function checkPictureShape(target: ImageTarget, size: { width: number; he
 
 export type LibraryRefusalCode =
   | "drive_off" | "not_in_library" | "too_many_copies" | "daily_copy_limit"
-  | "asset_not_found" | "bad_target" | "bad_dimensions" | "too_many_pictures" | "daily_picture_limit";
+  | "asset_not_found" | "bad_target" | "bad_dimensions" | "too_many_pictures" | "daily_picture_limit"
+  | "index_off" | "index_busy" | "index_limit";
 export type LibraryErrorCode = MediaAssetErrorCode | LibraryRefusalCode;
 
 const UNKNOWN_MESSAGE = "The file couldn’t be added. Try again. If it keeps happening, contact a Coach.";
@@ -101,6 +162,9 @@ const MESSAGES: Record<LibraryErrorCode, string> = {
   bad_dimensions: "That picture is the wrong shape or size for an Instagram post. Crop it again, then save.",
   too_many_pictures: "You’ve reached your hourly limit for saving pictures. Try again in an hour, or ask a Coach to raise it.",
   daily_picture_limit: "You’ve reached your daily limit for saving pictures. Try again in 24 hours, or ask a Coach to raise it.",
+  index_off: "The team Drive isn’t connected to Venom Media yet, so there’s nothing to update. Ask the person who set up Venom Media to connect it.",
+  index_busy: "The library is already being updated. New files show up here when it’s done.",
+  index_limit: "The library has been updated several times this hour. Wait an hour, then try again. It also updates by itself every 10 minutes.",
   type_not_allowed: "That kind of file can’t be used. Choose a JPG or PNG photo, or an MP4 or MOV video.",
   too_large: "That file is too big (photos up to 25 MB, videos up to 300 MB). Choose a smaller one, or ask a Coach.",
   size_mismatch: "The file may have changed or moved in Drive while it was being added. Choose it again.",

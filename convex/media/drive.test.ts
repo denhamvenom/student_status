@@ -1,7 +1,7 @@
 import { exportPKCS8, generateKeyPair } from "jose";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDriveClient, driveConfigured, driveFromEnv, DriveFailure, loadDriveConfig, type DriveDeps, type DriveEnvSource, type DriveFile } from "./drive";
-import { driveError, FAKE_DRIVE, FakeDrive } from "../../testDriveFake";
+import { createDriveClient, driveConfigured, driveFromEnv, DriveFailure, loadDriveConfig, type DriveDeps, type DriveClient, type DriveEntry, type DriveEnvSource, type DriveFile } from "./drive";
+import { driveError, FAKE_DRIVE, FakeDrive, PINNED_FIELDS } from "../../testDriveFake";
 
 // The scope rules come from IMPLEMENTATION.md 6.2 (Q16, Sec-Q3/Q16 #8, #10, #11): dev sees only the test folder, prod never sees it.
 
@@ -343,5 +343,262 @@ describe("Drive failures, retry and cancel", () => {
       const text = JSON.stringify([error, message, stack, cause ?? null]);
       for (const secret of [DIRECT, OUTSIDE, FAKE_DRIVE.token, FAKE_DRIVE.email, "googleapis", "PRIVATE KEY", key.split("\n")[1]]) expect(text).not.toContain(secret);
     }
+  });
+});
+
+// ---------- The library index's calls (IMPLEMENTATION.md 6.5) ----------
+
+/** Lists a whole folder, opening it first as the client requires. */
+async function listAll(drive: DriveClient, folderId: string) {
+  const folder = await drive.openFolder(folderId);
+  const entries: DriveEntry[] = [], unreadable: string[] = [];
+  let nameless = false;
+  for (let token: string | null = null; ;) {
+    const page = await drive.listFolder(folder, token);
+    if (page.kind !== "page") throw new Error("bad token");
+    entries.push(...page.entries); unreadable.push(...page.unreadable); nameless ||= page.nameless;
+    if (page.nextPageToken === null) return { entries, unreadable, nameless, ids: entries.map(entry => entry.id) };
+    token = page.nextPageToken;
+  }
+}
+/** The accounts as they are: prod is a member of the drive, dev can read the test folder and nothing else. */
+function asAccount(scope: "test" | "team") {
+  fake.member = scope === "team";
+  if (scope === "test") for (const id of [EVENTS, OUTSIDE, AT_ROOT]) fake.update(id, { readable: false });
+  return client(scope);
+}
+
+describe("Drive index calls: scope", () => {
+  it("names exactly the pinned fields in every call, and none of the forbidden ones", async () => {
+    const pinned = "id,driveId,name,mimeType,size,md5Checksum,modifiedTime,trashed,parents,hasThumbnail,thumbnailLink,imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis)";
+    const drive = asAccount("test");
+    const folder = await drive.openFolder(testFolderId);
+    await drive.listFolder(folder, null);
+    await drive.openEntry(DIRECT);
+    await drive.readChanges(await drive.startPageToken());
+    const fieldsOf = (kind: "list" | "metadata" | "changes" | "startToken") => new Set(fake.requests(kind).map(request => request.query.fields));
+    expect(fieldsOf("list")).toEqual(new Set([`nextPageToken,files(${pinned})`]));
+    expect(fieldsOf("changes")).toEqual(new Set([`nextPageToken,newStartPageToken,changes(fileId,removed,file(${pinned}))`]));
+    expect(fieldsOf("startToken")).toEqual(new Set(["startPageToken"]));
+    expect(fieldsOf("metadata")).toEqual(new Set([pinned, "id,name,mimeType,size,md5Checksum,driveId,parents,trashed"]));
+    for (const request of fake.log) expect(request.query.fields ?? "").not.toMatch(/owner|user|permission|location|sharing/i);
+  });
+
+  it.each([
+    ["test", testFolderId, [DIRECT, SUB]],
+    ["test", SUB, [NESTED]],
+    ["team", driveId, [EVENTS, AT_ROOT]], // the test folder sits at the top of the drive and is left out
+    ["team", EVENTS, [OUTSIDE]],
+  ] as const)("in %s scope lists %s", async (scope, folderId, ids) => {
+    expect((await listAll(asAccount(scope), folderId)).ids.sort()).toEqual([...ids].sort());
+  });
+
+  it("asks for the drive by its id only as a member; the dev account may not", async () => {
+    for (const scope of ["test", "team"] as const) {
+      fake.log.length = 0;
+      const drive = asAccount(scope);
+      await listAll(drive, drive.rootId);
+      await drive.readChanges(await drive.startPageToken());
+      const asked = [...fake.requests("list"), ...fake.requests("changes"), ...fake.requests("startToken")];
+      expect(asked.map(request => request.query.driveId)).toEqual(asked.map(() => (scope === "team" ? driveId : undefined)));
+    }
+  });
+
+  it.each([
+    ["test", EVENTS], ["test", driveId], ["team", testFolderId], ["team", SUB], ["test", DIRECT], ["team", "folderNotThere00001"],
+  ] as const)("in %s scope refuses to open %s, even when the account could read it", async (scope, id) => {
+    fake.member = scope === "team";
+    expect(await codeOf(client(scope).openFolder(id))).toBe("not_in_library");
+  });
+
+  it.each([
+    ["test", DIRECT, "allowed"], ["test", NESTED, "allowed"], ["test", SUB, "allowed"], ["test", OUTSIDE, "not_in_library"], ["test", testFolderId, "not_in_library"],
+    ["team", OUTSIDE, "allowed"], ["team", NESTED, "not_in_library"], ["team", SUB, "not_in_library"], ["team", testFolderId, "not_in_library"],
+  ] as const)("in %s scope, looking up %s for the index: %s", async (scope, id, code) => {
+    fake.member = scope === "team";
+    expect(await codeOf(client(scope).openEntry(id))).toBe(code);
+  });
+
+  it("says where an item is: its folder and the folder names from the top", async () => {
+    fake.update(SUB, { name: "Kickoff" });
+    fake.addFolder("folderDeeper0000001", SUB, { name: "Day 1" });
+    fake.addFile("fileDeeper00000001", "folderDeeper0000001", CONTENT);
+    const drive = asAccount("test");
+    expect(await drive.openEntry("fileDeeper00000001")).toMatchObject({ folderId: "folderDeeper0000001", path: ["Kickoff", "Day 1"], driveId });
+    expect((await listAll(drive, "folderDeeper0000001")).entries[0]).toMatchObject({ folderId: "folderDeeper0000001", path: ["Kickoff", "Day 1"], driveId });
+    expect((await drive.openEntry(DIRECT)).path).toEqual([]);
+  });
+
+  it("lists, and previews, only what this client itself handed out", async () => {
+    const drive = asAccount("test");
+    const folder = await drive.openFolder(testFolderId), entry = await drive.openEntry(DIRECT);
+    const sent = fake.log.length;
+    for (const forged of [{ ...folder }, { id: EVENTS, path: [] }]) expect(await codeOf(drive.listFolder(forged, null))).toBe("not_in_library");
+    for (const forged of [{ ...entry }, { ...entry, id: OUTSIDE }]) expect(await codeOf(drive.thumbnail(forged))).toBe("not_in_library");
+    expect(await codeOf(client("test").listFolder(folder, null))).toBe("not_in_library");
+    expect(fake.log).toHaveLength(sent);
+    expect(() => { (entry as { id: string }).id = OUTSIDE; }).toThrow(TypeError);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["another drive", { driveId: "0AAnotherDrive_PVA1" }], ["My Drive", { driveId: undefined }], ["the trash", { trashed: true }],
+    ["another folder", { parents: [EVENTS] }], ["two folders", { parents: [testFolderId, EVENTS] }],
+  ])("leaves out a listed item that is in %s", async (_label, raw) => {
+    fake.update(DIRECT, { raw });
+    expect(await listAll(asAccount("test"), testFolderId)).toMatchObject({ ids: [SUB], unreadable: [], nameless: false });
+  });
+
+  it("drops everything it did not ask for", async () => {
+    fake.update(DIRECT, { width: 40, height: 30, raw: { owners: [{ emailAddress: "someone@synthetic.invalid" }], permissions: [1], lastModifyingUser: { displayName: "Someone" }, imageMediaMetadata: { width: 40, height: 30, location: { latitude: 43 } } } });
+    const drive = asAccount("test");
+    for (const entry of [await drive.openEntry(DIRECT), (await listAll(drive, testFolderId)).entries[0]]) {
+      expect(Object.keys(entry).sort()).toEqual(["driveId", "durationMs", "folderId", "hasThumbnail", "height", "id", "isFolder", "md5", "mimeType", "modifiedTime", "name", "path", "size", "width"]);
+      expect(entry).toMatchObject({ width: 40, height: 30 });
+    }
+  });
+});
+
+describe("Drive index calls: answers that make no sense", () => {
+  it.each<[string, Record<string, unknown>]>([
+    ["no name", { name: undefined }], ["no type", { mimeType: 7 }], ["no time", { modifiedTime: "yesterday" }], ["no trashed", { trashed: undefined }],
+    ["trashed as text", { trashed: "false" }], ["parents as text", { parents: testFolderId }], ["no parents", { parents: undefined }], ["a drive id that is a number", { driveId: 8 }],
+  ])("a listed item with %s is reported as there but unreadable, and the page still counts", async (_label, raw) => {
+    fake.update(DIRECT, { raw });
+    expect(await listAll(asAccount("test"), testFolderId)).toMatchObject({ ids: [SUB], unreadable: [DIRECT], nameless: false });
+  });
+
+  it.each([undefined, 12, "", "../about", "x".repeat(200)])("an item whose id is %s makes the page say something is unnamed", async id => {
+    fake.update(DIRECT, { raw: { id } });
+    expect(await listAll(asAccount("test"), testFolderId)).toMatchObject({ ids: [SUB], unreadable: [], nameless: true });
+  });
+
+  it.each<[string, Record<string, unknown>]>([["trashed", { trashed: undefined }], ["parents", { parents: 5 }], ["driveId", { driveId: 5 }]])("a folder answer without a sensible %s is not a refusal", async (_label, raw) => {
+    fake.injectAfter(request => request.id === testFolderId, async response => Response.json({ ...await response.json() as object, ...raw }), 2);
+    const drive = asAccount("test");
+    expect(await codeOf(drive.openFolder(testFolderId))).toBe("unknown");
+    expect(await codeOf(drive.openEntry(DIRECT))).toBe("unknown");
+  });
+
+  // A refusal hides rows, so only a real one may be called that.
+  it.each([
+    [404, "notFound", "not_in_library"], [403, "insufficientFilePermissions", "not_in_library"], [403, "teamDriveMembershipRequired", "not_in_library"],
+    [403, "rateLimitExceeded", "network"], [403, "userRateLimitExceeded", "network"], [429, "rateLimitExceeded", "network"], [500, "backendError", "network"],
+    [403, "dailyLimitExceeded", "unknown"], [403, "quotaExceeded", "unknown"], [403, "accessNotConfigured", "unknown"], [403, "forbidden", "unknown"], [403, "someNewReason", "unknown"],
+    [401, "authError", "drive_off"], [400, "badRequest", "unknown"],
+  ] as const)("an index call answered %i %s means %s", async (status, reason, code) => {
+    const drive = asAccount("test");
+    fake.inject(request => request.kind === "metadata", () => driveError(status, reason), 9);
+    expect(await codeOf(drive.openFolder(testFolderId))).toBe(code);
+    expect(await codeOf(drive.openEntry(DIRECT))).toBe(code);
+  });
+
+  it("a 403 that says nothing at all is not a refusal", async () => {
+    fake.inject(request => request.kind === "metadata", () => new Response("<html>", { status: 403 }));
+    expect(await codeOf(asAccount("test").openFolder(testFolderId))).toBe("unknown");
+  });
+
+  it("tells a refused page token apart from other trouble", async () => {
+    const drive = asAccount("test");
+    const folder = await drive.openFolder(testFolderId);
+    expect(await drive.listFolder(folder, "not-a-token")).toEqual({ kind: "bad_token" });
+    fake.oldestChange = 5;
+    expect(await drive.readChanges("change-0")).toEqual({ kind: "bad_token" });
+    fake.inject(request => request.kind === "list" || request.kind === "changes", () => driveError(503, "backendError"), 6);
+    expect(await codeOf(drive.listFolder(folder, "list-1"))).toBe("network");
+    expect(await codeOf(drive.readChanges("change-9"))).toBe("network");
+  });
+
+  it("passes on from the changes feed only ids and removals, and never trusts the rest", async () => {
+    fake.changes.push({ fileId: DIRECT, removed: false, file: { id: OUTSIDE, owners: ["x"] } }, { fileId: SUB, removed: true }, { changeType: "drive" }, { fileId: "../x", removed: false }, null, { fileId: DIRECT });
+    expect(await asAccount("test").readChanges("change-0")).toEqual({
+      kind: "page", nextToken: "change-6", caughtUp: true,
+      changes: [{ fileId: DIRECT, removed: false }, { fileId: SUB, removed: true }, { fileId: null, removed: true }, { fileId: null, removed: false }, { fileId: null, removed: true }, { fileId: DIRECT, removed: true }],
+    });
+  });
+
+  // Seeded, so a failure repeats. Whatever Drive sends, the calls answer or fail with a mapped code, and never hand out an item from elsewhere.
+  it("survives 1,500 mangled list, changes and metadata answers", async () => {
+    let seed = 8044;
+    const random = (below: number) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed % below; };
+    const JUNK: unknown[] = [null, 0, -1, 1e99, "", "x", true, [], {}, [null], "\u0000", testFolderId, EVENTS, driveId, [EVENTS], [testFolderId, EVENTS], { id: DIRECT }];
+    const mangle = (value: unknown): unknown => {
+      if (random(12) === 0) return JUNK[random(JUNK.length)];
+      if (Array.isArray(value)) return value.flatMap(item => (random(15) === 0 ? [] : [mangle(item)]));
+      if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).flatMap(([name, item]) => (random(15) === 0 ? [] : [[name, mangle(item)]])));
+      return value;
+    };
+    fake.changes.push({ fileId: DIRECT, removed: false }, { fileId: SUB, removed: true });
+    const drive = asAccount("test");
+    const folder = await drive.openFolder(testFolderId);
+    const mangled = async (response: Response) => { const text = JSON.stringify(mangle(await response.json())); return new Response(random(10) === 0 ? text.slice(0, random(text.length)) : text); };
+    fake.injectAfter(() => true, mangled, 1_000_000);
+    let answered = 0;
+    for (let round = 0; round < 500; round++) {
+      const calls = [
+        drive.listFolder(folder, null).then(page => { if (page.kind === "page") for (const entry of page.entries) expect(entry).toMatchObject({ driveId, folderId: testFolderId }); }),
+        drive.openEntry(NESTED).then(entry => { expect(entry).toMatchObject({ id: NESTED, driveId }); }),
+        drive.readChanges("change-0").then(page => { if (page.kind === "page") for (const change of page.changes) expect(change.fileId === null || /^[\w-]{10,128}$/.test(change.fileId)).toBe(true); }),
+      ];
+      for (const call of calls) {
+        const outcome = await codeOf(call);
+        if (outcome === "allowed") answered++;
+        else expect(["not_in_library", "unknown"]).toContain(outcome);
+      }
+    }
+    expect(answered).toBeGreaterThan(200); // the mangling left enough whole answers to mean something
+  });
+});
+
+describe("Drive previews", () => {
+  const PICTURE = Uint8Array.of(1, 2, 3);
+  const linkTo = (thumbnailLink: unknown) => fake.update(DIRECT, { thumb: PICTURE, raw: { thumbnailLink } });
+
+  it("asks Google's picture host for 400 pixels, with the token, and gives back what it sent", async () => {
+    fake.update(DIRECT, { thumb: PICTURE });
+    const drive = asAccount("test");
+    expect([...(await drive.thumbnail(await drive.openEntry(DIRECT)))!]).toEqual([...PICTURE]);
+    expect(fake.requests("thumbnail")).toMatchObject([{ host: "lh3.googleusercontent.com", id: `${DIRECT}=s400`, redirect: "manual", authorization: `Bearer ${FAKE_DRIVE.token}` }]);
+  });
+
+  it("is null when Drive has none", async () => {
+    const drive = asAccount("test");
+    expect(await drive.thumbnail(await drive.openEntry(DIRECT))).toBeNull();
+    expect(fake.requests("thumbnail")).toHaveLength(0);
+  });
+
+  it.each([
+    "http://lh3.googleusercontent.com/fake/x=s220", "https://googleusercontent.com.evil.invalid/x=s220", "https://evilgoogleusercontent.com/x=s220", "https://evil.invalid/lh3.googleusercontent.com=s220",
+    "https://lh3.googleusercontent.com:8443/x=s220", "https://user:pass@lh3.googleusercontent.com/x", "https://lh3.googleusercontent.com@evil.invalid/x", "https://www.googleapis.com/drive/v3/files/x", "not a link", "",
+  ])("never sends the token to %s", async link => {
+    linkTo(link);
+    const drive = asAccount("test");
+    const entry = await drive.openEntry(DIRECT);
+    const sent = fake.log.length;
+    expect(await codeOf(drive.thumbnail(entry))).toBe("unknown");
+    expect(fake.log).toHaveLength(sent);
+  });
+
+  it.each<[string, () => Response, string]>([
+    ["is over 200 KB", () => new Response(new Uint8Array(200_001)), "unknown"],
+    ["redirects", () => new Response(null, { status: 302, headers: { location: "https://evil.invalid/x" } }), "unknown"],
+    ["is missing", () => driveError(404, "notFound"), "unknown"],
+    ["fails", () => driveError(503, "backendError"), "network"],
+  ])("fails with a mapped code, once, when the picture %s", async (_label, respond, code) => {
+    fake.update(DIRECT, { thumb: PICTURE });
+    const drive = asAccount("test");
+    const entry = await drive.openEntry(DIRECT);
+    fake.inject(request => request.kind === "thumbnail", respond, 5);
+    expect(await codeOf(drive.thumbnail(entry))).toBe(code);
+    expect(fake.requests("thumbnail")).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it("takes a picture of exactly 200 KB, and never lets the link out", async () => {
+    fake.update(DIRECT, { thumb: new Uint8Array(200_000) });
+    const drive = asAccount("test");
+    const entry = await drive.openEntry(DIRECT);
+    expect((await drive.thumbnail(entry))!.length).toBe(200_000);
+    expect(JSON.stringify(entry)).not.toContain("googleusercontent");
+    expect(PINNED_FIELDS.item).toContain("thumbnailLink");
   });
 });

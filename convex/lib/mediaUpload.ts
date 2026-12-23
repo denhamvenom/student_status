@@ -45,10 +45,15 @@ export function partLength(bytes: number, partNumber: number): number {
   return partNumber === count ? bytes - (count - 1) * PART_SIZE : PART_SIZE;
 }
 
+/** One line without control or bidi characters. */
+export function visibleText(raw: string): string {
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what this removes
+  return raw.replace(/[\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g, "").replace(/\s+/g, " ").trim();
+}
+
 /** A display name from a file name: no folders, no control or bidi characters, at most 120 characters. Never empty. */
 export function cleanAssetName(raw: string): string {
-  // eslint-disable-next-line no-control-regex -- control characters are exactly what this removes
-  const cleaned = raw.replace(/[\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g, "").split(/[\\/]/).pop()!.replace(/\s+/g, " ").trim();
+  const cleaned = visibleText(raw.split(/[\\/]/).pop()!);
   return (cleaned || "Video").slice(0, MAX_NAME_LENGTH);
 }
 

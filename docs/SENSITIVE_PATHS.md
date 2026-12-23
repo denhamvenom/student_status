@@ -104,7 +104,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `src/SecurePermissionPdf.tsx` | Client PDF fetch/display | - |
 | `convex/adultBulkInvites.ts` | CSV upload batch records (purged daily) | crons.ts:12 |
 | `convex/lib/r2.ts`, `r2Env.ts`, `mediaUpload.ts`, `videoCheck.ts`, `videoObjectCheck.ts`, `convex/media/uploads.ts`, `uploadCheck.ts`, `apps/media/src/upload/multipart.ts` | Private R2 video upload; env `MEDIA_R2_ACCOUNT_ID`, `MEDIA_R2_BUCKET`, `MEDIA_R2_ACCESS_KEY_ID`, `MEDIA_R2_SECRET_ACCESS_KEY` (secret), `MEDIA_R2_CLOUD_URL` | convex.config.ts `MEDIA_R2_*` |
-| `convex/media/drive.ts`, `library.ts`, `libraryNode.ts`, `uploads.ts`, `uploadCheck.ts`, `convex/lib/mediaSpec.ts`, `mediaLibrary.ts` | Team Drive copies (read-only service account, folder scope) and picture checks; env `MEDIA_DRIVE_ID`, `MEDIA_DRIVE_SA_EMAIL`, `MEDIA_DRIVE_SA_KEY` (secret), `MEDIA_DRIVE_TEST_FOLDER_ID`, `MEDIA_DRIVE_SCOPE`, `MEDIA_DRIVE_TEAM_CLOUD_URL` | `loadDriveConfig`, `openFile` scope check; `library.snapshot`, `uploadVariant` |
+| `convex/media/drive.ts`, `driveIndex.ts`, `library.ts`, `libraryNode.ts`, `uploads.ts`, `uploadCheck.ts`, `convex/lib/mediaSpec.ts`, `mediaLibrary.ts`, `driveThumbnail.ts` | Team Drive copies and the index of the Drive folder with its previews (read-only service account, folder scope) and picture checks; env `MEDIA_DRIVE_ID`, `MEDIA_DRIVE_SA_EMAIL`, `MEDIA_DRIVE_SA_KEY` (secret), `MEDIA_DRIVE_TEST_FOLDER_ID`, `MEDIA_DRIVE_SCOPE`, `MEDIA_DRIVE_TEAM_CLOUD_URL` | `loadDriveConfig`, `openFile` and `openEntry` scope check; `library.snapshot`, `uploadVariant`; `driveIndex.run` |
 
 ## 7 External publishing and outbound (7)
 | Path | What it does | Evidence |
@@ -128,7 +128,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 ## 9 Crons, scheduled jobs and internal mutations on sensitive data (5)
 | Path | What it does | Evidence |
 |---|---|---|
-| `convex/crons.ts` | 16 jobs: event archive (hourly), calendar refresh, Zeffy sync, series extend, notification purge, adult-invite purge, digest/reminders/volunteer reminders (hourly), Sheets update (hourly), 4 assistant jobs (expiry reminders, expire requests, unusual-use check, connection cleanup), media upload sweep (30 min), Timeclock command receipt purge (daily) | :7-30 |
+| `convex/crons.ts` | 18 jobs: event archive (hourly), calendar refresh, Zeffy sync, series extend, notification purge, adult-invite purge, digest/reminders/volunteer reminders (hourly), Sheets update (hourly), 4 assistant jobs (expiry reminders, expire requests, unusual-use check, connection cleanup), media upload sweep (30 min), Timeclock command receipt purge (daily), Media Drive index (every 10 min, and a full rebuild nightly) | :7-34 |
 | `convex/timeclock.ts` (`purgeCommandReceipts`) | Daily purge of Timeclock command receipts (D-10): older than 7 days and only when the command can no longer apply twice (its session is closed or gone, or the command kind is idempotent without a receipt); bounded self-continuing batches | crons.ts:30 |
 | `convex/eventArchive.ts`, `notificationDigest.ts`, `notificationReminders.ts`, `volunteerNotices.ts`, `notifications.ts` (under `convex/`) | Scheduled targets (archive, notification sends) | crons.ts:7,11,14,15,17 |
 | `convex/feeBulkWorker.ts`, `feeMappingWorker.ts`, `feePriorityWorker.ts`, `financialOperationsWorker.ts` (under `convex/`) | Scheduled money workers | - |
