@@ -41,14 +41,15 @@ describe("automatic past-event archive", () => {
   it("hides past events and leftover tasks, retains exact financial and historical records, and exposes a staff-only archive", async () => {
     const f = await fixture();
     const before = await f.t.run(async ctx => ({ charge: await ctx.db.get(f.ids.charge), participant: await ctx.db.get(f.ids.participant), requirement: await ctx.db.get(f.ids.requirement), submission: await ctx.db.get(f.ids.submission) }));
-    expect((await f.student.query(api.app.studentDashboard, { studentId: f.ids.studentId })).todos.some(row => row.eventId === f.ids.past)).toBe(true);
+    const day = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+    // What's left on Home, as the Student (summary) and as the linked Parent (parentSummary).
+    const left = (actor: typeof f.student | typeof f.parent) => actor === f.student ? actor.query(api.studentHome.summary, { asOfDay: day() }).then(home => home.whatsLeft) : actor.query(api.studentHome.parentSummary, { studentId: f.ids.studentId, asOfDay: day(), asOf: Date.now() }).then(home => home.whatsLeft);
+    expect((await left(f.student)).some(row => row.eventId === f.ids.past)).toBe(true);
     expect(await f.t.mutation(internal.eventArchive.sweep, {})).toBe(1);
     expect(await f.t.mutation(internal.eventArchive.sweep, {})).toBe(0);
     for (const actor of [f.parent, f.student]) {
       expect((await actor.query(api.app.listEvents, {})).map(row => row.event._id)).toEqual([f.ids.future]);
-      const dashboard = await actor.query(api.app.studentDashboard, { studentId: f.ids.studentId });
-      expect(dashboard.events.some(row => row.event._id === f.ids.past)).toBe(false);
-      expect(dashboard.todos.some(row => row.eventId === f.ids.past)).toBe(false);
+      expect((await left(actor)).some(row => row.eventId === f.ids.past)).toBe(false);
       await expect(actor.query(api.app.eventDetail, { eventId: f.ids.past })).rejects.toThrow("moved to Past events");
       await expect(actor.query(api.app.eventReadiness, { eventId: f.ids.past, studentId: f.ids.studentId })).rejects.toThrow();
       await expect(actor.query(api.eventArchive.page, { paginationOpts })).rejects.toThrow("Coach or Travel Lead");
