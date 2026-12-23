@@ -364,6 +364,14 @@ The owner asked for an efficiency score to benchmark against, and an audit of Ve
   - **Home and Events window (#138).** Student and Parent Home read events starting within 60 days plus later one-off events (capped at 100, with a notice). This relies on repeating meetings being generated only 56 days ahead; a test keeps that below 60. The Coach and Travel Lead Events list reads the same window and "Show more events" pages (Mentors have no Events list) (efficiency P2-10b, owner-added, `app.staffEventsPage`, falling back to `app.listEvents` on an older backend). `app.listEvents` stays: event pickers, Home's older-backend fallback and the assistant connector use it. Parent Home's next-event lookup is unchanged for now. (Update 2026-12-22: changed by P2-1, PR #144, and the staff list paging was released in PR #157.)
   - **Additive backend changes for one release.** The sites publish on merge, before the Convex deploy, and open copies of the app keep calling old functions. So public Convex functions change additively for one release: old arguments and returns stay, a new shape gets a new name, and the old function is marked deprecated. Deprecated functions to remove in a later PR, after the release: `attendanceOperations.workspace` (#133), `withdrawals.wholeTeamLeaveNotices` (#135), `app.readinessEvents` (#137), `app.studentDashboard` (#138).
 
+## VenomTime event limits and End event (December 22, 2026)
+
+- **Unscheduled events (owner).** One person can create at most 10 per Chicago day, ended ones included.
+- **Month stop (lead, reported to the owner).** Nobody can create an unscheduled event once the Chicago month holds 100 VenomTime sessions of any kind. The monthly attendance page shows at most 150, so the rest is kept for Team Calendar meetings.
+- **Length (owner).** An unscheduled event, or an all-day event from the moment it is opened, lasts at most 18 hours. Timed Team Calendar events keep their own length. The 4-hour extension limit is unchanged and may go on top.
+- **End event (owner).** A Coach can end an open event early with the operator PIN. Everyone still clocked in is clocked out then, and the event cannot be reopened. It also works while a season change is in progress, like clocking out. An event cannot be ended before its scheduled start.
+- **Ended early is not leaving early (lead, reported to the owner).** When a Coach ends a meeting early, leaving early is judged against the time it ended. The one-hour attendance rule is unchanged.
+
 ## Retention
 
 - Bulk adult invitation upload records (emails, including skipped people) are deleted automatically 30 days after creation (owner decision, November 30, 2026). Invitations are not affected and keep their own rules. This is separate from the five-year review below.
