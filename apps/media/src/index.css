@@ -388,7 +388,9 @@ body:has(.update-bar) .content { padding-bottom: 180px; }
 .lib-search { margin-bottom: 16px; }
 .lib-note { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 16px; padding: 12px; border: 1px solid var(--line2); border-radius: var(--r); font-size: 13px; }
 .lib-note svg { width: 16px; height: 16px; flex: none; margin-top: 2px; color: var(--muted); }
-.lib-grid { display: grid; gap: 16px; align-items: start; }
+.lib-grid { display: grid; gap: 16px; align-items: start; transition: opacity .18s ease-out; }
+/* Pictures from before the folder or search changed, while the new ones load. */
+.lib-stale { opacity: .4; }
 .lib-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .mtile { overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
 .mtile-pic { position: relative; display: grid; place-items: center; background: var(--surface2); }
@@ -402,10 +404,15 @@ body:has(.update-bar) .content { padding-bottom: 180px; }
 .vdur { position: absolute; right: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 99px; background: rgba(17, 17, 20, .8); color: #fff; font-size: 12px; font-weight: 600; line-height: 16px; font-variant-numeric: tabular-nums; }
 .vdur svg { width: 9px; height: 9px; }
 .lib-skel { height: auto; margin: 0; border-radius: var(--r-card); }
+/* A team may have hundreds of folders: the filter scrolls by itself so the pictures stay near the top. The padding keeps focus rings whole. */
+@media (min-width: 861px) and (max-width: 1199px) {
+  /* About three rows of chips, with part of a fourth to show there are more. */
+  .lib-folders { align-content: flex-start; max-height: calc(3.5 * var(--ctl-sm) + 3 * 8px + 4px); overflow-y: auto; margin: -4px; padding: 4px; }
+}
 @media (min-width: 1200px) {
   .lib-layout { grid-template-columns: 216px minmax(0, 1fr); gap: 32px; }
-  .lib-folders { flex-direction: column; flex-wrap: nowrap; gap: 2px; }
-  .lib-folders .fchip { height: auto; min-height: var(--ctl); justify-content: flex-start; padding: 8px 12px; border: 0; border-radius: var(--r); background: transparent; font-size: var(--fs-sm); text-align: left; overflow-wrap: anywhere; }
+  .lib-folders { flex-direction: column; flex-wrap: nowrap; gap: 2px; max-height: max(240px, 100vh - 240px); overflow-y: auto; margin: -4px; padding: 4px; }
+  .lib-folders .fchip { flex: none; height: auto; min-height: var(--ctl); justify-content: flex-start; padding: 8px 12px; border: 0; border-radius: var(--r); background: transparent; font-size: var(--fs-sm); text-align: left; overflow-wrap: anywhere; }
   .lib-folders .fchip:hover { background: var(--hover); }
   .lib-folders .fchip[aria-pressed="true"] { background: var(--accent-tint); }
 }

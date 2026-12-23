@@ -122,7 +122,7 @@ const file = (id: string, width: number | null, height: number | null): LibraryF
 });
 
 describe("tile shapes", () => {
-  it("takes the preview’s own shape, never the original file’s size fields", () => {
+  it("takes the preview’s shape, and 3 by 4 without a preview", () => {
     expect(tileShape({ url: "u", width: 300, height: 400 })).toBeCloseTo(4 / 3);
     expect(tileShape(null)).toBe(0.75);
   });

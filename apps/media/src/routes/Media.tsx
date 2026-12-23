@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { useOutletContext } from "react-router";
 import { useConvex, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { Clock, ExternalLink, Film, Image as ImageIcon, Play } from "lucide-react";
@@ -7,7 +7,7 @@ import { assertNever } from "../access";
 import type { Member } from "../accessRefusal";
 import { EmptyState } from "../components";
 import { empty, mediaLibrary as copy } from "../copy";
-import { agoInWords, folderLabels, lengthInWords, libraryNotice, libraryView, placeTiles, sizeInWords, tileShape, type LibraryFile, type LibraryFolder, type LibraryStatus, type LibraryView } from "../mediaLibrary";
+import { agoInWords, folderLabels, lengthInWords, libraryNotice, libraryView, placeTiles, sizeInWords, tileShape, type LibraryFile, type LibraryFolder, type LibraryNotice, type LibraryStatus, type LibraryView } from "../mediaLibrary";
 import { ScreenBoundary } from "../ScreenBoundary";
 import { TilesSkeleton } from "../Skeleton";
 import { useDebounced } from "../useDebounced";
@@ -106,13 +106,13 @@ function Tile({ file }: { file: LibraryFile }) {
 type Shown = { files: LibraryFile[]; key: string; filtered: boolean; complete: boolean };
 
 /** The files in level columns. Each keeps the column it was first put in, so showing more never moves one already on screen. */
-function Tiles({ files, viewKey, columns, busy }: { files: LibraryFile[]; viewKey: string; columns: number; busy: boolean }) {
+function Tiles({ files, viewKey, columns, busy, grid }: { files: LibraryFile[]; viewKey: string; columns: number; busy: boolean; grid: Ref<HTMLDivElement> }) {
   const key = `${columns} ${viewKey}`;
   const [placed, setPlaced] = useState<{ key: string; at: ReadonlyMap<string, number> }>({ key: "", at: new Map() });
   const at = placeTiles(files, columns, placed.key === key ? placed.at : new Map());
   if (placed.key !== key || placed.at !== at) setPlaced({ key, at });
   return (
-    <div className="lib-grid" role="list" aria-label={copy.listLabel} aria-busy={busy} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+    <div ref={grid} tabIndex={-1} className={busy ? "lib-grid lib-stale" : "lib-grid"} role="list" aria-label={copy.listLabel} aria-busy={busy} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
       {Array.from({ length: columns }, (_, column) => (
         <div key={column} className="lib-col" role="presentation">
           {files.filter(file => at.get(file.driveFileId) === column).map(file => <Tile key={file.driveFileId} file={file} />)}
@@ -123,15 +123,16 @@ function Tiles({ files, viewKey, columns, busy }: { files: LibraryFile[]; viewKe
 }
 
 /** What stands where the files would be when there are none to show, in words with a next step. */
-function stateWords(view: Exclude<LibraryView, "loading" | "files">, admin: boolean): { title: string; note: string } {
+function stateWords(view: Exclude<LibraryView, "loading" | "files">, admin: boolean, notice: LibraryNotice): { title: string; note?: string } {
   switch (view) {
-    case "off": return { title: copy.offTitle, note: copy.offNote };
+    case "off": return { title: copy.offTitle, note: admin ? copy.offNoteAdmin : copy.offNote };
     case "folderUnavailable": return { title: copy.folderTitle, note: admin ? copy.folderNoteAdmin : copy.folderNote };
     case "reading": return { title: copy.readingTitle, note: copy.readingNote };
-    case "readFailed": return { title: copy.readFailedTitle, note: copy.readFailedNote };
+    case "readFailed": return { title: copy.readFailedTitle, note: admin ? copy.readFailedNoteAdmin : copy.readFailedNote };
     case "notRead": return { title: copy.notReadTitle, note: copy.notReadNote };
     case "noMatches": return { title: copy.noMatches, note: copy.noMatchesNote };
-    case "empty": return { title: empty.media, note: copy.emptyNote };
+    // No promise that files arrive by themselves under a line that says the last update did not finish.
+    case "empty": return { title: empty.media, note: notice === "updateFailed" ? undefined : copy.emptyNote };
     default: return assertNever(view);
   }
 }
@@ -142,7 +143,7 @@ type Folders = { status: "loading" } | { status: "ready"; list: LibraryFolder[] 
  * The folders for the filter. Not a live query: the list is costly to read and an update changes the files under it again and again.
  * It is read when the screen opens, and once more each time an update has ended.
  */
-function useFolders(status: LibraryStatus | undefined): LibraryFolder[] {
+function useFolders(status: LibraryStatus | undefined): LibraryFolder[] | undefined {
   const convex = useConvex();
   const [stamp, setStamp] = useState<string | null>(null);
   const [folders, setFolders] = useState<Folders>({ status: "loading" });
@@ -162,7 +163,7 @@ function useFolders(status: LibraryStatus | undefined): LibraryFolder[] {
   }, [convex, stamp]);
   // Thrown while rendering, so the screen's own boundary shows the failure with Try again, as for a live query.
   if (folders.status === "failed") throw folders.error;
-  return folders.status === "ready" ? folders.list : [];
+  return folders.status === "ready" ? folders.list : undefined;
 }
 
 function LibraryScreen() {
@@ -171,7 +172,9 @@ function LibraryScreen() {
   const columns = useSyncExternalStore(watchWidth, columnsNow);
   const [text, setText] = useState("");
   const [folderId, setFolderId] = useState<string | null>(null);
-  const searchBox = useRef<HTMLInputElement>(null);
+  const allChip = useRef<HTMLButtonElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const askedForMore = useRef(false);
 
   // Clearing the box takes effect at once; typing waits for a pause.
   const settled = useDebounced(text.trim(), 250);
@@ -182,13 +185,15 @@ function LibraryScreen() {
   const page = query ? search : browse;
   const status = useQuery(api.media.library.indexStatus, {});
   const folders = useFolders(status);
+  // A chosen folder that a newly read list no longer has (moved, emptied or removed) is let go.
+  if (folderId !== null && folders !== undefined && !folders.some(folder => folder.folderId === folderId)) setFolderId(null);
 
   const current: Shown | undefined = page.status === "LoadingFirstPage" ? undefined
     : { files: page.results, key: JSON.stringify([query, folderId]), filtered: query !== "" || folderId !== null, complete: page.status === "Exhausted" };
-  // While a new search or folder loads, what is already on screen stays, so it does not flash to a skeleton and back.
+  // While a new search or folder loads, pictures already on screen stay, dimmed. An empty answer does not stay: it would read as the new one.
   const last = useRef<Shown | undefined>(undefined);
   useEffect(() => { if (current !== undefined) last.current = current; });
-  const shown = current ?? last.current;
+  const shown = current ?? (last.current?.files.length ? last.current : undefined);
   const refreshing = current === undefined && shown !== undefined;
 
   const filtered = shown?.filtered ?? false;
@@ -196,20 +201,29 @@ function LibraryScreen() {
   const notice = view === "files" || view === "empty" || view === "noMatches" ? libraryNotice(status) : null;
   const controls = view === "loading" || view === "files" || view === "noMatches" || filtered || text !== "";
 
+  // Focus goes to a chip, not the search box, so a phone does not open its keyboard.
   function showAll() {
     setText("");
     setFolderId(null);
-    searchBox.current?.focus();
+    allChip.current?.focus();
   }
+
+  useEffect(() => {
+    if (page.status === "LoadingMore" || !askedForMore.current) return;
+    askedForMore.current = false;
+    // With the last page the button is gone, and keyboard focus with it: the list takes it, without scrolling.
+    if (page.status === "Exhausted" && document.activeElement === document.body) grid.current?.focus({ preventScroll: true });
+  }, [page.status]);
 
   let results: ReactNode;
   let announced = "";
   if (view === "loading") results = <TilesSkeleton columns={columns} />;
   else if (view === "files" && shown) {
-    results = <Tiles files={shown.files} viewKey={shown.key} columns={columns} busy={refreshing} />;
-    announced = copy.shown(shown.files.length);
+    results = <Tiles files={shown.files} viewKey={shown.key} columns={columns} busy={refreshing} grid={grid} />;
+    // While the folder is read for the first time the count climbs all the time, so the reading is announced, once.
+    announced = notice === "stillReading" ? copy.readingTitle : copy.shown(shown.files.length);
   } else if (view !== "files") {
-    const words = stateWords(view, admin);
+    const words = stateWords(view, admin, notice);
     announced = words.title;
     results = (
       <EmptyState title={words.title} note={words.note}>
@@ -219,7 +233,7 @@ function LibraryScreen() {
   }
 
   const chip = (id: string | null, label: string) => (
-    <button key={id ?? ""} type="button" className="fchip" aria-pressed={folderId === id} onClick={() => setFolderId(id)} onFocus={event => event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" })}>{label}</button>
+    <button key={id ?? ""} ref={id === null ? allChip : undefined} type="button" className="fchip" aria-pressed={folderId === id} onClick={() => setFolderId(id)} onFocus={event => event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" })}>{label}</button>
   );
 
   return (
@@ -231,17 +245,17 @@ function LibraryScreen() {
             <p className="lbl" id="lib-folders">{copy.folders}</p>
             <div className="fchips lib-folders" role="group" aria-labelledby="lib-folders">
               {chip(null, copy.allMedia)}
-              {folderLabels(folders).map(folder => chip(folder.folderId, folder.label))}
+              {folderLabels(folders ?? []).map(folder => chip(folder.folderId, folder.label))}
             </div>
           </div>
         ) : null}
         <div className="lib-main">
-          {controls ? <input ref={searchBox} className="inp lib-search" type="search" name="media-q" aria-label={copy.searchLabel} placeholder={copy.searchPlaceholder} autoComplete="off" maxLength={100} value={text} onChange={event => setText(event.target.value)} /> : null}
-          {notice ? <p className="lib-note"><Clock aria-hidden="true" strokeWidth={1.75} />{notice === "updateFailed" ? copy.updateFailed : copy.stillReading}</p> : null}
+          {controls ? <input className="inp lib-search" type="search" name="media-q" aria-label={copy.searchLabel} placeholder={copy.searchPlaceholder} autoComplete="off" maxLength={100} value={text} onChange={event => setText(event.target.value)} /> : null}
+          {notice ? <p className="lib-note"><Clock aria-hidden="true" strokeWidth={1.75} />{notice === "stillReading" ? copy.stillReading : admin ? copy.updateFailedAdmin : copy.updateFailed}</p> : null}
           <p className="sr" role="status">{refreshing ? "" : announced}</p>
           {results}
           {view === "files" && !refreshing && (page.status === "CanLoadMore" || page.status === "LoadingMore") ? (
-            <div className="more"><button type="button" className="btn" aria-disabled={page.status === "LoadingMore"} onClick={() => { if (page.status === "CanLoadMore") page.loadMore(PAGE_SIZE); }}>{copy.showMore}</button></div>
+            <div className="more"><button type="button" className="btn" aria-disabled={page.status === "LoadingMore"} onClick={() => { if (page.status === "CanLoadMore") { askedForMore.current = true; page.loadMore(PAGE_SIZE); } }}>{copy.showMore}</button></div>
           ) : null}
         </div>
       </div>
