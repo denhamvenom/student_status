@@ -1,12 +1,13 @@
 # Handoff
 
-December 23, 2026 | main `456e3eb` (#140)
+December 23, 2026 | main `8b4193a` (#129)
 
 ## Student Status
 
+- Latest: December 23, update message (#170, main `efdc892`; no Convex deploy needed): "A new version is ready" with Refresh after every release that changes the app. Checked on the live site; not tried on a real iPhone or Android phone. [Decisions](docs/DECISIONS.md#update-message-december-23-2026).
 - December 22, three small fixes (#165 to #167; production Convex deployed for #165 and #167; 789 functions): the Attendance spreadsheet keeps its last numbers when a meeting changes during a build, and the next update builds it; VenomTime and the attendance pages share limits of 100 clock-ins and 500 corrections per student and meeting; nine rate limit tests use a fixed date (test only).
-- Latest: Efficiency Phase 2a, PR #110, PRs #144 to #160, #162 and #163 (main `761c970`, deployed to production Convex amicable-eel-413 on December 20 and 22, 2026; 789 functions). [Receipt](docs/releases/RELEASE_2026-12-22_EFFICIENCY_PHASE2A.md).
-- Earlier: [state machine fixes](docs/releases/RELEASE_2026-12-19_STATE_MACHINES.md) (#95, #96) and [Efficiency Phase 1](docs/releases/RELEASE_2026-12-19_EFFICIENCY_PHASE1.md) (#130 to #138), both December 19; [volunteer sign-ups](docs/releases/RELEASE_2026-12-16_VOLUNTEER_SIGNUPS.md) (#123), December 16. Older releases, including team spreadsheets, brand alignment, bulk invites and the Claude connector: CHANGELOG.md and docs/releases/.
+- Efficiency Phase 2a, PR #110, PRs #144 to #160, #162 and #163 (main `761c970`, deployed to production Convex amicable-eel-413 on December 20 and 22, 2026; 789 functions). [Receipt](docs/releases/RELEASE_2026-12-22_EFFICIENCY_PHASE2A.md).
+- Earlier: [state machine fixes](docs/releases/RELEASE_2026-12-19_STATE_MACHINES.md) (#95, #96) and [Efficiency Phase 1](docs/releases/RELEASE_2026-12-19_EFFICIENCY_PHASE1.md) (#130 to #138), both December 19; [volunteer sign-ups Phase 2](docs/releases/RELEASE_2026-12-17_VOLUNTEER_PHASE2.md) (#128), December 18; [volunteer sign-ups](docs/releases/RELEASE_2026-12-16_VOLUNTEER_SIGNUPS.md) (#123), December 16. Older releases, including team spreadsheets, brand alignment, bulk invites and the Claude connector: CHANGELOG.md and docs/releases/.
 - Receipts for #92, #93, #98, #100-#102 still say "prepared"; their code was on main for the December 15 production deploy (see the Media M1 and M4 receipts). #105 and #107-#109 have no receipts (see DECISIONS.md). Team Calendar meetings (PR #80, main `1e9768b`) has no receipt; its code reached production with the November 8, 2026 deploys from main. Behavior: docs/EVENT_CALENDAR_SYNC.md.
 
 ## Timeclock
@@ -16,13 +17,13 @@ December 23, 2026 | main `456e3eb` (#140)
 
 ## Venom Media
 
-- M1-M4 merged and deployed December 15 (`apps/media`; [M4 receipt](docs/releases/RELEASE_2026-12-15_MEDIA_M4_DIRECTORY_TEMPLATES.md)). Plan, design and its own current HANDOFF are in the `venom-media` repo.
+- M1-M4 merged and deployed December 15 (`apps/media`; [M4 receipt](docs/releases/RELEASE_2026-12-15_MEDIA_M4_DIRECTORY_TEMPLATES.md)). M5, the Drive library, merged and deployed December 23 ([M5 receipt](docs/releases/RELEASE_2026-12-22_MEDIA_M5_DRIVE_LIBRARY.md)). Plan, design and its own current HANDOFF are in the `venom-media` repo.
 
 ## In progress
 
 - Active checkout: feature work happens in `wt-*` worktrees made from origin/main (docs/REPOSITORY.md); the shared `student-status-app` checkout is stale and is left alone.
-- In review on `feat/update-message`, not released: "A new version is ready" after every release that changes the app. [Decisions](docs/DECISIONS.md#update-message-december-23-2026).
-- Open PRs on December 23: #161 (draft, Venom Media M5), #129 (volunteer Phase 2 receipt).
+- No feature PRs were open on December 23.
+- Two local worktrees hold unfinished work only as uncommitted files, nothing committed or pushed: `wt-coach-home` (branch `feat/coach-home`; a new Coach Home screen, last touched December 17) and `wt-roster-first` (branch `feat/roster-first-bulk`; verifying or sending back FIRST registration for several students at once, last touched November 13). Owner, December 23, 2026: keep both; finishing either needs the owner's go-ahead; do not remove the folders.
 - Score, baseline and decisions D-1 to D-11: [docs/EFFICIENCY.md](docs/EFFICIENCY.md), [docs/DECISIONS.md](docs/DECISIONS.md#efficiency-audit-and-phase-1-december-18-2026). Last score: 81.7% after Phase 1 (baseline 79.1%).
 
 ## Owner decisions
@@ -43,7 +44,7 @@ December 23, 2026 | main `456e3eb` (#140)
 ## Next
 
 - The owner checks the Zeffy review list (after #110 and #153).
-- PR #140 (merged as `456e3eb` and deployed December 23, 2026) removed `attendanceOperations.workspace`, `withdrawals.wholeTeamLeaveNotices`, `app.readinessEvents` and `app.studentDashboard`, which Phase 1 kept for old copies of the app. A copy of the app left open since before December 19 shows an error on Student Home, Readiness, attendance corrections or leave notices until it is reloaded.
-- Removal PR for what Phase 2a deprecated, about December 27, 2026 or later, with the owner's OK; the list and what must change first are in the receipt. Then re-score with rubric v1.1.
-- P2-4b (skip unchanged spreadsheets) is parked. Efficiency Phases 3 to 5 are not approved.
+- PR #140 (Phase 1 removals) is merged and deployed. A copy of the app left open since before December 19 shows an error on Student Home, Readiness, attendance corrections or leave notices until it is reloaded.
+- Removal PR for what Phase 2a deprecated, about December 27, 2026 or later, with the owner's OK; the list and what must change first are in the receipt. Compare production's function list before and after. Then re-score with rubric v1.1.
+- P2-4b (skip unchanged spreadsheets) is parked. Efficiency Phase 2b and Phases 3 to 5 are not approved.
 - The owner picks other work from docs/BACKLOG.md.
