@@ -97,6 +97,9 @@ export class FakeR2 {
     const body = init.body;
     const bytes = body === undefined || body === null ? new Uint8Array(0) : typeof body === "string" ? new TextEncoder().encode(body) : new Uint8Array(body as ArrayBuffer);
 
+    // A header-signed request signs the hash of its body, so different bytes are refused. A presigned PUT leaves the payload unsigned.
+    if (!url.searchParams.has("X-Amz-Signature") && headers.get("x-amz-content-sha256") !== await sha256Hex(bytes)) return errorXml(400, "XAmzContentSHA256Mismatch");
+
     if (method === "POST" && "uploads" in query) {
       const uploadId = `fake-upload-${++this.counter}`;
       this.uploads.set(uploadId, { key, contentType: headers.get("content-type") ?? "", parts: new Map(), aborted: false });

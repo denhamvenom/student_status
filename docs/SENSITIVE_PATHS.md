@@ -95,7 +95,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/media/directory.ts` | Media contact directory (`list`, `search`, `upsert`, `archive`, `verify`) | :59-287 |
 | `src/lib/field-trip-pdf.ts`, `src/ConsentProfileV2Form.tsx`, `src/CoachStudentRecord.tsx`, `src/lib/adult-invite-csv.ts`, `shared/adult-invite-rows.ts` | Client PII rendering, consent PDF, CSV import | - |
 
-## 6 Uploads and file storage (6)
+## 6 Uploads and file storage (7)
 | Path | What it does | Evidence |
 |---|---|---|
 | `convex/permissionsV2Pdf.ts` | Stores/reads consent PDFs in Convex storage with SHA-256 | `ctx.storage.store` :24, `.get` :50,65,77 |
@@ -103,7 +103,8 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/firstRegistration.ts`, `src/FirstRegistration.tsx` | FIRST QR image upload URL + storage URL | `createQrUploadUrl` :76, `ctx.storage.getUrl` :74 |
 | `src/SecurePermissionPdf.tsx` | Client PDF fetch/display | - |
 | `convex/adultBulkInvites.ts` | CSV upload batch records (purged daily) | crons.ts:12 |
-| `convex/lib/r2.ts`, `r2Env.ts`, `mediaUpload.ts`, `videoCheck.ts`, `videoObjectCheck.ts`, `convex/media/uploads.ts`, `uploadCheck.ts`, `apps/media/src/upload/multipart.ts` (pending PR #117, not on main; branch `feat/media-m4a-r2`) | Private R2 video upload; env `MEDIA_R2_ACCOUNT_ID`, `MEDIA_R2_BUCKET`, `MEDIA_R2_ACCESS_KEY_ID`, `MEDIA_R2_SECRET_ACCESS_KEY` (secret), `MEDIA_R2_CLOUD_URL` | branch convex.config.ts:26-31 |
+| `convex/lib/r2.ts`, `r2Env.ts`, `mediaUpload.ts`, `videoCheck.ts`, `videoObjectCheck.ts`, `convex/media/uploads.ts`, `uploadCheck.ts`, `apps/media/src/upload/multipart.ts` | Private R2 video upload; env `MEDIA_R2_ACCOUNT_ID`, `MEDIA_R2_BUCKET`, `MEDIA_R2_ACCESS_KEY_ID`, `MEDIA_R2_SECRET_ACCESS_KEY` (secret), `MEDIA_R2_CLOUD_URL` | convex.config.ts `MEDIA_R2_*` |
+| `convex/media/drive.ts`, `library.ts`, `libraryNode.ts`, `uploads.ts`, `uploadCheck.ts`, `convex/lib/mediaSpec.ts`, `mediaLibrary.ts` | Team Drive copies (read-only service account, folder scope) and picture checks; env `MEDIA_DRIVE_ID`, `MEDIA_DRIVE_SA_EMAIL`, `MEDIA_DRIVE_SA_KEY` (secret), `MEDIA_DRIVE_TEST_FOLDER_ID`, `MEDIA_DRIVE_SCOPE`, `MEDIA_DRIVE_TEAM_CLOUD_URL` | `loadDriveConfig`, `openFile` scope check; `library.snapshot`, `uploadVariant` |
 
 ## 7 External publishing and outbound (7)
 | Path | What it does | Evidence |

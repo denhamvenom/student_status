@@ -30,7 +30,9 @@ type StartResult = { sessionId: Id<"uploadSessions">; assetId: Id<"mediaAssets">
 type PartUrlsResult = { urls: Array<{ partNumber: number; url: string; contentLength: number; expiresAt: number }>; savedParts: number[] };
 type CompleteResult = { assetId: Id<"mediaAssets">; state: "checking" };
 type Opened = { ok: true; sessionId: Id<"uploadSessions">; assetId: Id<"mediaAssets">; expiresAt: number } | { ok: false; code: "too_many_open" | "daily_limit" };
-type SweepWork = { sessions: Array<{ sessionId: Id<"uploadSessions">; r2Key: string; r2UploadId: string; sweepFailures: number }>; assets: Array<{ assetId: Id<"mediaAssets">; r2Key: string; state: "uploading" | "checking" | "failed" }>; more: boolean };
+type StaleAsset = { assetId: Id<"mediaAssets">; r2Key: string; r2UploadId: string | null; state: "uploading" | "checking" | "failed" };
+type StaleCopy = { assetId: Id<"mediaAssets">; r2Key: string | null; r2UploadId: string | null };
+type SweepWork = { sessions: Array<{ sessionId: Id<"uploadSessions">; r2Key: string; r2UploadId: string; sweepFailures: number }>; assets: StaleAsset[]; copies: StaleCopy[]; more: boolean };
 type StartGate = { mimeType: "video/mp4" | "video/quicktime"; name: string; partCount: number };
 const videoTypeValidator = v.union(v.literal("video/mp4"), v.literal("video/quicktime"));
 
@@ -391,14 +393,16 @@ export const finishAbort = internalMutation({
 
 // ---------- The check's side (called by uploadCheck.ts) ----------
 
-const checkTargetValidator = v.object({ assetId: v.id("mediaAssets"), r2Key: v.string(), bytes: v.number(), mimeType: videoTypeValidator });
+// A video copied from the team Drive (library.ts) is checked here too. `driveMd5` is null for a phone upload; for a Drive copy the bytes must match it.
+const checkTargetValidator = v.object({ assetId: v.id("mediaAssets"), r2Key: v.string(), bytes: v.number(), mimeType: videoTypeValidator, driveMd5: v.union(v.string(), v.null()) });
 export const checkTarget = internalQuery({
   args: { assetId: v.id("mediaAssets") },
   returns: v.union(checkTargetValidator, v.null()),
   handler: async (ctx, args) => {
     const asset = await ctx.db.get(args.assetId);
     if (!asset || asset.state !== "checking" || asset.backend !== "r2" || !asset.r2Key || (asset.mimeType !== "video/mp4" && asset.mimeType !== "video/quicktime")) return null;
-    return { assetId: asset._id, r2Key: asset.r2Key, bytes: asset.bytes, mimeType: asset.mimeType };
+    // A Drive row with no checksum can match nothing, so it can never pass.
+    return { assetId: asset._id, r2Key: asset.r2Key, bytes: asset.bytes, mimeType: asset.mimeType, driveMd5: asset.source === "drive" ? asset.driveMd5 ?? "" : null };
   },
 });
 
@@ -411,7 +415,7 @@ export const passCheck = internalMutation({
     if (!asset || asset.state !== "checking" || asset.bytes !== args.bytes) return false;
     await ctx.db.patch(asset._id, { state: "ready", sha256: args.sha256, durationMs: args.durationMs ?? undefined, deleteAfter: undefined, errorCode: undefined });
     const owner = await ctx.db.get(asset.createdBy);
-    if (owner) await audit(ctx, owner, "mediaAssets", asset._id, "uploadChecked", null, { bytes: args.bytes, sha256: args.sha256, durationMs: args.durationMs });
+    if (owner) await audit(ctx, owner, "mediaAssets", asset._id, asset.source === "drive" ? "snapshotReady" : "uploadChecked", null, { bytes: args.bytes, sha256: args.sha256, durationMs: args.durationMs });
     return true;
   },
 });
@@ -432,13 +436,14 @@ async function failCheckRow(ctx: MutationCtx, assetId: Id<"mediaAssets">, code: 
   if (!asset || asset.state !== "checking") return false;
   await ctx.db.patch(asset._id, objectDeleted ? { state: "failed", errorCode: code, r2Key: undefined, deleteAfter: undefined } : { state: "failed", errorCode: code, deleteAfter: Date.now() });
   const owner = await ctx.db.get(asset.createdBy);
-  if (owner) await audit(ctx, owner, "mediaAssets", asset._id, "uploadRejected", null, { code, bytes: asset.bytes, objectDeleted });
+  if (owner) await audit(ctx, owner, "mediaAssets", asset._id, asset.source === "drive" ? "snapshotRejected" : "uploadRejected", null, { code, bytes: asset.bytes, objectDeleted });
   return true;
 }
 
 // ---------- The sweeper (convex/crons.ts) ----------
 
-const staleAssetValidator = v.object({ assetId: v.id("mediaAssets"), r2Key: v.string(), state: v.union(v.literal("uploading"), v.literal("checking"), v.literal("failed")) });
+const staleAssetValidator = v.object({ assetId: v.id("mediaAssets"), r2Key: v.string(), r2UploadId: v.union(v.string(), v.null()), state: v.union(v.literal("uploading"), v.literal("checking"), v.literal("failed")) });
+const staleCopyValidator = v.object({ assetId: v.id("mediaAssets"), r2Key: v.union(v.string(), v.null()), r2UploadId: v.union(v.string(), v.null()) });
 /**
  * At most SWEEP_BATCH rows of each kind, straight off an index. No scan, no listing of R2. One extra row is read only to know whether more are due,
  * so `more` is true only when a row is really left over.
@@ -448,6 +453,7 @@ export const sweepWork = internalQuery({
   returns: v.object({
     sessions: v.array(v.object({ sessionId: v.id("uploadSessions"), r2Key: v.string(), r2UploadId: v.string(), sweepFailures: v.number() })),
     assets: v.array(staleAssetValidator),
+    copies: v.array(staleCopyValidator),
     more: v.boolean(),
   }),
   handler: async (ctx, args) => {
@@ -458,15 +464,19 @@ export const sweepWork = internalQuery({
       if (rows.length > SWEEP_BATCH) more = true;
       for (const row of rows.slice(0, SWEEP_BATCH)) sessions.push({ sessionId: row._id, r2Key: row.r2Key, r2UploadId: row.r2UploadId, sweepFailures: row.sweepFailures ?? 0 });
     }
-    const assets: Array<{ assetId: Id<"mediaAssets">; r2Key: string; state: "uploading" | "checking" | "failed" }> = [];
+    const assets: StaleAsset[] = [];
     // `uploading` rows are due only once their session has expired: `deleteAfter` is set to the session's expiry when the row is made and the expiry never moves.
     for (const state of ["uploading", "checking", "failed"] as const) {
       // gt(0) leaves out rows with no deleteAfter, which sort before every number.
       const rows = await ctx.db.query("mediaAssets").withIndex("by_state_and_deleteAfter", q => q.eq("state", state).gt("deleteAfter", 0).lte("deleteAfter", args.now)).take(SWEEP_BATCH + 1);
       if (rows.length > SWEEP_BATCH) more = true;
-      for (const row of rows.slice(0, SWEEP_BATCH)) if (row.r2Key) assets.push({ assetId: row._id, r2Key: row.r2Key, state });
+      for (const row of rows.slice(0, SWEEP_BATCH)) if (row.r2Key) assets.push({ assetId: row._id, r2Key: row.r2Key, r2UploadId: row.r2UploadId ?? null, state });
     }
-    return { sessions, assets, more };
+    // Drive copies still running past their time. A photo copy has no key.
+    const rows = await ctx.db.query("mediaAssets").withIndex("by_state_and_deleteAfter", q => q.eq("state", "snapshotting").gt("deleteAfter", 0).lte("deleteAfter", args.now)).take(SWEEP_BATCH + 1);
+    if (rows.length > SWEEP_BATCH) more = true;
+    const copies: StaleCopy[] = rows.slice(0, SWEEP_BATCH).map(row => ({ assetId: row._id, r2Key: row.r2Key ?? null, r2UploadId: row.r2UploadId ?? null }));
+    return { sessions, assets, copies, more };
   },
 });
 
@@ -534,13 +544,28 @@ export const failStaleCheck = internalMutation({
   handler: (ctx, args) => failCheckRow(ctx, args.assetId, "unknown", false),
 });
 
-/** The object is confirmed gone: drop the key and the sweep time. Only for a `failed` asset. */
+/** A Drive copy whose run never finished: `failed`, and due now when it has something in R2. True only when this call did it. */
+export const failStaleCopy = internalMutation({
+  args: { assetId: v.id("mediaAssets") },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const asset = await ctx.db.get(args.assetId);
+    const now = Date.now();
+    if (!asset || asset.state !== "snapshotting" || asset.deleteAfter === undefined || asset.deleteAfter > now) return false;
+    await ctx.db.patch(asset._id, { state: "failed", errorCode: "unknown", deleteAfter: asset.r2Key ? now : undefined });
+    const owner = await ctx.db.get(asset.createdBy);
+    if (owner) await audit(ctx, owner, "mediaAssets", asset._id, "snapshotRejected", null, { code: "unknown", bytes: asset.bytes });
+    return true;
+  },
+});
+
+/** The object is confirmed gone: drop the key, the upload id and the sweep time. Only for a `failed` asset. */
 export const clearObject = internalMutation({
   args: { assetId: v.id("mediaAssets") },
   returns: v.null(),
   handler: async (ctx, args) => {
     const asset = await ctx.db.get(args.assetId);
-    if (asset && asset.state === "failed") await ctx.db.patch(asset._id, { r2Key: undefined, deleteAfter: undefined, sweepFailures: undefined });
+    if (asset && asset.state === "failed") await ctx.db.patch(asset._id, { r2Key: undefined, r2UploadId: undefined, deleteAfter: undefined, sweepFailures: undefined });
     return null;
   },
 });
@@ -558,9 +583,12 @@ export const deleteFailed = internalMutation({
   },
 });
 
-/** Deletes one failed asset's object. True when R2 confirmed and the key was dropped; a failure backs the row off. */
-async function removeObject(ctx: ActionCtx, r2: R2Client, assetId: Id<"mediaAssets">, key: string): Promise<boolean> {
-  if (!await deleteQuietly(r2, key)) {
+/**
+ * Deletes one failed asset's object, aborting its unfinished upload first when it has one (a Drive copy). True when R2 confirmed and the key was
+ * dropped; a failure backs the row off and keeps both.
+ */
+async function removeObject(ctx: ActionCtx, r2: R2Client, assetId: Id<"mediaAssets">, key: string, uploadId: string | null = null): Promise<boolean> {
+  if ((uploadId && !await abortQuietly(r2, key, uploadId)) || !await deleteQuietly(r2, key)) {
     await ctx.runMutation(internal.media.uploads.deleteFailed, { assetId });
     return false;
   }
@@ -569,7 +597,8 @@ async function removeObject(ctx: ActionCtx, r2: R2Client, assetId: Id<"mediaAsse
 }
 
 /**
- * Cron target. A cheap no-op while R2 is not set up (nothing to abort) and when nothing is due (one small indexed read of each kind).
+ * Cron target. A cheap no-op when nothing is due (one small indexed read of each kind). While R2 is not set up only stale Drive copies are
+ * failed (a photo copy needs no R2); nothing else is touched, because there is nothing that could be aborted or deleted.
  * It works from the database, not from a listing of R2 (S5: one listing missed an item). It takes the next batch right away only when this run
  * made progress and a row is really left over; a row R2 keeps refusing moves out of the due set (backoff), so the sweeper cannot loop on it.
  */
@@ -577,31 +606,36 @@ export const sweep = internalAction({
   args: {},
   returns: v.null(),
   handler: async (ctx): Promise<null> => {
-    if (!r2EnvConfigured()) return null;
     const work: SweepWork = await ctx.runQuery(internal.media.uploads.sweepWork, { now: Date.now() });
-    if (work.sessions.length === 0 && work.assets.length === 0) return null;
-    const r2 = r2FromEnv();
+    const r2 = r2EnvConfigured() ? r2FromEnv() : null;
     let progress = 0;
-    for (const session of work.sessions) {
-      let assetId: Id<"mediaAssets"> | null;
-      if (await abortQuietly(r2, session.r2Key, session.r2UploadId)) {
-        progress++;
-        assetId = await ctx.runMutation(internal.media.uploads.closeExpired, { sessionId: session.sessionId });
-      } else {
-        assetId = await ctx.runMutation(internal.media.uploads.sweepFailed, { sessionId: session.sessionId });
-        if (assetId) progress++; // gave up on the abort and closed the session
-      }
-      if (assetId) await removeObject(ctx, r2, assetId, session.r2Key);
+    for (const copy of work.copies) {
+      if (!await ctx.runMutation(internal.media.uploads.failStaleCopy, { assetId: copy.assetId })) continue;
+      progress++;
+      if (r2 && copy.r2Key) await removeObject(ctx, r2, copy.assetId, copy.r2Key, copy.r2UploadId);
     }
-    for (const asset of work.assets) {
-      if (asset.state !== "failed") {
-        const failed: boolean = asset.state === "checking"
-          ? await ctx.runMutation(internal.media.uploads.failStaleCheck, { assetId: asset.assetId })
-          : await ctx.runMutation(internal.media.uploads.failStaleUpload, { assetId: asset.assetId });
-        if (!failed) continue;
-        progress++;
+    if (r2) {
+      for (const session of work.sessions) {
+        let assetId: Id<"mediaAssets"> | null;
+        if (await abortQuietly(r2, session.r2Key, session.r2UploadId)) {
+          progress++;
+          assetId = await ctx.runMutation(internal.media.uploads.closeExpired, { sessionId: session.sessionId });
+        } else {
+          assetId = await ctx.runMutation(internal.media.uploads.sweepFailed, { sessionId: session.sessionId });
+          if (assetId) progress++; // gave up on the abort and closed the session
+        }
+        if (assetId) await removeObject(ctx, r2, assetId, session.r2Key);
       }
-      if (await removeObject(ctx, r2, asset.assetId, asset.r2Key)) progress++;
+      for (const asset of work.assets) {
+        if (asset.state !== "failed") {
+          const failed: boolean = asset.state === "checking"
+            ? await ctx.runMutation(internal.media.uploads.failStaleCheck, { assetId: asset.assetId })
+            : await ctx.runMutation(internal.media.uploads.failStaleUpload, { assetId: asset.assetId });
+          if (!failed) continue;
+          progress++;
+        }
+        if (await removeObject(ctx, r2, asset.assetId, asset.r2Key, asset.r2UploadId)) progress++;
+      }
     }
     if (work.more && progress > 0) await ctx.scheduler.runAfter(0, internal.media.uploads.sweep, {});
     return null;
