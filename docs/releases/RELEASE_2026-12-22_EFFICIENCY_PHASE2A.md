@@ -96,7 +96,7 @@ Public function changes are additive for one release. #163 changes no public fun
 
 - New: `coachRoster.overview` (#152), `workflowSummaries.waitingSignupsForEvents` (#150), `timeclockRoster.clockActivity` (#145), `app.staffEventsPage` (#157).
 - New optional return fields: `nextChangeAt` (Parent summary, Mentor Home, "who is here", `volunteer.openJobs`), `truncated` (`volunteer.openJobs`), and the console status fields VenomTime uses (#145).
-- Deprecated at this release, then removed from the code on December 23, 2026 (that removal's production Convex deploy is still to do):
+- Deprecated at this release, then removed from the code on December 23, 2026 (PR #173; production Convex is deployed from main right after that merge on December 23, 2026, and the result is recorded on PR #173):
 
 | Function or use | Still used by at this release | December 23, 2026 |
 | --- | --- | --- |
@@ -124,7 +124,7 @@ Copies left open from before these dates stop working, until reloaded, once the 
 ## Not released yet
 
 - P2-4b (skip spreadsheets whose data did not change): parked. It needs change tracking on every write in the app, and after #159 two updates a day are already cheap.
-- Removal of the deprecated functions above: removed from the code December 23, 2026 with the owner's OK; the production Convex deploy is still to do.
+- Removal of the deprecated functions above (not part of this release): removed from the code December 23, 2026 with the owner's OK (PR #173). Production Convex is deployed from main right after that merge on December 23, 2026, and the result is recorded on PR #173.
 - [#140](https://github.com/denhamvenom/student_status/pull/140) (Phase 1 removals): on hold until on or after December 26, 2026.
 - Re-score with rubric v1.1 after the removal PR.
 

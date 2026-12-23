@@ -18,6 +18,8 @@ let nextChangeAt: number
 const answered = new Map<string, unknown>()
 
 const paymentDue = { key: 'payment', kind: 'requiredPayment', owner: 'coach', eventId: null, eventName: null, label: null, dueAt: null, href: null }
+// The second child's payment is for the Student to act on, so their row reads differently from the first child's.
+const whatsLeftFor = (studentId?: string) => [studentId === 'student2' ? { ...paymentDue, owner: 'student' } : paymentDue]
 
 vi.mock('convex/react', () => ({
   useMutation: () => () => Promise.resolve(null),
@@ -27,7 +29,7 @@ vi.mock('convex/react', () => ({
     sent.push({ name, args })
     const id = `${name} ${JSON.stringify(args)}`
     if (holding && !answered.has(id)) return undefined
-    if (!answered.has(id)) answered.set(id, { studentId: args.studentId, whatsLeft: [paymentDue], nextChangeAt })
+    if (!answered.has(id)) answered.set(id, { studentId: args.studentId, whatsLeft: whatsLeftFor(args.studentId), nextChangeAt })
     return answered.get(id)
   },
 }))
@@ -44,8 +46,8 @@ const START = Date.parse('2026-11-07T20:00:00.000Z')
 const MIDNIGHT = Date.parse('2026-11-08T06:00:00.000Z')
 
 let root: ReturnType<typeof createRoot>
-const mount = (reader: 'student' | 'parent') => act(async () => root.render(createElement(MemoryRouter, null, createElement(EventRequirementRows, {
-  reader, eventId: 'event1' as Id<'events'>, eventName: 'Kickoff', studentId: 'student1' as Id<'students'>, studentName: 'Riley',
+const mount = (reader: 'student' | 'parent', studentId = 'student1', studentName = 'Riley') => act(async () => root.render(createElement(MemoryRouter, null, createElement(EventRequirementRows, {
+  reader, eventId: 'event1' as Id<'events'>, eventName: 'Kickoff', studentId: studentId as Id<'students'>, studentName,
   open: ['Required payment'], openLabel: 'Open',
 }))))
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
@@ -98,6 +100,24 @@ describe('EventRequirementRows query arguments', () => {
     await wait(HOUR + MINUTE)
     expect(latest().asOf).toBe(START + HOUR)
     expect(container.textContent).toBe(before)
+  })
+
+  it('a Parent: another child never shows the first child\'s rows, even before the answer arrives', async () => {
+    nextChangeAt = MIDNIGHT
+    await mount('parent')
+    expect(container.textContent).toContain('Waiting for Coach approval')
+
+    holding = true
+    await mount('parent', 'student2', 'Sam')
+    expect(latest().studentId).toBe('student2')
+    // Without an answer the row has its usual owner, the Parent.
+    expect(container.textContent).not.toContain('Waiting for Coach approval')
+    expect(container.textContent).toContain('Your turn')
+
+    holding = false
+    await mount('parent', 'student2', 'Sam')
+    expect(container.textContent).toContain('Waiting for Sam')
+    expect(container.textContent).not.toContain('Waiting for Coach approval')
   })
 
   it('a Student: the same across clock ticks, the new day at midnight', async () => {

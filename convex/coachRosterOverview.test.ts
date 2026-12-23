@@ -9,6 +9,7 @@ import { chunkStudentIds } from "../src/lib/rosterLoad";
 const modules = import.meta.glob("./**/*.ts");
 const overview = makeFunctionReference<"query">("coachRoster:overview");
 const rowsByIds = makeFunctionReference<"query">("coachRoster:rowsByIds");
+const detail = makeFunctionReference<"query">("coachRoster:detail");
 const ASOF = 100;
 
 type Light = { studentId: string; connected: boolean };
@@ -18,14 +19,17 @@ type Enriched = Parameters<typeof countRequirements>[0][number] & { studentId: s
 async function fixture(count: number) {
   const t = createTest(schema, modules);
   const ids = await t.run(async ctx => {
-    const make = async (role: "coach" | "mentor" | "student", n: number) => {
+    const make = async (role: "coach" | "mentor" | "student" | "parent", n: number, active = true) => {
       const auth = await ctx.db.insert("users", { email: `overview-${role}-${n}@example.invalid` });
-      const user = await ctx.db.insert("appUsers", { authUserId: auth, name: `Synthetic ${role} ${n}`, email: `overview-${role}-${n}@example.invalid`, role, active: true, travelLead: false, financialEdit: false });
+      const user = await ctx.db.insert("appUsers", { authUserId: auth, name: `Synthetic ${role} ${n}`, email: `overview-${role}-${n}@example.invalid`, role, active, travelLead: false, financialEdit: false });
       return { auth, user };
     };
     const coach = await make("coach", 0);
     const mentor = await make("mentor", 0);
     const student = await make("student", 0);
+    const parent = await make("parent", 0);
+    // A Coach account that was turned off: the role alone would be allowed.
+    const inactive = await make("coach", 1, false);
     const season = await ctx.db.insert("seasons", { name: "Synthetic overview", year: 2027, status: "active", startsAt: 0, permissionVersion: "DRAFT", createdBy: coach.user });
     await ctx.db.insert("events", { seasonId: season, name: "Synthetic event", type: "Team", startsAt: 500, endsAt: 600, destination: "Synthetic", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: false, permissionRequired: false, firstRequired: false, archived: false });
     const students: string[] = [];
@@ -38,7 +42,7 @@ async function fixture(count: number) {
       });
       students.push(studentId);
     }
-    return { coach, mentor, student, students };
+    return { coach, mentor, student, parent, inactive, students };
   });
   return { t, ids, coach: t.withIdentity({ subject: `${ids.coach.auth}|session` }) };
 }
@@ -61,11 +65,14 @@ describe("Team roster overview", () => {
     ["signed out", () => undefined],
     ["a Mentor", (f: Awaited<ReturnType<typeof fixture>>) => f.t.withIdentity({ subject: `${f.ids.mentor.auth}|session` })],
     ["a Student", (f: Awaited<ReturnType<typeof fixture>>) => f.t.withIdentity({ subject: `${f.ids.student.auth}|session` })],
-  ])("refuses %s, like rowsByIds", async (_, who) => {
+    ["a Parent", (f: Awaited<ReturnType<typeof fixture>>) => f.t.withIdentity({ subject: `${f.ids.parent.auth}|session` })],
+    ["an inactive account", (f: Awaited<ReturnType<typeof fixture>>) => f.t.withIdentity({ subject: `${f.ids.inactive.auth}|session` })],
+  ])("refuses %s the roster pages, rows and student record", async (_, who) => {
     const f = await fixture(3);
     const viewer = who(f) ?? f.t;
     await expect(viewer.query(overview, { paginationOpts: { numItems: 20, cursor: null } })).rejects.toThrow();
     await expect(viewer.query(rowsByIds, { studentIds: [f.ids.students[0]], asOf: ASOF })).rejects.toThrow();
+    await expect(viewer.query(detail, { studentId: f.ids.students[0], asOf: ASOF })).rejects.toThrow();
   });
 
   it.each([[0], [501]])("refuses a page of %s students", async numItems => {
