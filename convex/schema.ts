@@ -608,7 +608,8 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
    * take in everything and is done again. The cursor and the debt are always written together, so no change is ever passed over (media/driveIndex.ts). `libraryKey` names the
    * drive and folder the rows belong to; without it there is nothing to show. `walk.looks` counts the files looked up one by one, and `walk.looksOff`
    * ends that when the connection fails. `feedFailures`, `cursorRefusals` and `cursorRefusedAt` keep a changes feed that does not work from causing a
-   * walk each time. `signInRefusedAt` is since when Google has refused the sign-in on every update. `leaseId` and `leaseUntil` let one sync run at a time (A-L6). Server-only, every field.
+   * walk each time. `signInRefusedAt` is when Google first refused the sign-in, or anything else the top folder
+   * needs, since that folder was last opened. `leaseId` and `leaseUntil` let one sync run at a time (A-L6). Server-only, every field.
    */
   driveIndexState: defineTable({
     key: v.literal("media"), libraryKey: v.optional(v.string()), pageToken: v.optional(v.string()),

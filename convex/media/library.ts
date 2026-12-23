@@ -233,7 +233,7 @@ const indexHealth = {
   updating: v.boolean(),
   /** The last update did not take in everything. The next one tries again by itself. */
   failed: v.boolean(),
-  /** The library cannot be opened: its own folder was moved, deleted or is no longer shared, or Google has refused the sign-in for a day. Nothing is shown until it can be. */
+  /** The library cannot be opened: its own folder was moved, deleted or is no longer shared, or Google has refused the sign-in or every request for a day. Nothing is shown until it can be. */
   folderUnavailable: v.boolean(),
 };
 const indexStatusResult = v.union(

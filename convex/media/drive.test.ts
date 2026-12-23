@@ -94,7 +94,7 @@ describe("Drive settings", () => {
     expect(fake.requests("metadata")).toHaveLength(0);
   });
 
-  // The library is taken down after a day of refused sign-ins, so nothing else may be called one.
+  // The library is taken down after a day of refusals, so nothing else may be called one. A folder that is not there has its own code.
   it.each<[string, () => void, boolean]>([
     ["a refused sign-in", () => fake.inject(r => r.kind === "token", () => driveError(400, "invalid_grant")), true],
     ["a sign-in Google does not know", () => fake.inject(r => r.kind === "token", () => driveError(401, "invalid_client")), true],
@@ -103,11 +103,18 @@ describe("Drive settings", () => {
     ["a slow token endpoint", () => fake.inject(r => r.kind === "token", () => driveError(408, "timeout")), false],
     ["a sign-in answer that makes no sense", () => fake.inject(r => r.kind === "token", () => new Response("<html>")), false],
     ["no connection", () => fake.inject(r => r.kind === "token", () => { throw new TypeError("fetch failed"); }), false],
+    ["a switched-off Drive service", () => fake.inject(r => r.kind === "metadata", () => driveError(403, "accessNotConfigured")), true],
+    ["a used-up quota", () => fake.inject(r => r.kind === "metadata", () => driveError(403, "dailyLimitExceeded")), true],
+    ["a request Google calls wrong", () => fake.inject(r => r.kind === "metadata", () => driveError(400, "badRequest")), true],
+    ["a rate limit", () => fake.inject(r => r.kind === "metadata", () => driveError(403, "rateLimitExceeded"), 3), false],
+    ["a timeout", () => fake.inject(r => r.kind === "metadata", () => driveError(408, "timeout")), false],
+    ["a folder answer that makes no sense", () => fake.inject(r => r.kind === "metadata", () => new Response("<html>")), false],
+    ["a redirect", () => fake.inject(r => r.kind === "metadata", () => new Response(null, { status: 302 })), false],
     ["a folder that is not there", () => fake.update(testFolderId, { readable: false }), false],
-  ])("tells %s apart: is it the sign-in itself?", async (_label, arrange, refused) => {
+  ])("tells %s apart: did Google itself refuse us?", async (_label, arrange, refused) => {
     arrange();
     const error = await client("test").openFolder(testFolderId).then(() => null, (thrown: unknown) => thrown);
-    expect(error).toMatchObject({ signInRefused: refused });
+    expect(error).toMatchObject({ refused });
   });
 
   it("is off when the key cannot be read", async () => {

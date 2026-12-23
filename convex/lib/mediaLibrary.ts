@@ -87,7 +87,10 @@ export const MAX_UNMET_LOOKS = 1_000;
 export const MAX_FEED_TRIES = 3;
 /** A cursor refused again within this time waits longer each time before the full walk that replaces it. Longer than the longest wait. */
 export const CURSOR_MEMORY_MS = 24 * 60 * MINUTE_MS;
-/** Google has refused the sign-in on every update for this long: the library is taken down like one that is switched off. */
+/**
+ * Google has refused the sign-in, or to open the library's top folder for a reason that is not about access, for this long without opening it once: the
+ * library is taken down like one that is switched off. Longer than a used-up daily quota lasts.
+ */
 export const SIGN_IN_GRACE_MS = 24 * 60 * MINUTE_MS;
 /** Rows changed in one go when many are hidden, cleared or deleted. */
 export const INDEX_BATCH = 100;
@@ -179,7 +182,7 @@ const MESSAGES: Record<LibraryErrorCode, string> = {
   daily_picture_limit: "You’ve reached your daily limit for saving pictures. Try again in 24 hours, or ask a Coach to raise it.",
   index_off: "The team Drive isn’t connected to Venom Media yet, so there’s nothing to update. Ask the person who set up Venom Media to connect it.",
   index_busy: "The library is already being updated. New files show up here when it’s done.",
-  index_limit: "The library has been updated several times this hour. Wait an hour, then try again. It also updates by itself every 10 minutes.",
+  index_limit: "Check now has been used too many times this hour. Try again in an hour; the library also updates by itself.",
   type_not_allowed: "That kind of file can’t be used. Choose a JPG or PNG photo, or an MP4 or MOV video.",
   too_large: "That file is too big (photos up to 25 MB, videos up to 300 MB). Choose a smaller one, or ask a Coach.",
   size_mismatch: "The file may have changed or moved in Drive while it was being added. Choose it again.",

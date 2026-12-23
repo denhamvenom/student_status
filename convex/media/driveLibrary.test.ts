@@ -10,7 +10,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import schema from "../schema";
 import { driveSearchTerms, driveSearchText, INDEX_REFRESHES_PER_HOUR, libraryError } from "../lib/mediaLibrary";
 import { HOUR_MS } from "../lib/mediaUpload";
-import { driveError, FAKE_DRIVE, FakeDrive } from "../../testDriveFake";
+import { driveError, FAKE_DRIVE, FakeDrive, type FakeDriveRequest } from "../../testDriveFake";
 import { cameraJpeg } from "../../testImageBytes";
 import { driveSourceRemoved } from "./driveIndex";
 
@@ -241,11 +241,13 @@ describe("indexStatus and refreshIndex", () => {
     expect(names(await f.editor.query(api.media.library.browseIndex, page()))).toEqual([]);
   });
 
-  it("say that the library cannot be opened when Google has refused the sign-in for a day, until it is good again", async () => {
+  it.each<[string, FakeDriveRequest["kind"], () => Response]>([
+    ["the sign-in", "token", () => driveError(400, "invalid_grant")], ["every request", "metadata", () => driveError(403, "accessNotConfigured")],
+  ])("say that the library cannot be opened when Google has refused %s for a day, until it is good again", async (_, kind, answer) => {
     const f = await fixture();
     await refresh(f);
     await finish(f);
-    drive.inject(request => request.kind === "token", () => driveError(400, "invalid_grant"), 1_000);
+    drive.inject(request => request.kind === kind, answer, 1_000);
     const poll = async (ms: number) => { vi.setSystemTime(Date.now() + ms); await f.t.mutation(internal.media.driveIndex.poll, {}); await finish(f); };
     await poll(0);
     expect(await status(f)).toMatchObject({ state: "ready", failed: true, folderUnavailable: false });
@@ -284,6 +286,10 @@ describe("indexStatus and refreshIndex", () => {
     await finish(f);
     expect(await refresh(f, f.second)).toBeNull();
     await finish(f);
+  });
+
+  it("say in these words that the hourly limit is reached", () => {
+    expect(libraryError("index_limit").data.message).toBe("Check now has been used too many times this hour. Try again in an hour; the library also updates by itself.");
   });
 
   it("are limited for the whole team together, and a refusal starts nothing", async () => {

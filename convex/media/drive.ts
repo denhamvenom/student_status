@@ -46,8 +46,11 @@ const MESSAGES: Record<DriveCode, string> = {
 };
 
 export class DriveFailure extends Error {
-  /** `signInRefused`: with `drive_off`, Google refused this account's sign-in or its key cannot be read. Never set for a connection or an answer that makes no sense. */
-  constructor(readonly code: DriveCode, readonly signInRefused = false) {
+  /**
+   * `refused`: Google definitely said no, and not about one item: it refused this account's sign-in (or its key cannot be read), or the request itself,
+   * as when the Drive service is switched off or a quota is used up. Never set for a connection, a rate limit or an answer that makes no sense.
+   */
+  constructor(readonly code: DriveCode, readonly refused = false) {
     super(MESSAGES[code]);
     this.name = "DriveFailure";
   }
@@ -290,11 +293,12 @@ async function failureFor(response: Response, kind: CallKind): Promise<DriveFail
   const { status } = response;
   if (status === 429 || status >= 500) return new DriveFailure("network");
   if (status === 401) return kind === "picture" ? new DriveFailure("unknown") : new DriveFailure("drive_off", true);
+  const refused = new DriveFailure("unknown", status >= 400 && status !== 408);
   const reasons = status === 403 ? await refusalReasons(response) : [];
   if (reasons.some(reason => RATE_LIMITS.includes(reason))) return new DriveFailure("network");
-  if (kind === "index" && status === 403 && !(reasons.length > 0 && reasons.every(reason => ABOUT_ACCESS.includes(reason)))) return new DriveFailure("unknown");
+  if (kind === "index" && status === 403 && !(reasons.length > 0 && reasons.every(reason => ABOUT_ACCESS.includes(reason)))) return refused;
   if ((kind === "metadata" || kind === "index") && (status === 403 || status === 404)) return new DriveFailure("not_in_library");
-  return new DriveFailure("unknown");
+  return refused;
 }
 
 /** A bad key or a refused sign-in turns Drive off; only a transport problem or a busy Google is worth another try later. */

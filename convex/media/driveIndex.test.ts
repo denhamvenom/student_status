@@ -769,6 +769,24 @@ describe("the full walk", () => {
     expect((await state(t)).lastErrorCode).toBeUndefined();
   });
 
+  it("gets round to every file when the files of one folder always fail, and keeps those", async () => {
+    step = 500;
+    withPreviews();
+    const BAD = "folderBad0000000001", TRIP = "folderTrip00000001", bad = Array.from({ length: 12 }, (_, at) => `fileBad${String(at).padStart(9, "0")}`);
+    drive.addFolder(BAD, TOP, { name: "Bad" });
+    for (const id of bad) drive.addFile(id, BAD, bytes(id), { thumb: PREVIEW });
+    const t = await indexed();
+    drive.addFolder(TRIP, TOP, { name: "Trip" });
+    drive.addFile("fileTrip000000001", TRIP, bytes("trip"), { thumb: PREVIEW });
+    await nightly(t);
+    expect(await shown(t)).toEqual(sorted(...ALL, ...bad, "fileTrip000000001"));
+    drive.inject(looksAt(BAD), offline, 100_000);
+    drive.update(TRIP, { parents: [OUT] }); // moved out with its picture, which comes after the failing ones
+    for (let at = 0; at < 14; at++) { later(6 * 60 * MINUTE); await poll(t); if (at === 0) await nightly(t); }
+    expect(await shown(t)).toEqual(sorted(...ALL, ...bad));
+    expect(await state(t)).toMatchObject({ rootRefused: false, lastErrorCode: "network" });
+  });
+
   it("waits longer after each one that could not take in everything", async () => {
     withPreviews();
     const t = await indexed();
@@ -995,7 +1013,7 @@ describe("a library that is taken down", () => {
     expect(await state(t)).not.toHaveProperty("lastErrorCode");
   });
 
-  it("never because of the connection, which also stops the clock of a refused sign-in", async () => {
+  it("never because of the connection alone, however long it fails", async () => {
     step = 500;
     withPreviews();
     const t = await indexed();
@@ -1007,18 +1025,73 @@ describe("a library that is taken down", () => {
       expect(await state(t)).not.toHaveProperty("signInRefusedAt");
       drive.calm();
     }
-    for (let at = 0; at < 4; at++) {
-      refuseSignIn();
-      later(SIGN_IN_GRACE_MS - 60 * MINUTE);
-      await poll(t);
-      drive.calm();
-      drive.inject(looksAt(TOP), offline, 3);
-      later(50 * MINUTE);
-      await poll(t);
-      drive.calm();
-    }
     expect(await shown(t)).toEqual(sorted(...ALL));
     expect(await state(t)).toMatchObject({ rootRefused: false });
+  });
+
+  it("when refusals are a day apart with only a failing connection in between, which neither starts nor stops the clock", async () => {
+    step = 500;
+    withPreviews();
+    const t = await indexed();
+    const failFor = async (hours: number) => { drive.calm(); drive.inject(looksAt(TOP), offline, 10_000); later(hours * 60 * MINUTE); await poll(t); drive.calm(); };
+    refuseSignIn();
+    await nextPoll(t);
+    const { signInRefusedAt } = await state(t);
+    await failFor(12);
+    await failFor(13); // over a day by now, but this is not a refusal
+    expect(await shown(t)).toEqual(sorted(...ALL));
+    expect(await state(t)).toMatchObject({ signInRefusedAt, lastErrorCode: "network" });
+    refuseSignIn();
+    await nextPoll(t);
+    await forgotten(t);
+  });
+
+  it("not when the top folder was opened in between, also when that sync died right after", async () => {
+    withPreviews();
+    const death = dying("saveChanges", 2); // the first one belongs to the first sync
+    const t = await indexed({ before: death.before });
+    refuseSignIn();
+    await nextPoll(t);
+    drive.calm();
+    later(12 * 60 * MINUTE);
+    await poll(t);
+    expect(await state(t)).toMatchObject({ leaseId: expect.any(String) }); // it died
+    expect(await state(t)).not.toHaveProperty("signInRefusedAt");
+    death.revive();
+    refuseSignIn();
+    later(SIGN_IN_GRACE_MS - 60 * MINUTE);
+    await poll(t);
+    expect(await shown(t)).toEqual(sorted(...ALL));
+    expect(await state(t)).toMatchObject({ rootRefused: false, signInRefusedAt: expect.any(Number) });
+  });
+
+  it.each<[string, () => Response]>([
+    ["the Drive service is switched off", () => driveError(403, "accessNotConfigured")], ["it calls the request wrong", () => driveError(400, "badRequest")], ["it gives a reason nobody has met", () => driveError(403, "someNewReason")],
+  ])("when Google will not open the top folder for a day because %s, not sooner, and it comes back", async (_, answer) => {
+    withPreviews();
+    const t = await indexed();
+    drive.inject(looksAt(TOP), answer, 10_000);
+    await nextPoll(t);
+    later(SIGN_IN_GRACE_MS - 10 * MINUTE);
+    await poll(t);
+    expect(await shown(t)).toEqual(sorted(...ALL));
+    await nextPoll(t);
+    await forgotten(t);
+    expect(await state(t)).toMatchObject({ lastErrorCode: "unknown", rootRefused: true });
+    drive.calm();
+    await nextPoll(t);
+    expect(await shown(t)).toEqual(sorted(...ALL));
+    expect(await state(t)).toMatchObject({ rootRefused: false });
+  });
+
+  it.each<[string, () => Response]>([["calls come too fast", () => driveError(403, "rateLimitExceeded")], ["the answer makes no sense", nonsense]])("never because %s when the top folder is opened", async (_, answer) => {
+    step = 500;
+    withPreviews();
+    const t = await indexed();
+    drive.inject(looksAt(TOP), answer, 10_000);
+    for (let at = 0; at < 6; at++) { later(12 * 60 * MINUTE); await poll(t); }
+    expect(await shown(t)).toEqual(sorted(...ALL));
+    expect(await state(t)).not.toHaveProperty("signInRefusedAt");
   });
 
   it("never because of a sign-in that is refused only after the library was opened", async () => {
@@ -1082,9 +1155,10 @@ describe("one sync at a time", () => {
     ["finishWalk", (t, leaseId) => t.mutation(fns.finishWalk, { leaseId }), "lost"],
     ["saveChanges", (t, leaseId) => t.mutation(fns.saveChanges, { leaseId, pageToken: "change-0", nextToken: "change-9", caughtUp: true, owesWalk: true, items: [item] }), "lost"],
     ["feedTrouble", (t, leaseId) => t.mutation(fns.feedTrouble, { leaseId, pageToken: "change-0", refused: true }), "lost"],
+    ["openedRoot", (t, leaseId) => t.mutation(fns.openedRoot, { leaseId }), "lost"],
     ["refuseSignIn", (t, leaseId) => t.mutation(fns.refuseSignIn, { leaseId }), "lost"],
     ["continueRun", (t, leaseId) => t.mutation(fns.continueRun, { leaseId, run: 1, walked: false }), null],
-    ["stop", (t, leaseId) => t.mutation(fns.stop, { leaseId, code: "network", signInRefused: false }), null],
+    ["stop", (t, leaseId) => t.mutation(fns.stop, { leaseId, code: "network" }), null],
     ["savePreview", (t, leaseId) => t.mutation(fns.savePreview, { leaseId, driveFileId: PHOTO, md5: "0".repeat(32), outcome: { kind: "gone" } }), false],
   ];
   it.each(batchWrites)("%s writes nothing under another lease or one that ran out", async (_, write, answer) => {

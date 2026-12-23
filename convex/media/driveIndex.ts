@@ -26,7 +26,7 @@ import { driveConfigured, DriveFailure, driveFromEnv, MAX_ANCESTRY_LEVELS, type 
 // - A file is never hidden merely because a walk did not meet it: Drive's listings can lag behind, and files move while they are read. Each such file
 //   is looked up, also when the walk could not take in everything, and only Drive's definite refusal of that file, or of the library's own folder,
 //   hides anything. Trouble with the connection, a limit or an answer that makes no sense never does.
-// - The library is taken down whole when Drive is switched off here, or when Google has refused the sign-in on every update for a day (`forgetBatch`).
+// - The library is taken down whole when Drive is switched off here, or when Google has refused the sign-in, or every request, for a day (`forgetBatch`).
 // - Nothing may stop the sync for ever. What fails is tried a few times and then passed over with a walk owed, and that walk waits longer each time.
 //   An error of our own (`isFault`) is passed over in the same way, and still ends the run as an error, so that a developer sees it.
 // - Every write is made under the lease (`holdLease`): a run that lost it writes nothing.
@@ -385,7 +385,7 @@ export const folderTrouble = internalMutation({
 /**
  * Files the walk did not meet, each looked up live: gone is hidden, still there is kept, and no answer keeps the file and spoils the walk. A file in a
  * folder that no listing showed brings that folder into this walk, and the walk is owed again, because a listing left something out. `gaveUp`: the
- * connection failed, so `items` holds only what was answered and the rest is not asked.
+ * connection failed, so `items` holds only the files that were asked, with or without an answer, and the rest is not asked.
  */
 export const settleUnmet = internalMutation({
   args: { leaseId: v.string(), items: v.array(itemValidator), gaveUp: v.boolean() },
@@ -502,9 +502,22 @@ export const feedTrouble = internalMutation({
   },
 });
 
+/** The library's top folder was opened, so whatever Google refused before is over. Written at once, because the rest of the sync may still fail. */
+export const openedRoot = internalMutation({
+  args: { leaseId: v.string() },
+  returns: stepResult,
+  handler: async (ctx, args) => {
+    const state = await holdLease(ctx, args.leaseId);
+    if (!state) return "lost";
+    if (state.signInRefusedAt !== undefined) await ctx.db.patch(state._id, { signInRefusedAt: undefined });
+    return "ok";
+  },
+});
+
 /**
- * Google refused the sign-in itself. That hides nothing at first, but when every update for SIGN_IN_GRACE_MS ended like this, nobody can say any more
- * what is in the library, and it is taken down. The clock is stopped by any other end of an update (`stop`). The next good sign-in brings all back.
+ * Google refused the sign-in, or to open the top folder for a reason that is not about access (`DriveFailure.refused`). That hides nothing at first, but
+ * when it is still so SIGN_IN_GRACE_MS after the first time, nobody can say any more what is in the library, and it is taken down. Only opening the top
+ * folder stops this clock (`openedRoot`); a failed connection neither starts nor stops it. The next time the folder opens, all comes back.
  */
 export const refuseSignIn = internalMutation({
   args: { leaseId: v.string() },
@@ -534,11 +547,11 @@ export const continueRun = internalMutation({
 
 /** Ends the sync and gives the lease back. `code` says why it stopped short; without one, only a walk that could not take in everything counts as trouble. */
 export const stop = internalMutation({
-  args: { leaseId: v.string(), code: v.union(driveIndexErrorCodeValidator, v.null()), signInRefused: v.boolean() },
+  args: { leaseId: v.string(), code: v.union(driveIndexErrorCodeValidator, v.null()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const state = await holdLease(ctx, args.leaseId);
-    if (state) await ctx.db.patch(state._id, { leaseId: undefined, leaseUntil: undefined, lastErrorCode: args.code ?? state.walkProblem, ...(args.signInRefused ? {} : { signInRefusedAt: undefined }) });
+    if (state) await ctx.db.patch(state._id, { leaseId: undefined, leaseUntil: undefined, lastErrorCode: args.code ?? state.walkProblem });
     return null;
   },
 });
@@ -662,11 +675,12 @@ async function fewAtATime<T, R>(values: readonly T[], work: (value: T) => Promis
   return results;
 }
 
-/** Looks each id up live. Only a refused sign-in fails the whole batch; once several connections have failed (`gaveUp`) the rest is not asked. */
-async function lookUp({ drive, signal }: Sync, ids: readonly string[]): Promise<{ items: Item[]; gaveUp: boolean }> {
+/** Looks each id up live. Only a refused sign-in fails the whole batch; once several connections have failed (`gaveUp`) the rest is not asked (`unasked`). */
+async function lookUp({ drive, signal }: Sync, ids: readonly string[]): Promise<{ items: Item[]; gaveUp: boolean; unasked: ReadonlySet<string> }> {
+  const unasked = new Set<string>();
   let failures = 0;
   const items = await fewAtATime(ids, async (id): Promise<Item> => {
-    if (failures >= MAX_LOOK_FAILURES) return { kind: "unclear", id, code: "network" };
+    if (failures >= MAX_LOOK_FAILURES) { unasked.add(id); return { kind: "unclear", id, code: "network" }; }
     try {
       return itemOf(await drive.openEntry(id, signal));
     } catch (error) {
@@ -676,7 +690,7 @@ async function lookUp({ drive, signal }: Sync, ids: readonly string[]): Promise<
       return { kind: "unclear", id, code: error.code === "network" ? "network" : "unknown" };
     }
   });
-  return { items, gaveUp: failures >= MAX_LOOK_FAILURES };
+  return { items, gaveUp: failures >= MAX_LOOK_FAILURES, unasked };
 }
 
 async function openRoot({ drive, signal }: Sync): Promise<void> {
@@ -721,9 +735,10 @@ async function listStep(sync: Sync, folderId: string, pageToken: string | null):
 
 /** Looks up one batch of files the walk did not meet. */
 async function unmetStep(sync: Sync, ids: readonly string[]): Promise<void> {
-  const { items: all, gaveUp } = await lookUp(sync, ids);
-  // Nothing is known about a file that was not reached. It stays unmet, so a later walk asks about it first.
-  const items = gaveUp ? all.filter(item => item.kind !== "unclear" || item.code !== "network") : all;
+  const { items: all, gaveUp, unasked } = await lookUp(sync, ids);
+  // A file that was never asked about stays unmet, so a later walk asks about it first. One that was asked goes behind the others, also when the
+  // connection failed, or the same few files would be asked in every walk and keep the rest from their turn.
+  const items = all.filter(item => !unasked.has(item.id));
   const unclear = ({ id }: Item): Item => ({ kind: "unclear", id, code: "unknown" });
   await saveOneOf(sync, [items, items.map(item => (item.kind === "out" || item.kind === "other" ? item : unclear(item))), items.map(unclear)],
     version => sync.ctx.runMutation(internal.media.driveIndex.settleUnmet, { leaseId: sync.leaseId, items: version, gaveUp }));
@@ -825,7 +840,7 @@ async function work(sync: Sync, walkedBefore: boolean, outOfTime: () => boolean,
       case "previews": {
         const next: PreviewWork | null = previewsOn ? await ctx.runQuery(internal.media.driveIndex.previewWork, { leaseId, now: Date.now(), retries }) : null;
         if (!next || next.jobs.length === 0) {
-          await ctx.runMutation(internal.media.driveIndex.stop, { leaseId, code: sync.fault ? "unknown" : null, signInRefused: false });
+          await ctx.runMutation(internal.media.driveIndex.stop, { leaseId, code: sync.fault ? "unknown" : null });
           return;
         }
         retries -= next.retries;
@@ -853,9 +868,9 @@ export const run = internalAction({
       while (["more", "clearing"].includes(kept(await batch()))) if (outOfTime()) { await goOnLater(args.walked); return false; }
       return true;
     };
-    const stop = (code: DriveIndexErrorCode, signInRefused = false) => ctx.runMutation(internal.media.driveIndex.stop, { leaseId, code, signInRefused });
+    const stop = (code: DriveIndexErrorCode) => ctx.runMutation(internal.media.driveIndex.stop, { leaseId, code });
     let fault: Sync["fault"] = null;
-    let signedIn = false;
+    let opened = false;
     try {
       const drive = driveFromEnv(); // one client, so one sign-in, per run
       if (!await allBatches(() => ctx.runMutation(internal.media.driveIndex.begin, { leaseId, libraryKey: drive.libraryKey }))) return null;
@@ -863,7 +878,8 @@ export const run = internalAction({
       try {
         // First, in every run: lost access to the top may never show in the feed.
         await openRoot(sync);
-        signedIn = true;
+        opened = true;
+        kept(await ctx.runMutation(internal.media.driveIndex.openedRoot, { leaseId }));
         await work(sync, args.walked, outOfTime, goOnLater);
       } finally {
         fault = sync.fault;
@@ -873,8 +889,8 @@ export const run = internalAction({
         if (await allBatches(() => ctx.runMutation(internal.media.driveIndex.refuseRoot, { leaseId }))) await stop("not_in_library");
       } else if (error instanceof DriveFailure) {
         // Drive trouble is expected and recorded.
-        const signInRefused = !signedIn && error.signInRefused;
-        if (!signInRefused || await allBatches(() => ctx.runMutation(internal.media.driveIndex.refuseSignIn, { leaseId }))) await stop(error.code === "type_not_allowed" ? "unknown" : error.code, signInRefused);
+        const refused = !opened && error.refused;
+        if (!refused || await allBatches(() => ctx.runMutation(internal.media.driveIndex.refuseSignIn, { leaseId }))) await stop(error.code === "type_not_allowed" ? "unknown" : error.code);
       } else if (!(error instanceof LeaseLost)) {
         fault ??= { error };
         await stop("unknown");
