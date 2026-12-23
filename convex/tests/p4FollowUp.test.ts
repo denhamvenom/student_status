@@ -232,11 +232,11 @@ describe("Mentor Home profile", () => {
   });
 });
 
-describe("Coach roster directory", () => {
+describe("Coach roster overview", () => {
   it("includes the CAD and Leadership group fields", async () => {
     const f = await fixture();
     await f.t.run(ctx => ctx.db.patch(f.ids.students[0].id, { secondarySubteam: "CAD", leadership: true }));
-    const page = await f.coach.query(api.coachRoster.directory, { paginationOpts: { numItems: 50, cursor: null } });
+    const page = await f.coach.query(api.coachRoster.overview, { paginationOpts: { numItems: 50, cursor: null } });
     const byId = new Map(page.page.map(row => [row.studentId, row]));
     expect(byId.get(f.ids.students[0].id)).toMatchObject({ secondarySubteam: "CAD", leadership: true });
     expect(byId.get(f.ids.students[1].id)).toMatchObject({ secondarySubteam: null, leadership: false });

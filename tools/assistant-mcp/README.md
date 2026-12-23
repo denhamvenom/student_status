@@ -104,6 +104,8 @@ bun run typecheck
 
 This folder has its own `package.json`; it adds nothing to the app.
 
+After updating your copy of the repository, run `bun install` in `tools/assistant-mcp`, then restart the assistant.
+
 ## 3. Add it to Claude Code
 
 Replace the placeholders. Use the full path to `src/index.ts` in your copy of the repository.

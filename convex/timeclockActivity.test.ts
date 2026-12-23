@@ -4,7 +4,7 @@ import { createTest } from "../testUtils";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
-import { clockRowFor, clockSingle, previewAgain, singleTapRequest, statusQueryFor } from "../apps/timeclock/src/tapFlow";
+import { clockRowFor, clockSingle, previewAgain, singleTapRequest } from "../apps/timeclock/src/tapFlow";
 
 const modules = import.meta.glob("./**/*.ts");
 const SEASON_START = Date.UTC(2026, 8, 1);
@@ -41,9 +41,9 @@ async function tap(f: Fixture, sessionId: Id<"timeclockSessions">, studentId: Id
   if (!request) return { ok: false, code: "PREVIEW" };
   return await f.coach.mutation(api.timeclock.clockGroup, { sessionId, mode, expectedRevision: request.sessionRevision, expected: request.expected, key: key() });
 }
-async function measure(f: Fixture, reference: typeof api.timeclockRoster.clockActivity | typeof api.timeclockRoster.clockStatus, sessionId: Id<"timeclockSessions">) {
+async function measure(f: Fixture, sessionId: Id<"timeclockSessions">) {
   return await f.coach.run(async ctx => {
-    await ctx.runQuery(reference, { sessionId });
+    await ctx.runQuery(api.timeclockRoster.clockActivity, { sessionId });
     const metrics = await ctx.meta.getTransactionMetrics();
     return { documentsRead: metrics.documentsRead.used, databaseQueries: metrics.databaseQueries.used };
   });
@@ -53,12 +53,11 @@ describe("clockActivity reads", () => {
   it("stays under 80 documents at 60 students after 30 taps and ignores past sessions", async () => {
     const f = await fixture(60);
     for (const studentId of f.ids.students.slice(0, 30)) expect((await tap(f, f.ids.a, studentId, "in")).ok).toBe(true);
-    const fresh = await measure(f, api.timeclockRoster.clockActivity, f.ids.a);
-    const legacy = await measure(f, api.timeclockRoster.clockStatus, f.ids.a);
+    const fresh = await measure(f, f.ids.a);
     expect(fresh.documentsRead).toBeLessThanOrEqual(80);
     // Five more out-and-in cycles for the same 30 students in the same event: still one document per student.
     for (let cycle = 0; cycle < 5; cycle++) for (const mode of ["out", "in"] as const) for (const studentId of f.ids.students.slice(0, 30)) expect((await tap(f, f.ids.a, studentId, mode)).ok).toBe(true);
-    const cycled = await measure(f, api.timeclockRoster.clockActivity, f.ids.a);
+    const cycled = await measure(f, f.ids.a);
     expect(cycled.documentsRead).toBe(fresh.documentsRead);
     // Thirty finished sessions earlier in the season, each with a closed visit for every student.
     await f.t.run(async ctx => {
@@ -69,13 +68,13 @@ describe("clockActivity reads", () => {
         for (const studentId of f.ids.students) await ctx.db.insert("timeclockIntervals", { sessionId, studentId, inAt: at, outAt: at + 3_600_000, openedBy: f.ids.coach, openCommandKey: `past-${s}`, scheduleRevision: 1 });
       }
     });
-    const withHistory = await measure(f, api.timeclockRoster.clockActivity, f.ids.a);
+    const withHistory = await measure(f, f.ids.a);
     expect(withHistory.documentsRead).toBe(fresh.documentsRead);
-    console.info("clockActivity vs clockStatus, 60 students, 30 taps", { clockActivity: fresh, clockStatus: legacy, clockActivityAfter5Cycles: cycled, clockActivityWith30PastSessions: withHistory });
+    console.info("clockActivity reads, 60 students, 30 taps", { clockActivity: fresh, clockActivityAfter5Cycles: cycled, clockActivityWith30PastSessions: withHistory });
   }, 120_000);
 });
 
-type Scenario = { name: string; setup: (f: Fixture) => Promise<void>; subject: (f: Fixture) => Id<"students">; expected: { status: "in" | "out" | "no_activity"; active: "a" | "b" | null; hasConflict: boolean } | "hidden" };
+type Scenario = { name: string; setup: (f: Fixture) => Promise<void>; subject: (f: Fixture) => Id<"students">; expected: { status: "in" | "out" | "no_activity"; active: "a" | "b" | null; hasConflict: boolean } | "hidden"; alsoOut?: (f: Fixture) => Id<"students"> };
 const visit = (f: Fixture, sessionId: Id<"timeclockSessions">, studentId: Id<"students">, open: boolean, lock = open) => f.t.run(async ctx => {
   const id = await ctx.db.insert("timeclockIntervals", { sessionId, studentId, inAt: Date.now() - 30_000, ...(open ? {} : { outAt: Date.now() - 10_000 }), openedBy: f.ids.coach, openCommandKey: "synthetic-visit", scheduleRevision: 1 });
   if (lock) await ctx.db.insert("timeclockStudentLocks", { studentId, sessionId, intervalId: id });
@@ -91,28 +90,29 @@ const scenarios: Scenario[] = [
   { name: "out here, now in another event", setup: async f => { await tap(f, f.ids.a, first(f), "in"); await tap(f, f.ids.a, first(f), "out"); await tap(f, f.ids.b, first(f), "in"); }, subject: first, expected: { status: "out", active: "b", hasConflict: true } },
   { name: "stale lock to a closed session", setup: async f => { await visit(f, f.ids.c, first(f), true); }, subject: first, expected: { status: "no_activity", active: null, hasConflict: false } },
   { name: "lock to a closed visit", setup: async f => { await visit(f, f.ids.a, first(f), false, true); }, subject: first, expected: { status: "out", active: null, hasConflict: false } },
-  { name: "lock to another student's visit", setup: async f => { const other = await visit(f, f.ids.a, f.ids.students[1], true, false); await f.t.run(async ctx => { await ctx.db.insert("timeclockStudentLocks", { studentId: first(f), sessionId: f.ids.a, intervalId: other }); }); }, subject: first, expected: { status: "no_activity", active: null, hasConflict: false } },
+  { name: "lock to another student's visit", setup: async f => { const other = await visit(f, f.ids.a, f.ids.students[1], true, false); await f.t.run(async ctx => { await ctx.db.insert("timeclockStudentLocks", { studentId: first(f), sessionId: f.ids.a, intervalId: other }); }); }, subject: first, expected: { status: "no_activity", active: null, hasConflict: false }, alsoOut: f => f.ids.students[1] },
   { name: "selected session closed with an open pointer", setup: async f => { await visit(f, f.ids.a, first(f), true); await f.t.run(ctx => ctx.db.patch(f.ids.a, { state: "closed", closedAt: Date.now() })); }, subject: first, expected: { status: "out", active: null, hasConflict: false } },
   { name: "unreviewed student with an open visit", setup: async f => { await visit(f, f.ids.a, f.ids.unreviewed, true); }, subject: f => f.ids.unreviewed, expected: "hidden" },
   { name: "inactive student with an open visit", setup: async f => { await visit(f, f.ids.a, f.ids.inactive, true); }, subject: f => f.ids.inactive, expected: "hidden" },
 ];
 
-describe("clockActivity matches clockStatus for the operator roster", () => {
-  it.each(scenarios)("$name", async ({ setup, subject, expected }) => {
+describe("clockActivity joined to the operator roster", () => {
+  it.each(scenarios)("$name", async ({ setup, subject, expected, alsoOut }) => {
     const f = await fixture(4);
     await setup(f);
-    const legacy = await f.coach.query(api.timeclockRoster.clockStatus, { sessionId: f.ids.a });
     const sparse = await activity(f, f.ids.a);
     const roster = await f.coach.query(api.timeclockRoster.list, {});
-    expect({ sessionId: sparse.sessionId, state: sparse.state, revision: sparse.revision }).toEqual({ sessionId: legacy.sessionId, state: legacy.state, revision: legacy.revision });
-    // The kiosk shows the roster joined to the activity rows; that view must equal clockStatus row for row.
+    const session = await f.t.run(ctx => ctx.db.get(f.ids.a));
+    expect({ sessionId: sparse.sessionId, state: sparse.state, revision: sparse.revision }).toEqual({ sessionId: f.ids.a, state: session!.state, revision: session!.revision });
+    expect(roster.students.map(s => s.studentId)).toEqual(f.ids.students);
+    // The kiosk shows the roster joined to the activity rows. Everyone but the scenario's student has no activity.
     const rows = new Map(sparse.students.map(r => [r.studentId, r]));
-    expect(roster.students.map(s => clockRowFor(rows, s.studentId))).toEqual(roster.students.map(s => legacy.students.find(r => r.studentId === s.studentId)));
-    expect(roster.students).toHaveLength(legacy.students.length);
     const id = subject(f);
+    for (const other of roster.students.filter(s => s.studentId !== id)) {
+      expect(clockRowFor(rows, other.studentId)).toMatchObject({ status: other.studentId === alsoOut?.(f) ? "out" : "no_activity", activeSessionId: null, activeIntervalId: null, hasConflict: false });
+    }
     if (expected === "hidden") {
       expect(roster.students.some(s => s.studentId === id)).toBe(false);
-      expect(legacy.students.some(s => s.studentId === id)).toBe(false);
       return;
     }
     const row = clockRowFor(rows, id);
@@ -156,14 +156,7 @@ describe("single-student tap", () => {
 });
 
 describe("release safety", () => {
-  it.each([
-    { name: "console state still loading", consoleState: undefined, query: null },
-    { name: "backend without clockActivity (no field)", consoleState: {}, query: "clockStatus" },
-    { name: "backend with clockActivity", consoleState: { activityStatus: true as const }, query: "clockActivity" },
-  ])("kiosk status query: $name", ({ consoleState, query }) => {
-    expect(statusQueryFor(consoleState)).toBe(query);
-  });
-
+  // VenomTime copies already open read this field; without it they call a status function that no longer exists.
   it("consoleStatus reports the clockActivity capability with and without a selected event", async () => {
     const f = await fixture(1);
     const profileId = "activity-profile-0001";

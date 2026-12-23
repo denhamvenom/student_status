@@ -5,6 +5,7 @@ import { api } from '../../../convex/_generated/api'
 import type { Id } from '../../../convex/_generated/dataModel'
 import { cn } from 'cn'
 import { focusRing } from '@/components/dashboard/styles'
+import { useBoundaryAt, useBoundaryWatch } from '@/lib/useServerBoundary'
 import type { WhatsLeftItem } from '../student-home/contract'
 import { chicagoDateKey } from '../student-home/format'
 import { guideForItem, itemForOpenRow, openRowKind, taskCopy, type TaskViewer } from '../student-home/tasks'
@@ -15,10 +16,17 @@ type Props = { reader: TaskViewer; eventId: Id<'events'>; eventName: string; stu
 
 /** Reads the same What's left items Home shows, so a row has the same owner and link as the Home item behind it. */
 function useWork(reader: TaskViewer, studentId: Id<'students'> | null): WhatsLeftItem[] {
-  const now = useNow()
-  const asOfDay = chicagoDateKey(now)
+  // A Student's query takes only the day, so it changes at Chicago midnight and not with each tick of the clock.
+  const asOfDay = chicagoDateKey(useNow())
   const student = useQuery(api.studentHome.summary, reader === 'student' ? { asOfDay } : 'skip')
-  const parent = useQuery(api.studentHome.parentSummary, reader === 'parent' && studentId ? { studentId, asOfDay, asOf: now } : 'skip')
+  // A Parent's query also takes a time, which moves only when the server's nextChangeAt passes (midnight at the latest).
+  const [boundaryAt, setBoundaryAt] = useBoundaryAt()
+  const loaded = useQuery(api.studentHome.parentSummary, reader === 'parent' && studentId ? { studentId, asOfDay: chicagoDateKey(boundaryAt), asOf: boundaryAt } : 'skip')
+  // While the answer for a new time loads, keep this student's last one, so the rows do not change for a moment.
+  const [kept, setKept] = useState(loaded)
+  if (loaded !== undefined && loaded !== kept) setKept(loaded)
+  const parent = loaded ?? (kept?.studentId === studentId ? kept : undefined)
+  useBoundaryWatch(boundaryAt, parent?.nextChangeAt, setBoundaryAt)
   return (reader === 'student' ? student : parent)?.whatsLeft ?? []
 }
 
