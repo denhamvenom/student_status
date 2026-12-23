@@ -3,7 +3,9 @@ import rateLimiter from "@convex-dev/rate-limiter/test";
 import { describe, expect, it } from "vitest";
 import { createTest as convexTest } from "../testUtils";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
+import { clockRowFor } from "../apps/timeclock/src/tapFlow";
 
 const modules = import.meta.glob("./**/*.ts");
 async function fixture() {
@@ -48,6 +50,12 @@ async function sessionFixture(f: Awaited<ReturnType<typeof fixture>>) {
   });
 }
 
+/** One student's live status, read as the kiosk reads it: a student without a row has no activity. */
+async function statusOf(f: Awaited<ReturnType<typeof fixture>>, sessionId: Id<"timeclockSessions">, studentId: Id<"students">) {
+  const { students } = await f.coach.query(api.timeclockRoster.clockActivity, { sessionId });
+  return clockRowFor(new Map(students.map(row => [row.studentId, row])), studentId);
+}
+
 describe("Timeclock roster and attendance boundary", () => {
   it("returns surname-sorted minimized names and only uses subteam for duplicates", async () => {
     const f = await fixture();
@@ -71,28 +79,27 @@ describe("Timeclock roster and attendance boundary", () => {
     expect(auditRows).toHaveLength(1);
     expect(auditRows[0].action).toBe("reviewStructuredName");
   });
-  it("exposes minimized reviewed-student status only to active operators in the active season", async () => {
+  it("exposes minimized clock status only to active operators in the active season", async () => {
     const f = await fixture();
     const sessions = await sessionFixture(f);
-    const status = await f.mentor.query(api.timeclockRoster.clockStatus, { sessionId: sessions.a });
-    expect(status).toMatchObject({ sessionId: sessions.a, state: "open", revision: 1 });
-    expect(status.students).toHaveLength(5);
-    expect(status.students.find(s => s.studentId === f.ids.unreviewed)).toBeUndefined();
-    expect(status.students.every(s => s.status === "no_activity" && s.activeSessionId === null && s.activeIntervalId === null && !s.hasConflict)).toBe(true);
+    expect(await f.mentor.query(api.timeclockRoster.clockActivity, { sessionId: sessions.a })).toEqual({ sessionId: sessions.a, state: "open", revision: 1, students: [] });
+    expect((await f.coach.mutation(api.timeclock.clockGroup, { sessionId: sessions.a, mode: "in", expectedRevision: 1, expected: [{ studentId: f.ids.z, intervalId: null }], key: "roster-minimized-001" })).ok).toBe(true);
+    const status = await f.mentor.query(api.timeclockRoster.clockActivity, { sessionId: sessions.a });
+    expect(status.students.map(s => s.studentId)).toEqual([f.ids.z]);
     expect(Object.keys(status.students[0]).sort()).toEqual(["activeIntervalId", "activeSessionId", "hasConflict", "status", "studentId"]);
     expect(JSON.stringify(status)).not.toContain("synthetic@example.invalid");
-    for (const denied of [f.student, f.parent, f.inactive, f.t]) await expect(denied.query(api.timeclockRoster.clockStatus, { sessionId: sessions.a })).rejects.toThrow();
+    for (const denied of [f.student, f.parent, f.inactive, f.t]) await expect(denied.query(api.timeclockRoster.clockActivity, { sessionId: sessions.a })).rejects.toThrow();
     const archivedSession = await f.t.run(async ctx => {
       const occurrence = await ctx.db.insert("timeclockOccurrences", { seasonId: f.ids.archived, source: "manual", sourceKey: "roster-archived", title: "Archive", allDay: false, scheduledStart: 0, scheduledEnd: 1000, cancelled: false, observedAt: 0, revision: 1, needsReview: false });
       return await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence, seasonId: f.ids.archived, state: "closed", scheduledStart: 0, scheduledEnd: 1000, effectiveEnd: 1000, extensionMs: 0, revision: 2, openedAt: 0, openedBy: f.ids.coach.id, closedAt: 1000, needsReview: false });
     });
-    await expect(f.coach.query(api.timeclockRoster.clockStatus, { sessionId: archivedSession })).rejects.toThrow("active season");
+    await expect(f.coach.query(api.timeclockRoster.clockActivity, { sessionId: archivedSession })).rejects.toThrow("active season");
   });
 
   it("distinguishes selected activity, prior checkout, and another event conflict", async () => {
     const f = await fixture();
     const sessions = await sessionFixture(f);
-    const row = async () => (await f.coach.query(api.timeclockRoster.clockStatus, { sessionId: sessions.a })).students.find(s => s.studentId === f.ids.z)!;
+    const row = () => statusOf(f, sessions.a, f.ids.z);
     expect((await row()).status).toBe("no_activity");
     expect((await f.coach.mutation(api.timeclock.clockGroup, { sessionId: sessions.a, mode: "in", expectedRevision: 1, expected: [{ studentId: f.ids.z, intervalId: null }], key: "roster-clock-in-001" })).ok).toBe(true);
     const inside = await row();
@@ -109,8 +116,7 @@ describe("Timeclock roster and attendance boundary", () => {
       expect((await f.coach.mutation(api.timeclock.clockGroup, { sessionId: sessions.a, mode: "transfer", expectedRevision: 1, expected: [{ studentId: f.ids.z, intervalId: conflict.activeIntervalId }], pin: "synthetic-roster-pin", key: "roster-transfer-01" })).ok).toBe(true);
     } finally { if (oldPin === undefined) delete process.env.TIMECLOCK_OPERATOR_PIN; else process.env.TIMECLOCK_OPERATOR_PIN = oldPin; }
     expect(await row()).toMatchObject({ status: "in", activeSessionId: sessions.a, hasConflict: false });
-    const other = await f.coach.query(api.timeclockRoster.clockStatus, { sessionId: sessions.b });
-    expect(other.students.find(s => s.studentId === f.ids.z)).toMatchObject({ status: "out", activeSessionId: sessions.a, hasConflict: true });
+    expect(await statusOf(f, sessions.b, f.ids.z)).toMatchObject({ status: "out", activeSessionId: sessions.a, hasConflict: true });
   });
 
   it("ignores stale pointers and closed sessions as active conflicts", async () => {
@@ -121,30 +127,33 @@ describe("Timeclock roster and attendance boundary", () => {
       await ctx.db.insert("timeclockStudentLocks", { studentId: f.ids.z, sessionId: sessions.a, intervalId: id });
       return id;
     });
-    const row = async () => (await f.coach.query(api.timeclockRoster.clockStatus, { sessionId: sessions.a })).students.find(s => s.studentId === f.ids.z)!;
+    const row = () => statusOf(f, sessions.a, f.ids.z);
     expect(await row()).toMatchObject({ status: "out", activeSessionId: null, activeIntervalId: null, hasConflict: false });
     await f.t.run(async ctx => { await ctx.db.patch(interval, { outAt: undefined }); await ctx.db.patch(sessions.a, { state: "closed", closedAt: 30 }); });
     expect(await row()).toMatchObject({ status: "out", activeSessionId: null, activeIntervalId: null, hasConflict: false });
   });
 
-  it("refreshes eligibility and rejects locks pointing at another student's visit", async () => {
+  it("rejects locks pointing at another student's visit, and the roster drops students who stop being eligible", async () => {
     const f = await fixture();
     const sessions = await sessionFixture(f);
-    const rows = async () => (await f.coach.query(api.timeclockRoster.clockStatus, { sessionId: sessions.a })).students;
-    const other = (await rows()).find(s => s.studentId !== f.ids.z)!.studentId;
+    // The kiosk shows activity only for students on `timeclockRoster.list`, so eligibility is checked there.
+    const roster = async () => (await f.coach.query(api.timeclockRoster.list, {})).students.map(s => s.studentId);
+    const other = (await roster()).find(id => id !== f.ids.z)!;
     await f.t.run(async ctx => {
       const intervalId = await ctx.db.insert("timeclockIntervals", { sessionId: sessions.a, studentId: other, inAt: 10, openedBy: f.ids.coach.id, openCommandKey: "wrong-owner", scheduleRevision: 1 });
       await ctx.db.insert("timeclockStudentLocks", { studentId: f.ids.z, sessionId: sessions.a, intervalId });
     });
-    expect((await rows()).find(s => s.studentId === f.ids.z)).toMatchObject({ status: "no_activity", activeSessionId: null, activeIntervalId: null, hasConflict: false });
+    expect(await statusOf(f, sessions.a, f.ids.z)).toMatchObject({ status: "no_activity", activeSessionId: null, activeIntervalId: null, hasConflict: false });
+    expect(await roster()).toContain(f.ids.z);
     await f.t.run(ctx => ctx.db.patch(f.ids.z, { active: false }));
-    expect((await rows()).find(s => s.studentId === f.ids.z)).toBeUndefined();
+    expect(await roster()).not.toContain(f.ids.z);
     await f.t.run(ctx => ctx.db.patch(f.ids.z, { active: true, structuredNameReviewed: false }));
-    expect((await rows()).find(s => s.studentId === f.ids.z)).toBeUndefined();
+    expect(await roster()).not.toContain(f.ids.z);
     await f.coach.mutation(api.timeclockRoster.reviewNames, { studentId: f.ids.z, firstName: "Zoe", lastName: "Zebra", reason: "Synthetic review" });
-    expect((await rows()).find(s => s.studentId === f.ids.z)?.status).toBe("no_activity");
+    expect(await roster()).toContain(f.ids.z);
+    expect((await statusOf(f, sessions.a, f.ids.z)).status).toBe("no_activity");
     await f.t.run(ctx => ctx.db.patch(f.ids.z, { seasonId: f.ids.archived }));
-    expect((await rows()).find(s => s.studentId === f.ids.z)).toBeUndefined();
+    expect(await roster()).not.toContain(f.ids.z);
   });
 
   it("keeps corrected attendance separate from operational clock status", async () => {
@@ -154,8 +163,7 @@ describe("Timeclock roster and attendance boundary", () => {
       await ctx.db.patch(sessions.a, { state: "closed", closedAt: Date.now() });
       await ctx.db.insert("timeclockCorrections", { sessionId: sessions.a, studentId: f.ids.z, kind: "add", inAt: 10, outAt: 70, reason: "Synthetic missing visit", actorId: f.ids.coach.id, at: 80, commandKey: "synthetic-correction" });
     });
-    const row = (await f.coach.query(api.timeclockRoster.clockStatus, { sessionId: sessions.a })).students.find(s => s.studentId === f.ids.z);
-    expect(row).toMatchObject({ status: "no_activity", activeSessionId: null, activeIntervalId: null, hasConflict: false });
+    expect(await statusOf(f, sessions.a, f.ids.z)).toMatchObject({ status: "no_activity", activeSessionId: null, activeIntervalId: null, hasConflict: false });
   });
 });
 
@@ -184,25 +192,30 @@ it.each([
     }
   });
   const sample = await f.coach.run(async ctx => {
-    const result = await ctx.runQuery(api.timeclockRoster.clockStatus, { sessionId: sessions.a });
+    const result = await ctx.runQuery(api.timeclockRoster.clockActivity, { sessionId: sessions.a });
     const metrics = await ctx.meta.getTransactionMetrics();
     return { count: result.students.length, documentsRead: metrics.documentsRead.used, bytesRead: metrics.bytesRead.used, databaseQueries: metrics.databaseQueries.used };
   });
-  expect(sample.count).toBe(size);
-  expect(sample.documentsRead).toBeLessThanOrEqual(4 * size + 12);
+  // Only students with activity come back. One document per latest visit and per active lock (plus the visit itself when the
+  // lock is in another event), whatever the number of past visits.
+  const listed = mode === "cold" ? 0 : size;
+  expect(sample.count).toBe(listed);
+  expect(sample.documentsRead).toBeLessThanOrEqual(3 * size + 12);
   expect(sample.databaseQueries).toBeLessThanOrEqual(3 * size + 8);
-  console.info("clockStatus synthetic", { size, history, mode, ...sample });
+  console.info("clockActivity synthetic", { size, history, mode, ...sample });
   await f.t.run(async ctx => {
     const locks = await ctx.db.query("timeclockStudentLocks").withIndex("by_sessionId", q => q.eq("sessionId", mode === "other" ? sessions.b : sessions.a)).take(501);
     for (const lock of locks) await ctx.db.patch(lock._id, { intervalId: undefined, sessionId: undefined });
   });
   const checkedOut = await f.coach.run(async ctx => {
-    const result = await ctx.runQuery(api.timeclockRoster.clockStatus, { sessionId: sessions.a });
+    const result = await ctx.runQuery(api.timeclockRoster.clockActivity, { sessionId: sessions.a });
     const metrics = await ctx.meta.getTransactionMetrics();
-    return { allExpected: result.students.every(s => s.status === (mode === "cold" ? "no_activity" : "out")), documentsRead: metrics.documentsRead.used, bytesRead: metrics.bytesRead.used, databaseQueries: metrics.databaseQueries.used };
+    return { count: result.students.length, allOut: result.students.every(s => s.status === "out"), documentsRead: metrics.documentsRead.used, bytesRead: metrics.bytesRead.used, databaseQueries: metrics.databaseQueries.used };
   });
-  expect(checkedOut.allExpected).toBe(true);
-  expect(checkedOut.documentsRead).toBeLessThanOrEqual(4 * size + 12);
+  // With the locks cleared, the selected event's visits (in "other" mode, its history) still list each student, as "out".
+  expect(checkedOut.count).toBe(listed);
+  expect(checkedOut.allOut).toBe(true);
+  expect(checkedOut.documentsRead).toBeLessThanOrEqual(size + 12);
   expect(checkedOut.databaseQueries).toBeLessThanOrEqual(3 * size + 8);
-  console.info("clockStatus checked out synthetic", { size, history, mode, ...checkedOut });
+  console.info("clockActivity checked out synthetic", { size, history, mode, ...checkedOut });
 }, 20_000);

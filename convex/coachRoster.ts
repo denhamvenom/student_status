@@ -3,7 +3,6 @@ import { ConvexError, v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { activeSeason, privateStudent, requireRole, viewer, type AppUser } from "./lib/access";
-import { boundedFinancePage } from "./financeAdmin";
 import { rosterRow, upcomingEvents } from "./lib/rosterReadiness";
 
 const nullableMoney = v.union(v.number(), v.null());
@@ -15,22 +14,12 @@ const permissionValidator = v.object({ state: v.union(v.literal("closed"), v.lit
 const rowValidator = v.object({ studentId: v.id("students"), name: v.string(), subteam: v.string(), travelTeam: v.boolean(), active: v.boolean(), profileRevision: v.number(), fundraiserConnected: v.boolean(), firstRegistrationState: v.union(v.literal("needsCompletion"),v.literal("awaitingVerification"),v.literal("verified")), account: accountValidator, balance: balanceValidator, nextEvent: eventValidator, readinessCoverage: v.union(v.literal("complete"), v.literal("unknown"), v.literal("notApplicable")), missingSummary: v.array(v.string()), permission: permissionValidator });
 const directoryRowValidator = v.object({studentId:v.id("students"), name:v.string(), lastName:v.string(), subteam:v.string(), travelTeam:v.boolean(), active:v.boolean(), connected:v.boolean(), grade:v.union(v.string(),v.null()), secondarySubteam:v.union(v.string(),v.null()), leadership:v.boolean()});
 
-/**
- * A bounded page of minimal roster data; the client completes these pages before sorting.
- * @deprecated Kept unchanged for copies of the app opened before the Team roster moved to `overview`; remove in a later PR.
- */
-export const directory = query({
-  args:{paginationOpts:paginationOptsValidator,active:v.optional(v.boolean())},
-  returns:paginationResultValidator(directoryRowValidator),
-  handler:async(ctx,args)=>rosterDirectoryFor(ctx,await viewer(ctx),args),
-});
-
 /** Most students one `overview` page holds, so a whole team (about 120) arrives in one request. Two reads per student. */
 export const OVERVIEW_PAGE_MAX=500;
 
 /**
- * The same light rows as `directory`, in pages of up to 500 instead of 100, so the Team roster knows every student after one
- * request. The screen then asks `rowsByIds` for the enriched rows, 20 ids per request, all at once.
+ * A bounded page of minimal roster data, up to 500 students, so the Team roster knows every student after one request.
+ * The screen then asks `rowsByIds` for the enriched rows, 20 ids per request, all at once.
  */
 export const overview = query({
   args:{paginationOpts:paginationOptsValidator,active:v.optional(v.boolean())},
@@ -61,7 +50,7 @@ export async function directoryRowFor(ctx:QueryCtx,student:Doc<"students">){
         secondarySubteam:student.secondarySubteam??null,leadership:student.leadership??false};
 }
 
-/** The enriched rows for up to 20 students (the Team roster asks for every 20 ids at once; replaces paging through `list`). */
+/** The enriched rows for up to 20 students (the Team roster asks for every 20 ids at once). */
 export const rowsByIds=query({
   args:{studentIds:v.array(v.id("students")),asOf:v.number()},returns:v.array(rowValidator),
   handler:async(ctx,args)=>{
@@ -85,25 +74,6 @@ export const nextTransition = query({
     const season = await activeSeason(ctx);
     const event = await ctx.db.query("events").withIndex("by_seasonId_and_startsAt", q => q.eq("seasonId", season._id).gte("startsAt", args.asOf)).first();
     return event ? event.startsAt + 1 : null;
-  },
-});
-
-/** @deprecated Kept unchanged for copies of the app opened before the Team roster moved to `overview` and `rowsByIds`; remove in a later PR. */
-export const list = query({
-  args: { paginationOpts: paginationOptsValidator, active: v.optional(v.boolean()), connection: v.optional(v.union(v.literal("all"), v.literal("connected"), v.literal("unconnected"))), asOf: v.number() },
-  returns: paginationResultValidator(rowValidator).extend({ seasonId: v.id("seasons") }),
-  handler: async (ctx, args) => {
-    requireRole(await viewer(ctx), "coach");
-    if (!Number.isFinite(args.asOf)) throw new ConvexError("The roster could not load. Reload the page and try again.");
-    const season = await activeSeason(ctx);
-    const students = args.connection === "unconnected"
-      ? ctx.db.query("students").withIndex("by_seasonId_and_active_and_userId", q => q.eq("seasonId", season._id).eq("active", args.active ?? true).eq("userId", undefined))
-      : args.connection === "connected"
-        ? ctx.db.query("students").withIndex("by_seasonId_and_active_and_userId", q => q.eq("seasonId", season._id).eq("active", args.active ?? true).gt("userId", undefined))
-        : ctx.db.query("students").withIndex("by_seasonId_and_active", q => q.eq("seasonId", season._id).eq("active", args.active ?? true));
-    const page = await students.paginate(boundedFinancePage(args.paginationOpts));
-    const upcoming = await upcomingEvents(ctx, season, args.asOf);
-    return { ...page, page: await Promise.all(page.page.map(student => rosterRow(ctx, student, upcoming))), seasonId: season._id };
   },
 });
 

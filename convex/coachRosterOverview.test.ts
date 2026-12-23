@@ -3,13 +3,11 @@ import { describe, expect, it } from "vitest";
 import { makeFunctionReference } from "convex/server";
 import { createTest } from "../testUtils";
 import schema from "./schema";
-import { countRequirements, matchesRequirement, type RequirementKey } from "../src/features/roster-bulk/roster-requirements";
+import { countRequirements } from "../src/features/roster-bulk/roster-requirements";
 import { chunkStudentIds } from "../src/lib/rosterLoad";
 
 const modules = import.meta.glob("./**/*.ts");
 const overview = makeFunctionReference<"query">("coachRoster:overview");
-const directory = makeFunctionReference<"query">("coachRoster:directory");
-const list = makeFunctionReference<"query">("coachRoster:list");
 const rowsByIds = makeFunctionReference<"query">("coachRoster:rowsByIds");
 const ASOF = 100;
 
@@ -45,37 +43,28 @@ async function fixture(count: number) {
   return { t, ids, coach: t.withIdentity({ subject: `${ids.coach.auth}|session` }) };
 }
 
-async function pageAll(run: (cursor: string | null) => Promise<{ page: Light[]; isDone: boolean; continueCursor: string }>) {
-  const rows: Light[] = [];
-  let cursor: string | null = null;
-  for (;;) {
-    const page = await run(cursor);
-    rows.push(...page.page);
-    if (page.isDone) return rows;
-    cursor = page.continueCursor;
-  }
-}
-
 describe("Team roster overview", () => {
-  it.each([[true], [false]])("lists the same students and fields as the paged directory (active: %s)", async active => {
+  it.each([[true], [false]])("lists every student of the season with the light fields only, in one page (active: %s)", async active => {
     const f = await fixture(30);
-    const old = await pageAll(cursor => f.coach.query(directory, { active, paginationOpts: { numItems: 7, cursor } }));
     const all = await f.coach.query(overview, { active, paginationOpts: { numItems: 500, cursor: null } });
     expect(all.isDone).toBe(true);
-    expect(all.page.length).toBeGreaterThan(0);
-    expect(all.page).toEqual(old);
-    expect(all.page[0]).not.toHaveProperty("email");
+    // The fixture's own rules: every ninth student is archived, every third has a sign-in, every fifth travels.
+    const expected = f.ids.students.map((studentId, index) => ({
+      studentId, name: `Synthetic ${index} Family${index % 7}`, lastName: `Family${index % 7}`, subteam: ["Mechanical", "Software", "CAD", ""][index % 4],
+      travelTeam: index % 5 === 0, active: index % 9 !== 8, connected: index % 3 === 0, grade: null, secondarySubteam: null, leadership: false,
+    })).filter(row => row.active === active);
+    expect(expected.length).toBeGreaterThan(0);
+    expect(all.page).toEqual(expected);
   });
 
   it.each([
     ["signed out", () => undefined],
     ["a Mentor", (f: Awaited<ReturnType<typeof fixture>>) => f.t.withIdentity({ subject: `${f.ids.mentor.auth}|session` })],
     ["a Student", (f: Awaited<ReturnType<typeof fixture>>) => f.t.withIdentity({ subject: `${f.ids.student.auth}|session` })],
-  ])("refuses %s, like coachRoster.list and rowsByIds", async (_, who) => {
+  ])("refuses %s, like rowsByIds", async (_, who) => {
     const f = await fixture(3);
     const viewer = who(f) ?? f.t;
     await expect(viewer.query(overview, { paginationOpts: { numItems: 20, cursor: null } })).rejects.toThrow();
-    await expect(viewer.query(list, { paginationOpts: { numItems: 20, cursor: null }, asOf: ASOF })).rejects.toThrow();
     await expect(viewer.query(rowsByIds, { studentIds: [f.ids.students[0]], asOf: ASOF })).rejects.toThrow();
   });
 
@@ -104,33 +93,25 @@ describe("Team roster overview", () => {
   });
 });
 
-describe("Team roster: enriched rows in chunks of 20 give the table and chips the same rows as paging `list`", () => {
+describe("Team roster: enriched rows in chunks of 20 give the table and chips every student once", () => {
   it.each([
-    ["all connections", "all"],
-    ["connected only", "connected"],
-    ["not connected only", "unconnected"],
-  ] as const)("50 students (45 active), %s", async (_, connection) => {
+    ["all connections", "all", 45],
+    ["connected only", "connected", 17],
+    ["not connected only", "unconnected", 28],
+  ] as const)("50 students (45 active), %s", async (_, connection, total) => {
     const f = await fixture(50);
     const light = (await f.coach.query(overview, { active: true, paginationOpts: { numItems: 500, cursor: null } })).page as Light[];
     const chunks = chunkStudentIds(light.map(row => row.studentId));
     expect(chunks.map(chunk => chunk.length)).toEqual([20, 20, 5]);
-    const byChunks = (await Promise.all(chunks.map(studentIds => f.coach.query(rowsByIds, { studentIds, asOf: ASOF })))).flat() as Enriched[];
-    const byPaging: Enriched[] = [];
-    for (let cursor: string | null = null;;) {
-      const page: { page: Enriched[]; isDone: boolean; continueCursor: string } = await f.coach.query(list, { active: true, connection: "all", asOf: ASOF, paginationOpts: { numItems: 20, cursor } });
-      byPaging.push(...page.page);
-      if (page.isDone) break;
-      cursor = page.continueCursor;
-    }
-    expect(byChunks).toEqual(byPaging);
+    const byChunks = (await Promise.all(chunks.map(studentIds => f.coach.query(rowsByIds, { studentIds, asOf: ASOF })))).flat() as (Enriched & { account: { linkage: string } })[];
+    expect(byChunks.map(row => row.studentId)).toEqual(light.map(row => row.studentId));
+    expect(byChunks.filter(row => row.account.linkage === "linked").map(row => row.studentId)).toEqual(light.filter(row => row.connected).map(row => row.studentId));
 
     // Counts the way the screen takes them: over the students that pass the connection filter.
     const shown = new Set(light.filter(row => connection === "all" || row.connected === (connection === "connected")).map(row => row.studentId));
-    const counts = countRequirements(byChunks.filter(row => shown.has(row.studentId)));
-    const expected = Object.fromEntries((["attention", "first", "permission", "balance", "missing"] as RequirementKey[]).map(key => [key, byPaging.filter(row => shown.has(row.studentId) && matchesRequirement(row, key)).length]));
-    expect(counts).toEqual(expected);
-    // A fixture where every count is zero would prove nothing (balance and permission stay zero here: they need a ready finance account and open signing).
-    expect(counts.first).toBeGreaterThan(0);
-    expect(counts.missing).toBeGreaterThan(0);
+    expect(shown.size).toBe(total);
+    // Nobody here is registered with FIRST or has a complete profile. "Attention" needs an event the student is on, and
+    // permission and balance need open signing and a ready finance account, so those stay zero.
+    expect(countRequirements(byChunks.filter(row => shown.has(row.studentId)))).toEqual({ attention: 0, first: total, permission: 0, balance: 0, missing: total });
   });
 });

@@ -8,25 +8,9 @@ const WAITING_SIGNUPS_MAX_EVENTS = 100;
 const WAITING_CAP = 100;
 
 /**
- * @deprecated Kept for open copies of the app that still ask once per event card. New code uses `waitingSignupsForEvents`, which
- * answers for up to 100 events in one request. Remove in a later release.
- */
-export const waitingSignups = query({
-  args: { eventId: v.id('events') }, returns: v.object({ count: v.number(), more: v.boolean() }),
-  handler: async (ctx, { eventId }) => {
-    const actor = await viewer(ctx); const season = await activeSeason(ctx);
-    if (!isCoachOrTravelLead(actor)) throw new ConvexError('Only a Coach or Travel Lead can see this summary.');
-    const event = await ctx.db.get(eventId);
-    if (!event || event.archived || event.seasonId !== season._id) throw new ConvexError('This event is no longer active. Reload to see current events.');
-    const rows = await ctx.db.query('participants').withIndex('by_eventId_and_status', q => q.eq('eventId', eventId).eq('status', 'pending')).take(101);
-    return { count: Math.min(rows.length, 100), more: rows.length > 100 };
-  },
-});
-
-/**
- * Pending sign-ups for up to 100 events at once, for the staff Events list. Same rules as `waitingSignups`: only a Coach or Travel
- * Lead may ask (anyone else gets the same refusal), and the count stops at 100 with `more` true. Only events with someone waiting
- * are returned; an event that is archived, missing or from another season is left out instead of failing the whole request.
+ * Pending sign-ups for up to 100 events at once, for the staff Events list. Only a Coach or Travel Lead may ask, and the count
+ * stops at 100 with `more` true. Only events with someone waiting are returned; an event that is archived, missing or from
+ * another season is left out instead of failing the whole request.
  */
 export const waitingSignupsForEvents = query({
   args: { eventIds: v.array(v.id('events')) },

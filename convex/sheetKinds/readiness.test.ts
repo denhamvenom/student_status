@@ -7,7 +7,8 @@ import { definition, readinessTabs, type ReadinessStudent } from "./readiness";
 import { missingProfileItems, needsAttention, permissionLabel, firstRegistrationLabel } from "../../src/lib/rosterRequirements";
 
 const modules = import.meta.glob("../**/*.ts");
-const roster = makeFunctionReference<"query">("coachRoster:list");
+const overview = makeFunctionReference<"query">("coachRoster:overview");
+const rowsByIds = makeFunctionReference<"query">("coachRoster:rowsByIds");
 const sheetPage = makeFunctionReference<"query">("sheetData/readiness:page");
 
 const base: ReadinessStudent = {
@@ -45,7 +46,7 @@ describe("readiness file", () => {
 });
 
 describe("readiness matches the Team roster", () => {
-  it("gives the same answers as coachRoster.list for the same students", async () => {
+  it("gives the same answers as the Team roster rows for the same students", async () => {
     const t = createTest(schema, modules);
     const ids = await t.run(async ctx => {
       const auth = await ctx.db.insert("users", { email: "synthetic-coach@example.invalid" });
@@ -59,7 +60,10 @@ describe("readiness matches the Team roster", () => {
       return { auth, season };
     });
     const asOf = 100;
-    const app = (await t.withIdentity({ subject: `${ids.auth}|session` }).query(roster, { paginationOpts: { numItems: 20, cursor: null }, asOf })).page;
+    // The two requests the Team roster screen makes: the light rows, then the full rows of those ids.
+    const coach = t.withIdentity({ subject: `${ids.auth}|session` });
+    const light = (await coach.query(overview, { paginationOpts: { numItems: 500, cursor: null } })).page;
+    const app = await coach.query(rowsByIds, { studentIds: light.map((row: { studentId: string }) => row.studentId), asOf });
     const sheet = await t.query(sheetPage, { seasonId: ids.season, cursor: null, asOf });
     expect(sheet.isDone).toBe(true);
     expect(sheet.rows.map((row: ReadinessStudent) => row.name).sort()).toEqual(["Synthetic One", "Synthetic Two"]);

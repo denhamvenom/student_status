@@ -42,7 +42,7 @@ export const list = query({
   },
 });
 
-const clockStatusReturns = v.object({
+const clockActivityReturns = v.object({
   sessionId: v.id("timeclockSessions"),
   state: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled")),
   revision: v.number(),
@@ -55,54 +55,6 @@ const clockStatusReturns = v.object({
   })),
 });
 
-/**
- * @deprecated Use `clockActivity` (reads only activity, not every season student). Kept unchanged for kiosks that
- * still run an older bundle until they reload; remove no sooner than a week after the release that adds clockActivity.
- */
-export const clockStatus = query({
-  args: { sessionId: v.id("timeclockSessions") },
-  returns: clockStatusReturns,
-  handler: async (ctx, args) => {
-    await timeclockOperator(ctx);
-    const season = await activeSeason(ctx);
-    const session = await ctx.db.get(args.sessionId);
-    if (!session || session.seasonId !== season._id) throw new ConvexError("Timeclock session unavailable in active season.");
-    const all = await ctx.db.query("students").withIndex("by_seasonId", q => q.eq("seasonId", season._id)).take(501);
-    if (all.length > 500) throw new ConvexError("Roster exceeds the supported 500-record season; narrow the roster before operating.");
-    const reviewed = all.filter(s => s.active && s.structuredNameReviewed && s.firstName?.trim() && s.lastName?.trim());
-    // Share session reads across student locks, including the selected session
-    // already validated above. Keep this cache local to this query transaction.
-    const sessions = new Map<Id<"timeclockSessions">, Promise<Doc<"timeclockSessions"> | null>>([
-      [session._id, Promise.resolve(session)],
-    ]);
-    const readSession = (id: Id<"timeclockSessions">) => {
-      let pending = sessions.get(id);
-      if (!pending) { pending = ctx.db.get(id); sessions.set(id, pending); }
-      return pending;
-    };
-    const students = await Promise.all(reviewed.map(async student => {
-      const lock = await ctx.db.query("timeclockStudentLocks").withIndex("by_studentId", q => q.eq("studentId", student._id)).unique();
-      let activeSessionId = null;
-      let activeIntervalId = null;
-      if (lock?.sessionId && lock.intervalId) {
-        const [activeSession, activeInterval] = await Promise.all([readSession(lock.sessionId), ctx.db.get(lock.intervalId)]);
-        if (activeSession?.state === "open" && activeSession.seasonId === season._id && activeInterval?.outAt === undefined && activeInterval?.studentId === student._id && activeInterval?.sessionId === activeSession._id) {
-          activeSessionId = activeSession._id;
-          activeIntervalId = activeInterval._id;
-        }
-      }
-      // Console status reflects original operational visits. Corrections affect
-      // Coach attendance summaries, not the current clock button state.
-      const inSelected = session.state === "open" && activeSessionId === session._id;
-      // A validated active selected visit proves activity. Other states still
-      // need only the first indexed original visit, regardless of history size.
-      const selectedHistory = inSelected ? null : await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", student._id)).first();
-      return { studentId: student._id, status: inSelected ? "in" as const : selectedHistory ? "out" as const : "no_activity" as const, activeSessionId, activeIntervalId, hasConflict: activeSessionId !== null && activeSessionId !== session._id };
-    }));
-    return { sessionId: session._id, state: session.state, revision: session.revision, students };
-  },
-});
-
 /** Open sessions checked for "in another event" flags. A season has a handful; the today view uses the same bound. */
 const ACTIVITY_OPEN_SESSION_LIMIT = 100;
 
@@ -111,9 +63,9 @@ const ACTIVITY_OPEN_SESSION_LIMIT = 100;
  *
  * `students` lists only students with an original visit in the selected session or a consistent open visit in an
  * open session of the active season. A student who is not listed has status "no_activity", no active visit and no
- * conflict. For every listed student the values equal clockStatus. Rows can include students that are not on the
- * operator roster (inactive or unreviewed); the kiosk joins rows to `timeclockRoster.list` by studentId and ignores
- * the rest, which gives exactly the clockStatus view. Same access checks and return shape as clockStatus.
+ * conflict. Rows can include students that are not on the operator roster (inactive or unreviewed); the kiosk joins
+ * rows to `timeclockRoster.list` by studentId and ignores the rest. Status follows the original clock visits;
+ * Coach corrections change attendance summaries, not this.
  *
  * Cost: one document per student with a visit in the selected session (a descending skip scan reads only each
  * student's latest visit), one per student currently clocked in anywhere, plus the open sessions. It does not grow
@@ -121,7 +73,7 @@ const ACTIVITY_OPEN_SESSION_LIMIT = 100;
  */
 export const clockActivity = query({
   args: { sessionId: v.id("timeclockSessions") },
-  returns: clockStatusReturns,
+  returns: clockActivityReturns,
   handler: async (ctx, args) => {
     await timeclockOperator(ctx);
     const season = await activeSeason(ctx);

@@ -344,10 +344,14 @@ const consoleStatusResult = v.object({ revision: v.number(), selectedSessionId: 
 /**
  * The console's selected open session. `session.title` (the occurrence title) was added so an active kiosk does not
  * subscribe to todayEvents just for the heading; it is optional in the validator so the return stays a superset of
- * the earlier shape. `activityStatus: true` tells the kiosk this backend has `timeclockRoster.clockActivity`; a kiosk
- * bundle published before the backend deploy sees no field and keeps using clockStatus. `canEndEvent: true` works the
- * same way for `timeclock.endEvent`: it is present only for a Coach with an open selected session, so the End event
- * button never appears before the backend can answer it. The mutation checks the role itself.
+ * the earlier shape.
+ *
+ * `activityStatus: true` must stay: VenomTime copies already open read it to choose `timeclockRoster.clockActivity`,
+ * and without it they would call a status function that no longer exists. Current VenomTime does not read it.
+ *
+ * `canEndEvent: true` tells the kiosk this backend has `timeclock.endEvent`: it is present only for a Coach with an
+ * open selected session, so the End event button never appears before the backend can answer it. The mutation checks
+ * the role itself.
  */
 export const consoleStatus = query({
   args: { profileId: v.string() }, returns: consoleStatusResult,
