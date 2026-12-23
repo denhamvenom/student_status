@@ -5,12 +5,12 @@ import rateLimiter from "@convex-dev/rate-limiter/test";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { exportPKCS8, generateKeyPair } from "jose";
-import { api } from "../_generated/api";
+import { api, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import schema from "../schema";
 import { driveSearchTerms, driveSearchText, INDEX_REFRESHES_PER_HOUR, libraryError } from "../lib/mediaLibrary";
 import { HOUR_MS } from "../lib/mediaUpload";
-import { FAKE_DRIVE, FakeDrive } from "../../testDriveFake";
+import { driveError, FAKE_DRIVE, FakeDrive } from "../../testDriveFake";
 import { cameraJpeg } from "../../testImageBytes";
 import { driveSourceRemoved } from "./driveIndex";
 
@@ -125,7 +125,7 @@ describe("searchIndex", () => {
     await add(f, "robot-old.jpg", { removed: true });
     const search = async (text: string, extra: object = {}) => names(await f.editor.query(api.media.library.searchIndex, { ...page(), text, ...extra })).sort();
     expect(await search("2034")).toEqual(["IMG_2034.jpg"]);
-    expect(await search("IMG_2034.jpg")).toEqual(["IMG_2034.jpg"]);
+    for (const typed of ["IMG_2034.jpg", "IMG2034", "img2034", "IMG2034.jpg", "img 2034"]) expect(await search(typed)).toEqual(["IMG_2034.jpg"]);
     expect(await search("robot")).toEqual(["RobotReveal.jpg", "robot-lift.mp4"]);
     expect(await search("REVEAL")).toEqual(["RobotReveal.jpg"]);
     expect(await search("kickoff")).toEqual(["RobotReveal.jpg"]);
@@ -134,10 +134,17 @@ describe("searchIndex", () => {
     expect(await search("robot", { folderId: EVENTS, kind: "video" })).toEqual([]);
   });
 
-  it.each(["", "   ", "-- / __", "x".repeat(5000)])("copes with odd text (%#)", async text => {
+  it.each(["", "   ", "-- / __", "x".repeat(5000), "\ud83d", `${"y".repeat(499)}🤖`, `${"z ".repeat(49)}zz🤖🤖`])("copes with odd text (%#)", async text => {
     const f = await fixture();
     await add(f, "a.jpg");
     expect(await f.editor.query(api.media.library.searchIndex, { ...page(), text })).toMatchObject({ page: [], isDone: true });
+  });
+
+  it("never searches for half a character, whatever is typed and wherever it is cut", () => {
+    for (const before of [0, 97, 98, 99, 100, 498, 499, 500]) for (const text of [`${"a".repeat(before)}\u{20000}\u{20000}\u{20000}`, `${"a ".repeat(before)}\ud840 \udc00b`, `${"a".repeat(before)}\ud840b`]) {
+      expect(driveSearchTerms(text)).not.toMatch(/\p{Surrogate}/u);
+      expect(driveSearchText(text, text)).not.toMatch(/\p{Surrogate}/u);
+    }
   });
 
   it("cuts names into words the way people look for them", () => {
@@ -145,6 +152,7 @@ describe("searchIndex", () => {
     expect(driveSearchText("RobotReveal.jpg", "FRCTeam 2026kickoff").split(" ")).toEqual(expect.arrayContaining(["robotreveal", "robot", "reveal", "frc", "team", "2026", "kickoff"]));
     expect(driveSearchText("a.jpg", "")).toBe("a");
     expect(driveSearchTerms("  Robot_Reveal.jpg ")).toBe("robot reveal");
+    expect(driveSearchTerms("IMG2034")).toBe("img2034 img 2034");
     expect(driveSearchTerms("word ".repeat(500)).length).toBeLessThanOrEqual(100);
     expect(driveSearchText(Array.from({ length: 900 }, (_, at) => `w${at}`).join(" "), "").split(" ").length).toBeLessThanOrEqual(200);
   });
@@ -157,7 +165,47 @@ describe("folders", () => {
     await add(f, "a.jpg");
     await add(f, "b.jpg", DAY_ONE);
     await add(f, "gone.jpg", { folderId: EMPTY, removed: true });
-    expect(await f.editor.query(api.media.library.folders, {})).toEqual([{ folderId: TOP, name: "", path: "" }, { folderId: DAY, name: "Day 1", path: "Events / Day 1" }]);
+    expect(await f.editor.query(api.media.library.folders, {})).toEqual([{ folderId: "top", name: "", path: "" }, { folderId: DAY, name: "Day 1", path: "Events / Day 1" }]);
+  });
+});
+
+describe("the library's own top folder", () => {
+  it.each(["test", "team"])("is called top everywhere in scope %s, so the Shared Drive's id is never given out", async scope => {
+    vi.stubEnv("MEDIA_DRIVE_SCOPE", scope);
+    vi.stubEnv("MEDIA_DRIVE_TEAM_CLOUD_URL", FAKE_DRIVE.cloudUrl);
+    const topId = scope === "team" ? driveId : TOP;
+    const f = await fixture();
+    await addFolder(f, topId, "");
+    await addFolder(f, DAY, "Events / Day 1");
+    await add(f, "robot.jpg", { folderId: topId });
+    await add(f, "robot.mp4", { ...DAY_ONE, ...VIDEO });
+    const { library } = api.media;
+    const answers = [
+      await f.editor.query(library.browseIndex, page()), await f.editor.query(library.searchIndex, { ...page(), text: "robot" }), await f.editor.query(library.folders, {}), await f.editor.query(library.indexStatus, {}),
+      await f.editor.query(library.browseIndex, { ...page(), folderId: "top" }), await f.editor.query(library.searchIndex, { ...page(), text: "robot", folderId: "top" }),
+    ] as const;
+    expect(JSON.stringify(answers)).not.toContain(topId);
+    expect(JSON.stringify(answers)).not.toContain(driveId);
+    expect(answers[0].page.map(file => file.folderId).sort()).toEqual([DAY, "top"].sort());
+    expect(answers[2].map(folder => folder.folderId)).toEqual(["top", DAY]);
+    expect([names(answers[4]), names(answers[5])]).toEqual([["robot.jpg"], ["robot.jpg"]]);
+    expect(names(await f.editor.query(library.browseIndex, { ...page(), folderId: "top", kind: "video" }))).toEqual([]);
+  });
+});
+
+describe("while Drive is not set up", () => {
+  it.each(["MEDIA_DRIVE_ID", "MEDIA_DRIVE_SA_KEY", "MEDIA_DRIVE_SCOPE"])("without %s nothing is listed, found or named, although the index still holds it", async name => {
+    const f = await fixture();
+    await addFolder(f, DAY, "Events / Day 1");
+    await add(f, "robot.jpg", DAY_ONE);
+    vi.stubEnv(name, "");
+    const { library } = api.media;
+    const empty = { page: [], isDone: true, continueCursor: "" };
+    expect(await f.editor.query(library.browseIndex, page())).toEqual(empty);
+    expect(await f.editor.query(library.browseIndex, { ...page(), folderId: DAY, kind: "image" })).toEqual(empty);
+    expect(await f.editor.query(library.searchIndex, { ...page(), text: "robot" })).toEqual(empty);
+    expect(await f.editor.query(library.folders, {})).toEqual([]);
+    expect(await f.editor.query(library.indexStatus, {})).toEqual({ state: "off" });
   });
 });
 
@@ -175,7 +223,7 @@ describe("indexStatus and refreshIndex", () => {
     const ready = await status(f);
     expect(ready).toEqual({ state: "ready", updatedAt: expect.any(Number), updating: false, failed: false, folderUnavailable: false });
     expect(names(await f.editor.query(api.media.library.browseIndex, page()))).toEqual(["kickoff.jpg"]);
-    expect(await f.editor.query(api.media.library.folders, {})).toEqual([{ folderId: TOP, name: "", path: "" }]);
+    expect(await f.editor.query(api.media.library.folders, {})).toEqual([{ folderId: "top", name: "", path: "" }]);
   });
 
   it("say when the last update failed, and when the folder itself cannot be opened", async () => {
@@ -191,6 +239,24 @@ describe("indexStatus and refreshIndex", () => {
     await finish(f);
     expect(await status(f)).toMatchObject({ state: "ready", failed: true, folderUnavailable: true });
     expect(names(await f.editor.query(api.media.library.browseIndex, page()))).toEqual([]);
+  });
+
+  it("say that the library cannot be opened when Google has refused the sign-in for a day, until it is good again", async () => {
+    const f = await fixture();
+    await refresh(f);
+    await finish(f);
+    drive.inject(request => request.kind === "token", () => driveError(400, "invalid_grant"), 1_000);
+    const poll = async (ms: number) => { vi.setSystemTime(Date.now() + ms); await f.t.mutation(internal.media.driveIndex.poll, {}); await finish(f); };
+    await poll(0);
+    expect(await status(f)).toMatchObject({ state: "ready", failed: true, folderUnavailable: false });
+    expect(names(await f.editor.query(api.media.library.browseIndex, page()))).toEqual(["kickoff.jpg"]);
+    await poll(24 * HOUR_MS);
+    expect(await status(f)).toEqual({ state: "notIndexed", updating: false, failed: true, folderUnavailable: true });
+    expect(names(await f.editor.query(api.media.library.browseIndex, page()))).toEqual([]);
+    drive.calm();
+    await poll(HOUR_MS);
+    expect(await status(f)).toMatchObject({ state: "ready", failed: false, folderUnavailable: false });
+    expect(names(await f.editor.query(api.media.library.browseIndex, page()))).toEqual(["kickoff.jpg"]);
   });
 
   it("read the whole folder again, also what the changes did not say", async () => {

@@ -1,7 +1,7 @@
 import { ConvexError } from "convex/values";
 import { CANVAS_JPEG_MAX_BYTES } from "./mediaSpec";
 import { searchTerms } from "./mediaFields";
-import { MAX_NAME_LENGTH, uploadMessage, visibleText } from "./mediaUpload";
+import { cutText, MAX_NAME_LENGTH, uploadMessage, visibleText } from "./mediaUpload";
 import type { MediaAssetErrorCode, MediaVariantTarget } from "./mediaValidators";
 
 // Rules and messages for the team Drive library (IMPLEMENTATION.md 6.2, 6.3, 3.5). Pure: no database, no Drive, no R2.
@@ -73,11 +73,22 @@ export const INDEX_RUN_BUDGET_MS = 4 * MINUTE_MS;
 export const INDEX_RUN_LIMIT_MS = 8 * MINUTE_MS;
 /** Runs in a row before a sync ends and leaves the rest to the next timer. Its progress is saved. */
 export const MAX_INDEX_RUNS = 60;
-/** Bounds of one full walk. A walk that meets one hides nothing and records why. */
+/** Bounds of one full walk. A walk that meets one is not complete: it records why, and is done again later. */
 export const MAX_INDEX_FOLDERS = 1_000;
 export const MAX_FOLDER_PAGES = 200;
 /** Tries at one folder, over several runs when the connection fails, before the walk goes on without it. */
 export const MAX_FOLDER_TRIES = 3;
+/**
+ * Files looked up one by one in a walk that is not complete. The ones looked at longest ago come first, so a library that can never be walked to
+ * its end still gets round to every file.
+ */
+export const MAX_UNMET_LOOKS = 1_000;
+/** Updates in a row in which the changes feed could not be read, before its cursor is given up like one that Drive refuses. */
+export const MAX_FEED_TRIES = 3;
+/** A cursor refused again within this time waits longer each time before the full walk that replaces it. Longer than the longest wait. */
+export const CURSOR_MEMORY_MS = 24 * 60 * MINUTE_MS;
+/** Google has refused the sign-in on every update for this long: the library is taken down like one that is switched off. */
+export const SIGN_IN_GRACE_MS = 24 * 60 * MINUTE_MS;
 /** Rows changed in one go when many are hidden, cleared or deleted. */
 export const INDEX_BATCH = 100;
 /** Files looked up in Drive for one batch, and how many at the same time. */
@@ -96,25 +107,29 @@ export const PURGE_AFTER_MS = 7 * 24 * 60 * MINUTE_MS;
 
 /** The wait after the `tries`-th try at a preview that Google has not made yet: 10 minutes, doubling. */
 export const previewWaitMs = (tries: number) => 10 * MINUTE_MS * 2 ** (tries - 1);
+/** The wait before asking for the preview of a new version: until then Google may still hand out the old picture. */
+export const NEW_VERSION_WAIT_MS = 10 * MINUTE_MS;
 /** The wait before a full walk that could not take in everything is done again: 10 minutes, doubling, at most 6 hours. */
 export const walkWaitMs = (failures: number) => Math.min(10 * MINUTE_MS * 2 ** (failures - 1), 6 * 60 * MINUTE_MS);
 
 /** Folder names from the top as one line, for people. Empty for the top itself. */
 export const folderPathText = (names: readonly string[]) => names.map(cleanFolderName).join(" / ");
-export const cleanFolderName = (raw: string) => Array.from(visibleText(raw) || "Untitled folder").slice(0, MAX_NAME_LENGTH).join("");
+export const cleanFolderName = (raw: string) => cutText(visibleText(raw) || "Untitled folder", MAX_NAME_LENGTH);
 
 const wordsOf = (text: string) => text.normalize("NFKC").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
 /** Where a word that is really several is cut: robot|Reveal, FRC|Team, IMG|2034, 2026|kickoff. */
 const INNER_WORDS = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/u;
 const MAX_SEARCH_WORDS = 200;
+/** Each word whole and in its parts, once. */
+const withParts = (words: readonly string[]) => [...new Set(words.flatMap(word => [word, ...word.split(INNER_WORDS)]).map(word => word.toLowerCase()))];
 
 /** What a file is found by: the words of its name (without the ending) and of its folders, whole and cut into their parts. */
 export function driveSearchText(name: string, folderPath: string): string {
   const words = [...wordsOf(name.replace(/\.(jpe?g|png|mp4|mov)$/i, "")), ...wordsOf(folderPath)];
-  return [...new Set(words.flatMap(word => [word, ...word.split(INNER_WORDS)]).map(word => word.toLowerCase()))].slice(0, MAX_SEARCH_WORDS).join(" ");
+  return withParts(words).slice(0, MAX_SEARCH_WORDS).join(" ");
 }
 /** What a person typed, cut the same way and capped. Empty when there is nothing to search for. */
-export const driveSearchTerms = (text: string) => searchTerms(wordsOf(text.slice(0, 500).replace(/\.(jpe?g|png|mp4|mov)\s*$/i, "")).join(" "));
+export const driveSearchTerms = (text: string) => searchTerms(withParts(wordsOf(cutText(text, 500).replace(/\.(jpe?g|png|mp4|mov)\s*$/i, ""))).join(" "));
 
 export type ImageTarget = Extract<MediaVariantTarget, "ig_feed" | "ig_story" | "fb_photo" | "fb_story">;
 export const isImageTarget = (target: MediaVariantTarget): target is ImageTarget =>

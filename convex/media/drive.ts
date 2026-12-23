@@ -46,7 +46,8 @@ const MESSAGES: Record<DriveCode, string> = {
 };
 
 export class DriveFailure extends Error {
-  constructor(readonly code: DriveCode) {
+  /** `signInRefused`: with `drive_off`, Google refused this account's sign-in or its key cannot be read. Never set for a connection or an answer that makes no sense. */
+  constructor(readonly code: DriveCode, readonly signInRefused = false) {
     super(MESSAGES[code]);
     this.name = "DriveFailure";
   }
@@ -92,6 +93,12 @@ export function loadDriveConfig(source: DriveEnvSource): DriveConfig {
 export function driveConfigured(source: DriveEnvSource): boolean {
   try { loadDriveConfig(source); return true; } catch { return false; }
 }
+
+/** The id of the library's own top folder, or null when Drive is not set up here. In scope "team" it is the drive's id, which never goes to a client. */
+export function libraryTopId(source: DriveEnvSource): string | null {
+  try { return topIdOf(loadDriveConfig(source)); } catch { return null; }
+}
+const topIdOf = (config: DriveConfig) => (config.scope === "test" ? config.testFolderId : config.driveId);
 
 // ---------- The client ----------
 
@@ -217,12 +224,12 @@ function parseToken(value: unknown): string | null {
   return value;
 }
 
-/** Google's preview address, asked for at 400 pixels. Null unless it is https on Google's picture host: the token goes with this request. */
+/** Google's preview address, asked for at 400 pixels. Null unless it is https on one of Google's picture hosts (lh3 and its like): the token goes with this request. */
 function thumbnailUrl(link: string): string | null {
   let url: URL;
   try { url = new URL(link.replace(/=s\d+$/, "=s400")); } catch { return null; }
   const { protocol, hostname, port, username, password } = url;
-  return protocol === "https:" && hostname.endsWith(".googleusercontent.com") && !port && !username && !password ? url.href : null;
+  return protocol === "https:" && /^lh\d+\.googleusercontent\.com$/.test(hostname) && !port && !username && !password ? url.href : null;
 }
 
 /** Settles with `promise`, or fails as soon as `signal` aborts, so a call that never answers cannot hold the caller. */
@@ -266,9 +273,10 @@ async function refusalReasons(response: Response): Promise<unknown[]> {
 
 /**
  * What a refusal means. `index` is a file, folder or list looked up for the library index, which hides rows on a refusal and so has to know a real
- * one. `other` is a call whose refusal says nothing about a file: the changes feed and the previews.
+ * one. `other` is a call whose refusal says nothing about a file: the changes feed. `picture` is a preview, on another host: its refusal says
+ * nothing about our sign-in either.
  */
-type CallKind = "metadata" | "media" | "index" | "other";
+type CallKind = "metadata" | "media" | "index" | "other" | "picture";
 /** `alsoRead`: a status that `read` handles itself, besides the normal one. */
 type CallOptions = { tries?: number; timeoutMs?: number; alsoRead?: (status: number) => boolean };
 const RATE_LIMITS: unknown[] = ["rateLimitExceeded", "userRateLimitExceeded"];
@@ -281,7 +289,7 @@ const ABOUT_ACCESS: unknown[] = ["insufficientFilePermissions", "teamDriveMember
 async function failureFor(response: Response, kind: CallKind): Promise<DriveFailure> {
   const { status } = response;
   if (status === 429 || status >= 500) return new DriveFailure("network");
-  if (status === 401) return new DriveFailure("drive_off");
+  if (status === 401) return kind === "picture" ? new DriveFailure("unknown") : new DriveFailure("drive_off", true);
   const reasons = status === 403 ? await refusalReasons(response) : [];
   if (reasons.some(reason => RATE_LIMITS.includes(reason))) return new DriveFailure("network");
   if (kind === "index" && status === 403 && !(reasons.length > 0 && reasons.every(reason => ABOUT_ACCESS.includes(reason)))) return new DriveFailure("unknown");
@@ -291,8 +299,9 @@ async function failureFor(response: Response, kind: CallKind): Promise<DriveFail
 
 /** A bad key or a refused sign-in turns Drive off; only a transport problem or a busy Google is worth another try later. */
 function tokenFailure(error: unknown): DriveFailure {
-  if (error instanceof GoogleKeyError || error instanceof SyntaxError) return new DriveFailure("drive_off");
-  if (error instanceof GoogleTokenError) return new DriveFailure(error.status === 429 || error.status >= 500 ? "network" : "drive_off");
+  if (error instanceof GoogleKeyError) return new DriveFailure("drive_off", true);
+  if (error instanceof SyntaxError) return new DriveFailure("drive_off");
+  if (error instanceof GoogleTokenError) return error.status === 429 || error.status >= 500 ? new DriveFailure("network") : new DriveFailure("drive_off", error.status >= 400 && error.status !== 408);
   return new DriveFailure("network");
 }
 
@@ -304,7 +313,7 @@ export function createDriveClient(config: DriveConfig, deps: DriveDeps = {}): Dr
   const openedFolders = new WeakSet<DriveFolder>();
   /** Every entry handed out, with its preview link. */
   const entryLinks = new WeakMap<DriveEntry, string | null>();
-  const rootId = config.scope === "test" ? config.testFolderId : config.driveId;
+  const rootId = topIdOf(config);
   let token: Promise<string> | null = null;
 
   /** One try, including reading the answer, under its own time limit. */
@@ -377,6 +386,8 @@ export function createDriveClient(config: DriveConfig, deps: DriveDeps = {}): Dr
   }
 
   const inDrive = (item: Metadata) => item.driveId === config.driveId && !item.trashed;
+  /** The drive's own top folder, which Google may describe without a `driveId`: its id is the drive's id. Only `openFolder` asks. */
+  const isDriveTop = (item: Metadata) => config.scope === "team" && item.id === config.driveId && item.driveId === null && !item.trashed;
 
   /**
    * Walks the parents, live, up to the test folder or the drive root. Anything that cannot be followed with certainty (no parent or several, a
@@ -448,7 +459,7 @@ export function createDriveClient(config: DriveConfig, deps: DriveDeps = {}): Dr
     },
     async openFolder(folderId, signal) {
       const item = await metadata(folderId, signal, "index");
-      if (!inDrive(item) || item.mimeType !== FOLDER_TYPE) throw new DriveFailure("not_in_library");
+      if (!(inDrive(item) || isDriveTop(item)) || item.mimeType !== FOLDER_TYPE) throw new DriveFailure("not_in_library");
       const path = folderId === rootId ? [] : [...await requireInScope(item, signal, "index"), item.name];
       const folder: DriveFolder = Object.freeze({ id: item.id, path: Object.freeze(path) });
       openedFolders.add(folder);
@@ -507,7 +518,7 @@ export function createDriveClient(config: DriveConfig, deps: DriveDeps = {}): Dr
       if (link === null || !entry.hasThumbnail) return null;
       const url = thumbnailUrl(link);
       if (!url) throw new DriveFailure("unknown");
-      return get(url, {}, signal, "other", async response => {
+      return get(url, {}, signal, "picture", async response => {
         const bytes = await readCapped(response, THUMBNAIL_MAX_BYTES);
         if (!bytes) throw new DriveFailure("unknown");
         return bytes.slice();

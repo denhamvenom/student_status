@@ -3,9 +3,12 @@
 import { APP0, APP2, checkCanvasJpeg, EOI, isAppOrComment, isColourProfile, plausible, pngSize, scanEnd, segmentAt, SOI, SOS, startsWith, uint32 } from "./mediaSpec";
 
 export const THUMBNAIL_MAX_BYTES = 200_000;
+/** Pixels a side. We ask Google for 400, so anything much larger is not a preview, and would cost every screen that shows it. */
+export const THUMBNAIL_MAX_SIDE = 1_024;
 export type CleanThumbnail = { ok: true; bytes: Uint8Array; mimeType: "image/jpeg" | "image/png"; width: number; height: number } | { ok: false };
 
 const refused = { ok: false } as const;
+const small = ({ width, height }: { width: number; height: number }) => width <= THUMBNAIL_MAX_SIDE && height <= THUMBNAIL_MAX_SIDE;
 
 function join(parts: readonly Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
@@ -130,13 +133,13 @@ export function cleanThumbnail(bytes: Uint8Array): CleanThumbnail {
     const clean = rebuildJpeg(bytes);
     if (!clean || clean.length > THUMBNAIL_MAX_BYTES) return refused;
     const check = checkCanvasJpeg(clean);
-    return check.ok ? { ok: true, bytes: clean, mimeType: "image/jpeg", width: check.width, height: check.height } : refused;
+    return check.ok && small(check) ? { ok: true, bytes: clean, mimeType: "image/jpeg", width: check.width, height: check.height } : refused;
   }
   if (startsWith(bytes, PNG_SIGNATURE)) {
     const clean = rebuildPng(bytes);
     if (!clean || clean.length > THUMBNAIL_MAX_BYTES || !onlyKeptChunks(clean)) return refused;
     const size = pngSize(clean);
-    return size && plausible(size) ? { ok: true, bytes: clean, mimeType: "image/png", width: size.width, height: size.height } : refused;
+    return size && plausible(size) && small(size) ? { ok: true, bytes: clean, mimeType: "image/png", width: size.width, height: size.height } : refused;
   }
   return refused;
 }

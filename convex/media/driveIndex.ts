@@ -4,9 +4,9 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { env, internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { cleanThumbnail } from "../lib/driveThumbnail";
 import {
-  cleanFolderName, driveSearchText, folderPathText, INDEX_BATCH, INDEX_LEASE_MS, INDEX_RUN_BUDGET_MS, INDEX_RUN_LIMIT_MS, isSourceType, LOOK_BATCH, LOOKS_AT_ONCE,
-  MAX_FOLDER_PAGES, MAX_FOLDER_TRIES, MAX_INDEX_FOLDERS, MAX_INDEX_RUNS, MAX_LOOK_FAILURES, MAX_PREVIEW_TRIES, PREVIEW_RETRIES_PER_RUN, previewWaitMs, PURGE_AFTER_MS,
-  sourceKind, walkWaitMs,
+  cleanFolderName, CURSOR_MEMORY_MS, driveSearchText, folderPathText, INDEX_BATCH, INDEX_LEASE_MS, INDEX_RUN_BUDGET_MS, INDEX_RUN_LIMIT_MS, isSourceType, LOOK_BATCH,
+  LOOKS_AT_ONCE, MAX_FEED_TRIES, MAX_FOLDER_PAGES, MAX_FOLDER_TRIES, MAX_INDEX_FOLDERS, MAX_INDEX_RUNS, MAX_LOOK_FAILURES, MAX_PREVIEW_TRIES, MAX_UNMET_LOOKS, NEW_VERSION_WAIT_MS,
+  PREVIEW_RETRIES_PER_RUN, previewWaitMs, PURGE_AFTER_MS, SIGN_IN_GRACE_MS, sourceKind, walkWaitMs,
 } from "../lib/mediaLibrary";
 import { cleanAssetName } from "../lib/mediaUpload";
 import { driveIndexErrorCodeValidator, mediaMimeTypeValidator, type DriveIndexErrorCode, type MediaRole } from "../lib/mediaValidators";
@@ -17,19 +17,26 @@ import { driveConfigured, DriveFailure, driveFromEnv, MAX_ANCESTRY_LEVELS, type 
 //
 // - `poll` (10 minutes) reads the changes feed from the saved cursor. The feed is a hint: each file in it is looked up live. Whatever the feed
 //   cannot settle (a folder that changed, a removal, an entry that names nothing) means a full walk is owed.
-// - The full walk lists every folder from the top, and is the source of truth. `nightly` always owes one. The cursor for afterwards is taken
-//   before it begins, so what happens during it is read when it is done.
+// - The full walk lists every folder from the top, and is the source of truth. `nightly` always owes one. The feed is read to its end first, and the
+//   cursor for afterwards is taken before the walk begins, so what happens during it is read when it is done.
 // - The database says what is next (`nextStep`), and each step is one mutation. So a run can stop or die anywhere, and the next one goes on.
 //
-// Rules that keep the index right. A change is never passed over: the cursor moves only in the mutation that applied the page or recorded the walk
-// it owes. Only a walk that listed every folder may hide files it did not meet, and each of those is looked up once more first, because Drive's
-// listings can lag behind and files move while they are read. Only a real refusal hides anything; trouble with the connection, a limit or the
-// sign-in never does. Every write is made under the lease (`holdLease`): a run that lost it writes nothing.
+// Rules that keep the index right:
+// - A change is never passed over: the cursor moves only in the mutation that applied the page or recorded the walk it owes.
+// - A file is never hidden merely because a walk did not meet it: Drive's listings can lag behind, and files move while they are read. Each such file
+//   is looked up, also when the walk could not take in everything, and only Drive's definite refusal of that file, or of the library's own folder,
+//   hides anything. Trouble with the connection, a limit or an answer that makes no sense never does.
+// - The library is taken down whole when Drive is switched off here, or when Google has refused the sign-in on every update for a day (`forgetBatch`).
+// - Nothing may stop the sync for ever. What fails is tried a few times and then passed over with a walk owed, and that walk waits longer each time.
+//   An error of our own (`isFault`) is passed over in the same way, and still ends the run as an error, so that a developer sees it.
+// - Every write is made under the lease (`holdLease`): a run that lost it writes nothing.
 //
 // Nothing here logs, and no link, token or Google text is stored.
 
 type Ctx = QueryCtx | MutationCtx;
 type State = Doc<"driveIndexState">;
+type Walk = NonNullable<State["walk"]>;
+type WalkFolder = Pick<Doc<"driveFolders">, "folderId" | "name" | "path" | "depth">;
 
 /** The deepest folder that is listed. The files in it are as deep as `openFile` allows. */
 const DEEPEST_FOLDER = MAX_ANCESTRY_LEVELS - 1;
@@ -39,11 +46,11 @@ const fileFacts = v.object({
   md5: v.string(), modifiedTime: v.number(), width: v.union(v.number(), v.null()), height: v.union(v.number(), v.null()), durationMs: v.union(v.number(), v.null()),
 });
 /**
- * What Drive says about one item now. `file`: in the library. `folder`: a folder in the library. `other`: in the library, but not a photo or
+ * What Drive says about one item now. `file`: in the library, with the name and depth of its folder. `folder`: a folder in the library. `other`: in the library, but not a photo or
  * video we take. `out`: not in the library, for certain. `unclear`: Drive gave no usable answer, so nothing may be concluded.
  */
 const itemValidator = v.union(
-  v.object({ kind: v.literal("file"), id: v.string(), file: fileFacts }),
+  v.object({ kind: v.literal("file"), id: v.string(), file: fileFacts, folderName: v.string(), folderDepth: v.number() }),
   v.object({ kind: v.literal("folder"), id: v.string(), name: v.string(), path: v.string(), depth: v.number() }),
   v.object({ kind: v.literal("other"), id: v.string() }),
   v.object({ kind: v.literal("out"), id: v.string() }),
@@ -76,7 +83,7 @@ async function deletePicture(ctx: MutationCtx, storageId: Id<"_storage"> | undef
   if (storageId && await ctx.db.system.get("_storage", storageId)) await ctx.storage.delete(storageId);
 }
 
-/** Writes what Drive says about a file in the library, and shows it. A new version, or a file that comes back, starts without a preview. */
+/** Writes what Drive says about a file in the library, and shows it. A new version, or a file that comes back, starts without a preview; a new version waits for it. */
 async function showFile(ctx: MutationCtx, file: Infer<typeof fileFacts>, seenWalk: number): Promise<void> {
   const facts = {
     ...file, kind: sourceKind(file.mimeType), width: file.width ?? undefined, height: file.height ?? undefined, durationMs: file.durationMs ?? undefined,
@@ -87,9 +94,9 @@ async function showFile(ctx: MutationCtx, file: Infer<typeof fileFacts>, seenWal
     await ctx.db.insert("driveFiles", { ...facts, ...NO_PICTURE });
     return;
   }
-  const fresh = row.removed || row.md5 !== file.md5;
+  const changed = row.md5 !== file.md5, fresh = row.removed || changed;
   if (fresh) await deletePicture(ctx, row.thumbStorageId);
-  await ctx.db.patch(row._id, fresh ? { ...facts, ...NO_PICTURE } : facts);
+  await ctx.db.patch(row._id, fresh ? { ...facts, ...NO_PICTURE, thumbAfter: changed ? Date.now() + NEW_VERSION_WAIT_MS : 0 } : facts);
 }
 
 /** Hides a file and deletes its preview, in one go. The row itself is deleted later (`purge`). */
@@ -116,6 +123,25 @@ async function keepFile(ctx: MutationCtx, driveFileId: string, seenWalk: number)
   if (row && !row.removed) await ctx.db.patch(row._id, { seenWalk });
 }
 
+/** What is known about one library and has to go with it. */
+const NO_LIBRARY = {
+  libraryKey: undefined, pageToken: undefined, walk: undefined, walkFailures: 0, walkProblem: undefined, lastFullSyncAt: undefined, lastChangesAt: undefined,
+  feedFailures: undefined, cursorRefusals: undefined, cursorRefusedAt: undefined,
+} as const;
+/**
+ * Takes down one batch: every file is hidden with its preview deleted, then the folders go, then the library itself is forgotten, so whatever comes next
+ * starts with a full walk. A full walk is owed from the first batch on, because taking down can be broken off. True when there is more to do.
+ */
+async function forgetBatch(ctx: MutationCtx, state: State): Promise<boolean> {
+  await ctx.db.patch(state._id, { pageToken: undefined, walk: undefined, walkDueAt: Date.now() });
+  if (await hideBatch(ctx)) return true;
+  const folders = await ctx.db.query("driveFolders").withIndex("by_path").take(INDEX_BATCH);
+  for (const folder of folders) await ctx.db.delete(folder._id);
+  if (folders.length === INDEX_BATCH) return true;
+  await ctx.db.patch(state._id, NO_LIBRARY);
+  return false;
+}
+
 // ---------- Starting a sync ----------
 
 /**
@@ -139,11 +165,31 @@ export async function startSync(ctx: MutationCtx, full: boolean): Promise<"off" 
   return "started";
 }
 
+/**
+ * Drive is not set up here (any more). What was indexed is taken down batch by batch, and a sync under way loses its lease. False when nothing was
+ * ever indexed here: then nothing is written or scheduled. Once all is gone, this only reads.
+ */
+async function switchOff(ctx: MutationCtx): Promise<boolean> {
+  const state = await readState(ctx);
+  if (!state) return false;
+  if (state.libraryKey === undefined && state.leaseId === undefined) return true;
+  await ctx.db.patch(state._id, { leaseId: undefined, leaseUntil: undefined, rootRefused: false, signInRefusedAt: undefined, lastErrorCode: undefined });
+  if (await forgetBatch(ctx, state)) await ctx.scheduler.runAfter(0, internal.media.driveIndex.takeDown, {});
+  return true;
+}
+
+/** The next batch of `switchOff`. When Drive has been set up again meanwhile, the walk that is owed brings everything back. */
+export const takeDown = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async ctx => { if (!driveConfigured(env)) await switchOff(ctx); return null; },
+});
+
 /** Cron target, every 10 minutes. */
 export const poll = internalMutation({
   args: {},
   returns: v.null(),
-  handler: async ctx => { await startSync(ctx, false); return null; },
+  handler: async ctx => { if (await startSync(ctx, false) === "off") await switchOff(ctx); return null; },
 });
 
 /** Cron target, once a night: a full walk whatever the feed said, and the rows of files that left the library a week ago. */
@@ -151,7 +197,7 @@ export const nightly = internalMutation({
   args: {},
   returns: v.null(),
   handler: async ctx => {
-    if (await startSync(ctx, true) !== "off") await ctx.scheduler.runAfter(0, internal.media.driveIndex.purge, {});
+    if (await startSync(ctx, true) !== "off" || await switchOff(ctx)) await ctx.scheduler.runAfter(0, internal.media.driveIndex.purge, {});
     return null;
   },
 });
@@ -172,6 +218,9 @@ type NextStep = Infer<typeof nextStepValidator>;
 const unmetRows = (ctx: Ctx, walkNumber: number) => ctx.db.query("driveFiles").withIndex("by_removed_and_seenWalk", q => q.eq("removed", false).lt("seenWalk", walkNumber));
 const queuedFolder = (ctx: Ctx, walkNumber: number) => ctx.db.query("driveFolders").withIndex("by_seenWalk_and_state", q => q.eq("seenWalk", walkNumber).eq("state", "queued")).first();
 
+/** Whether files this walk did not meet are still looked up. In a complete walk all of them are; else only so many, and none once the connection failed. */
+const looksOn = ({ problem, looks = 0, looksOff }: Walk) => !looksOff && (problem === undefined || looks < MAX_UNMET_LOOKS);
+
 /**
  * Read off the database alone, so it is the same for the run that began the work and the one that takes it over. `walked`: this sync has already
  * begun a full walk, so another one that is owed waits for the next timer instead of running round and round. `caughtUp`: the feed was read to its end.
@@ -185,12 +234,12 @@ export const nextStep = internalQuery({
     if (state.walk) {
       const folder = await queuedFolder(ctx, state.walkNumber);
       if (folder) return { kind: "folder", folderId: folder.folderId, pageToken: folder.pageToken ?? null };
-      const unmet = state.walk.problem === undefined ? await unmetRows(ctx, state.walkNumber).take(LOOK_BATCH) : [];
+      const unmet = looksOn(state.walk) ? await unmetRows(ctx, state.walkNumber).take(LOOK_BATCH) : [];
       return unmet.length > 0 ? { kind: "unmet", ids: unmet.map(row => row.driveFileId) } : { kind: "finishWalk" };
     }
-    // While a walk is due the feed is not read: the walk begins with a new cursor, and the old one may be the reason it is owed.
-    if (state.walkDueAt !== undefined && state.walkDueAt <= args.now) return { kind: args.walked ? "previews" : "startWalk" };
-    return state.pageToken !== undefined && !args.caughtUp ? { kind: "changes", pageToken: state.pageToken } : { kind: "previews" };
+    // Before an owed walk too: it begins with a new cursor, and a new file can be in the feed while Drive's listings do not show it yet.
+    if (state.pageToken !== undefined && !args.caughtUp) return { kind: "changes", pageToken: state.pageToken };
+    return { kind: state.walkDueAt !== undefined && state.walkDueAt <= args.now && !args.walked ? "startWalk" : "previews" };
   },
 });
 
@@ -207,14 +256,8 @@ export const begin = internalMutation({
     const state = await holdLease(ctx, args.leaseId);
     if (!state) return "lost";
     if (state.libraryKey === args.libraryKey) return "ready";
-    if (await hideBatch(ctx)) return "clearing";
-    const folders = await ctx.db.query("driveFolders").withIndex("by_path").take(INDEX_BATCH);
-    for (const folder of folders) await ctx.db.delete(folder._id);
-    if (folders.length === INDEX_BATCH) return "clearing";
-    await ctx.db.patch(state._id, {
-      libraryKey: args.libraryKey, pageToken: undefined, walk: undefined, walkDueAt: Date.now(), walkFailures: 0, walkProblem: undefined, rootRefused: false,
-      lastFullSyncAt: undefined, lastChangesAt: undefined,
-    });
+    if (await forgetBatch(ctx, state)) return "clearing";
+    await ctx.db.patch(state._id, { libraryKey: args.libraryKey });
     return "ready";
   },
 });
@@ -232,13 +275,20 @@ export const refuseRoot = internalMutation({
 });
 
 /** Puts a folder in the walk's queue. False when this walk already has it. */
-async function queueFolder(ctx: MutationCtx, walkNumber: number, folder: { folderId: string; name: string; path: string; depth: number }): Promise<boolean> {
+async function queueFolder(ctx: MutationCtx, walkNumber: number, folder: WalkFolder): Promise<boolean> {
   const row = await folderRow(ctx, folder.folderId);
   if (row?.seenWalk === walkNumber) return false;
   const fields = { ...folder, seenWalk: walkNumber, state: "queued", pageToken: undefined, pages: 0, failures: 0 } as const;
   if (row) await ctx.db.patch(row._id, fields);
   else await ctx.db.insert("driveFolders", fields);
   return true;
+}
+
+/** `walk` after `folder` was put in its queue, inside the walk's bounds. */
+async function withFolder(ctx: MutationCtx, walkNumber: number, walk: Walk, folder: WalkFolder): Promise<Walk> {
+  if (folder.depth > DEEPEST_FOLDER) return { ...walk, problem: walk.problem ?? "too_deep" };
+  if (walk.folders >= MAX_INDEX_FOLDERS) return (await folderRow(ctx, folder.folderId))?.seenWalk === walkNumber ? walk : { ...walk, problem: walk.problem ?? "too_many_folders" };
+  return await queueFolder(ctx, walkNumber, folder) ? { ...walk, folders: walk.folders + 1 } : walk;
 }
 
 /** The top was opened and `token` is where the feed stands: from here on the walk is what is owed. */
@@ -267,23 +317,18 @@ export const saveListing = internalMutation({
     if (!state) return "lost";
     const listed = await folderRow(ctx, args.folderId);
     if (!state.walk || !listed || listed.seenWalk !== state.walkNumber || listed.state !== "queued" || (listed.pageToken ?? null) !== args.pageToken) return "ok"; // saved before
-    let { folders, problem } = state.walk;
-    if (args.nameless) problem ??= "unreadable_item";
-    const queue = async (folder: { folderId: string; name: string; path: string; depth: number }) => {
-      if (folder.depth > DEEPEST_FOLDER) problem ??= "too_deep";
-      else if (folders >= MAX_INDEX_FOLDERS) problem ??= "too_many_folders";
-      else if (await queueFolder(ctx, state.walkNumber, folder)) folders++;
-    };
+    let { walk } = state;
+    if (args.nameless) walk = { ...walk, problem: walk.problem ?? "unreadable_item" };
     for (const item of args.items) {
       switch (item.kind) {
         case "file": await showFile(ctx, item.file, state.walkNumber); break;
-        case "folder": await queue({ folderId: item.id, name: item.name, path: item.path, depth: item.depth }); break;
+        case "folder": walk = await withFolder(ctx, state.walkNumber, walk, { folderId: item.id, name: item.name, path: item.path, depth: item.depth }); break;
         case "other": await hideFile(ctx, item.id); break;
         case "unclear": {
           await keepFile(ctx, item.id, state.walkNumber);
           // It may be a folder we know. What is in it still has to be met.
           const known = await folderRow(ctx, item.id);
-          if (known) await queue({ folderId: known.folderId, name: known.name, path: known.path, depth: known.depth });
+          if (known) walk = await withFolder(ctx, state.walkNumber, walk, { folderId: known.folderId, name: known.name, path: known.path, depth: known.depth });
           break;
         }
         case "out": break; // a listing never says this
@@ -292,11 +337,11 @@ export const saveListing = internalMutation({
     }
     const pages = listed.pages + 1;
     const tooLong = args.nextPageToken !== null && pages >= MAX_FOLDER_PAGES;
-    if (tooLong) problem ??= "too_many_files";
+    if (tooLong) walk = { ...walk, problem: walk.problem ?? "too_many_files" };
     await ctx.db.patch(listed._id, {
       name: args.name, path: args.path, depth: args.depth, pages, pageToken: args.nextPageToken ?? undefined, state: args.nextPageToken === null ? "listed" : tooLong ? "failed" : "queued",
     });
-    await ctx.db.patch(state._id, { walk: { token: state.walk.token, folders, problem } });
+    await ctx.db.patch(state._id, { walk });
     return "ok";
   },
 });
@@ -314,17 +359,18 @@ export const dropFolder = internalMutation({
 });
 
 /**
- * A folder could not be listed. `network` ends this run and the next one tries again; `restart` (Drive refused its own page token) lists it from the
- * beginning. After MAX_FOLDER_TRIES, or at once for an answer that makes no sense, the walk goes on without the folder and may hide nothing.
+ * One page of a folder could not be read or saved. `network` ends this run and the next one tries again; `restart` (Drive refused its own page token)
+ * lists the folder from the beginning; `fault` (an error of our own) tries again at once. After MAX_FOLDER_TRIES, or at once for an answer that makes
+ * no sense, the walk goes on without the folder and is owed again.
  */
 export const folderTrouble = internalMutation({
-  args: { leaseId: v.string(), folderId: v.string(), trouble: v.union(v.literal("network"), v.literal("unknown"), v.literal("restart")) },
+  args: { leaseId: v.string(), folderId: v.string(), pageToken: v.union(v.string(), v.null()), trouble: v.union(v.literal("network"), v.literal("unknown"), v.literal("restart"), v.literal("fault")) },
   returns: v.union(v.literal("ok"), v.literal("stop"), v.literal("lost")),
   handler: async (ctx, args) => {
     const state = await holdLease(ctx, args.leaseId);
     if (!state) return "lost";
     const row = await folderRow(ctx, args.folderId);
-    if (!state.walk || !row) return "ok";
+    if (!state.walk || !row || row.state !== "queued" || (row.pageToken ?? null) !== args.pageToken) return "ok"; // the page was saved after all
     const failures = row.failures + 1;
     if (args.trouble !== "unknown" && failures < MAX_FOLDER_TRIES) {
       await ctx.db.patch(row._id, args.trouble === "restart" ? { failures, pageToken: undefined, pages: 0 } : { failures });
@@ -336,21 +382,34 @@ export const folderTrouble = internalMutation({
   },
 });
 
-/** The files a complete listing did not meet, each looked up live: gone is hidden, still there is kept, and no answer keeps the file and spoils the walk. */
+/**
+ * Files the walk did not meet, each looked up live: gone is hidden, still there is kept, and no answer keeps the file and spoils the walk. A file in a
+ * folder that no listing showed brings that folder into this walk, and the walk is owed again, because a listing left something out. `gaveUp`: the
+ * connection failed, so `items` holds only what was answered and the rest is not asked.
+ */
 export const settleUnmet = internalMutation({
-  args: { leaseId: v.string(), items: v.array(itemValidator) },
+  args: { leaseId: v.string(), items: v.array(itemValidator), gaveUp: v.boolean() },
   returns: stepResult,
   handler: async (ctx, args) => {
     const state = await holdLease(ctx, args.leaseId);
     if (!state) return "lost";
     if (!state.walk) return "ok";
-    let { problem } = state.walk;
+    let walk: Walk = { ...state.walk, looks: (state.walk.looks ?? 0) + args.items.length };
+    if (args.gaveUp) walk = { ...walk, looksOff: true, problem: walk.problem ?? "network" };
     for (const item of args.items) {
-      if (item.kind === "file") await showFile(ctx, item.file, state.walkNumber);
-      else if (item.kind === "unclear") { await keepFile(ctx, item.id, state.walkNumber); problem ??= item.code; }
-      else await hideFile(ctx, item.id);
+      if (item.kind === "file") {
+        await showFile(ctx, item.file, state.walkNumber);
+        if ((await folderRow(ctx, item.file.folderId))?.seenWalk === state.walkNumber) continue;
+        walk = await withFolder(ctx, state.walkNumber, walk, { folderId: item.file.folderId, name: item.folderName, path: item.file.folderPath, depth: item.folderDepth });
+        walk = { ...walk, problem: walk.problem ?? "unlisted_folder" };
+      } else if (item.kind === "unclear") {
+        await keepFile(ctx, item.id, state.walkNumber);
+        walk = { ...walk, problem: walk.problem ?? item.code };
+      } else {
+        await hideFile(ctx, item.id);
+      }
     }
-    await ctx.db.patch(state._id, { walk: { ...state.walk, problem } });
+    await ctx.db.patch(state._id, { walk });
     return "ok";
   },
 });
@@ -371,7 +430,7 @@ export const finishWalk = internalMutation({
     if (walk.problem !== undefined) {
       const walkFailures = state.walkFailures + 1;
       await ctx.db.patch(state._id, {
-        pageToken: walk.token, walk: undefined, walkFailures, walkProblem: walk.problem, walkDueAt: Math.min(state.walkDueAt ?? Infinity, now + walkWaitMs(walkFailures)),
+        pageToken: walk.token, feedFailures: undefined, walk: undefined, walkFailures, walkProblem: walk.problem, walkDueAt: Math.min(state.walkDueAt ?? Infinity, now + walkWaitMs(walkFailures)),
       });
       return "ok";
     }
@@ -379,7 +438,7 @@ export const finishWalk = internalMutation({
     const gone = await ctx.db.query("driveFolders").withIndex("by_seenWalk_and_state", q => q.lt("seenWalk", walkNumber)).take(INDEX_BATCH);
     for (const folder of gone) await ctx.db.delete(folder._id);
     if (gone.length === INDEX_BATCH) return "ok"; // more to delete: this step comes round again
-    await ctx.db.patch(state._id, { pageToken: walk.token, walk: undefined, walkFailures: 0, walkProblem: undefined, lastFullSyncAt: now });
+    await ctx.db.patch(state._id, { pageToken: walk.token, feedFailures: undefined, walk: undefined, walkFailures: 0, walkProblem: undefined, lastFullSyncAt: now });
     return "ok";
   },
 });
@@ -392,10 +451,13 @@ export const saveChanges = internalMutation({
     const state = await holdLease(ctx, args.leaseId);
     if (!state) return "lost";
     if (state.pageToken !== args.pageToken) return "ok"; // saved before
-    let owes = args.owesWalk;
+    let owes = args.owesWalk, unlisted = false;
     for (const item of args.items) {
       switch (item.kind) {
-        case "file": await showFile(ctx, item.file, state.walkNumber); break;
+        case "file":
+          await showFile(ctx, item.file, state.walkNumber);
+          unlisted ||= !await folderRow(ctx, item.file.folderId);
+          break;
         // The feed names a folder that moved, was renamed or shared, but not what is in it.
         case "folder": owes = true; break;
         case "other": await hideFile(ctx, item.id); break;
@@ -405,20 +467,55 @@ export const saveChanges = internalMutation({
       }
     }
     const now = Date.now();
-    await ctx.db.patch(state._id, { pageToken: args.nextToken, ...(owes ? { walkDueAt: now } : args.caughtUp ? { lastChangesAt: now } : {}) });
+    // A folder no walk has met: one is owed, but not sooner than one that already waits. It may be the reason that one could not take in everything.
+    const walkDueAt = owes ? now : unlisted ? state.walkDueAt ?? now : state.walkDueAt;
+    await ctx.db.patch(state._id, { pageToken: args.nextToken, feedFailures: undefined, walkDueAt, ...(args.caughtUp && !owes && !unlisted ? { lastChangesAt: now } : {}) });
     return "ok";
   },
 });
 
-/** Drive will not go on from the cursor: what happened since is unknown, so a full walk is owed. It brings a new cursor. */
-export const refuseCursor = internalMutation({
-  args: { leaseId: v.string() },
-  returns: stepResult,
+/**
+ * The feed could not be read. Trouble ends the run, and the next one tries again. When Drive refuses the cursor itself, or the feed has failed
+ * MAX_FEED_TRIES updates in a row, the cursor is given up: what happened since is unknown, so a full walk is owed, which brings a new cursor. The first
+ * time at once; when it happens again within CURSOR_MEMORY_MS, after a wait that grows each time, or every update would be a full walk.
+ */
+export const feedTrouble = internalMutation({
+  args: { leaseId: v.string(), pageToken: v.string(), refused: v.boolean() },
+  returns: v.union(v.literal("ok"), v.literal("stop"), v.literal("lost")),
   handler: async (ctx, args) => {
     const state = await holdLease(ctx, args.leaseId);
     if (!state) return "lost";
-    await ctx.db.patch(state._id, { walkDueAt: Date.now() });
+    if (state.pageToken !== args.pageToken) return "ok"; // saved before
+    const feedFailures = (state.feedFailures ?? 0) + 1;
+    if (!args.refused && feedFailures < MAX_FEED_TRIES) {
+      await ctx.db.patch(state._id, { feedFailures });
+      return "stop";
+    }
+    const now = Date.now();
+    const again = state.cursorRefusedAt !== undefined && now - state.cursorRefusedAt < CURSOR_MEMORY_MS;
+    const cursorRefusals = again ? (state.cursorRefusals ?? 0) + 1 : 1;
+    await ctx.db.patch(state._id, {
+      pageToken: undefined, feedFailures: undefined, cursorRefusals, cursorRefusedAt: now, walkProblem: "cursor_refused",
+      walkDueAt: cursorRefusals === 1 ? now : now + walkWaitMs(cursorRefusals - 1),
+    });
     return "ok";
+  },
+});
+
+/**
+ * Google refused the sign-in itself. That hides nothing at first, but when every update for SIGN_IN_GRACE_MS ended like this, nobody can say any more
+ * what is in the library, and it is taken down. The clock is stopped by any other end of an update (`stop`). The next good sign-in brings all back.
+ */
+export const refuseSignIn = internalMutation({
+  args: { leaseId: v.string() },
+  returns: v.union(v.literal("more"), v.literal("ok"), v.literal("lost")),
+  handler: async (ctx, args) => {
+    const state = await holdLease(ctx, args.leaseId);
+    if (!state) return "lost";
+    const now = Date.now(), signInRefusedAt = state.signInRefusedAt ?? now;
+    const over = now - signInRefusedAt >= SIGN_IN_GRACE_MS;
+    await ctx.db.patch(state._id, { signInRefusedAt, ...(over ? { rootRefused: true } : {}) });
+    return over && await forgetBatch(ctx, state) ? "more" : "ok";
   },
 });
 
@@ -437,11 +534,11 @@ export const continueRun = internalMutation({
 
 /** Ends the sync and gives the lease back. `code` says why it stopped short; without one, only a walk that could not take in everything counts as trouble. */
 export const stop = internalMutation({
-  args: { leaseId: v.string(), code: v.union(driveIndexErrorCodeValidator, v.null()) },
+  args: { leaseId: v.string(), code: v.union(driveIndexErrorCodeValidator, v.null()), signInRefused: v.boolean() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const state = await holdLease(ctx, args.leaseId);
-    if (state) await ctx.db.patch(state._id, { leaseId: undefined, leaseUntil: undefined, lastErrorCode: args.code ?? state.walkProblem });
+    if (state) await ctx.db.patch(state._id, { leaseId: undefined, leaseUntil: undefined, lastErrorCode: args.code ?? state.walkProblem, ...(args.signInRefused ? {} : { signInRefusedAt: undefined }) });
     return null;
   },
 });
@@ -449,30 +546,31 @@ export const stop = internalMutation({
 // ---------- Previews ----------
 
 const previewJob = v.object({ driveFileId: v.string(), md5: v.string() });
-type PreviewWork = { jobs: Array<Infer<typeof previewJob>>; retries: boolean };
+/** `retries`: how many of the jobs are a second or later try. */
+type PreviewWork = { jobs: Array<Infer<typeof previewJob>>; retries: number };
 
-/** Files without a preview: those never tried first, then up to `retries` whose wait is over. */
+/** Files without a preview: those that need not wait first, then those whose wait is over, of which at most `retries` for a second or later try. */
 export const previewWork = internalQuery({
   args: { leaseId: v.string(), now: v.number(), retries: v.number() },
-  returns: v.object({ jobs: v.array(previewJob), retries: v.boolean() }),
+  returns: v.object({ jobs: v.array(previewJob), retries: v.number() }),
   handler: async (ctx, args): Promise<PreviewWork> => {
-    if (!isHeld(await readState(ctx), args.leaseId, args.now)) return { jobs: [], retries: false };
+    if (!isHeld(await readState(ctx), args.leaseId, args.now)) return { jobs: [], retries: 0 };
     const jobsOf = (rows: Doc<"driveFiles">[]) => rows.map(({ driveFileId, md5 }) => ({ driveFileId, md5 }));
     const fresh = await ctx.db.query("driveFiles").withIndex("by_removed_and_thumbState_and_thumbAfter", q => q.eq("removed", false).eq("thumbState", "none").eq("thumbAfter", 0)).take(LOOKS_AT_ONCE);
-    if (fresh.length > 0 || args.retries < 1) return { jobs: jobsOf(fresh), retries: false };
+    if (fresh.length > 0 || args.retries < 1) return { jobs: jobsOf(fresh), retries: 0 };
     const due = await ctx.db.query("driveFiles").withIndex("by_removed_and_thumbState_and_thumbAfter", q => q.eq("removed", false).eq("thumbState", "none").gt("thumbAfter", 0).lte("thumbAfter", args.now)).take(Math.min(LOOKS_AT_ONCE, args.retries));
-    return { jobs: jobsOf(due), retries: true };
+    return { jobs: jobsOf(due), retries: due.filter(row => row.thumbTries > 0).length };
   },
 });
 
 /**
  * What became of one preview, for the version of the file it was asked for. `none` counts as a try, whatever the reason: the file stays in the library
- * without a picture. `gone`: the file is no longer in the library. True only when the picture is now on the row; if not, the caller deletes it.
+ * without a picture. `later` is not a try: the picture host was out of reach. `gone`: the file is no longer in the library. True only when the picture is now on the row; if not, the caller deletes it.
  */
 export const savePreview = internalMutation({
   args: {
     leaseId: v.string(), driveFileId: v.string(), md5: v.string(),
-    outcome: v.union(v.object({ kind: v.literal("none") }), v.object({ kind: v.literal("gone") }), v.object({ kind: v.literal("picture"), storageId: v.id("_storage"), width: v.number(), height: v.number() })),
+    outcome: v.union(v.object({ kind: v.literal("none") }), v.object({ kind: v.literal("later") }), v.object({ kind: v.literal("gone") }), v.object({ kind: v.literal("picture"), storageId: v.id("_storage"), width: v.number(), height: v.number() })),
   },
   returns: v.boolean(),
   handler: async (ctx, args) => {
@@ -491,6 +589,9 @@ export const savePreview = internalMutation({
         await ctx.db.patch(row._id, thumbTries >= MAX_PREVIEW_TRIES ? { thumbTries, thumbState: "failed" } : { thumbTries, thumbAfter: Date.now() + previewWaitMs(thumbTries) });
         return false;
       }
+      case "later": // behind the others, so the same few files do not keep the rest waiting
+        await ctx.db.patch(row._id, { thumbAfter: Date.now() + previewWaitMs(1) });
+        return false;
       case "picture":
         await ctx.db.patch(row._id, { thumbStorageId: outcome.storageId, thumbWidth: outcome.width, thumbHeight: outcome.height, thumbState: "ready", thumbTries: row.thumbTries + 1 });
         return true;
@@ -521,15 +622,38 @@ function kept<T extends string>(result: T): Exclude<T, "lost"> {
   return result as Exclude<T, "lost">;
 }
 
+/** One run. `fault` is the first error of our own that the run went on past, and in which it ends. */
+type Sync = { ctx: ActionCtx; drive: DriveClient; leaseId: string; signal: AbortSignal; fault: { error: unknown } | null };
+/** Not Drive's doing and not a lost lease: a mistake in this code, or something in the data that it did not expect. */
+const isFault = (error: unknown) => !(error instanceof DriveFailure || error instanceof LeaseLost || error instanceof RootRefused);
+
+/** Saves the first of `versions` that can be saved. Each holds less than the one before, so one bad value costs its batch some detail, not the sync. */
+async function saveOneOf<T>(sync: Sync, versions: readonly [T, ...T[]], save: (version: T) => Promise<"ok" | "lost">): Promise<void> {
+  for (const [at, version] of versions.entries()) {
+    try {
+      kept(await save(version));
+      return;
+    } catch (error) {
+      if (!isFault(error) || at === versions.length - 1) throw error;
+      sync.fault ??= { error };
+    }
+  }
+}
+
 function itemOf(entry: DriveEntry): Item {
-  const { id, mimeType, size, md5 } = entry;
-  if (entry.isFolder) return { kind: "folder", id, name: cleanFolderName(entry.name), path: folderPathText([...entry.path, entry.name]), depth: entry.path.length + 1 };
+  const { id, mimeType, size, md5, path } = entry;
+  if (entry.isFolder) return { kind: "folder", id, name: cleanFolderName(entry.name), path: folderPathText([...path, entry.name]), depth: path.length + 1 };
   if (!isSourceType(mimeType)) return { kind: "other", id };
   // A photo or video always has both. Without them the answer is not whole.
   if (size === null || md5 === null) return { kind: "unclear", id, code: "unreadable_item" };
   const { driveId, folderId, modifiedTime, width, height, durationMs } = entry;
-  return { kind: "file", id, file: { driveFileId: id, driveId, name: cleanAssetName(entry.name), folderId, folderPath: folderPathText(entry.path), mimeType, bytes: size, md5, modifiedTime, width, height, durationMs } };
+  return {
+    kind: "file", id, folderName: nameOf(path), folderDepth: path.length,
+    file: { driveFileId: id, driveId, name: cleanAssetName(entry.name), folderId, folderPath: folderPathText(path), mimeType, bytes: size, md5, modifiedTime, width, height, durationMs },
+  };
 }
+/** The name of the folder at the end of `path`. The top has none. */
+const nameOf = (path: readonly string[]) => (path.length === 0 ? "" : cleanFolderName(path[path.length - 1]));
 
 /** Runs `work` on every value, a few at a time. */
 async function fewAtATime<T, R>(values: readonly T[], work: (value: T) => Promise<R>): Promise<R[]> {
@@ -538,10 +662,10 @@ async function fewAtATime<T, R>(values: readonly T[], work: (value: T) => Promis
   return results;
 }
 
-/** Looks each id up live. Only a refused sign-in fails the whole batch; once several connections have failed the rest is not asked. */
-async function lookUp(drive: DriveClient, ids: readonly string[], signal: AbortSignal): Promise<Item[]> {
+/** Looks each id up live. Only a refused sign-in fails the whole batch; once several connections have failed (`gaveUp`) the rest is not asked. */
+async function lookUp({ drive, signal }: Sync, ids: readonly string[]): Promise<{ items: Item[]; gaveUp: boolean }> {
   let failures = 0;
-  return fewAtATime(ids, async (id): Promise<Item> => {
+  const items = await fewAtATime(ids, async (id): Promise<Item> => {
     if (failures >= MAX_LOOK_FAILURES) return { kind: "unclear", id, code: "network" };
     try {
       return itemOf(await drive.openEntry(id, signal));
@@ -552,9 +676,10 @@ async function lookUp(drive: DriveClient, ids: readonly string[], signal: AbortS
       return { kind: "unclear", id, code: error.code === "network" ? "network" : "unknown" };
     }
   });
+  return { items, gaveUp: failures >= MAX_LOOK_FAILURES };
 }
 
-async function openRoot(drive: DriveClient, signal: AbortSignal): Promise<void> {
+async function openRoot({ drive, signal }: Sync): Promise<void> {
   try {
     await drive.openFolder(drive.rootId, signal);
   } catch (error) {
@@ -563,8 +688,9 @@ async function openRoot(drive: DriveClient, signal: AbortSignal): Promise<void> 
 }
 
 /** Lists the next page of one folder of the walk. */
-async function listStep(ctx: ActionCtx, drive: DriveClient, leaseId: string, folderId: string, pageToken: string | null, signal: AbortSignal): Promise<void> {
-  const trouble = async (kind: "network" | "unknown" | "restart") => kept(await ctx.runMutation(internal.media.driveIndex.folderTrouble, { leaseId, folderId, trouble: kind }));
+async function listStep(sync: Sync, folderId: string, pageToken: string | null): Promise<void> {
+  const { ctx, drive, leaseId, signal } = sync;
+  const trouble = async (kind: "network" | "unknown" | "restart" | "fault") => kept(await ctx.runMutation(internal.media.driveIndex.folderTrouble, { leaseId, folderId, pageToken, trouble: kind }));
   let opened = false;
   try {
     const folder = await drive.openFolder(folderId, signal);
@@ -574,14 +700,18 @@ async function listStep(ctx: ActionCtx, drive: DriveClient, leaseId: string, fol
     const { path } = folder;
     const items = [...page.entries.map(itemOf), ...page.unreadable.map((id): Item => ({ kind: "unclear", id, code: "unreadable_item" }))];
     kept(await ctx.runMutation(internal.media.driveIndex.saveListing, {
-      leaseId, folderId, name: path.length === 0 ? "" : cleanFolderName(path[path.length - 1]), path: folderPathText(path), depth: path.length,
-      pageToken, nextPageToken: page.nextPageToken, nameless: page.nameless, items,
+      leaseId, folderId, name: nameOf(path), path: folderPathText(path), depth: path.length, pageToken, nextPageToken: page.nextPageToken, nameless: page.nameless, items,
     }));
   } catch (error) {
+    if (isFault(error)) {
+      sync.fault ??= { error };
+      await trouble("fault");
+      return;
+    }
     if (!(error instanceof DriveFailure) || error.code === "drive_off") throw error;
     if (error.code === "not_in_library" && !opened) {
       // One folder is gone, or the whole library is: only the top can tell.
-      await openRoot(drive, signal);
+      await openRoot(sync);
       kept(await ctx.runMutation(internal.media.driveIndex.dropFolder, { leaseId, folderId }));
     } else if (await trouble(error.code === "network" ? "network" : "unknown") === "stop") {
       throw error;
@@ -589,25 +719,41 @@ async function listStep(ctx: ActionCtx, drive: DriveClient, leaseId: string, fol
   }
 }
 
-/** Reads one page of the feed. True when that was the end of it. */
-async function changesStep(ctx: ActionCtx, drive: DriveClient, leaseId: string, pageToken: string, signal: AbortSignal): Promise<boolean> {
-  const page = await drive.readChanges(pageToken, signal);
-  if (page.kind === "bad_token") {
-    kept(await ctx.runMutation(internal.media.driveIndex.refuseCursor, { leaseId }));
-    return false;
-  }
-  const ids = new Set(page.changes.flatMap(change => (change.fileId === null ? [] : [change.fileId])));
-  kept(await ctx.runMutation(internal.media.driveIndex.saveChanges, {
-    leaseId, pageToken, nextToken: page.nextToken, caughtUp: page.caughtUp,
-    owesWalk: page.changes.some(change => change.removed || change.fileId === null), items: await lookUp(drive, [...ids], signal),
-  }));
-  return page.caughtUp;
+/** Looks up one batch of files the walk did not meet. */
+async function unmetStep(sync: Sync, ids: readonly string[]): Promise<void> {
+  const { items: all, gaveUp } = await lookUp(sync, ids);
+  // Nothing is known about a file that was not reached. It stays unmet, so a later walk asks about it first.
+  const items = gaveUp ? all.filter(item => item.kind !== "unclear" || item.code !== "network") : all;
+  const unclear = ({ id }: Item): Item => ({ kind: "unclear", id, code: "unknown" });
+  await saveOneOf(sync, [items, items.map(item => (item.kind === "out" || item.kind === "other" ? item : unclear(item))), items.map(unclear)],
+    version => sync.ctx.runMutation(internal.media.driveIndex.settleUnmet, { leaseId: sync.leaseId, items: version, gaveUp }));
 }
 
-type Preview = { kind: "none" } | { kind: "gone" } | { kind: "picture"; bytes: Uint8Array<ArrayBuffer>; mimeType: string; width: number; height: number };
+/** Reads one page of the feed. True when that was the end of it. */
+async function changesStep(sync: Sync, pageToken: string): Promise<boolean> {
+  const { ctx, drive, leaseId, signal } = sync;
+  const trouble = async (refused: boolean) => kept(await ctx.runMutation(internal.media.driveIndex.feedTrouble, { leaseId, pageToken, refused }));
+  let page: Awaited<ReturnType<DriveClient["readChanges"]>>;
+  try {
+    page = await drive.readChanges(pageToken, signal);
+  } catch (error) {
+    if (!(error instanceof DriveFailure) || error.code === "drive_off" || await trouble(false) === "stop") throw error;
+    return false;
+  }
+  if (page.kind === "bad_token") { await trouble(true); return false; }
+  const { nextToken, caughtUp, changes } = page;
+  const ids = new Set(changes.flatMap(change => (change.fileId === null ? [] : [change.fileId])));
+  const { items } = await lookUp(sync, [...ids]);
+  // When the page cannot be saved, the walk it then owes stands in for everything in it.
+  await saveOneOf(sync, [{ items, owesWalk: changes.some(change => change.removed || change.fileId === null) }, { items: [], owesWalk: true }],
+    version => ctx.runMutation(internal.media.driveIndex.saveChanges, { leaseId, pageToken, nextToken, caughtUp, ...version }));
+  return caughtUp;
+}
 
-/** Fetches and cleans one preview. Whatever goes wrong with it, short of a refused sign-in, only costs this file a try. */
-async function fetchPreview(drive: DriveClient, { driveFileId, md5 }: Infer<typeof previewJob>, signal: AbortSignal): Promise<Preview> {
+type Preview = { kind: "none" } | { kind: "later" } | { kind: "gone" } | { kind: "picture"; bytes: Uint8Array<ArrayBuffer>; mimeType: string; width: number; height: number };
+
+/** Fetches and cleans one preview. Whatever goes wrong with it, short of a refused sign-in, concerns only this file. `later`: the connection failed. */
+async function fetchPreview({ drive, signal }: Sync, { driveFileId, md5 }: Infer<typeof previewJob>): Promise<Preview> {
   try {
     const entry = await drive.openEntry(driveFileId, signal); // the live file, still in the library
     if (entry.md5 !== md5) return { kind: "none" }; // a newer version is the feed's to report
@@ -616,17 +762,18 @@ async function fetchPreview(drive: DriveClient, { driveFileId, md5 }: Infer<type
     return picture?.ok ? { kind: "picture", bytes: Uint8Array.from(picture.bytes), mimeType: picture.mimeType, width: picture.width, height: picture.height } : { kind: "none" };
   } catch (error) {
     if (!(error instanceof DriveFailure) || error.code === "drive_off") throw error;
-    return { kind: error.code === "not_in_library" ? "gone" : "none" };
+    return { kind: error.code === "not_in_library" ? "gone" : error.code === "network" ? "later" : "none" };
   }
 }
 
 /** Puts one preview on its row. A picture that did not get there is deleted again. */
-async function keepPreview(ctx: ActionCtx, leaseId: string, { driveFileId, md5 }: Infer<typeof previewJob>, preview: Preview): Promise<void> {
+async function keepPreview({ ctx, leaseId }: Sync, { driveFileId, md5 }: Infer<typeof previewJob>, preview: Preview): Promise<void> {
   if (preview.kind !== "picture") {
     await ctx.runMutation(internal.media.driveIndex.savePreview, { leaseId, driveFileId, md5, outcome: preview });
     return;
   }
   const { bytes, mimeType, width, height } = preview;
+  // A crash between this line and the next write leaves a picture that no row has. The M7 cleanup deletes those.
   const storageId = await ctx.storage.store(new Blob([bytes], { type: mimeType }));
   let saved = false;
   try {
@@ -636,7 +783,61 @@ async function keepPreview(ctx: ActionCtx, leaseId: string, { driveFileId, md5 }
   }
 }
 
-/** One run of a sync: the walk if one is under way or due, then the changes feed, then previews. */
+/** Makes a few previews. False when none could be reached: the trouble is the connection, not these files, so it costs them no try and previews stop for this sync. */
+async function previewsStep(sync: Sync, jobs: ReadonlyArray<Infer<typeof previewJob>>): Promise<boolean> {
+  const previews = await Promise.all(jobs.map(job => fetchPreview(sync, job)));
+  const outOfReach = previews.every(preview => preview.kind === "later");
+  for (const [index, job] of jobs.entries()) {
+    const preview = previews[index];
+    try {
+      await keepPreview(sync, job, preview.kind === "later" && !outOfReach ? { kind: "none" } : preview);
+    } catch (error) {
+      if (!isFault(error)) throw error;
+      sync.fault ??= { error };
+      await keepPreview(sync, job, { kind: "none" }); // a try, unless the picture was saved after all
+    }
+  }
+  return !outOfReach;
+}
+
+/** What `nextStep` says, one step after the other: the feed, the walk if one is under way or due, the feed again, then previews. */
+async function work(sync: Sync, walkedBefore: boolean, outOfTime: () => boolean, goOnLater: (walked: boolean) => Promise<void>): Promise<void> {
+  const { ctx, drive, leaseId, signal } = sync;
+  let walked = walkedBefore, caughtUp = false, retries = PREVIEW_RETRIES_PER_RUN, previewsOn = true;
+  for (;;) {
+    if (outOfTime()) return goOnLater(walked);
+    const step: NextStep = await ctx.runQuery(internal.media.driveIndex.nextStep, { leaseId, now: Date.now(), walked, caughtUp });
+    switch (step.kind) {
+      case "lost": throw new LeaseLost();
+      case "startWalk": {
+        const token = await drive.startPageToken(signal);
+        kept(await ctx.runMutation(internal.media.driveIndex.startWalk, { leaseId, token, rootId: drive.rootId }));
+        walked = true;
+        break;
+      }
+      case "folder": await listStep(sync, step.folderId, step.pageToken); break;
+      case "unmet": await unmetStep(sync, step.ids); break;
+      case "finishWalk":
+        kept(await ctx.runMutation(internal.media.driveIndex.finishWalk, { leaseId }));
+        caughtUp = false; // what happened during the walk is still to be read
+        break;
+      case "changes": caughtUp = await changesStep(sync, step.pageToken); break;
+      case "previews": {
+        const next: PreviewWork | null = previewsOn ? await ctx.runQuery(internal.media.driveIndex.previewWork, { leaseId, now: Date.now(), retries }) : null;
+        if (!next || next.jobs.length === 0) {
+          await ctx.runMutation(internal.media.driveIndex.stop, { leaseId, code: sync.fault ? "unknown" : null, signInRefused: false });
+          return;
+        }
+        retries -= next.retries;
+        previewsOn = await previewsStep(sync, next.jobs);
+        break;
+      }
+      default: { const unreachable: never = step; throw new Error(`Unknown step: ${String(unreachable)}`); }
+    }
+  }
+}
+
+/** One run of a sync. */
 export const run = internalAction({
   args: { leaseId: v.string(), run: v.number(), walked: v.boolean() },
   returns: v.null(),
@@ -645,63 +846,45 @@ export const run = internalAction({
     const startedAt = Date.now();
     const limit = new AbortController();
     const timer = setTimeout(() => limit.abort(), INDEX_RUN_LIMIT_MS);
-    const { signal } = limit;
-    let { walked } = args;
     const outOfTime = () => Date.now() - startedAt >= INDEX_RUN_BUDGET_MS;
-    const goOnLater = async () => { await ctx.runMutation(internal.media.driveIndex.continueRun, { leaseId, run: args.run, walked }); return null; };
+    const goOnLater = async (walked: boolean) => { await ctx.runMutation(internal.media.driveIndex.continueRun, { leaseId, run: args.run, walked }); };
+    /** Repeats a mutation that works in batches. False when the time was used up first: the next run goes on. */
+    const allBatches = async (batch: () => Promise<string>) => {
+      while (["more", "clearing"].includes(kept(await batch()))) if (outOfTime()) { await goOnLater(args.walked); return false; }
+      return true;
+    };
+    const stop = (code: DriveIndexErrorCode, signInRefused = false) => ctx.runMutation(internal.media.driveIndex.stop, { leaseId, code, signInRefused });
+    let fault: Sync["fault"] = null;
+    let signedIn = false;
     try {
       const drive = driveFromEnv(); // one client, so one sign-in, per run
-      while (kept(await ctx.runMutation(internal.media.driveIndex.begin, { leaseId, libraryKey: drive.libraryKey })) === "clearing") if (outOfTime()) return await goOnLater();
+      if (!await allBatches(() => ctx.runMutation(internal.media.driveIndex.begin, { leaseId, libraryKey: drive.libraryKey }))) return null;
+      const sync: Sync = { ctx, drive, leaseId, signal: limit.signal, fault: null };
       try {
         // First, in every run: lost access to the top may never show in the feed.
-        await openRoot(drive, signal);
-        let caughtUp = false;
-        let retries = PREVIEW_RETRIES_PER_RUN;
-        for (;;) {
-          if (outOfTime()) return await goOnLater();
-          const step: NextStep = await ctx.runQuery(internal.media.driveIndex.nextStep, { leaseId, now: Date.now(), walked, caughtUp });
-          switch (step.kind) {
-            case "lost": return null;
-            case "startWalk": {
-              const token = await drive.startPageToken(signal);
-              kept(await ctx.runMutation(internal.media.driveIndex.startWalk, { leaseId, token, rootId: drive.rootId }));
-              walked = true;
-              break;
-            }
-            case "folder": await listStep(ctx, drive, leaseId, step.folderId, step.pageToken, signal); break;
-            case "unmet": kept(await ctx.runMutation(internal.media.driveIndex.settleUnmet, { leaseId, items: await lookUp(drive, step.ids, signal) })); break;
-            case "finishWalk": kept(await ctx.runMutation(internal.media.driveIndex.finishWalk, { leaseId })); break;
-            case "changes": caughtUp = await changesStep(ctx, drive, leaseId, step.pageToken, signal); break;
-            case "previews": {
-              const work: PreviewWork = await ctx.runQuery(internal.media.driveIndex.previewWork, { leaseId, now: Date.now(), retries });
-              if (work.jobs.length === 0) {
-                await ctx.runMutation(internal.media.driveIndex.stop, { leaseId, code: null });
-                return null;
-              }
-              if (work.retries) retries -= work.jobs.length;
-              const previews = await Promise.all(work.jobs.map(job => fetchPreview(drive, job, signal)));
-              for (const [index, job] of work.jobs.entries()) await keepPreview(ctx, leaseId, job, previews[index]);
-              break;
-            }
-            default: { const unreachable: never = step; throw new Error(`Unknown step: ${String(unreachable)}`); }
-          }
-        }
-      } catch (error) {
-        if (!(error instanceof RootRefused)) throw error;
-        while (kept(await ctx.runMutation(internal.media.driveIndex.refuseRoot, { leaseId })) === "more") if (outOfTime()) return await goOnLater();
-        await ctx.runMutation(internal.media.driveIndex.stop, { leaseId, code: "not_in_library" });
-        return null;
+        await openRoot(sync);
+        signedIn = true;
+        await work(sync, args.walked, outOfTime, goOnLater);
+      } finally {
+        fault = sync.fault;
       }
     } catch (error) {
-      if (error instanceof LeaseLost) return null;
-      const code: DriveIndexErrorCode = error instanceof DriveFailure && error.code !== "type_not_allowed" ? error.code : "unknown";
-      await ctx.runMutation(internal.media.driveIndex.stop, { leaseId, code });
-      // Drive trouble is expected and recorded. Anything else is a fault in this code, and should be seen.
-      if (!(error instanceof DriveFailure)) throw error;
-      return null;
+      if (error instanceof RootRefused) {
+        if (await allBatches(() => ctx.runMutation(internal.media.driveIndex.refuseRoot, { leaseId }))) await stop("not_in_library");
+      } else if (error instanceof DriveFailure) {
+        // Drive trouble is expected and recorded.
+        const signInRefused = !signedIn && error.signInRefused;
+        if (!signInRefused || await allBatches(() => ctx.runMutation(internal.media.driveIndex.refuseSignIn, { leaseId }))) await stop(error.code === "type_not_allowed" ? "unknown" : error.code, signInRefused);
+      } else if (!(error instanceof LeaseLost)) {
+        fault ??= { error };
+        await stop("unknown");
+      }
     } finally {
       clearTimeout(timer);
     }
+    // A fault in this code should be seen by a developer. What the run could do is saved by now.
+    if (fault) throw fault.error;
+    return null;
   },
 });
 

@@ -28,8 +28,8 @@ crons.cron("clean up connected app sign-ins", "50 * * * *", assistantRefs.cleanu
 crons.interval("abort expired media uploads", { minutes: 30 }, internal.media.uploads.sweep, {});
 // Daily at 10:00 UTC (4-5 AM Chicago): deletes Timeclock command receipts older than 7 days once their command cannot apply twice (D-10).
 crons.cron("delete old timeclock command receipts", "0 10 * * *", internal.timeclock.purgeCommandReceipts, {});
-// Venom Media (IMPLEMENTATION.md 6.5): reads what changed in the team Drive folder and brings the index and its previews up to date. Returns at once while Drive is not set up or an update is already running.
+// Venom Media (IMPLEMENTATION.md 6.5): reads what changed in the team Drive folder and brings the index and its previews up to date. Returns at once while an update is already running. While Drive is not set up it only takes down what was indexed before, if anything.
 crons.interval("update media drive index", { minutes: 10 }, internal.media.driveIndex.poll, {});
-// Daily at 09:15 UTC (3-4 AM Chicago): reads the whole team Drive folder again, whatever the changes said, and deletes the rows of files removed over 7 days ago. Returns at once while Drive is not set up.
+// Daily at 09:15 UTC (3-4 AM Chicago): reads the whole team Drive folder again, whatever the changes said, and deletes the rows of files removed over 7 days ago. While Drive is not set up it only takes down what was indexed before, if anything.
 crons.cron("rebuild media drive index", "15 9 * * *", internal.media.driveIndex.nightly, {});
 export default crons;

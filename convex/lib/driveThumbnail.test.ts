@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cleanThumbnail, THUMBNAIL_MAX_BYTES } from "./driveThumbnail";
 import { checkCanvasJpeg } from "./mediaSpec";
+import { canvasJpeg } from "../../testImageBytes";
 
 // Synthetic JPEG and PNG bytes. MARK stands for anything private (a place, a name) and may only ever sit in metadata.
 
@@ -265,6 +266,11 @@ describe("cleanThumbnail: type and size", () => {
     expect(sizedPng(THUMBNAIL_MAX_BYTES).length).toBe(THUMBNAIL_MAX_BYTES);
     expect(cleanThumbnail(sizedPng(THUMBNAIL_MAX_BYTES)).ok).toBe(true);
     expect(cleanThumbnail(sizedPng(THUMBNAIL_MAX_BYTES + 1)).ok).toBe(false);
+  });
+
+  it.each([[1024, 1024, true], [1025, 10, false], [10, 1025, false]])("a preview of %i by %i pixels is kept: %s", (width, height, kept) => {
+    expect(cleanThumbnail(canvasJpeg(width, height)).ok).toBe(kept);
+    expect(cleanThumbnail(png(chunk("IHDR", [...uint32(width), ...uint32(height), 8, 6, 0, 0, 0]), IDAT1, IEND)).ok).toBe(kept);
   });
 
   it("caps the output too: the added JFIF header counts", () => {

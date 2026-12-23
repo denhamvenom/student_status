@@ -9,7 +9,10 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalAction, type ActionCtx } from "../_generated/server";
 import schema from "../schema";
-import { INDEX_LEASE_MS, MAX_FOLDER_PAGES, MAX_INDEX_FOLDERS, MAX_PREVIEW_TRIES, PREVIEW_RETRIES_PER_RUN, PURGE_AFTER_MS } from "../lib/mediaLibrary";
+import {
+  INDEX_LEASE_MS, LOOK_BATCH, LOOKS_AT_ONCE, MAX_FOLDER_PAGES, MAX_FOLDER_TRIES, MAX_INDEX_FOLDERS, MAX_INDEX_RUNS, MAX_LOOK_FAILURES, MAX_PREVIEW_TRIES, MAX_UNMET_LOOKS,
+  PREVIEW_RETRIES_PER_RUN, PURGE_AFTER_MS, SIGN_IN_GRACE_MS, walkWaitMs,
+} from "../lib/mediaLibrary";
 import { driveError, FAKE_DRIVE, FakeDrive, type FakeDriveItem, type FakeDriveRequest } from "../../testDriveFake";
 import { canvasJpeg, jpegSegment } from "../../testImageBytes";
 import { ascii } from "../../testVideoBytes";
@@ -65,8 +68,10 @@ function teamScope() {
   vi.stubEnv("MEDIA_DRIVE_TEAM_CLOUD_URL", FAKE_DRIVE.cloudUrl);
 }
 
+/** Texts in `value` that hold half a character, which `JSON.stringify` writes as an escape. The real database refuses them; the one in tests may not. */
+const halfCharacters = (value: unknown) => JSON.stringify(value, (_, item: unknown) => (typeof item === "bigint" ? String(item) : item))?.match(/[^"]{0,20}\\ud[89a-f][0-9a-f]{2}/gi) ?? [];
 /** Runs around the mutations of a sync, by name. A `before` that throws is a call that never arrived; an `after` that throws is a lost answer. */
-type Hooks = { before?: (name: string) => unknown; after?: (name: string) => unknown };
+type Hooks = { before?: (name: string, args: Record<string, unknown>) => unknown; after?: (name: string) => unknown };
 type Handled = { _handler: (ctx: ActionCtx, args: unknown) => Promise<null> };
 function backend(hooks: Hooks = {}) {
   const t = convexTest(schema, {
@@ -77,7 +82,8 @@ function backend(hooks: Hooks = {}) {
         ...ctx,
         runMutation: (async (ref: FunctionReference<"mutation", "internal">, args: Record<string, unknown>) => {
           const name = getFunctionName(ref).split(":")[1];
-          await hooks.before?.(name);
+          if (halfCharacters(args).length > 0) throw new Error("the database refuses half a character");
+          await hooks.before?.(name, args);
           const result: unknown = await ctx.runMutation(ref, args);
           await hooks.after?.(name);
           return result;
@@ -115,6 +121,8 @@ const everything = (t: T) => t.run(async ctx => ({
   files: await ctx.db.query("driveFiles").take(500), folders: await ctx.db.query("driveFolders").take(500), state: await ctx.db.query("driveIndexState").take(5),
   stored: await ctx.db.system.query("_storage").collect(), jobs: await ctx.db.system.query("_scheduled_functions").collect(),
 }));
+/** How many runs ended in an error, which is what a developer sees. */
+const faults = async (t: T) => (await everything(t)).jobs.filter(job => job.state.kind === "failed").length;
 const sorted = (...ids: string[]) => [...ids].sort();
 const listsOf = (id: string) => (request: FakeDriveRequest) => request.kind === "list" && request.query.q === `'${id}' in parents`;
 const looksAt = (id: string) => (request: FakeDriveRequest) => request.kind === "metadata" && request.id === id;
@@ -208,12 +216,152 @@ describe("what is indexed", () => {
     expect(drive.log).toEqual([]);
   });
 
+  it("in team scope: a folder that goes into the test folder leaves the library, and one that comes out of it is found", async () => {
+    teamScope();
+    drive.addFolder("folderTrip00000001", driveId, { name: "Trip" });
+    drive.addFile("fileTrip000000001", "folderTrip00000001", bytes("trip"));
+    const t = await indexed();
+    expect(await shown(t)).toEqual(sorted(OUTSIDE, "fileTrip000000001"));
+    drive.edit("folderTrip00000001", { parents: [TOP] });
+    await nextPoll(t);
+    expect(await shown(t)).toEqual([OUTSIDE]);
+    drive.edit(DAY, { parents: [driveId] });
+    await nextPoll(t);
+    expect(await shown(t)).toEqual(sorted(OUTSIDE, VIDEO, PNG));
+    expect(await row(t, VIDEO)).toMatchObject({ folderPath: "Day 1" });
+    expect((await state(t)).lastErrorCode).toBeUndefined();
+  });
+
   it("only the file facts we need: no owner, sharing or place, and no link, reaches the database", async () => {
     drive.update(PHOTO, { thumb: PREVIEW, raw: { owners: [{ emailAddress: "SECRET@example.invalid" }], permissions: ["SECRET"], imageMediaMetadata: { width: 4, height: 3, location: { latitude: 12.345678 } } } });
     const t = await indexed();
     const stored = JSON.stringify(await everything(t));
     expect(await row(t, PHOTO)).toMatchObject({ thumbState: "ready", width: 4, height: 3 });
     for (const forbidden of ["SECRET", "12.345", "googleusercontent", FAKE_DRIVE.token]) expect(stored).not.toContain(forbidden);
+  });
+});
+
+describe("names", () => {
+  const written = async (t: T) => { const { files, folders, state: states } = await everything(t); return { files, folders, states }; };
+  const HALF = "\ud83d", OTHER_HALF = "\ude00", ROBOT_FACE = "🤖";
+
+  it("with half a character, hidden characters or an emoji at the cut are stored whole and clean, in names, folders, paths and search words", async () => {
+    drive.update(ROBOT, { name: `Robot${HALF} \u061clift\u0085.jpg` });
+    drive.update(PNG, { name: `${"a".repeat(119)}${ROBOT_FACE}${ROBOT_FACE}.png` });
+    drive.update(PHOTO, { name: `${OTHER_HALF}${HALF}` });
+    drive.update(EVENTS, { name: `${"e".repeat(119)}${ROBOT_FACE}${ROBOT_FACE}` });
+    drive.update(DAY, { name: `Day${OTHER_HALF}\u009f 1` });
+    const t = await indexed();
+    expect(await faults(t)).toBe(0);
+    expect((await state(t)).lastErrorCode).toBeUndefined();
+    expect(await shown(t)).toEqual(sorted(...ALL));
+    const events = `${"e".repeat(119)}${ROBOT_FACE}`;
+    expect(await row(t, ROBOT)).toMatchObject({ name: "Robot lift.jpg", folderPath: events });
+    expect(await row(t, PNG)).toMatchObject({ name: `${"a".repeat(119)}${ROBOT_FACE}`, folderPath: `${events} / Day 1` });
+    expect((await row(t, PHOTO))!.name).not.toBe("");
+    expect((await written(t)).folders.map(folder => folder.path)).toEqual(["", events, `${events} / Day 1`]);
+    expect(halfCharacters(await written(t))).toEqual([]);
+    // And in the feed, which looks each file up.
+    drive.edit(VIDEO, { name: `${HALF}new\u202e.mp4` });
+    await nextPoll(t);
+    expect(await row(t, VIDEO)).toMatchObject({ name: "new.mp4" });
+    expect(await faults(t)).toBe(0);
+  });
+
+  // Seeded, so a failure repeats.
+  it("made of anything at all never stop a sync, and nothing broken is stored", async () => {
+    let seed = 8044;
+    const random = (below: number) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % below; };
+    const PIECES = [HALF, OTHER_HALF, ROBOT_FACE, "👩‍👩‍👧", "\u0000", "\u0085", "\u061c", "\u202e", "\u2028", "\ufeff", "\ufdfa", "é", "e\u0301", "İ", " / ", "\\", "/", ".jpg", "_", "Robot", "2026", " ", "x".repeat(118)];
+    const name = () => Array.from({ length: random(9) }, () => PIECES[random(PIECES.length)]).join("");
+    for (let at = 0; at < 12; at++) {
+      drive.addFolder(`folderOdd${String(at).padStart(9, "0")}`, at % 3 === 0 ? TOP : `folderOdd${String(at - 1).padStart(9, "0")}`, { name: name() });
+      for (let file = 0; file < 8; file++) drive.addFile(`fileOdd${at}x${String(file).padStart(9, "0")}`, `folderOdd${String(at).padStart(9, "0")}`, bytes("odd"), { name: name() });
+    }
+    const t = await indexed();
+    for (let round = 0; round < 3; round++) {
+      for (const id of [...drive.items.keys()].filter(item => item.includes("Odd"))) drive.edit(id, { name: name() });
+      await nextPoll(t);
+    }
+    const data = await written(t);
+    expect(data.files.filter(file => !file.removed)).toHaveLength(ALL.length + 96);
+    expect(halfCharacters(data)).toEqual([]);
+    for (const { name: text } of [...data.files, ...data.folders.filter(folder => folder.path !== "")]) {
+      expect(text).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/); // eslint-disable-line no-control-regex -- must not be there
+      expect(Array.from(text).length).toBeGreaterThan(0);
+      expect(Array.from(text).length).toBeLessThanOrEqual(120);
+    }
+    expect(await faults(t)).toBe(0);
+    expect((await state(t)).lastErrorCode).toBeUndefined();
+  });
+});
+
+describe("one thing that cannot be saved", () => {
+  /** An error of our own whenever `id` is in what a mutation is given. */
+  const poison = (id: string, ...names: string[]) => ({ on: true, count: 0, before(name: string, args: Record<string, unknown>) {
+    if (!this.on || (names.length > 0 && !names.includes(name)) || !JSON.stringify(args.items ?? []).includes(`"name":"${id}`)) return;
+    this.count++;
+    throw new Error("a bug");
+  } });
+
+  it("in a folder: after a few tries the walk goes on without that folder, says so, and does it again later", async () => {
+    const bad = poison("match");
+    const t = await indexed({ before: (name, args) => bad.before(name, args) });
+    expect(await shown(t)).toEqual(sorted(PHOTO, ROBOT)); // all but the folder that holds it
+    expect(bad.count).toBe(MAX_FOLDER_TRIES);
+    expect(await state(t)).toMatchObject({ lastErrorCode: "unknown", walkProblem: "unknown", pageToken: "change-0", walkDueAt: expect.any(Number) });
+    expect(await state(t)).not.toHaveProperty("leaseId");
+    expect(await faults(t)).toBe(1); // still seen by a developer
+    // Everything else goes on meanwhile.
+    drive.edit(PHOTO, { name: "after.jpg" });
+    await nextPoll(t);
+    expect(await row(t, PHOTO)).toMatchObject({ name: "after.jpg" });
+    bad.on = false;
+    later(DAY_MS);
+    await poll(t);
+    expect(await shown(t)).toEqual(sorted(...ALL));
+    expect((await state(t)).lastErrorCode).toBeUndefined();
+  });
+
+  it("among files the walk did not meet: the others are settled, and it stays", async () => {
+    const bad = poison("match", "settleUnmet");
+    const t = await indexed({ before: (name, args) => bad.before(name, args) });
+    drive.update(PNG, { parents: [OUT] });
+    drive.inject(listsOf(DAY), nonsense, 1);
+    await nightly(t);
+    expect(bad.count).toBeGreaterThan(0);
+    expect(await shown(t)).toEqual(sorted(PHOTO, ROBOT, VIDEO));
+    expect((await state(t)).walk).toBeUndefined();
+    expect(await state(t)).toMatchObject({ lastErrorCode: "unknown", walkDueAt: expect.any(Number) });
+    expect(await faults(t)).toBe(1);
+  });
+
+  it("in the feed: the cursor goes past it together with the walk that is owed instead", async () => {
+    const saved: unknown[] = [];
+    const bad = poison("poison", "saveChanges");
+    const t = await indexed({ before: (name, args) => { bad.before(name, args); if (name === "saveChanges") saved.push(args); } });
+    saved.length = 0;
+    drive.edit(ROBOT, { name: "poison.jpg" });
+    drive.edit(PHOTO, { name: "after.jpg" });
+    await nextPoll(t);
+    expect(bad.count).toBe(1);
+    expect(saved[0]).toMatchObject({ items: [], owesWalk: true, pageToken: "change-0", nextToken: "change-2" });
+    expect((await rows(t)).map(file => file.name)).toEqual(expect.arrayContaining(["poison.jpg", "after.jpg"])); // the walk brought both
+    expect(await state(t)).toMatchObject({ pageToken: "change-2" });
+    expect(await faults(t)).toBe(1);
+    await nextPoll(t);
+    expect((await state(t)).lastErrorCode).toBeUndefined();
+  });
+
+  it("in a preview: it costs that file a try, and the others get theirs", async () => {
+    withPreviews();
+    let first: unknown;
+    const t = await indexed({ before: (name, args) => { if (name === "savePreview" && (args.outcome as { kind: string }).kind === "picture" && (first ??= args.driveFileId) === args.driveFileId) throw new Error("a bug"); } });
+    const files = await rows(t);
+    expect(files.filter(file => file.thumbState === "ready")).toHaveLength(3);
+    expect(files.find(file => file.driveFileId === first)).toMatchObject({ thumbState: "none", thumbTries: 1 });
+    expect(await pictures(t)).toHaveLength(3);
+    expect(await faults(t)).toBe(1);
   });
 });
 
@@ -377,6 +525,59 @@ describe("the changes cursor", () => {
     expect(drive.requests("list")).toEqual([]);
   });
 
+  it("is read to its end before a full walk begins, so a new file that Drive's listings do not show yet is not missed", async () => {
+    const t = await indexed();
+    drive.pageLimit = 1;
+    for (const id of [ROBOT, PNG]) drive.edit(id, {});
+    drive.addFile("fileNew0000000001", TOP, bytes("new"));
+    drive.edit("fileNew0000000001", {});
+    drive.injectAfter(listsOf(TOP), async original => { const body = await original.json() as { files: Array<{ id: string }> }; return Response.json({ ...body, files: body.files.filter(file => file.id !== "fileNew0000000001") }); }, 99);
+    await nightly(t);
+    expect(await shown(t)).toEqual(sorted(...ALL, "fileNew0000000001"));
+    const kinds = drive.log.map(request => request.kind);
+    expect(kinds.slice(0, kinds.indexOf("startToken")).filter(kind => kind === "changes")).toHaveLength(3);
+    expect(drive.requests("startToken")).toHaveLength(1);
+  });
+
+  it("that is refused again after every full walk leads to fewer and fewer walks, and says so", async () => {
+    withPreviews();
+    const t = await indexed();
+    drive.oldestChange = 1_000; // Drive refuses every cursor, also a new one
+    let updates = 0;
+    const walksAt: number[] = [], start = Date.now();
+    for (let at = 0; at < 2 * 24 * 6; at++) {
+      later(10 * MINUTE);
+      const before = drive.requests("startToken").length;
+      await poll(t);
+      updates++;
+      if (drive.requests("startToken").length > before) walksAt.push(Math.round((Date.now() - start) / MINUTE));
+    }
+    expect(updates).toBe(288);
+    expect(walksAt.length).toBeGreaterThan(8);
+    expect(walksAt.length).toBeLessThan(16);
+    expect(walksAt.at(-1)! - walksAt.at(-2)!).toBeGreaterThanOrEqual(6 * 60); // the longest wait
+    expect(await state(t)).toMatchObject({ lastErrorCode: "cursor_refused" });
+    expect(await shown(t)).toEqual(sorted(...ALL));
+    drive.oldestChange = 0;
+    later(DAY_MS);
+    await poll(t);
+    expect((await state(t)).lastErrorCode).toBeUndefined();
+    expect(await state(t)).toMatchObject({ pageToken: "change-0" });
+  });
+
+  it("in a feed that answers nonsense is given up after a few updates, so the full walk is not held up for ever", async () => {
+    withPreviews();
+    const t = await indexed();
+    drive.update(PHOTO, { parents: [OUT] });
+    drive.inject(request => request.kind === "changes", nonsense, 1_000);
+    for (let at = 0; at < 2; at++) await nextPoll(t);
+    expect(await state(t)).toMatchObject({ lastErrorCode: "unknown", pageToken: "change-0" });
+    expect(drive.requests("startToken")).toHaveLength(0);
+    await nextPoll(t);
+    expect(drive.requests("startToken")).toHaveLength(1);
+    expect(await shown(t)).toEqual(sorted(ROBOT, VIDEO, PNG));
+  });
+
   it("no more than one full walk is made in one update, however busy the feed", async () => {
     const t = await indexed({ after: name => { if (name === "finishWalk") drive.edit(DAY, {}); } });
     drive.edit(DAY, {});
@@ -413,20 +614,22 @@ describe("the full walk", () => {
     expect(kinds.indexOf("startToken")).toBeLessThan(kinds.indexOf("list"));
   });
 
+  // Drive says itself that the moved photo is out, so it goes whatever else is wrong. Nothing else is hidden, because Drive says it is there.
   it.each<[string, () => void, string]>([
     ["one folder answers nonsense", () => drive.inject(listsOf(DAY), nonsense, 9), "unknown"],
     ["something in a folder has no usable id", () => { drive.addFile("fileStrange000001", EVENTS, bytes("?"), { raw: { id: 12 } }); }, "unreadable_item"],
     ["one folder cannot be reached", () => drive.inject(listsOf(DAY), offline, 99), "network"],
-  ])("hides nothing when %s, says so, and is done again later", async (_, trouble, code) => {
+  ])("hides only what Drive refuses when %s, says so, and is done again later", async (_, trouble, code) => {
     step = 500;
     withPreviews();
     const t = await indexed();
-    drive.update(PHOTO, { parents: [OUT] }); // gone, and only a whole walk may say so
+    drive.update(PHOTO, { parents: [OUT] });
     trouble();
     await nightly(t);
     for (let at = 0; at < 3; at++) await nextPoll(t);
-    expect(await shown(t)).toEqual(sorted(...ALL));
+    expect(await shown(t)).toEqual(sorted(ROBOT, VIDEO, PNG));
     expect(await state(t)).toMatchObject({ lastErrorCode: code });
+    expect((await state(t)).walk ?? (await state(t)).walkDueAt).toBeDefined();
     // The trouble is over.
     drive.items.delete("fileStrange000001");
     drive.calm();
@@ -468,7 +671,7 @@ describe("the full walk", () => {
     expect((await state(t)).lastErrorCode).toBeUndefined();
   });
 
-  it("stops at its depth: what is above is shown, nothing is hidden, and the reason is kept", async () => {
+  it("stops at its depth: what is above is shown, and the reason is kept", async () => {
     let parent: string = TOP;
     for (let at = 1; at <= 21; at++) {
       const id = `folderDeep${String(at).padStart(8, "0")}`;
@@ -476,16 +679,14 @@ describe("the full walk", () => {
       drive.addFile(`fileDeep${String(at).padStart(9, "0")}`, id, bytes("deep"));
       parent = id;
     }
-    const t = backend();
-    await insertRows(t, 1);
-    await poll(t);
+    const t = await indexed();
     const files = await shown(t);
     expect(files).toEqual(expect.arrayContaining([...ALL, "fileDeep000000001", "fileDeep000000019"]));
     expect(files).not.toContain("fileDeep000000021");
     expect(await state(t)).toMatchObject({ lastErrorCode: "too_deep", walkDueAt: expect.any(Number) });
   });
 
-  it.each([["folders", "too_many_folders"], ["pages", "too_many_files"]] as const)("a bound on %s hides nothing and is recorded", async (bound, code) => {
+  it.each([["folders", "too_many_folders"], ["pages", "too_many_files"]] as const)("a bound on %s hides only what Drive refuses, and is recorded", async (bound, code) => {
     drive.pageLimit = 1;
     let armed = false;
     const t: T = await indexed({
@@ -501,8 +702,126 @@ describe("the full walk", () => {
     armed = true;
     drive.update(PNG, { trashed: true });
     await nightly(t);
-    expect(await shown(t)).toEqual(sorted(...ALL));
+    expect(await shown(t)).toEqual(sorted(PHOTO, ROBOT, VIDEO));
     expect(await state(t)).toMatchObject({ lastErrorCode: code });
+  });
+
+  const leftOut = (id: string) => async (original: Response) => { const body = await original.json() as { files: Array<{ id: string }> }; return Response.json({ ...body, files: body.files.filter(file => file.id !== id) }); };
+
+  it("keeps a folder that a listing leaves out, reads it too, and is done again", async () => {
+    const t = await indexed();
+    drive.addFile("fileNew0000000001", DAY, bytes("new")); // the feed says nothing of it
+    drive.injectAfter(listsOf(EVENTS), leftOut(DAY));
+    await nightly(t);
+    expect(await shown(t)).toEqual(sorted(...ALL, "fileNew0000000001"));
+    const paths = async () => (await everything(t)).folders.map(folder => folder.path).sort();
+    expect(await paths()).toEqual(["", "Events", "Events / Day 1"]);
+    expect(await state(t)).toMatchObject({ lastErrorCode: "unlisted_folder", walkDueAt: expect.any(Number) });
+    await nextPoll(t);
+    expect(await paths()).toEqual(["", "Events", "Events / Day 1"]);
+    expect((await state(t)).lastErrorCode).toBeUndefined();
+    expect((await state(t)).walkDueAt).toBeUndefined();
+  });
+
+  it("is owed when the feed names a file in a folder that no listing has shown", async () => {
+    const t = await indexed();
+    drive.addFolder("folderNew000000001", EVENTS, { name: "New" });
+    drive.addFile("fileNew0000000001", "folderNew000000001", bytes("new"));
+    drive.edit("fileNew0000000001", {});
+    await nextPoll(t);
+    expect(await shown(t)).toEqual(sorted(...ALL, "fileNew0000000001"));
+    expect((await everything(t)).folders.map(folder => folder.path)).toContain("Events / New");
+    expect((await state(t)).walkDueAt).toBeUndefined(); // done in the same update
+  });
+
+  /** From here on, every full walk has met something it could not take in. */
+  const spoiled = (t: T) => t.run(async ctx => { const { _id, walk } = (await ctx.db.query("driveIndexState").first())!; await ctx.db.patch(_id, { walk: { ...walk!, problem: "too_many_folders", looks: MAX_UNMET_LOOKS - LOOK_BATCH } }); });
+
+  it("that can never be finished looks up only so many files each time, and still gets round to all of them", async () => {
+    let armed = false;
+    const t: T = await indexed({ after: async name => { if (armed && name === "startWalk") await spoiled(t); } });
+    await insertRows(t, 60); // none of them is in Drive
+    armed = true;
+    const left = async () => (await shown(t)).length - ALL.length;
+    await nightly(t);
+    expect(await left()).toBe(60 - LOOK_BATCH);
+    await nightly(t);
+    expect(await left()).toBe(60 - 2 * LOOK_BATCH);
+    await nightly(t);
+    expect(await shown(t)).toEqual(sorted(...ALL));
+    expect(await state(t)).toMatchObject({ lastErrorCode: "too_many_folders" });
+  });
+
+  it("stops looking files up when the connection fails, and hides none of them", async () => {
+    step = 500;
+    const t = await indexed();
+    await insertRows(t, 60);
+    const many = (request: FakeDriveRequest) => request.kind === "metadata" && request.id.startsWith("fileMany");
+    drive.inject(many, offline, 10_000);
+    await nightly(t);
+    expect(await shown(t)).toHaveLength(ALL.length + 60);
+    expect(new Set(drive.log.filter(many).map(request => request.id)).size).toBeLessThanOrEqual(MAX_LOOK_FAILURES + LOOKS_AT_ONCE);
+    expect(await state(t)).toMatchObject({ lastErrorCode: "network", walkDueAt: expect.any(Number) });
+    expect((await state(t)).walk).toBeUndefined();
+    drive.calm();
+    await nextPoll(t);
+    expect(await shown(t)).toEqual(sorted(...ALL));
+    expect((await state(t)).lastErrorCode).toBeUndefined();
+  });
+
+  it("waits longer after each one that could not take in everything", async () => {
+    withPreviews();
+    const t = await indexed();
+    drive.inject(listsOf(DAY), nonsense, 10_000);
+    drive.edit(DAY, {});
+    await nextPoll(t);
+    for (let failures = 1; failures <= 8; failures++) {
+      const { walkDueAt, lastErrorCode } = await state(t);
+      expect(lastErrorCode).toBe("unknown");
+      const wait = walkDueAt! - Date.now();
+      expect(wait).toBeLessThanOrEqual(walkWaitMs(failures));
+      expect(wait).toBeGreaterThan(walkWaitMs(failures) - MINUTE);
+      const before = drive.requests("startToken").length;
+      later(wait - MINUTE);
+      await poll(t);
+      expect(drive.requests("startToken")).toHaveLength(before); // not yet
+      later(MINUTE);
+      await poll(t);
+      expect(drive.requests("startToken")).toHaveLength(before + 1);
+    }
+    expect(walkWaitMs(8)).toBe(6 * 60 * MINUTE);
+  });
+
+  it("stops after so many runs, and the next timer goes on where it was", async () => {
+    drive.pageLimit = 1;
+    for (let at = 0; at < MAX_INDEX_RUNS + 10; at++) drive.addFile(`fileLong${String(at).padStart(8, "0")}`, TOP, bytes("long"));
+    let runs = 0;
+    const t = backend({ before: name => { if (name === "begin") runs++; }, after: name => { if (name === "saveListing") later(5 * MINUTE); } });
+    await poll(t);
+    expect(runs).toBe(MAX_INDEX_RUNS);
+    expect(await state(t)).toMatchObject({ walk: { token: "change-0" } });
+    expect((await state(t)).leaseId).toBeUndefined();
+    await nextPoll(t);
+    expect(await shown(t)).toHaveLength(ALL.length + MAX_INDEX_RUNS + 10);
+    expect(drive.requests("startToken")).toHaveLength(1);
+    const pages = drive.requests("list").map(request => `${request.query.q} ${request.query.pageToken ?? ""}`);
+    expect(new Set(pages).size).toBe(pages.length);
+  });
+
+  it("is followed by a long feed and many previews over several runs, each read once", async () => {
+    let slow = false, runs = 0;
+    const t = await indexed({ before: name => { if (slow && name === "begin") runs++; }, after: name => { if (slow && (name === "saveChanges" || name === "savePreview")) later(MINUTE); } });
+    for (let at = 0; at < 20; at++) drive.addFile(`fileMore${String(at).padStart(8, "0")}`, DAY, bytes(`more ${at}`), { thumb: PREVIEW });
+    for (let at = 0; at < 20; at++) drive.edit(`fileMore${String(at).padStart(8, "0")}`, {});
+    drive.pageLimit = 1;
+    slow = true;
+    await nextPoll(t);
+    expect(runs).toBeGreaterThan(5);
+    expect(drive.requests("changes").map(request => request.query.pageToken).slice(0, 20)).toEqual(Array.from({ length: 20 }, (_, at) => `change-${at}`));
+    expect((await rows(t)).filter(file => file.thumbState === "ready")).toHaveLength(20);
+    const asked = drive.requests("thumbnail").map(request => request.id);
+    expect(new Set(asked).size).toBe(asked.length);
+    expect(drive.requests("startToken")).toEqual([]);
   });
 
   it("hides the old files, batch by batch, when the settings name another folder", async () => {
@@ -575,6 +894,144 @@ describe("the library's own folder", () => {
   });
 });
 
+describe("a library that is taken down", () => {
+  const off = () => vi.stubEnv("MEDIA_DRIVE_SA_KEY", ""), on = () => vi.stubEnv("MEDIA_DRIVE_SA_KEY", key);
+  const refuseSignIn = () => drive.inject(request => request.kind === "token", () => driveError(400, "invalid_grant"), 10_000);
+  const forgotten = async (t: T) => {
+    expect(await shown(t)).toEqual([]);
+    expect(await pictures(t)).toEqual([]);
+    expect((await everything(t)).folders).toEqual([]);
+    for (const field of ["libraryKey", "pageToken", "walk", "lastFullSyncAt", "lastChangesAt"] as const) expect((await state(t))[field]).toBeUndefined();
+  };
+
+  it("when Drive is switched off: the next timer hides everything in batches, and after that there is nothing to do", async () => {
+    withPreviews();
+    const t = await indexed();
+    await insertRows(t, 230, { seenWalk: 1 });
+    off();
+    await nextPoll(t);
+    await forgotten(t);
+    expect(drive.log).toEqual([]); // nothing was asked of Google
+    const before = await everything(t);
+    await nextPoll(t);
+    expect(await everything(t)).toEqual(before); // no write and no job
+    later(PURGE_AFTER_MS);
+    await nightly(t);
+    expect(await rows(t)).toEqual([]); // the night still deletes old rows
+    // Set up again: from the beginning, and all is back.
+    on();
+    await nextPoll(t);
+    expect(await shown(t)).toEqual(sorted(...ALL));
+    expect(drive.requests("startToken")).toHaveLength(1);
+    expect(await row(t, PHOTO)).toMatchObject({ thumbState: "ready" });
+  });
+
+  it("only by the night, when the timer has not come round", async () => {
+    const t = await indexed();
+    off();
+    await nightly(t);
+    await forgotten(t);
+  });
+
+  it("when Drive is set up again half way: the taking down stops, and the owed walk brings all back", async () => {
+    const t = await indexed();
+    await insertRows(t, 230, { seenWalk: 1 });
+    off();
+    later(10 * MINUTE);
+    await t.mutation(fns.poll, {}); // the first batch, with the next one planned
+    on();
+    await finish(t);
+    expect((await shown(t)).length).toBeGreaterThan(100);
+    await nextPoll(t);
+    expect(await shown(t)).toEqual(sorted(...ALL));
+  });
+
+  it("while a sync is under way: that sync writes nothing more", async () => {
+    let armed = true;
+    const t: T = backend({ after: async name => { if (name === "saveListing" && armed) { armed = false; off(); await t.mutation(fns.poll, {}); } } });
+    await poll(t);
+    await forgotten(t);
+    expect((await rows(t)).length).toBeGreaterThan(0); // it had begun
+    expect((await state(t)).leaseId).toBeUndefined();
+    on();
+    await nextPoll(t);
+    expect(await shown(t)).toEqual(sorted(...ALL));
+  });
+
+  it("when the settings name another folder half way a sync: the next run takes it down, and the next timer starts over there", async () => {
+    let armed = true;
+    const t: T = backend({ after: name => { if (name === "saveListing" && armed) { armed = false; vi.stubEnv("MEDIA_DRIVE_TEST_FOLDER_ID", OUT); later(5 * MINUTE); } } });
+    await poll(t);
+    expect(await shown(t)).toEqual([]);
+    await nextPoll(t);
+    expect(await shown(t)).toEqual([OUTSIDE]);
+    expect((await everything(t)).folders.map(folder => folder.folderId)).toEqual([OUT]);
+    expect((await state(t)).libraryKey).toBe(`test:${driveId}:${OUT}`);
+  });
+
+  it("when Google has refused the sign-in on every update for a day, not sooner, and the next good sign-in brings it back", async () => {
+    withPreviews();
+    const t = await indexed();
+    await insertRows(t, 120, { seenWalk: 1 });
+    const count = ALL.length + 120;
+    refuseSignIn();
+    await nextPoll(t);
+    expect(await state(t)).toMatchObject({ lastErrorCode: "drive_off", signInRefusedAt: expect.any(Number), rootRefused: false });
+    for (let hours = 0; hours < 23; hours++) { later(60 * MINUTE); await poll(t); }
+    expect(await shown(t)).toHaveLength(count);
+    expect(await pictures(t)).toHaveLength(ALL.length);
+    later(60 * MINUTE);
+    await poll(t);
+    await forgotten(t);
+    expect(await state(t)).toMatchObject({ lastErrorCode: "drive_off", rootRefused: true });
+    await nextPoll(t);
+    await forgotten(t);
+    drive.calm();
+    await nextPoll(t);
+    expect(await shown(t)).toEqual(sorted(...ALL));
+    expect(await row(t, PHOTO)).toMatchObject({ thumbState: "ready" });
+    expect(await state(t)).toMatchObject({ rootRefused: false });
+    expect(await state(t)).not.toHaveProperty("signInRefusedAt");
+    expect(await state(t)).not.toHaveProperty("lastErrorCode");
+  });
+
+  it("never because of the connection, which also stops the clock of a refused sign-in", async () => {
+    step = 500;
+    withPreviews();
+    const t = await indexed();
+    const failing: Array<(request: FakeDriveRequest) => boolean> = [request => request.kind === "token", looksAt(TOP)];
+    for (const when of failing) {
+      drive.inject(when, offline, 10_000);
+      for (let at = 0; at < 6; at++) { later(12 * 60 * MINUTE); await poll(t); }
+      expect(await state(t)).toMatchObject({ lastErrorCode: "network" });
+      expect(await state(t)).not.toHaveProperty("signInRefusedAt");
+      drive.calm();
+    }
+    for (let at = 0; at < 4; at++) {
+      refuseSignIn();
+      later(SIGN_IN_GRACE_MS - 60 * MINUTE);
+      await poll(t);
+      drive.calm();
+      drive.inject(looksAt(TOP), offline, 3);
+      later(50 * MINUTE);
+      await poll(t);
+      drive.calm();
+    }
+    expect(await shown(t)).toEqual(sorted(...ALL));
+    expect(await state(t)).toMatchObject({ rootRefused: false });
+  });
+
+  it("never because of a sign-in that is refused only after the library was opened", async () => {
+    withPreviews();
+    const t = await indexed();
+    drive.inject(request => request.kind === "changes", () => driveError(401, "authError"), 10_000);
+    for (let at = 0; at < 4; at++) { later(12 * 60 * MINUTE); await poll(t); }
+    expect(await shown(t)).toEqual(sorted(...ALL));
+    expect(await state(t)).toMatchObject({ lastErrorCode: "drive_off" });
+    expect(await state(t)).not.toHaveProperty("signInRefusedAt");
+  });
+});
+
 describe("one sync at a time", () => {
   it("a second timer while one runs starts nothing", async () => {
     const t = backend();
@@ -613,20 +1070,21 @@ describe("one sync at a time", () => {
     expect(await rows(t)).toEqual([]);
   });
 
-  const item = { kind: "file" as const, id: PHOTO, file: fileFacts(PHOTO) };
+  const item = { kind: "file" as const, id: PHOTO, file: fileFacts(PHOTO), folderName: "", folderDepth: 0 };
   const batchWrites: Array<[string, (t: T, leaseId: string) => Promise<unknown>, unknown]> = [
     ["begin", (t, leaseId) => t.mutation(fns.begin, { leaseId, libraryKey: "another" }), "lost"],
     ["refuseRoot", (t, leaseId) => t.mutation(fns.refuseRoot, { leaseId }), "lost"],
     ["startWalk", (t, leaseId) => t.mutation(fns.startWalk, { leaseId, token: "change-9", rootId: TOP }), "lost"],
     ["saveListing", (t, leaseId) => t.mutation(fns.saveListing, { leaseId, folderId: TOP, name: "", path: "", depth: 0, pageToken: null, nextPageToken: null, nameless: false, items: [item] }), "lost"],
     ["dropFolder", (t, leaseId) => t.mutation(fns.dropFolder, { leaseId, folderId: EVENTS }), "lost"],
-    ["folderTrouble", (t, leaseId) => t.mutation(fns.folderTrouble, { leaseId, folderId: TOP, trouble: "unknown" }), "lost"],
-    ["settleUnmet", (t, leaseId) => t.mutation(fns.settleUnmet, { leaseId, items: [{ kind: "out", id: PHOTO }] }), "lost"],
+    ["folderTrouble", (t, leaseId) => t.mutation(fns.folderTrouble, { leaseId, folderId: TOP, pageToken: null, trouble: "unknown" }), "lost"],
+    ["settleUnmet", (t, leaseId) => t.mutation(fns.settleUnmet, { leaseId, items: [{ kind: "out", id: PHOTO }], gaveUp: false }), "lost"],
     ["finishWalk", (t, leaseId) => t.mutation(fns.finishWalk, { leaseId }), "lost"],
     ["saveChanges", (t, leaseId) => t.mutation(fns.saveChanges, { leaseId, pageToken: "change-0", nextToken: "change-9", caughtUp: true, owesWalk: true, items: [item] }), "lost"],
-    ["refuseCursor", (t, leaseId) => t.mutation(fns.refuseCursor, { leaseId }), "lost"],
+    ["feedTrouble", (t, leaseId) => t.mutation(fns.feedTrouble, { leaseId, pageToken: "change-0", refused: true }), "lost"],
+    ["refuseSignIn", (t, leaseId) => t.mutation(fns.refuseSignIn, { leaseId }), "lost"],
     ["continueRun", (t, leaseId) => t.mutation(fns.continueRun, { leaseId, run: 1, walked: false }), null],
-    ["stop", (t, leaseId) => t.mutation(fns.stop, { leaseId, code: "network" }), null],
+    ["stop", (t, leaseId) => t.mutation(fns.stop, { leaseId, code: "network", signInRefused: false }), null],
     ["savePreview", (t, leaseId) => t.mutation(fns.savePreview, { leaseId, driveFileId: PHOTO, md5: "0".repeat(32), outcome: { kind: "gone" } }), false],
   ];
   it.each(batchWrites)("%s writes nothing under another lease or one that ran out", async (_, write, answer) => {
@@ -668,14 +1126,45 @@ describe("one sync at a time", () => {
     expect(drive.requests("startToken")).toHaveLength(1); // the same walk, not a new one
   });
 
-  it("a fault in our own code is recorded and gives the lease back", async () => {
+  it.each<[string, () => void, string[]]>([
+    ["begin", () => { vi.stubEnv("MEDIA_DRIVE_TEST_FOLDER_ID", EVENTS); }, [ROBOT, VIDEO, PNG]],
+    ["settleUnmet", () => { drive.update(ROBOT, { parents: [OUT] }); }, [PHOTO, VIDEO, PNG]],
+    ["finishWalk", () => { drive.update(ROBOT, { parents: [OUT] }); }, [PHOTO, VIDEO, PNG]],
+    ["refuseRoot", () => { drive.update(TOP, { readable: false }); }, []],
+  ])("a sync that dies in %s, before or after it was saved, is finished by the next one", async (name, change, expected) => {
+    for (const moment of ["before", "after"] as const) {
+      let armed = false, dead = false;
+      const die = () => { dead = true; throw new Error("the process died"); };
+      const t = await indexed({ before: call => { if (dead || (armed && moment === "before" && call === name)) die(); }, after: call => { if (armed && moment === "after" && call === name) die(); } });
+      await insertRows(t, 120, { seenWalk: 1 });
+      const undo = new Map([...drive.items].map(([id, item]) => [id, structuredClone(item)] as [string, FakeDriveItem]));
+      change();
+      armed = true;
+      await nightly(t);
+      expect(dead).toBe(true);
+      expect((await state(t)).leaseId).toBeDefined();
+      armed = dead = false;
+      later(INDEX_LEASE_MS);
+      await poll(t);
+      expect(await shown(t)).toEqual(sorted(...expected));
+      expect((await state(t)).leaseId).toBeUndefined();
+      expect((await state(t)).walk).toBeUndefined();
+      drive.items.clear();
+      for (const [id, item] of undo) drive.items.set(id, item);
+      vi.stubEnv("MEDIA_DRIVE_TEST_FOLDER_ID", TOP);
+    }
+  });
+
+  it("a fault in our own code is recorded, seen by a developer and gives the lease back", async () => {
     let once = true;
-    const t = backend({ before: name => { if (name === "saveListing" && once) { once = false; throw new Error("a bug"); } } });
+    const t = backend({ before: name => { if (name === "startWalk" && once) { once = false; throw new Error("a bug"); } } });
     await poll(t);
     expect(await state(t)).toMatchObject({ lastErrorCode: "unknown" });
     expect((await state(t)).leaseId).toBeUndefined();
+    expect(await faults(t)).toBe(1);
     await nextPoll(t);
     expect(await shown(t)).toEqual(sorted(...ALL));
+    expect(await faults(t)).toBe(1);
   });
 });
 
@@ -687,7 +1176,8 @@ describe("previews", () => {
     const t = await indexed();
     const file = (await row(t, PHOTO))!;
     expect(file).toMatchObject({ thumbState: "ready", thumbWidth: 400, thumbHeight: 300, width: 4000, height: 3000 });
-    const stored = await t.run(async ctx => (await ctx.storage.get(file.thumbStorageId!))!.arrayBuffer());
+    const { type, stored } = await t.run(async ctx => { const blob = (await ctx.storage.get(file.thumbStorageId!))!; return { type: blob.type, stored: await blob.arrayBuffer() }; });
+    expect(type).toBe("image/jpeg");
     expect(stored.byteLength).toBeLessThan(PREVIEW.length);
     expect(Buffer.from(stored).toString("latin1")).not.toContain("SECRET");
   });
@@ -712,7 +1202,11 @@ describe("previews", () => {
     await nightly(t);
     expect(thumbnails()).toBe(0);
     expect((await row(t, PHOTO))!.thumbStorageId).toBe(old);
-    drive.edit(PHOTO, { content: bytes("photo, edited"), thumb: canvasJpeg(300, 400) });
+    drive.edit(PHOTO, { content: bytes("photo, edited") }); // Google still hands out the picture of the old version
+    await nextPoll(t);
+    expect(thumbnails()).toBe(0);
+    expect(await row(t, PHOTO)).toMatchObject({ thumbState: "none", thumbTries: 0 });
+    drive.update(PHOTO, { thumb: canvasJpeg(300, 400) });
     await nextPoll(t);
     expect(thumbnails()).toBe(1);
     expect(await row(t, PHOTO)).toMatchObject({ thumbState: "ready", thumbWidth: 300, thumbHeight: 400 });
@@ -752,6 +1246,7 @@ describe("previews", () => {
     expect(drive.log.some(looksAt(PHOTO))).toBe(false);
     drive.edit(PHOTO, { content: bytes("another version"), thumb: PREVIEW });
     await nextPoll(t);
+    await nextPoll(t); // a new version waits for its preview
     expect(await row(t, PHOTO)).toMatchObject({ thumbState: "ready", thumbTries: 1 });
   });
 
@@ -761,6 +1256,60 @@ describe("previews", () => {
     expect((await rows(t)).every(file => file.thumbTries === 1)).toBe(true);
     await nextPoll(t);
     expect((await rows(t)).filter(file => file.thumbTries === 2)).toHaveLength(PREVIEW_RETRIES_PER_RUN);
+  });
+
+  it("that the picture host refuses with 401 cost that file one try, and stop neither the update nor the others", async () => {
+    withPreviews();
+    drive.inject(request => request.kind === "thumbnail" && request.id.startsWith(PHOTO), () => driveError(401, "authError"), 1);
+    const t = await indexed();
+    expect(await row(t, PHOTO)).toMatchObject({ thumbState: "none", thumbTries: 1 });
+    expect((await rows(t)).filter(file => file.thumbState === "ready")).toHaveLength(3);
+    expect((await state(t)).lastErrorCode).toBeUndefined();
+    await nextPoll(t);
+    expect(await row(t, PHOTO)).toMatchObject({ thumbState: "ready" });
+  });
+
+  it.each<[string, () => Response]>([["the connection to the picture host fails", offline], ["the picture host says we ask too often", () => driveError(429, "rateLimitExceeded")]])("stop for this update when %s, and no file loses a try", async (_, answer) => {
+    for (let at = 0; at < 30; at++) drive.addFile(`fileMore${String(at).padStart(8, "0")}`, TOP, bytes(`more ${at}`));
+    for (const id of drive.tree(TOP)) drive.update(id, { thumb: PREVIEW });
+    drive.inject(request => request.kind === "thumbnail", answer, 10_000);
+    const t = await indexed();
+    for (let at = 0; at < 12; at++) { drive.log.length = 0; await nextPoll(t); expect(thumbnails()).toBeLessThanOrEqual(LOOKS_AT_ONCE); }
+    expect((await rows(t)).every(file => file.thumbState === "none" && file.thumbTries === 0)).toBe(true);
+    expect((await state(t)).lastErrorCode).toBeUndefined();
+    drive.calm();
+    await nextPoll(t);
+    await nextPoll(t);
+    expect((await rows(t)).every(file => file.thumbState === "ready")).toBe(true);
+  });
+
+  it("belong to one version: a file that changes while its preview is fetched or saved does not get the old one", async () => {
+    // Fetched: Drive already has a newer version than the index.
+    drive.update(PHOTO, { thumb: PREVIEW });
+    let armed = true;
+    const swap = () => { armed = false; drive.update(PHOTO, { content: bytes("newer") }); };
+    const t = backend({ after: name => { if (armed && name === "finishWalk") swap(); } });
+    await poll(t);
+    expect(thumbnails()).toBe(0);
+    expect(await row(t, PHOTO)).toMatchObject({ thumbState: "none", thumbTries: 1 });
+    // Saved: the index has a newer version than the picture that comes in.
+    const leaseId = "mine";
+    await t.run(async ctx => { await ctx.db.patch((await ctx.db.query("driveIndexState").first())!._id, { leaseId, leaseUntil: Date.now() + MINUTE }); });
+    const storageId = await t.run(ctx => ctx.storage.store(new Blob([PREVIEW], { type: "image/jpeg" })));
+    const save = (md5: string) => t.mutation(fns.savePreview, { leaseId, driveFileId: PHOTO, md5, outcome: { kind: "picture", storageId, width: 400, height: 300 } });
+    expect(await save("f".repeat(32))).toBe(false);
+    expect(await row(t, PHOTO)).toMatchObject({ thumbState: "none" });
+    expect(await save((await row(t, PHOTO))!.md5)).toBe(true);
+    expect(await row(t, PHOTO)).toMatchObject({ thumbState: "ready", thumbStorageId: storageId });
+  });
+
+  it("wider or higher than 1,024 pixels are not kept", async () => {
+    drive.update(PHOTO, { thumb: canvasJpeg(1025, 300) });
+    drive.update(ROBOT, { thumb: canvasJpeg(1024, 1024) });
+    const t = await indexed();
+    expect(await row(t, PHOTO)).toMatchObject({ thumbState: "none", thumbTries: 1 });
+    expect(await row(t, ROBOT)).toMatchObject({ thumbState: "ready", thumbWidth: 1024 });
+    expect(await pictures(t)).toHaveLength(1);
   });
 
   it.each(["the file", "the lease"])("are deleted again when %s is gone by the time the picture is stored", async gone => {

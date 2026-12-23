@@ -21,12 +21,13 @@ export const mediaVariantTargetValidator = v.union(v.literal("ig_feed"), v.liter
 export type MediaVariantTarget = "ig_feed" | "ig_story" | "ig_reel" | "fb_reel" | "fb_photo" | "fb_story";
 export const uploadSessionStateValidator = v.union(v.literal("uploading"), v.literal("completing"), v.literal("done"), v.literal("aborted"));
 
-/** Why the last update of the Drive index stopped short (IMPLEMENTATION.md 6.5). The first four come from the Drive calls; the rest say what a full walk could not take in. Never shown to a person. */
+/** Why the last update of the Drive index stopped short (IMPLEMENTATION.md 6.5). The first four come from the Drive calls; the rest say what a full walk could not take in, and the last one that Drive refuses the changes cursor again and again. Never shown to a person. */
 export const driveIndexErrorCodeValidator = v.union(
   v.literal("drive_off"), v.literal("not_in_library"), v.literal("network"), v.literal("unknown"),
   v.literal("unreadable_item"), v.literal("too_deep"), v.literal("too_many_folders"), v.literal("too_many_files"),
+  v.literal("unlisted_folder"), v.literal("cursor_refused"),
 );
-export type DriveIndexErrorCode = "drive_off" | "not_in_library" | "network" | "unknown" | "unreadable_item" | "too_deep" | "too_many_folders" | "too_many_files";
+export type DriveIndexErrorCode = "drive_off" | "not_in_library" | "network" | "unknown" | "unreadable_item" | "too_deep" | "too_many_folders" | "too_many_files" | "unlisted_folder" | "cursor_refused";
 
 /** The six directory groups (IMPLEMENTATION.md 4, `directoryOrgs.category`). Keep in step with DIRECTORY_CATEGORIES in mediaFields.ts. */
 export const directoryCategoryValidator = v.union(v.literal("first"), v.literal("teams"), v.literal("sponsors"), v.literal("companies"), v.literal("schools"), v.literal("media"));

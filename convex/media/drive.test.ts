@@ -1,7 +1,7 @@
 import { exportPKCS8, generateKeyPair } from "jose";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDriveClient, driveConfigured, driveFromEnv, DriveFailure, loadDriveConfig, type DriveDeps, type DriveClient, type DriveEntry, type DriveEnvSource, type DriveFile } from "./drive";
-import { driveError, FAKE_DRIVE, FakeDrive, PINNED_FIELDS } from "../../testDriveFake";
+import { driveError, FAKE_DRIVE, FakeDrive, PINNED_FIELDS, type FakeDriveItem } from "../../testDriveFake";
 
 // The scope rules come from IMPLEMENTATION.md 6.2 (Q16, Sec-Q3/Q16 #8, #10, #11): dev sees only the test folder, prod never sees it.
 
@@ -92,6 +92,22 @@ describe("Drive settings", () => {
     await arrange();
     expect(await codeOf(client("test").openFile(DIRECT))).toBe(code);
     expect(fake.requests("metadata")).toHaveLength(0);
+  });
+
+  // The library is taken down after a day of refused sign-ins, so nothing else may be called one.
+  it.each<[string, () => void, boolean]>([
+    ["a refused sign-in", () => fake.inject(r => r.kind === "token", () => driveError(400, "invalid_grant")), true],
+    ["a sign-in Google does not know", () => fake.inject(r => r.kind === "token", () => driveError(401, "invalid_client")), true],
+    ["a token Drive refuses", () => fake.inject(r => r.kind === "metadata", () => driveError(401, "authError")), true],
+    ["a busy token endpoint", () => fake.inject(r => r.kind === "token", () => driveError(503, "backendError")), false],
+    ["a slow token endpoint", () => fake.inject(r => r.kind === "token", () => driveError(408, "timeout")), false],
+    ["a sign-in answer that makes no sense", () => fake.inject(r => r.kind === "token", () => new Response("<html>")), false],
+    ["no connection", () => fake.inject(r => r.kind === "token", () => { throw new TypeError("fetch failed"); }), false],
+    ["a folder that is not there", () => fake.update(testFolderId, { readable: false }), false],
+  ])("tells %s apart: is it the sign-in itself?", async (_label, arrange, refused) => {
+    arrange();
+    const error = await client("test").openFolder(testFolderId).then(() => null, (thrown: unknown) => thrown);
+    expect(error).toMatchObject({ signInRefused: refused });
   });
 
   it("is off when the key cannot be read", async () => {
@@ -419,6 +435,25 @@ describe("Drive index calls: scope", () => {
     expect(await codeOf(client(scope).openEntry(id))).toBe(code);
   });
 
+  // Google may describe a drive's own top folder without a driveId. Its id is the drive's id, so it can be no other.
+  it("in team scope opens the drive's own top without a driveId, and lists it", async () => {
+    fake.member = true;
+    fake.update(driveId, { driveId: null });
+    const drive = client("team");
+    expect(await drive.openFolder(driveId)).toEqual({ id: driveId, path: [] });
+    expect((await listAll(drive, driveId)).ids.sort()).toEqual([EVENTS, AT_ROOT].sort());
+    expect(await codeOf(drive.openEntry(driveId))).toBe("not_in_library");
+  });
+  it.each<[string, "test" | "team", string, Partial<FakeDriveItem>]>([
+    ["the top in another drive", "team", driveId, { driveId: "0AAnotherDrive_PVA1" }], ["the top in the trash", "team", driveId, { driveId: null, trashed: true }],
+    ["a top that is no folder", "team", driveId, { driveId: null, mimeType: "image/jpeg" }], ["any other folder without a driveId", "team", EVENTS, { driveId: null }],
+    ["the drive's top in test scope", "test", driveId, { driveId: null }], ["the test folder without a driveId", "test", testFolderId, { driveId: null }],
+  ])("still refuses to open %s", async (_label, scope, id, change) => {
+    fake.member = true;
+    fake.update(id, change);
+    expect(await codeOf(client(scope).openFolder(id))).toBe("not_in_library");
+  });
+
   it("says where an item is: its folder and the folder names from the top", async () => {
     fake.update(SUB, { name: "Kickoff" });
     fake.addFolder("folderDeeper0000001", SUB, { name: "Day 1" });
@@ -568,6 +603,7 @@ describe("Drive previews", () => {
 
   it.each([
     "http://lh3.googleusercontent.com/fake/x=s220", "https://googleusercontent.com.evil.invalid/x=s220", "https://evilgoogleusercontent.com/x=s220", "https://evil.invalid/lh3.googleusercontent.com=s220",
+    "https://ci3.googleusercontent.com/x=s220", "https://doc-0s-docs.googleusercontent.com/x=s220", "https://googleusercontent.com/x=s220", "https://lh3.x.googleusercontent.com/x=s220", "https://lh.googleusercontent.com/x=s220",
     "https://lh3.googleusercontent.com:8443/x=s220", "https://user:pass@lh3.googleusercontent.com/x", "https://lh3.googleusercontent.com@evil.invalid/x", "https://www.googleapis.com/drive/v3/files/x", "not a link", "",
   ])("never sends the token to %s", async link => {
     linkTo(link);
@@ -583,6 +619,8 @@ describe("Drive previews", () => {
     ["redirects", () => new Response(null, { status: 302, headers: { location: "https://evil.invalid/x" } }), "unknown"],
     ["is missing", () => driveError(404, "notFound"), "unknown"],
     ["fails", () => driveError(503, "backendError"), "network"],
+    ["is asked for too often", () => driveError(429, "rateLimitExceeded"), "network"],
+    ["is refused with 401, which says nothing about our sign-in", () => driveError(401, "authError"), "unknown"],
   ])("fails with a mapped code, once, when the picture %s", async (_label, respond, code) => {
     fake.update(DIRECT, { thumb: PICTURE });
     const drive = asAccount("test");

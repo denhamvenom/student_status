@@ -16,7 +16,7 @@ import { mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaMimeTypeVa
 import { usableParentName } from "../lib/parentDisplayName";
 import { sha256Hex } from "../lib/r2";
 import { r2EnvConfigured } from "../lib/r2Env";
-import { driveConfigured, DriveFailure, driveFromEnv, type DriveFile } from "./drive";
+import { driveConfigured, DriveFailure, driveFromEnv, libraryTopId, type DriveFile } from "./drive";
 import { startSync } from "./driveIndex";
 
 // The team Drive library (IMPLEMENTATION.md 6.2, 3.5). `snapshot` takes a checked copy of a Drive file: the live file is looked up, one row is
@@ -147,6 +147,10 @@ export const myAssets = query({
 // ---------- The index of the team Drive folder ----------
 
 const MAX_INDEX_PAGE = 50;
+/** What a client calls the library's own top folder. Its real id can be the Shared Drive's. */
+const TOP_FOLDER = "top";
+/** Drive is switched off here: nothing of the index is shown, also before the next timer has hidden it. */
+const nothing = { page: [], isDone: true, continueCursor: "" };
 const indexKind = v.union(v.literal("image"), v.literal("video"));
 const indexFile = v.object({
   driveFileId: v.string(), name: v.string(), folder: v.string(), folderId: v.string(), kind: indexKind, bytes: v.number(),
@@ -159,7 +163,7 @@ async function viewIndexFile(ctx: QueryCtx, row: Doc<"driveFiles">): Promise<Inf
   const { thumbStorageId, thumbWidth, thumbHeight } = row;
   const url = thumbStorageId ? await ctx.storage.getUrl(thumbStorageId) : null;
   return {
-    driveFileId: row.driveFileId, name: row.name, folder: row.folderPath, folderId: row.folderId, kind: row.kind, bytes: row.bytes,
+    driveFileId: row.driveFileId, name: row.name, folder: row.folderPath, folderId: row.folderPath === "" ? TOP_FOLDER : row.folderId, kind: row.kind, bytes: row.bytes,
     width: row.width ?? null, height: row.height ?? null, durationMs: row.durationMs ?? null, modifiedTime: row.modifiedTime,
     thumbnail: url && thumbWidth && thumbHeight ? { url, width: thumbWidth, height: thumbHeight } : null,
   };
@@ -175,7 +179,10 @@ export const browseIndex = query({
   handler: async (ctx, args) => {
     await requireMediaRole(ctx, "editor");
     requireIndexPage(args.paginationOpts);
-    const { kind, folderId } = args;
+    const topId = libraryTopId(env);
+    if (topId === null) return nothing;
+    const { kind } = args;
+    const folderId = args.folderId === TOP_FOLDER ? topId : args.folderId;
     const files = ctx.db.query("driveFiles");
     const shown = folderId !== undefined
       ? kind ? files.withIndex("by_folderId_and_removed_and_kind_and_modifiedTime", q => q.eq("folderId", folderId).eq("removed", false).eq("kind", kind))
@@ -194,9 +201,11 @@ export const searchIndex = query({
   handler: async (ctx, args) => {
     await requireMediaRole(ctx, "editor");
     requireIndexPage(args.paginationOpts);
-    const { kind, folderId } = args;
+    const topId = libraryTopId(env);
     const terms = driveSearchTerms(args.text);
-    if (!terms) return { page: [], isDone: true, continueCursor: "" };
+    if (topId === null || !terms) return nothing;
+    const { kind } = args;
+    const folderId = args.folderId === TOP_FOLDER ? topId : args.folderId;
     const result = await ctx.db.query("driveFiles").withSearchIndex("search_text", q => {
       const found = q.search("searchText", terms).eq("removed", false);
       const ofKind = kind ? found.eq("kind", kind) : found;
@@ -206,15 +215,16 @@ export const searchIndex = query({
   },
 });
 
-/** The folders that hold at least one photo or video themselves, by path. The library's own top folder has an empty name and path. */
+/** The folders that hold at least one photo or video themselves, by path. The library's own top folder is "top", with an empty name and path. */
 export const folders = query({
   args: {},
   returns: v.array(v.object({ folderId: v.string(), name: v.string(), path: v.string() })),
   handler: async ctx => {
     await requireMediaRole(ctx, "editor");
+    if (!driveConfigured(env)) return [];
     const rows = await ctx.db.query("driveFolders").withIndex("by_path").take(MAX_INDEX_FOLDERS);
     const holds = await Promise.all(rows.map(row => ctx.db.query("driveFiles").withIndex("by_folderId_and_removed_and_modifiedTime", q => q.eq("folderId", row.folderId).eq("removed", false)).first()));
-    return rows.filter((_, index) => holds[index] !== null).map(({ folderId, name, path }) => ({ folderId, name, path }));
+    return rows.filter((_, index) => holds[index] !== null).map(({ folderId, name, path }) => ({ folderId: path === "" ? TOP_FOLDER : folderId, name, path }));
   },
 });
 
@@ -223,7 +233,7 @@ const indexHealth = {
   updating: v.boolean(),
   /** The last update did not take in everything. The next one tries again by itself. */
   failed: v.boolean(),
-  /** Drive will not open the library's own folder: it was moved, deleted or is no longer shared. Nothing is shown until it is back. */
+  /** The library cannot be opened: its own folder was moved, deleted or is no longer shared, or Google has refused the sign-in for a day. Nothing is shown until it can be. */
   folderUnavailable: v.boolean(),
 };
 const indexStatusResult = v.union(

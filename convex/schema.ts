@@ -579,7 +579,7 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
    * The Drive index (IMPLEMENTATION.md 6.5): one row per photo or video in the team Drive library, for browsing and searching only. It is never
    * a publish source; `library.snapshot` always asks Drive. Written only by `media/driveIndex.ts`. `folderPath` is the folder names from the top,
    * empty at the top. `md5` is the file version: a new one gets a new preview. `thumbState` "none" is waiting for a preview, next tried at
-   * `thumbAfter` (0: not tried yet), and "failed" has used all its tries. `seenWalk` is the last full walk that met the file.
+   * `thumbAfter` (0: at once), and "failed" has used all its tries. `seenWalk` is the last full walk that met the file.
    * A file that left the library is `removed`: hidden, its preview deleted, and the row deleted after `purgeAfter` unless a copy still uses it.
    */
   driveFiles: defineTable({
@@ -596,7 +596,7 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     .searchIndex("search_text", { searchField: "searchText", filterFields: ["removed", "kind", "folderId"] }),
   /**
    * The folders of the Drive library: the list for the folder filter, and the queue of the full walk. In the walk numbered `seenWalk` a folder is
-   * "queued" (to be listed, from `pageToken` on), "listed" to the end, or "failed" (that walk may then hide nothing). The top folder has an empty name and path.
+   * "queued" (to be listed, from `pageToken` on), "listed" to the end, or "failed" (that walk is then not complete). The top folder has an empty name and path.
    */
   driveFolders: defineTable({
     folderId: v.string(), name: v.string(), path: v.string(), depth: v.number(), seenWalk: v.number(),
@@ -604,14 +604,17 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   }).index("by_folderId", ["folderId"]).index("by_seenWalk_and_state", ["seenWalk", "state"]).index("by_path", ["path"]),
   /**
    * Where the Drive index stands, one row. `pageToken` is the changes cursor. A full walk is owed while `walkDueAt` is set (from that time on) or
-   * `walk` is under way; `walk.token` is the cursor taken before it began, and becomes `pageToken` when it ends. `walk.problem` means it may hide
-   * nothing. The cursor and the debt are always written together, so no change is ever passed over (media/driveIndex.ts). `libraryKey` names the
-   * drive and folder the rows belong to. `leaseId` and `leaseUntil` let one sync run at a time (A-L6). Server-only, every field.
+   * `walk` is under way; `walk.token` is the cursor taken before it began, and becomes `pageToken` when it ends. `walk.problem` means it could not
+   * take in everything and is done again. The cursor and the debt are always written together, so no change is ever passed over (media/driveIndex.ts). `libraryKey` names the
+   * drive and folder the rows belong to; without it there is nothing to show. `walk.looks` counts the files looked up one by one, and `walk.looksOff`
+   * ends that when the connection fails. `feedFailures`, `cursorRefusals` and `cursorRefusedAt` keep a changes feed that does not work from causing a
+   * walk each time. `signInRefusedAt` is since when Google has refused the sign-in on every update. `leaseId` and `leaseUntil` let one sync run at a time (A-L6). Server-only, every field.
    */
   driveIndexState: defineTable({
     key: v.literal("media"), libraryKey: v.optional(v.string()), pageToken: v.optional(v.string()),
     walkNumber: v.number(), walkDueAt: v.optional(v.number()), walkFailures: v.number(), walkProblem: v.optional(driveIndexErrorCodeValidator),
-    walk: v.optional(v.object({ token: v.string(), folders: v.number(), problem: v.optional(driveIndexErrorCodeValidator) })),
+    walk: v.optional(v.object({ token: v.string(), folders: v.number(), problem: v.optional(driveIndexErrorCodeValidator), looks: v.optional(v.number()), looksOff: v.optional(v.boolean()) })),
+    feedFailures: v.optional(v.number()), cursorRefusals: v.optional(v.number()), cursorRefusedAt: v.optional(v.number()), signInRefusedAt: v.optional(v.number()),
     rootRefused: v.boolean(), lastFullSyncAt: v.optional(v.number()), lastChangesAt: v.optional(v.number()),
     leaseId: v.optional(v.string()), leaseUntil: v.optional(v.number()), lastErrorCode: v.optional(driveIndexErrorCodeValidator),
   }).index("by_key", ["key"]),
