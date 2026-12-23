@@ -337,6 +337,15 @@ dialog.modal.ask { width: min(360px, calc(100% - 32px)); }
   .dir-row { grid-template-columns: 44px minmax(0, 1fr) 44px; }
 }
 
+/* Saved picture limits (Settings, Admin) */
+.limits { max-width: 480px; margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--line); }
+.limits h2 { margin-bottom: 8px; }
+.limits-list { list-style: none; margin: 16px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.limits-list li { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.limits-who { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.limits-empty { margin-top: 16px; }
+.limits .rows-skel { margin-top: 16px; }
+
 /* Install help (Settings) */
 .install { max-width: 480px; margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--line); }
 .install h2 { margin-bottom: 8px; }
