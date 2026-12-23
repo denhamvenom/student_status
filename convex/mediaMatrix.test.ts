@@ -27,7 +27,7 @@ const RANK = { signedOut: 0, none: 1, editor: 2, studentEditor: 2, reviewer: 3, 
 type Persona = keyof typeof RANK;
 type MinPersona = Exclude<Persona, "studentEditor">;
 const PERSONAS = Object.keys(RANK) as Persona[];
-type Ids = { target: Id<"appUsers">; student: Id<"students">; session: Id<"uploadSessions">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates">; photo: Id<"mediaAssets"> };
+type Ids = { target: Id<"appUsers">; student: Id<"students">; session: Id<"uploadSessions">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates">; photo: Id<"mediaAssets">; limited: Id<"appUsers"> };
 type Entry = { min: MinPersona; args: (ids: Ids) => Record<string, unknown> };
 
 /** The access refusals a caller can get: viewer() sign-in checks, requireRole and requireMediaRole. Anything else (such as a bad-arguments error) is not a refusal. */
@@ -56,6 +56,9 @@ const MATRIX: Record<string, Entry> = {
   "media/library:snapshot": { min: "editor", args: () => ({ driveFileId: DRIVE_FILE }) },
   "media/library:uploadVariant": { min: "editor", args: ids => ({ assetId: ids.photo, target: "ig_feed", image: Uint8Array.from(canvasJpeg(1080, 1350)).buffer }) },
   "media/library:myAssets": { min: "editor", args: () => page },
+  // Each person's saved-picture limits. `limited` has working access; who is listed and refused as a target is in convex/media/pictureLimits.test.ts.
+  "media/library:pictureLimits": { min: "admin", args: () => page },
+  "media/library:setPictureLimits": { min: "admin", args: ids => ({ userId: ids.limited, picturesPerHour: 5, megabytesPerDay: null, expectedRevision: 0 }) },
   "media/directory:list": { min: "editor", args: () => page },
   "media/directory:favorites": { min: "editor", args: () => ({}) },
   "media/directory:search": { min: "editor", args: () => ({ text: "matrix" }) },
@@ -143,7 +146,7 @@ async function seed() {
   await fakeR2.putPart(urls[0].url, new Uint8Array(1000));
   // A ready team Drive photo, to save a version of.
   const photo = await t.run(ctx => ctx.db.insert("mediaAssets", { source: "drive", name: "matrix.jpg", mimeType: "image/jpeg", kind: "image", bytes: 10, backend: "convex", state: "ready", createdBy: coach.userId, createdAt: Date.now() }));
-  return { t, clients, ids: { target: target.userId, student: pupilRecord, session: started.sessionId, org, template, archivedOrg, archivedTemplate, photo } };
+  return { t, clients, ids: { target: target.userId, student: pupilRecord, session: started.sessionId, org, template, archivedOrg, archivedTemplate, photo, limited: editor.userId } };
 }
 type Client = Record<"query" | "mutation" | "action", (ref: never, args: never) => Promise<unknown>>;
 const asClient = (client: unknown) => client as Client;
@@ -178,13 +181,14 @@ describe("Media authorization matrix", () => {
 
   it.each(refused)("$key refuses $persona", async ({ key, kind, persona, entry }) => {
     const { t, clients, ids } = await seed();
-    const before = await t.run(async ctx => ({ grants: await ctx.db.query("mediaAccess").take(50), audits: await ctx.db.query("audit").take(50) }));
+    const stored = () => t.run(async ctx => ({ grants: await ctx.db.query("mediaAccess").take(50), limits: await ctx.db.query("mediaPictureLimits").take(50), audits: await ctx.db.query("audit").take(50) }));
+    const before = await stored();
     const call = () => asClient(clients[persona])[kind](makeFunctionReference<typeof kind>(key) as never, entry.args(ids) as never);
     // It must be an access refusal. A bad-arguments failure or any other error is not one.
     const error = await call().then(() => null, (thrown: unknown) => thrown);
     expect(error).toBeInstanceOf(ConvexError);
     expect(REFUSALS).toContain((error as ConvexError<string>).data);
-    expect(await t.run(async ctx => ({ grants: await ctx.db.query("mediaAccess").take(50), audits: await ctx.db.query("audit").take(50) }))).toEqual(before);
+    expect(await stored()).toEqual(before);
   });
 
   // A session belongs to the person who started it. Someone with a higher role, or another Editor, is refused it like a session that does not exist.

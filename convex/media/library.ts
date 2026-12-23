@@ -3,12 +3,12 @@ import { paginationOptsValidator, paginationResultValidator } from "convex/serve
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { action, env, internalMutation, internalQuery, query, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { action, env, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { audit } from "../lib/access";
-import { canUseAsset, requireMediaRole } from "../lib/mediaAccess";
+import { canUseAsset, mediaRoleOf, mediaRolesForList, requireMediaRole } from "../lib/mediaAccess";
 import {
-  assetMessage, checkPictureShape, COPY_LIMIT_PER_HOUR, COPY_STALE_MS, DAILY_COPY_BYTES, DAILY_PICTURE_BYTES, isImageTarget, libraryError,
-  PICTURE_LIMIT_PER_HOUR, pictureError, type ImageTarget,
+  assetMessage, checkPictureShape, COPY_LIMIT_PER_HOUR, COPY_STALE_MS, DAILY_COPY_BYTES, isImageTarget, libraryError,
+  pictureAllowance, pictureError, pictureLimitProblem, type ImageTarget,
 } from "../lib/mediaLibrary";
 import { CANVAS_JPEG_MAX_BYTES, checkCanvasJpeg, IMAGE_SOURCE_MAX_BYTES } from "../lib/mediaSpec";
 import { CHECK_STALE_MS, cleanAssetName, DAY_MS, HOUR_MS, isVideoType, MAX_VIDEO_BYTES } from "../lib/mediaUpload";
@@ -20,15 +20,15 @@ import { driveConfigured, DriveFailure, driveFromEnv, type DriveFile } from "./d
 // The team Drive library (IMPLEMENTATION.md 6.2, 3.5). `snapshot` takes a checked copy of a Drive file: the live file is looked up, one row is
 // made, and the copy runs in the background (libraryNode.ts). `uploadVariant` takes the browser's re-encoded picture as bytes: no public function
 // accepts a storage id, so a client can never name a stored file to be read, kept or deleted.
-// Every public function needs Editor or higher; an action checks that through a guarded internal function before anything else.
+// Every public function needs Editor or higher; an action checks that through a guarded internal function before anything else. A Media Admin
+// reads and sets each person's saved-picture limits (`pictureLimits`, `setPictureLimits`).
 // Nothing here returns `r2Key`, `r2UploadId`, a storage id, a checksum or a Drive id, and nothing logs. The Drive file id is kept only on the
 // row and in the audit row.
 
 const limiter = new RateLimiter(components.rateLimiter, {
   mediaDriveCopies: { kind: "fixed window", rate: COPY_LIMIT_PER_HOUR, period: HOUR_MS },
   mediaDriveBytes: { kind: "fixed window", rate: DAILY_COPY_BYTES, period: DAY_MS },
-  mediaPictureUploads: { kind: "fixed window", rate: PICTURE_LIMIT_PER_HOUR, period: HOUR_MS },
-  mediaPictureBytes: { kind: "fixed window", rate: DAILY_PICTURE_BYTES, period: DAY_MS },
+  // `mediaPictureUploads` and `mediaPictureBytes` are not listed: their rate differs by person, so `variantGate` passes it with each call.
 });
 
 /** How many rows of one Drive file version are looked at for reuse, newest first. A ready copy stops new rows, so it is among the newest. */
@@ -137,10 +137,82 @@ export const myAssets = query({
         id: asset._id, source: asset.source, name: asset.name, kind: asset.kind, mimeType: asset.mimeType, state: asset.state,
         message: asset.state === "failed" ? assetMessage(asset.source, asset.errorCode ?? "unknown") : null,
         bytes: asset.bytes, width: asset.width ?? null, height: asset.height ?? null, durationMs: asset.durationMs ?? null, createdAt: asset.createdAt,
-        // None for a team Drive original: it may carry GPS, and a storage link never expires. M6 adds a read that strips the metadata first.
-        previewUrl: asset.source !== "drive" && asset.state === "ready" && asset.kind === "image" && asset.storageId ? await ctx.storage.getUrl(asset.storageId) : null,
+        previewUrl: asset.state === "ready" && asset.kind === "image" && asset.storageId ? await ctx.storage.getUrl(asset.storageId) : null,
       }))),
     };
+  },
+});
+
+// ---------- Each person's saved-picture limits (Media Admin) ----------
+
+const limitsStaleMessage = "These limits changed since you opened them. Close this and open it again, then redo your change.";
+const MAX_LIMITS_PAGE = 50;
+
+const limitsRow = (ctx: QueryCtx, userId: Id<"appUsers">) => ctx.db.query("mediaPictureLimits").withIndex("by_userId", q => q.eq("userId", userId)).unique();
+
+/** A person's own numbers (null is the standard limit) and the revision `setPictureLimits` needs: 0 when they have no row. */
+function ownLimits(row: Doc<"mediaPictureLimits"> | null) {
+  return { picturesPerHour: row?.picturesPerHour ?? null, megabytesPerDay: row?.megabytesPerDay ?? null, revision: row?.revision ?? 0 };
+}
+
+/**
+ * Everyone whose Media access works today, with their own limits. Coaches keep the standard limits and are not listed. A page is read from the
+ * grants, so it can hold fewer people than were asked for, or none, while there are still more.
+ */
+export const pictureLimits = query({
+  args: { paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(v.object({
+    userId: v.id("appUsers"), name: v.string(), role: v.union(v.literal("editor"), v.literal("reviewer"), v.literal("admin")),
+    picturesPerHour: v.union(v.number(), v.null()), megabytesPerDay: v.union(v.number(), v.null()), revision: v.number(),
+  })),
+  handler: async (ctx, args) => {
+    await requireMediaRole(ctx, "admin");
+    const { numItems, maximumRowsRead } = args.paginationOpts;
+    const badRowsRead = maximumRowsRead !== undefined && (!Number.isSafeInteger(maximumRowsRead) || maximumRowsRead < 1);
+    if (!Number.isInteger(numItems) || numItems < 1 || numItems > MAX_LIMITS_PAGE || badRowsRead) throw new ConvexError("Picture limits could not load. Reload the page and try again.");
+    const page = await ctx.db.query("mediaAccess").paginate({ ...args.paginationOpts, maximumRowsRead: Math.min(maximumRowsRead ?? MAX_LIMITS_PAGE + 1, MAX_LIMITS_PAGE + 1) });
+    // The role is what the stored account can do today, so an expired grant or an inactive person is left out.
+    const roles = await mediaRolesForList(ctx, page.page.map(grant => grant.userId));
+    const people = await Promise.all(page.page.map(async (grant, index) => {
+      const role = roles[index];
+      if (role === "none") return null;
+      const person = await ctx.db.get(grant.userId);
+      if (!person || person.role === "coach") return null;
+      return { userId: person._id, name: person.name, role, ...ownLimits(await limitsRow(ctx, person._id)) };
+    }));
+    return { ...page, page: people.flatMap(person => (person ? [person] : [])) };
+  },
+});
+
+/**
+ * Sets one person's saved-picture limits; null means the standard limit. A saved change restarts their hourly and daily counts, because the
+ * limiter keeps what was left until its window ends, so a raise would otherwise do nothing for up to a day. No change writes nothing.
+ */
+export const setPictureLimits = mutation({
+  args: { userId: v.id("appUsers"), picturesPerHour: v.union(v.number(), v.null()), megabytesPerDay: v.union(v.number(), v.null()), expectedRevision: v.number() },
+  returns: v.object({ revision: v.number() }),
+  handler: async (ctx, args) => {
+    const { user } = await requireMediaRole(ctx, "admin");
+    const problem = pictureLimitProblem(args);
+    if (problem) throw new ConvexError(problem);
+    const target = await ctx.db.get(args.userId);
+    if (!target) throw new ConvexError("This account was not found. Reload the list, then try again.");
+    if (target.role === "coach") throw new ConvexError("Coaches always have the standard picture limits. Choose someone else.");
+    if ((await mediaRoleOf(ctx, target._id)) === "none") throw new ConvexError("This person doesn’t have access to Venom Media right now. Ask a Coach to give them access, then try again.");
+    const row = await limitsRow(ctx, target._id);
+    const before = ownLimits(row);
+    if (args.expectedRevision !== before.revision) throw new ConvexError(limitsStaleMessage);
+    const { picturesPerHour, megabytesPerDay } = args;
+    if (picturesPerHour === before.picturesPerHour && megabytesPerDay === before.megabytesPerDay) return { revision: before.revision };
+    const revision = before.revision + 1;
+    // An unset number is the standard limit; patching with undefined removes it.
+    const fields = { picturesPerHour: picturesPerHour ?? undefined, megabytesPerDay: megabytesPerDay ?? undefined, revision, updatedBy: user._id, updatedAt: Date.now() };
+    if (row) await ctx.db.patch(row._id, fields);
+    else await ctx.db.insert("mediaPictureLimits", { userId: target._id, ...fields });
+    await audit(ctx, user, "mediaPictureLimits", target._id, "setPictureLimits", before, { picturesPerHour, megabytesPerDay, revision });
+    await limiter.reset(ctx, "mediaPictureUploads", { key: target._id });
+    await limiter.reset(ctx, "mediaPictureBytes", { key: target._id });
+    return { revision };
   },
 });
 
@@ -330,8 +402,12 @@ export const variantGate = internalMutation({
     if (!isImageTarget(args.target)) throw libraryError("bad_target");
     if (args.bytes === 0) throw pictureError("bad_header");
     if (args.bytes > CANVAS_JPEG_MAX_BYTES) throw pictureError("too_large");
-    if (!(await limiter.limit(ctx, "mediaPictureUploads", { key: user._id })).ok) throw libraryError("too_many_pictures");
-    if (!(await limiter.limit(ctx, "mediaPictureBytes", { key: user._id, count: args.bytes })).ok) throw libraryError("daily_picture_limit");
+    // A Coach keeps the standard limits, even if limits were set for them before they became a Coach.
+    const { perHour, bytesPerDay } = pictureAllowance(user.role === "coach" ? null : await limitsRow(ctx, user._id));
+    const hourly = await limiter.limit(ctx, "mediaPictureUploads", { key: user._id, config: { kind: "fixed window", rate: perHour, period: HOUR_MS } });
+    if (!hourly.ok) throw libraryError("too_many_pictures");
+    const daily = await limiter.limit(ctx, "mediaPictureBytes", { key: user._id, count: args.bytes, config: { kind: "fixed window", rate: bytesPerDay, period: DAY_MS } });
+    if (!daily.ok) throw libraryError("daily_picture_limit");
     return user._id;
   },
 });

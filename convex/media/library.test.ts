@@ -271,9 +271,20 @@ describe("a video copy", () => {
     expect(await actions(f)).toEqual(["snapshot", "snapshotRejected"]);
   });
 
+  it.each<[string, Uint8Array]>([
+    ["a location atom", concat(ftyp(), mdat(), moov(box("udta", box("©xyz", u32(0), ascii("+43.0-089.4/")))))],
+    ["a GoPro GPS track", good(box("trak", box("mdia", box("minf", box("stbl", box("stsd", u32(0), u32(1), box("gpmd", new Uint8Array(8))))))))],
+  ])("copies a video with %s like any other", async (_name, bytes) => {
+    const f = await fixture();
+    addVideo(bytes);
+    const asset = await copied(f, VIDEO);
+    expect(asset).toMatchObject({ state: "ready", sha256: sha(bytes), bytes: bytes.length, durationMs: 5000 });
+    expect(asset.errorCode).toBeUndefined();
+    expect(r2.objects.has(asset.r2Key!)).toBe(true);
+    expect(await actions(f)).toEqual(["snapshot", "snapshotReady"]);
+  });
+
   it.each<[string, Uint8Array, string]>([
-    ["has a location atom", concat(ftyp(), mdat(), moov(box("udta", box("©xyz", u32(0), ascii("+43.0-089.4/"))))), "location_found"],
-    ["has a GPS track", good(box("trak", box("mdia", box("minf", box("stbl", box("stsd", u32(0), u32(1), box("gpmd", new Uint8Array(8)))))))), "location_found"],
     ["is not a video at all", ascii("this is only text, not a video file at all"), "bad_header"],
   ])("fails a video that %s and deletes the object", async (_name, bytes, code) => {
     const f = await fixture();
@@ -896,27 +907,34 @@ describe("myAssets", () => {
     expect(JSON.stringify(page)).not.toMatch(/secret|other-key|sssss|mmmmm|filePhoto/);
   });
 
-  it("hands out no address for a team Drive original, which may carry GPS", async () => {
+  it("gives a ready team Drive photo a preview address, to its owner only", async () => {
     const f = await fixture();
     expect((await copied(f, PHOTO)).storageId).toBeDefined();
+    const list = (who: Who) => f.clients[who].query(api.media.library.myAssets, { paginationOpts: { numItems: 10, cursor: null } });
+    expect((await list("editor")).page).toEqual([expect.objectContaining({ source: "drive", state: "ready", previewUrl: expect.any(String) })]);
+    expect((await list("other")).page).toEqual([]);
+  });
+
+  it.each(["snapshotting", "failed"] as const)("gives a %s team Drive photo no preview address, even with a stored file", async state => {
+    const f = await fixture();
+    await asset(f, f.ids.editor, { source: "drive", state, storageId: await stored(f, PHOTO_BYTES) });
     const page = await f.clients.editor.query(api.media.library.myAssets, { paginationOpts: { numItems: 10, cursor: null } });
-    expect(page.page).toEqual([expect.objectContaining({ source: "drive", state: "ready", previewUrl: null })]);
+    expect(page.page).toEqual([expect.objectContaining({ source: "drive", state, previewUrl: null })]);
   });
 });
 
 describe("what a refusal says", () => {
   const PICTURE = "That picture couldn’t be saved. Reload the page and try again. If it keeps happening, contact a Coach.";
-  const LOCATION = "This video may have its location saved in it. Choose another one, or ask a Coach for a copy without it.";
   it.each<[LibraryErrorCode, string]>([
     ["drive_off", "Files can’t be added from the team Drive right now. Ask a Coach."],
     ["not_in_library", "That file can’t be used from the team Drive. Choose another one, or ask a Coach."],
     ["too_many_copies", "You’ve tried to add a lot of files this hour. Wait a little while, then try again."],
-    ["too_many_pictures", "You’ve tried to save a lot of pictures this hour. Wait a little while, then try again."],
-    ["daily_picture_limit", "You’ve reached today’s limit for saving pictures. Try again tomorrow."],
+    ["too_many_pictures", "You’ve reached your hourly limit for saving pictures. Wait a little while, then try again, or ask a Coach to raise it."],
+    ["daily_picture_limit", "You’ve reached your limit for saving pictures today. Try again tomorrow, or ask a Coach to raise it."],
     ["bad_target", PICTURE],
     ["too_large", "That file is too big (photos up to 25 MB, videos up to 300 MB). Choose a smaller one, or ask a Coach."],
-    ["location_found", LOCATION],
-    ["metadata_found", LOCATION],
+    ["location_found", "This video wasn’t added. Choose it again."],
+    ["metadata_found", PICTURE],
     ["size_mismatch", "The file may have changed or moved in Drive while it was being added. Choose it again."],
     ["storage", "The file couldn’t be added right now. Try again in a few minutes. If it keeps happening, contact a Coach."],
     ["network", "The file couldn’t be added because a connection failed. Choose it again in a few minutes."],

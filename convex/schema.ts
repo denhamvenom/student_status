@@ -514,6 +514,12 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   mediaAccess: defineTable({ userId: v.id("appUsers"), role: mediaRoleValidator, studentId: v.optional(v.id("students")), seasonId: v.optional(v.id("seasons")), grantedAtAccessRevision: v.optional(v.number()), revision: v.number(), grantedBy: v.id("appUsers"), updatedAt: v.number() })
     .index("by_userId", ["userId"]).index("by_role", ["role"]),
   /**
+   * One person's own saved-picture limits, set by a Media Admin (`media/library.ts`). No row, or an unset number, means the standard limit
+   * (`lib/mediaLibrary.ts`). The row stays when both go back to standard, so revision never restarts; revision is 0 when no row exists.
+   */
+  mediaPictureLimits: defineTable({ userId: v.id("appUsers"), picturesPerHour: v.optional(v.number()), megabytesPerDay: v.optional(v.number()), revision: v.number(), updatedBy: v.id("appUsers"), updatedAt: v.number() })
+    .index("by_userId", ["userId"]),
+  /**
    * Venom Media team settings, one row (IMPLEMENTATION.md 4). M4a only reads `phoneUpload` (Q24, enforced in `uploads.start`; no row means "editors").
    * The Coach-only `settings.update` that writes it, with an audit row, comes in a later milestone.
    */
