@@ -405,9 +405,15 @@ body:has(.update-bar) .content { padding-bottom: 180px; }
 .vdur svg { width: 9px; height: 9px; }
 .lib-skel { height: auto; margin: 0; border-radius: var(--r-card); }
 /* A team may have hundreds of folders: the filter scrolls by itself so the pictures stay near the top. The padding keeps focus rings whole. */
+@media (min-width: 861px) {
+  /* A chip scrolled into view brings its focus ring with it. */
+  .lib-folders .fchip { scroll-margin-block: 4px; }
+}
 @media (min-width: 861px) and (max-width: 1199px) {
   /* About three rows of chips, with part of a fourth to show there are more. */
   .lib-folders { align-content: flex-start; max-height: calc(3.5 * var(--ctl-sm) + 3 * 8px + 4px); overflow-y: auto; margin: -4px; padding: 4px; }
+  /* A long folder path wraps, and the chip grows with it. One line stays as high as before, with the same round ends. */
+  .lib-folders .fchip { height: auto; min-height: var(--ctl-sm); padding-block: 4px; border-radius: calc(var(--ctl-sm) / 2); }
 }
 @media (min-width: 1200px) {
   .lib-layout { grid-template-columns: 216px minmax(0, 1fr); gap: 32px; }
@@ -419,7 +425,9 @@ body:has(.update-bar) .content { padding-bottom: 180px; }
 @media (max-width: 860px) {
   .lib-grid, .lib-col { gap: 12px; }
   .mtile-b { padding: 8px; }
-  .lib-reason { right: auto; left: 0; }
+  /* 4px of air above and below the reason. The gap is there with or without the sentence, so nothing moves. */
+  .lib-top:has(> .lib-reason) { margin-bottom: 24px; }
+  .lib-reason { top: calc(100% + 4px); right: auto; left: 0; }
   /* Room inside the scrolling row, so the focus ring is not cut off. */
   .lib-folders { margin-block: -4px; padding-block: 4px; margin-left: -4px; padding-left: 4px; }
   /* A focused chip is brought clear of the fade at the row’s end. */
