@@ -9,15 +9,19 @@ import type { Hasher } from "../lib/videoCheck";
 import { checkObject } from "../lib/videoObjectCheck";
 
 // The server check of an uploaded video (IMPLEMENTATION.md 6.6 Videos, 6.7 step 4). It HEADs the object, then streams it once: counting bytes as
-// they arrive, hashing them with sha256 and reading the MP4/MOV boxes for the magic bytes and location atoms (convex/lib/videoCheck.ts).
+// they arrive, hashing them with sha256 and reading the MP4/MOV boxes for the magic bytes and structure (convex/lib/videoCheck.ts).
 //
 // The asset is `ready` only when everything above passed. Any other end (a rejected file, a timeout, a crash, a stream error, the byte cap) leaves
 // it `failed` with a mapped code and deletes the object. If this action is killed outright, the asset stays `checking` and the sweeper
 // (uploads.sweep) fails it and deletes the object once its `deleteAfter` passes. Nothing here logs, and nothing puts a key or URL in an error.
+//
+// A video copied from the team Drive is checked the same way, and the same pass also computes md5: the object must be the file Drive described.
 
-const nodeHasher = (): Hasher => {
+/** sha256 of the stream and, when `onMd5` is given, md5 of the same bytes. */
+const nodeHasher = (onMd5: ((md5: string) => void) | null): Hasher => {
   const hash = createHash("sha256");
-  return { update: chunk => { hash.update(chunk); }, digestHex: () => hash.digest("hex") };
+  const md5 = onMd5 ? createHash("md5") : null;
+  return { update: chunk => { hash.update(chunk); md5?.update(chunk); }, digestHex: () => { if (md5) onMd5?.(md5.digest("hex")); return hash.digest("hex"); } };
 };
 
 export const run = internalAction({
@@ -32,7 +36,10 @@ export const run = internalAction({
       await ctx.runMutation(internal.media.uploads.failCheck, { assetId: target.assetId, code: mapR2Failure(error).code, objectDeleted: false });
       return null;
     }
-    const outcome = await checkObject(r2, target, nodeHasher);
+    const { driveMd5 } = target;
+    let md5: string | null = null;
+    let outcome = await checkObject(r2, target, () => nodeHasher(driveMd5 === null ? null : digest => { md5 = digest; }));
+    if ("pass" in outcome && driveMd5 !== null && md5 !== driveMd5) outcome = { fail: "size_mismatch" };
     if ("pass" in outcome) {
       const recorded = await ctx.runMutation(internal.media.uploads.passCheck, { assetId: target.assetId, ...outcome.pass });
       if (recorded) return null;

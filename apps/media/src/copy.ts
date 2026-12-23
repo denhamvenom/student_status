@@ -83,6 +83,33 @@ export const settings = {
   signOut: "Sign out",
 } as const;
 
+const figure = (value: number) => value.toLocaleString("en-US");
+
+/** Settings, Admin only: how many pictures each person may save (convex/media/library.ts, `pictureLimits`). */
+export const pictureLimits = {
+  heading: "Saved picture limits",
+  intro: (perHour: number, megabytes: number) => `A saved picture is the finished picture someone makes for a post. Standard limits: ${figure(perHour)} pictures an hour and ${figure(megabytes)} MB a day.`,
+  coaches: "Coaches aren’t listed because they always have the standard limits.",
+  empty: "No one has been given Venom Media access yet.",
+  emptyNote: "A Coach gives access in Venom Status.",
+  loadFailed: "Saved picture limits could not load. Try again. If it keeps happening, contact a Coach.",
+  standard: "Standard",
+  own: (perHour: number, megabytes: number) => `${figure(perHour)} ${perHour === 1 ? "picture" : "pictures"} an hour, ${figure(megabytes)} MB a day`,
+  change: "Change",
+  changeFor: (name: string) => `Change limits for ${name}`,
+  dialogTitle: (name: string) => `Saved picture limits for ${name}`,
+  showMore: "Show more people",
+  perHour: "Pictures an hour",
+  perDay: "MB a day",
+  range: (min: number, max: number) => `From ${figure(min)} to ${figure(max)}`,
+  useStandard: "Use standard limits",
+  startsNow: "Saved changes start right away, and this person’s count starts over.",
+  missing: (min: number, max: number) => `Add a number from ${figure(min)} to ${figure(max)}.`,
+  invalid: (min: number, max: number) => `Use a whole number from ${figure(min)} to ${figure(max)}.`,
+  saved: (name: string) => `Limits saved for ${name}`,
+  saveFailed: "That didn’t save. Try again. If it keeps happening, contact a Coach.",
+} as const;
+
 export const backToReview = "Back to Review queue";
 
 // Phone video upload (convex/media/uploads.ts). The server sends its own plain message with every refusal; these are the ones only the browser knows.

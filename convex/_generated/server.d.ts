@@ -36,6 +36,13 @@ type Env = {
   readonly GOOGLE_SHEETS_EXPORT_ENABLED: string | undefined;
   readonly GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL: string | undefined;
   readonly GOOGLE_SHEETS_SERVICE_ACCOUNT_PRIVATE_KEY: string | undefined;
+  readonly INVITE_TOKEN_SECRET: string | undefined;
+  readonly MEDIA_DRIVE_ID: string | undefined;
+  readonly MEDIA_DRIVE_SA_EMAIL: string | undefined;
+  readonly MEDIA_DRIVE_SA_KEY: string | undefined;
+  readonly MEDIA_DRIVE_SCOPE: string | undefined;
+  readonly MEDIA_DRIVE_TEAM_CLOUD_URL: string | undefined;
+  readonly MEDIA_DRIVE_TEST_FOLDER_ID: string | undefined;
   readonly MEDIA_R2_ACCESS_KEY_ID: string | undefined;
   readonly MEDIA_R2_ACCOUNT_ID: string | undefined;
   readonly MEDIA_R2_BUCKET: string | undefined;
