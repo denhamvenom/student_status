@@ -175,32 +175,6 @@ const leaveNoticeRow = v.object({ noticeId: v.id("wholeTeamLeaveNotices"), event
 /** Most notices one bulk dismiss may name; the screen sends longer lists in several calls. */
 export const MAX_BULK_DISMISS_NOTICES = 100;
 
-/** Deprecated: kept for clients cached from the previous release; remove in a later PR. */
-export const wholeTeamLeaveNotices = query({
-  args: { eventId: v.optional(v.id("events")) },
-  returns: v.array(v.object({ noticeId: v.id("wholeTeamLeaveNotices"), eventId: v.id("events"), eventName: v.string(), studentName: v.string(), leftAt: v.number() })),
-  handler: async (ctx, args) => {
-    const user = await viewer(ctx);
-    if (!isCoachOrTravelLead(user)) throw new ConvexError("Only a Coach or Travel Lead can see Whole Team leave notices.");
-    const season = await activeSeason(ctx);
-    const event = args.eventId ? await ctx.db.get(args.eventId) : null;
-    if (args.eventId && (!event || event.seasonId !== season._id)) throw new ConvexError("This event isn't in the current season. Reload to see the latest.");
-    const notices = args.eventId
-      ? await ctx.db.query("wholeTeamLeaveNotices").withIndex("by_eventId_and_dismissedAt", q => q.eq("eventId", args.eventId!).eq("dismissedAt", undefined)).take(101)
-      : await ctx.db.query("wholeTeamLeaveNotices").withIndex("by_seasonId_and_dismissedAt", q => q.eq("seasonId", season._id).eq("dismissedAt", undefined)).take(101);
-    if (notices.length > 100) throw new ConvexError("There are too many leave notices to show. Dismiss some, then reload.");
-    const rows = [];
-    for (const notice of notices) {
-      if (notice.seasonId !== season._id || notice.dismissedAt !== undefined) continue;
-      const student = await ctx.db.get(notice.studentId);
-      const noticeEvent = event ?? await ctx.db.get(notice.eventId);
-      if (!student || !noticeEvent || student.seasonId !== season._id || noticeEvent.seasonId !== season._id) continue;
-      rows.push({ noticeId: notice._id, eventId: notice.eventId, eventName: noticeEvent.name, studentName: student.legalName || student.preferredName, leftAt: notice.leftAt });
-    }
-    return publicErrorResult(rows);
-  },
-});
-
 /** Most notices one page may hold. */
 export const MAX_LEAVE_NOTICES_PER_PAGE = 100;
 

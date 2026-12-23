@@ -252,7 +252,7 @@ describe("Student and Parent Events list pages", () => {
     expect([...listed].sort()).toEqual([...created].sort());
   });
 
-  it("gives a Parent the chosen student's signup on each row, so the list needs no studentDashboard", async () => {
+  it("gives a Parent the chosen student's signup on each row, so the list needs no separate per-student query", async () => {
     const f = await fixture();
     const [first, second, later] = await f.daily(0, 3);
     await f.t.run(async ctx => {
