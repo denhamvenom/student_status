@@ -56,18 +56,15 @@ export const listEvents = query({
   handler: async ctx => listEventsFor(ctx, await requireViewer(ctx)),
 });
 
-/** The current event list for this viewer (the signed-in viewer, or an assistant key's Coach). */
+/**
+ * The current event list for this viewer (the signed-in viewer, or an assistant key's Coach). The Coach and Travel Lead Events
+ * list reads the windowed `app.staffEventsPage` (efficiency plan P2-10b). `app.listEvents` stays: event pickers, Home's
+ * older-backend fallback and the assistant connector use it.
+ */
 export async function listEventsFor(ctx: QueryCtx, user: Doc<"appUsers">) {
     const season = await activeSeason(ctx);
     const events = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false)).take(200).then(rows => rows.sort((a, b) => a.startsAt - b.startsAt));
-    if (user.role === "mentor" && !user.travelLead) return events.filter(x => !x.archived).map(event => ({ event: mentorEvent(event), participation: null }));
-    if (isCoachOrTravelLead(user)) {
-      // Coach and Travel Lead also see who created each event (name and role label only), read once per creator and series.
-      const caches = creatorCaches();
-      const rows = [];
-      for (const event of events) if (!event.archived) rows.push({ event, participation: null, createdBy: await eventCreatorFor(ctx, event, caches) });
-      return rows;
-    }
+    if (isStaffListViewer(user)) return await staffListRows(ctx, user, events);
     // Students and Parents see only events for them: legacy events, events a student is on, or whose audience includes a student.
     // Participation is a point lookup per candidate event (by_eventId_and_studentId), so a long signup history can't hide events.
     // Same helpers as the windowed familyEventsPage and Student Home, so the rule lives in one place (lib/eventVisibility).
@@ -78,6 +75,47 @@ export async function listEventsFor(ctx: QueryCtx, user: Doc<"appUsers">) {
     return studentListRows(await studentEventViews(ctx, student, events));
 }
 
+/** A Coach, Travel Lead or Mentor: the roles that get every current event (every other role is a Student or Parent). */
+function isStaffListViewer(user: Doc<"appUsers">) {
+  return user.role === "coach" || user.role === "mentor";
+}
+
+/**
+ * The staff event-list rows, one rule for app.listEvents and app.staffEventsPage. Coach and Travel Lead get the stored event and
+ * who created it (name and role label only), read once per creator and series. Anyone else gets the Mentor projection, so the
+ * full rows need the shared staff rule. Rows keep the input order.
+ */
+async function staffListRows(ctx: QueryCtx, user: Doc<"appUsers">, events: readonly Doc<"events">[]) {
+  if (isCoachOrTravelLead(user)) {
+    const caches = creatorCaches();
+    const rows = [];
+    for (const event of events) if (!event.archived) rows.push({ event, participation: null, createdBy: await eventCreatorFor(ctx, event, caches) });
+    return rows;
+  }
+  return events.filter(x => !x.archived).map(event => ({ event: mentorEvent(event), participation: null }));
+}
+
+/** The browser's day, validated for an Events page (the same rule for the family and staff lists). */
+function eventsPageDay(args: { asOfDay: string; after?: number; through?: number }) {
+  const day = asOfFromChicagoDay(args.asOfDay);
+  const bad = (value: number | undefined) => value !== undefined && !Number.isFinite(value);
+  if (day === null || bad(args.after) || bad(args.through) || args.after !== undefined && args.through !== undefined && args.through <= args.after) throw new ConvexError(EVENTS_PAGE_ERROR);
+  return day;
+}
+
+/**
+ * One page of the season's current events (the paging contract of familyEventsPage and staffEventsPage): the first page (no
+ * `after`) is the window starting on the browser's day, later pages follow `after`, a fixed page (`through`) keeps its bounds, and
+ * `cut` also reports a fixed page that no longer holds its whole range.
+ */
+async function currentEventsPage(ctx: QueryCtx, season: Doc<"seasons">, day: number, args: { after?: number; through?: number }) {
+  const fixed = args.through !== undefined;
+  const page = args.after === undefined
+    ? await seasonEventRange(ctx, season._id, { through: args.through ?? eventWindowEnd(plausibleWindowStart(day, season)), limit: EVENT_WINDOW_LIMIT, checkLater: true })
+    : await seasonEventRange(ctx, season._id, { after: args.after, through: args.through, limit: fixed ? EVENT_WINDOW_LIMIT : EVENT_PAGE_LIMIT, checkLater: fixed });
+  return { events: page.events, nextAfter: page.nextAfter, cut: page.cut || fixed && !page.complete };
+}
+
 const familyEventsPageReturns = v.object({
   rows: v.array(v.object({ event: familyEventValidator, participation: participationStatusValidator })),
   /** Pass as `after` for the next page; null when no later event exists. */
@@ -85,6 +123,7 @@ const familyEventsPageReturns = v.object({
   /** True only when too many events share one end time to return them all; the screen then says some are missing. */
   cut: v.boolean(),
 });
+const staffEventsPageReturns = v.object({ rows: listEventsReturns, nextAfter: v.union(v.number(), v.null()), cut: v.boolean() });
 const EVENTS_PAGE_ERROR = "Events could not load. Reload the page and try again.";
 
 /**
@@ -102,18 +141,12 @@ export const familyEventsPage = query({
   handler: async (ctx, args) => {
     const user = await requireViewer(ctx);
     if (user.role !== "student" && user.role !== "parent") throw new ConvexError("This list is for Students and Parents. Reload the page to see the team's events.");
-    const day = asOfFromChicagoDay(args.asOfDay);
-    const bad = (value: number | undefined) => value !== undefined && !Number.isFinite(value);
-    if (day === null || bad(args.after) || bad(args.through) || args.after !== undefined && args.through !== undefined && args.through <= args.after) throw new ConvexError(EVENTS_PAGE_ERROR);
+    const day = eventsPageDay(args);
     const season = await activeSeason(ctx);
     // A Parent's chosen student is authorized before any row is built.
     const chosen = user.role === "parent" && args.studentId ? await studentAccess(ctx, user, args.studentId) : null;
-    const fixed = args.through !== undefined;
-    const page = args.after === undefined
-      ? await seasonEventRange(ctx, season._id, { through: args.through ?? eventWindowEnd(plausibleWindowStart(day, season)), limit: EVENT_WINDOW_LIMIT, checkLater: true })
-      : await seasonEventRange(ctx, season._id, { after: args.after, through: args.through, limit: fixed ? EVENT_WINDOW_LIMIT : EVENT_PAGE_LIMIT, checkLater: fixed });
-    // A fixed page that no longer holds its whole range leaves events off every page: say so.
-    const cut = page.cut || fixed && !page.complete;
+    const page = await currentEventsPage(ctx, season, day, args);
+    const cut = page.cut;
     let rows;
     if (user.role === "parent") {
       rows = await parentListRows(ctx, user._id, season._id, page.events);
@@ -126,6 +159,26 @@ export const familyEventsPage = query({
       rows = student ? studentListRows(await studentEventViews(ctx, student, page.events)) : [];
     }
     return { rows, nextAfter: page.nextAfter, cut };
+  },
+});
+
+/**
+ * The Coach and Travel Lead Events list, one page at a time (efficiency plan P2-10b; Mentors have no Events screen, and get the
+ * same minimized rows as from app.listEvents): the same paging contract as
+ * familyEventsPage (the first page is the 60-day window on the browser's Chicago day, "Show more events" sends `after`, fixed
+ * `through` bounds keep loaded pages stable, `cut` reports a page that no longer fits) over the same events, with app.listEvents'
+ * rows for the role (staffListRows). Access is the same as listEvents; the role comes from the server, never from an argument.
+ */
+export const staffEventsPage = query({
+  args: { asOfDay: v.string(), after: v.optional(v.number()), through: v.optional(v.number()) },
+  returns: staffEventsPageReturns,
+  handler: async (ctx, args) => {
+    const user = await requireViewer(ctx);
+    if (!isStaffListViewer(user)) throw new ConvexError("This list is for the team's staff. Reload the page to see your events.");
+    const day = eventsPageDay(args);
+    const season = await activeSeason(ctx);
+    const page = await currentEventsPage(ctx, season, day, args);
+    return { rows: await staffListRows(ctx, user, page.events), nextAfter: page.nextAfter, cut: page.cut };
   },
 });
 

@@ -8,7 +8,7 @@
     "dev:backend": "convex dev",
     "build": "bun run typecheck && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p convex/tsconfig.json",
     "lint": "eslint .",
     "test": "vitest run",
     "check": "bun run lint && bun run typecheck && bun run test && bun run build",
@@ -70,9 +70,6 @@
     "vite": "^8.4.4",
     "vitest": "^5.0.3",
     "wrangler": "^4.149.0"
-  },
-  "overrides": {
-    "@convex-dev/auth": "0.0.100"
   },
   "workspaces": [
     "apps/*"

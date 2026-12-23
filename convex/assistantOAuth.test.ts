@@ -33,7 +33,7 @@ beforeEach(() => {
   vi.stubEnv("CONVEX_SITE_URL", SITE);
   vi.stubEnv("SITE_URL", APP);
 });
-afterEach(() => { vi.unstubAllEnvs(); });
+afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 
 async function fixture() {
   const t = createTest(schema, modules);
@@ -122,6 +122,9 @@ describe("connected apps: discovery and registration", () => {
   });
 
   it("limits registrations per hour with a 429", async () => {
+    // Attempts are counted in windows that start at a random offset, so the clock must not move between them.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-19T12:00:00Z"));
     const f = await fixture();
     for (let i = 0; i < 20; i++) expect((await f.register()).status).toBe(201);
     const limited = await f.t.fetch("/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ redirect_uris: [CALLBACK] }) });
@@ -442,6 +445,9 @@ describe("connected apps: review fixes (December 3, 2026)", () => {
   });
 
   it("only failed guesses use up the /token limit: valid sign-ins keep working after it is spent", async () => {
+    // This limit refills as time passes, so the clock must not move between attempts.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-19T12:00:00Z"));
     const f = await fixture();
     const { client, code } = await f.connect();
     let tokens = (await f.exchange(client, code)).body;
@@ -460,6 +466,9 @@ describe("connected apps: review fixes (December 3, 2026)", () => {
   });
 
   it("/authorize is limited per app, so another app can't use up a real sign-in's allowance", async () => {
+    // This limit refills as time passes, so the clock must not move between attempts.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-19T12:00:00Z"));
     const f = await fixture();
     const noisy = (await f.register()).body.client_id as string;
     for (let i = 0; i < 30; i++) expect((await f.authorize(noisy)).status).toBe(302);

@@ -1,8 +1,21 @@
 import { chicagoDateString, chicagoMidnight } from "../../shared/chicago-time";
+import { nextMonth } from "./attendanceReportView";
 export const HOUR_MS = 60 * 60 * 1000;
 export const HALF_HOUR_MS = HOUR_MS / 2;
 export const MAX_EXTENSION_MS = 4 * HOUR_MS;
+/** An unscheduled event, and an all-day event from the moment it opens, lasts at most this long. Timed Team Calendar events keep their own length; an extension may go on top. */
+export const MAX_EVENT_MS = 18 * HOUR_MS;
 export const MAX_GROUP_SIZE = 100;
+/** One person can create at most this many unscheduled events per Chicago day, ended ones included. */
+export const MAX_UNSCHEDULED_PER_DAY = 10;
+/** The monthly attendance page (attendanceReport.ts) shows at most this many sessions in one Chicago month. */
+export const MAX_SESSIONS_PER_MONTH = 150;
+/** Unscheduled events stop once the Chicago month holds this many sessions of any kind; the last 50 the monthly attendance page can show are kept for Team Calendar meetings. */
+export const MAX_SESSIONS_FOR_UNSCHEDULED = MAX_SESSIONS_PER_MONTH - 50;
+/** At most this many clock-ins (and transfers in) per student per meeting. Clocking out is never limited. */
+export const MAX_CLOCK_INS_PER_STUDENT = 100;
+/** At most this many corrections per student per meeting. */
+export const MAX_CORRECTIONS_PER_STUDENT = 500;
 
 export type EffectiveInterval = { inAt: number; outAt: number };
 
@@ -52,6 +65,19 @@ export function chicagoDayBounds(at: number) {
 }
 
 export const chicagoDateKey = chicagoDateString;
+
+/** Chicago midnight starting a calendar month and the next one (noon UTC on the 1st is always the 1st in Chicago). */
+export function chicagoMonthBounds(year: number, month: number) {
+  const following = nextMonth(year, month);
+  const startOf = (y: number, m: number) => chicagoDayBounds(Date.UTC(y, m - 1, 1, 12)).start;
+  return { start: startOf(year, month), end: startOf(following.year, following.month) };
+}
+
+/** The Chicago calendar month that contains `at`. */
+export function chicagoMonthBoundsAt(at: number) {
+  const { year, month } = chicagoParts(at);
+  return chicagoMonthBounds(year, month);
+}
 
 /**
  * The today view reads a bounded window before today instead of the whole season. A timed event that started before

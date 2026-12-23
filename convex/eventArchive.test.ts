@@ -4,6 +4,7 @@ import type { FunctionReturnType } from "convex/server";
 import { createTest } from "../testUtils";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
+import type { Id } from "./_generated/dataModel";
 import { scheduleEventArchive } from "./eventArchive";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -129,5 +130,44 @@ describe("automatic past-event archive", () => {
     expect(count).toBe(207);
     expect(historicalId).not.toBeNull();
     expect((await f.lead.query(api.eventArchive.detail, { eventId: historicalId!, paginationOpts })).seasonName).toBe("Prior synthetic season");
+  });
+
+  describe("every event writer schedules its own archive (the sweep is only a safety net)", () => {
+    const createArgs = (startsAt: number, endsAt: number) => ({ name: "Writer path event", type: "Team" as const, startsAt, endsAt, destination: "Synthetic venue", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open" as const, allowWithdrawal: true, permissionRequired: false, firstRequired: false, requirements: [] });
+    const writers: { name: string; run: (f: Awaited<ReturnType<typeof fixture>>, now: number) => Promise<Id<"events">> }[] = [
+      { name: "admin.createEvent (also series generation, mentor meetings, assistant)", run: async (f, now) => await f.coach.mutation(api.admin.createEvent, createArgs(now + 1000, now + 5000)) },
+      { name: "eventCalendar.update (event edit, moved later)", run: async (f, now) => {
+        await f.t.run(ctx => ctx.db.patch(f.ids.future, { endsAt: now + 3000, startsAt: now + 1000 }));
+        await f.coach.mutation(api.eventCalendar.update, { eventId: f.ids.future, endsAt: now + 5000 });
+        return f.ids.future;
+      } },
+      { name: "eventCalendar.applyObserved (Calendar sync, moved later)", run: async (f, now) => {
+        await f.t.run(ctx => ctx.db.patch(f.ids.future, { startsAt: now + 1000, endsAt: now + 3000, calendarChoice: "create", calendarSyncState: "synced", calendarRevision: 1 }));
+        await f.t.run(ctx => ctx.db.insert("eventCalendarClaims", { eventId: f.ids.future, calendarEventId: "cal_writer_path" } as never));
+        await f.t.mutation(internal.eventCalendar.applyObserved, { eventId: "cal_writer_path", title: "Moved", location: "Venue", start: now + 1000, end: now + 5000, allDay: false, recurring: false, cancelled: false, etag: "e2", providerUpdatedAt: 5, description: "" });
+        return f.ids.future;
+      } },
+    ];
+    it.each(writers)("$name: archived at its end by atEnd with no sweep", async writer => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const f = await fixture();
+      const now = Date.now();
+      const eventId = await writer.run(f, now);
+      const row = (await f.t.run(ctx => ctx.db.get(eventId)))!;
+      expect(row.endsAt).toBe(now + 5000);
+      expect(row.archived).toBe(false);
+      vi.setSystemTime(now + 6000);
+      await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+      expect((await f.t.run(ctx => ctx.db.get(eventId)))!.archived).toBe(true);
+    });
+  });
+
+  it("the sweep still archives an overdue event and un-archives one whose end moved later", async () => {
+    const f = await fixture();
+    await f.t.run(async ctx => { await ctx.db.patch(f.ids.future, { archived: true }); });
+    expect(await f.t.mutation(internal.eventArchive.sweep, {})).toBe(1);
+    const rows = await f.t.run(async ctx => ({ past: await ctx.db.get(f.ids.past), future: await ctx.db.get(f.ids.future) }));
+    expect(rows.past!.archived).toBe(true);
+    expect(rows.future!.archived).toBe(false);
   });
 });

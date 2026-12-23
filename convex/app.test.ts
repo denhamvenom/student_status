@@ -1,11 +1,12 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import rateLimiter from "@convex-dev/rate-limiter/test";
 import { createTest as convexTest } from "../testUtils";
 import { api } from "./_generated/api";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
+afterEach(() => { vi.useRealTimers(); });
 
 async function fixture() {
   const t = convexTest(schema, modules); rateLimiter.register(t);
@@ -147,6 +148,9 @@ describe("server boundaries", () => {
   });
 
   it("applies the shared per-account code limit to team join requests", async () => {
+    // Attempts are counted in windows that start at a random offset, so the clock must not move between them.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-19T12:00:00Z"));
     const f = await fixture();
     const authJoiner = await f.t.run(ctx => ctx.db.insert("users", { email: "limited@example.org", name: "Limited" }));
     const joiner = f.t.withIdentity({ subject: `${authJoiner}|sessionA` });
@@ -255,6 +259,46 @@ describe('Batch 4 workflow summaries and confirmation checks', () => {
     await expect(f.student.query(api.workflowSummaries.waitingSignups,{eventId:f.ids.event})).rejects.toThrow("Coach or Travel Lead");
     await f.t.run(ctx=>ctx.db.patch(f.ids.event,{archived:true}));
     await expect(f.coach.query(api.workflowSummaries.waitingSignups,{eventId:f.ids.event})).rejects.toThrow("no longer active");
+  });
+  it('waitingSignupsForEvents answers like waitingSignups for every event, in one request', async () => {
+    const f = await fixture();
+    // Events with 0, 2 and 101 pending sign-ups (over the cap), plus one archived event and one from another season.
+    const made = await f.t.run(async ctx => {
+      const { _id, _creationTime, ...base } = (await ctx.db.get(f.ids.event))!;
+      const clone = (extra: object) => ctx.db.insert('events', { ...base, ...extra } as typeof base);
+      const none = f.ids.event, some = await clone({ name: 'Some' }), over = await clone({ name: 'Over' }), archived = await clone({ name: 'Archived', archived: true });
+      const otherSeason = await ctx.db.insert('seasons', { name: 'Old', year: 2025, status: 'archived', startsAt: 0, permissionVersion: 'DRAFT-1', createdBy: (await ctx.db.query('appUsers').first())!._id });
+      const elsewhere = await clone({ name: 'Elsewhere', seasonId: otherSeason });
+      const pend = async (eventId: typeof none, count: number) => { for (let i = 0; i < count; i++) await ctx.db.insert('participants', { eventId, studentId: f.ids.student, status: 'pending', createdAt: i, updatedAt: i }); };
+      await pend(some, 2); await pend(over, 101);
+      await ctx.db.insert('participants', { eventId: none, studentId: f.ids.other, status: 'waitlist', createdAt: 1, updatedAt: 1 });
+      await pend(archived, 1); await pend(elsewhere, 1);
+      return { none, some, over, archived, elsewhere };
+    });
+    const batch = await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.none, made.some, made.over, made.archived, made.elsewhere, made.some] });
+    // Only events with someone waiting come back; archived and other-season events are left out instead of failing the request.
+    expect(batch).toHaveLength(2);
+    for (const [name, eventId] of [['none', made.none], ['some', made.some], ['over', made.over]] as const) {
+      const single = await f.coach.query(api.workflowSummaries.waitingSignups, { eventId });
+      const row = batch.find(entry => entry.eventId === eventId);
+      expect(row ? { count: row.count, more: row.more } : { count: 0, more: false }, name).toEqual(single);
+    }
+    expect(batch.find(entry => entry.eventId === made.over)).toMatchObject({ count: 100, more: true });
+    // A Travel Lead gets the same rows as the Coach; a plain Mentor is refused exactly as waitingSignups refuses them.
+    const leadAuth = await f.t.run(async ctx => {
+      const authUserId = await ctx.db.insert('users', { email: 'lead@example.org', name: 'Lead' });
+      await ctx.db.insert('appUsers', { authUserId, email: 'lead@example.org', name: 'Lead', role: 'mentor', travelLead: true, financialEdit: false, active: true });
+      return authUserId;
+    });
+    const lead = f.t.withIdentity({ subject: `${leadAuth}|session1` });
+    const ask = [made.none, made.some, made.over];
+    expect(await lead.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: ask })).toEqual(await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: ask }));
+    expect(await lead.query(api.workflowSummaries.waitingSignups, { eventId: made.some })).toEqual({ count: 2, more: false });
+    await expect(f.mentor.query(api.workflowSummaries.waitingSignups, { eventId: made.some })).rejects.toThrow('Coach or Travel Lead');
+    await expect(f.mentor.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.some] })).rejects.toThrow('Coach or Travel Lead');
+    await expect(f.student.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.some] })).rejects.toThrow('Coach or Travel Lead');
+    await expect(f.parent.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.some] })).rejects.toThrow('Coach or Travel Lead');
+    expect(await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [] })).toEqual([]);
   });
   it('distinguishes unconfirmed health entries without exposing them to a student', async () => {
     const f = await fixture();

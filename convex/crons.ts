@@ -3,7 +3,8 @@ import { internal } from "./_generated/api";
 import { assistantRefs } from "./lib/assistantRefs";
 
 const crons = cronJobs();
-crons.interval("archive past events", { minutes: 1 }, internal.eventArchive.sweep, {});
+// Hourly safety net: every event already has its own end-time timer (eventArchive.scheduleEventArchive -> atEnd). The sweep only catches a lost timer and un-archives an event whose end a schedule change moved later. Two index probes, 100-row batches.
+crons.interval("archive past events", { hours: 1 }, internal.eventArchive.sweep, {});
 crons.cron("refresh team calendar", "0 11,12,20,21 * * *", internal.calendar.scheduledRefresh, {});
 crons.cron("sync Zeffy donations", "0 0,1,12,13 * * *", internal.zeffyActions.scheduledRun, {});
 crons.cron("extend recurring meetings", "15 10 * * *", internal.eventSeries.tick, { cursor: null });
@@ -12,7 +13,7 @@ crons.cron("delete old adult invitation upload records", "45 9 * * *", internal.
 // Hourly; each handler acts only at its America/Chicago local hour (DST-safe): digest flush 17:00 (incl. Mentor M4/M5), R1 + Mentor M2 18:00, R2 + Mentor M3 17:00, R6 Mon 17:00, R7 Sat 10:00; R3–R5 every hour.
 crons.cron("notification digest", "0 * * * *", makeFunctionReference<"mutation", Record<string, never>, null>("notificationDigest:hourly"), {});
 crons.cron("notification reminders", "0 * * * *", makeFunctionReference<"mutation", Record<string, never>, null>("notificationReminders:hourly"), {});
-// Hourly; acts only at 4:00 PM America/Chicago (DST-safe): queues tomorrow's volunteer reminders for the 5 PM summary. Idempotent (reminderSentAt).
+// Hourly, but acts only at 4:00 PM America/Chicago (DST-safe), once a day: starts the volunteer eligibility sweep (frees spots of Parents who stopped qualifying), which ends by queuing tomorrow's volunteer reminders for the 5 PM summary (idempotent: reminderSentAt), plus a backup reminder run 20 minutes later. Other hours do nothing. Between sweeps, the writers that can change eligibility (family link removed, student made inactive or moved subteam, event student list changed) schedule a check of just the affected sign-ups.
 crons.cron("volunteer reminders", "0 * * * *", makeFunctionReference<"mutation", Record<string, never>, null>("volunteerNotices:hourly"), {});
 // Hourly; acts only at 5:00 AM and 6:00 PM America/Chicago (DST-safe): the full team spreadsheet update.
 crons.cron("update team spreadsheets", "0 * * * *", makeFunctionReference<"mutation", Record<string, never>, null>("sheetExports:hourly"), {});
@@ -25,4 +26,6 @@ crons.cron("check assistant key use", "40 * * * *", assistantRefs.checkUnusualUs
 crons.cron("clean up connected app sign-ins", "50 * * * *", assistantRefs.cleanupConnections, {});
 // Venom Media video uploads (IMPLEMENTATION.md 6.7): aborts expired R2 upload sessions and fails and cleans up checks that never finished. A no-op while R2 is not set up or nothing has expired.
 crons.interval("abort expired media uploads", { minutes: 30 }, internal.media.uploads.sweep, {});
+// Daily at 10:00 UTC (4-5 AM Chicago): deletes Timeclock command receipts older than 7 days once their command cannot apply twice (D-10).
+crons.cron("delete old timeclock command receipts", "0 10 * * *", internal.timeclock.purgeCommandReceipts, {});
 export default crons;

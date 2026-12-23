@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import rateLimiter from "@convex-dev/rate-limiter/test";
 import { createTest } from "../testUtils";
 import { api } from "./_generated/api";
@@ -7,6 +7,7 @@ import schema from "./schema";
 import { tokenHash } from "./lib/invitationIdentity";
 
 const modules = import.meta.glob("./**/*.ts");
+afterEach(() => { vi.useRealTimers(); });
 async function approve(f: Awaited<ReturnType<typeof fixture>>, applicant: Awaited<ReturnType<typeof fixture>>["applicant"], code: string) {
   const result = await applicant.mutation(api.bulkInvites.redeem, { code });
   expect(result.studentId).toBeNull();
@@ -142,6 +143,9 @@ describe("bulk student invitations", () => {
   });
 
   it("limits repeated guesses and closes unexpired codes when the season closes", async () => {
+    // Guesses are counted in one-minute windows that start at a random offset, so the clock must not move between them.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-19T12:00:00Z"));
     const f = await fixture();
     const batch = await f.coach.mutation(api.bulkInvites.createBatch, { entries: [{ firstName: "Morgan", lastName: "Lane", resolution: "create" }], idempotencyKey: "batch_0005" });
     const code = (await f.coach.query(api.bulkInvites.batchDetail, { batchId: batch.batchId, asOf: Date.now() })).invites[0].code!;
@@ -297,6 +301,8 @@ describe("Coach-approved bulk account connections", () => {
 
   it("shares the daily 30-attempt allowance between code checks and submission across minute resets", async () => {
     vi.useFakeTimers();
+    // The daily window starts at a random offset and could end during the 30 attempts; this starts it at the first one.
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
     try {
       vi.setSystemTime(new Date("2026-10-19T12:00:00Z"));
       const f = await fixture(); const invite = await oneInvite(f);
@@ -310,7 +316,7 @@ describe("Coach-approved bulk account connections", () => {
       expect(await f.applicant.mutation(api.bulkInvites.redeem, { code: invite.code! })).toEqual({ studentId: null, requestId: null });
       vi.advanceTimersByTime(86_400_001);
       expect((await f.applicant.mutation(api.bulkInvites.redeem, { code: invite.code! })).requestId).not.toBeNull();
-    } finally { vi.useRealTimers(); }
+    } finally { random.mockRestore(); vi.useRealTimers(); }
   });
 
   it("imports 100 unique students without automatic travel status, events or charges and bounds pending requests", async () => {

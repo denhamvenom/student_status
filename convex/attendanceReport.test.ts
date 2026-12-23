@@ -219,4 +219,39 @@ describe("attendanceReport.month contents", () => {
     ]);
     expect(report.summary).toMatchObject({ requiredAttended: 1, requiredHeld: 1 });
   });
+
+  describe("reads as many clock times per meeting as Timeclock saves", () => {
+    const start = cst("2026-11-10");
+    /** Half-minute visits, one per minute; the first `corrected` were each stretched to 45 seconds by a Coach. */
+    const visits = (count: number, corrected = 0): Visit[] => Array.from({ length: count }, (_, i) => {
+      const inAt = start + i * minute;
+      return { inAt, outAt: inAt + minute / 2, ...(i < corrected ? { correction: { kind: "replace" as const, inAt, outAt: inAt + 45_000 } } : {}) };
+    });
+    const tooMany = "One event has too many clock times to show. Contact a Coach to review this attendance.";
+
+    it("shows a meeting with 100 clock-ins and 60 corrections", async () => {
+      const f = await fixture();
+      await event(f, { title: "Team meeting", at: start, visits: visits(100, 60) });
+      const report = await f.student.query(api.attendanceReport.month, november);
+      expect(report.events).toHaveLength(1);
+      expect(report.events[0]).toMatchObject({ title: "Team meeting", sessionState: "closed", adjustedByCoach: true });
+      expect(report.events[0].intervals).toEqual(visits(100).map(({ inAt, outAt }, i) => ({ inAt, outAt: i < 60 ? inAt + 45_000 : outAt })));
+    });
+
+    it("refuses 101 clock-ins", async () => {
+      const f = await fixture();
+      await event(f, { title: "Team meeting", at: start, visits: visits(101) });
+      await expect(f.student.query(api.attendanceReport.month, november)).rejects.toThrow(tooMany);
+    });
+
+    it("refuses 501 corrections", async () => {
+      const f = await fixture();
+      const sessionId = await event(f, { title: "Team meeting", at: start });
+      if (!sessionId) throw new Error("The synthetic meeting has no session.");
+      await f.t.run(async ctx => {
+        for (let i = 0; i < 501; i++) await ctx.db.insert("timeclockCorrections", { sessionId, studentId: f.ids.sid, kind: "add", inAt: start + i * 1000, outAt: start + i * 1000 + 500, reason: "Synthetic staff note", actorId: f.ids.coach.id, at: start + i, commandKey: `ar-add-${i}` });
+      });
+      await expect(f.student.query(api.attendanceReport.month, november)).rejects.toThrow(tooMany);
+    });
+  });
 });
