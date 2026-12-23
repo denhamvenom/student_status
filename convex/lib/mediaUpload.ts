@@ -55,16 +55,16 @@ export function cleanAssetName(raw: string): string {
 export type UploadRefusalCode = "phone_upload_off" | "too_many_open" | "daily_limit" | "too_many_starts" | "bad_part" | "session_not_found" | "session_closed";
 export type UploadErrorCode = MediaAssetErrorCode | UploadRefusalCode;
 
-const LOCATION_MESSAGE = "This video has your location saved in it. Turn off Location in your phone’s share options, then choose the video again.";
+const NOT_ADDED_MESSAGE = "This video wasn’t added. Choose it again.";
 
 const MESSAGES: Record<UploadErrorCode, string> = {
   type_not_allowed: "That file type can’t be uploaded. Choose an MP4 or MOV video.",
   too_large: "This video is over 300 MB. Choose a shorter one or save it at a lower quality.",
   size_mismatch: "The upload didn’t match the video you chose. Choose the video again to start over.",
   bad_header: "That file isn’t a video we can use. Choose an MP4 or MOV video.",
-  // One shared text for both location refusals (lead decision). Phone-specific help comes with the upload screens in M6a.
-  metadata_found: LOCATION_MESSAGE,
-  location_found: LOCATION_MESSAGE,
+  // Neither is set on a phone upload. `location_found` is on rows stored before location stopped refusing files.
+  metadata_found: NOT_ADDED_MESSAGE,
+  location_found: NOT_ADDED_MESSAGE,
   upload_expired: "This upload ran out of time. Choose the video again to start over.",
   storage: "Videos can’t be saved right now. Try again in a few minutes. If it keeps happening, contact a Coach.",
   network: "The connection dropped. Check your signal and try again.",

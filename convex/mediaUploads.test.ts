@@ -350,6 +350,23 @@ describe("uploads.complete", () => {
   });
 
   it.each([
+    ["a GoPro GPS track", good(box("trak", box("mdia", box("minf", box("stbl", box("stsd", u32(0), u32(1), box("gpmd", new Uint8Array(8))))))))],
+    ["location text in its metadata", good(box("meta", u32(0), box("keys", u32(0), u32(1), box("mdta", ascii("com.apple.quicktime.location.ISO6709")))))],
+  ])("marks a phone video with %s ready like any other", async (_name, bytes) => {
+    const f = await fixture();
+    const session = await begin(f, "editor", video("clip.mp4", bytes.length));
+    await session.upload([bytes]);
+    await f.clients.editor.action(api.media.uploads.complete, { sessionId: session.sessionId });
+    await finishScheduled(f);
+    const asset = (await assetRow(f, session.assetId))!;
+    expect(asset).toMatchObject({ state: "ready", sha256: sha(bytes), durationMs: 5000, bytes: bytes.length });
+    expect(asset.errorCode).toBeUndefined();
+    expect(fake.objects.has(asset.r2Key!)).toBe(true);
+    const audits = await f.t.run(ctx => ctx.db.query("audit").take(20));
+    expect(audits.map(row => row.action).sort()).toEqual(["uploadChecked", "uploadComplete"]);
+  });
+
+  it.each([
     ["a missing part", (_id: string) => undefined, [1]],
     ["a part of the wrong size", (id: string) => { fake.uploads.get(id)!.parts.get(2)!.size = 99; }, [1, 2]],
     ["an extra part", (id: string) => { fake.uploads.get(id)!.parts.set(3, { size: 5, etag: '"x"', bytes: new Uint8Array(5) }); }, [1, 2]],
@@ -619,8 +636,6 @@ const neverReady = async (f: Fixture, assetId: Id<"mediaAssets">) => { const row
 
 describe("the server check (uploadCheck.run)", () => {
   it.each([
-    ["a location atom", good(box("udta", box("loci", new Uint8Array(24)))), "location_found"],
-    ["a QuickTime location key", good(box("meta", u32(0), box("keys", u32(0), u32(1), box("mdta", ascii("com.apple.quicktime.location.ISO6709"))))), "location_found"],
     ["something that is not a video", ascii("<html><script>alert(1)</script></html> pretending to be a video file....."), "bad_header"],
     ["a file with no moov", concat(ftyp(), mdat()), "bad_header"],
   ] as const)("fails %s with %s, deletes the object, and never marks it ready", async (_name, bytes, code) => {

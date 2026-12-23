@@ -9,7 +9,7 @@ import type { Hasher } from "../lib/videoCheck";
 import { checkObject } from "../lib/videoObjectCheck";
 
 // The server check of an uploaded video (IMPLEMENTATION.md 6.6 Videos, 6.7 step 4). It HEADs the object, then streams it once: counting bytes as
-// they arrive, hashing them with sha256 and reading the MP4/MOV boxes for the magic bytes and location atoms (convex/lib/videoCheck.ts).
+// they arrive, hashing them with sha256 and reading the MP4/MOV boxes for the magic bytes and structure (convex/lib/videoCheck.ts).
 //
 // The asset is `ready` only when everything above passed. Any other end (a rejected file, a timeout, a crash, a stream error, the byte cap) leaves
 // it `failed` with a mapped code and deletes the object. If this action is killed outright, the asset stays `checking` and the sweeper
