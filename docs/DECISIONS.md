@@ -372,6 +372,14 @@ The owner asked for an efficiency score to benchmark against, and an audit of Ve
 - **End event (owner).** A Coach can end an open event early with the operator PIN. Everyone still clocked in is clocked out then, and the event cannot be reopened. It also works while a season change is in progress, like clocking out. An event cannot be ended before its scheduled start.
 - **Ended early is not leaving early (lead, reported to the owner).** When a Coach ends a meeting early, leaving early is judged against the time it ended. The one-hour attendance rule is unchanged.
 
+## Update message (December 23, 2026)
+
+- **When it shows (owner).** After every release that changes the Venom Status app, an open older copy shows "A new version is ready" with Refresh. Releases that change only the docs, backend code the app does not import, VenomTime or Venom Media show nothing.
+- **Which copies.** The message, and Refresh in every tab, apply to copies loaded from this release on. Copies opened before it notice the release only when the browser re-reads `sw.js`, for example when the app is opened in another tab.
+- **How (lead).** The build writes a fingerprint of its output into `index.html` and `/build.json` (`appBuild.ts`). An open page compares its own with the served one at start and when the person comes back to it, at most once an hour. The message does not depend on a change to `public/sw.js`. Tailwind scans only `src/`, so words in other folders cannot change the fingerprint. App code imported from `shared/` or `convex/lib/` can change it, and should.
+- **Nothing reloads by itself (lead).** Only the Refresh tap reloads, and only that tab.
+- **The service worker must not save or answer `/build.json` (lead).** A saved copy would hide every new version.
+
 ## Retention
 
 - Bulk adult invitation upload records (emails, including skipped people) are deleted automatically 30 days after creation (owner decision, November 30, 2026). Invitations are not affected and keep their own rules. This is separate from the five-year review below.

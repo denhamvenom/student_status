@@ -121,7 +121,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | Path | What it does | Evidence |
 |---|---|---|
 | `public/sw.js`, `public/manifest.webmanifest`, `public/offline.html` | Main app service worker | registered src/pwa/register.ts:15 |
-| `src/pwa/` (all files) | Registration, update prompt, install | register.ts:9 PROD only |
+| `src/pwa/` (all files), `appBuild.ts` | Registration, update message and Refresh, install, the build id in index.html and `build.json` | register.ts:9 PROD only; vite.config.ts `appBuild()` |
 | `apps/media/public/sw.js`, `killSwitchSw.js`, `pwaBuild.ts`, `apps/media/src/pwa/` (all files), `apps/media/public/manifest.webmanifest` | Media service worker, kill switch build | vite.config.ts:30 `MEDIA_KILL_SWITCH` |
 | `apps/timeclock/public/manifest.webmanifest` | Timeclock manifest (no service worker on main) | - |
 
