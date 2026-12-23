@@ -1,6 +1,6 @@
 # Handoff
 
-December 23, 2026 | main `47ee8ab` (before #140)
+December 23, 2026 | main `456e3eb` (#140)
 
 ## Student Status
 
@@ -21,6 +21,7 @@ December 23, 2026 | main `47ee8ab` (before #140)
 ## In progress
 
 - Active checkout: feature work happens in `wt-*` worktrees made from origin/main (docs/REPOSITORY.md); the shared `student-status-app` checkout is stale and is left alone.
+- In review on `feat/update-message`, not released: "A new version is ready" after every release that changes the app. [Decisions](docs/DECISIONS.md#update-message-december-23-2026).
 - Open PRs on December 23: #161 (draft, Venom Media M5), #129 (volunteer Phase 2 receipt).
 - Score, baseline and decisions D-1 to D-11: [docs/EFFICIENCY.md](docs/EFFICIENCY.md), [docs/DECISIONS.md](docs/DECISIONS.md#efficiency-audit-and-phase-1-december-18-2026). Last score: 81.7% after Phase 1 (baseline 79.1%).
 
@@ -42,7 +43,7 @@ December 23, 2026 | main `47ee8ab` (before #140)
 ## Next
 
 - The owner checks the Zeffy review list (after #110 and #153).
-- PR #140 removes `attendanceOperations.workspace`, `withdrawals.wholeTeamLeaveNotices`, `app.readinessEvents` and `app.studentDashboard`, which Phase 1 kept for old copies of the app; expected 786 functions after its production deploy. The owner lifted the December 26 hold on December 23, 2026. A copy of the app left open since before December 19 shows an error on Student Home, Readiness, attendance corrections or leave notices until it is reloaded.
+- PR #140 (merged as `456e3eb` and deployed December 23, 2026) removed `attendanceOperations.workspace`, `withdrawals.wholeTeamLeaveNotices`, `app.readinessEvents` and `app.studentDashboard`, which Phase 1 kept for old copies of the app. A copy of the app left open since before December 19 shows an error on Student Home, Readiness, attendance corrections or leave notices until it is reloaded.
 - Removal PR for what Phase 2a deprecated, about December 27, 2026 or later, with the owner's OK; the list and what must change first are in the receipt. Then re-score with rubric v1.1.
 - P2-4b (skip unchanged spreadsheets) is parked. Efficiency Phases 3 to 5 are not approved.
 - The owner picks other work from docs/BACKLOG.md.

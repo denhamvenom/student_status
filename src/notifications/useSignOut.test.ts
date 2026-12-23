@@ -34,6 +34,25 @@ describe('signOutSafely', () => {
   })
 })
 
+describe('useSignOutResult', () => {
+  // Nothing on screen should offer a reload while a sign-out is running.
+  it('withdraws the new-version message as soon as a sign-out starts', async () => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    const dismiss = vi.fn()
+    const signOut = vi.fn(never)
+    vi.doMock('react', () => ({ useCallback: <T,>(fn: T) => fn }))
+    vi.doMock('convex/react', () => ({ useMutation: () => ok }))
+    vi.doMock('@convex-dev/auth/react', () => ({ useAuthActions: () => ({ signOut }) }))
+    vi.doMock('sonner', () => ({ toast: { dismiss } }))
+    const { useSignOutResult } = await import('./useSignOut')
+    void useSignOutResult()()
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith('sw-update')
+    expect(signOut).not.toHaveBeenCalled()
+    for (const module of ['react', 'convex/react', '@convex-dev/auth/react', 'sonner']) vi.doUnmock(module)
+  })
+})
+
 describe('signOutSafely push unsubscribe retry', () => {
   it.each([
     { name: 'cleanup never settles', cleanup: never, retries: 1 },

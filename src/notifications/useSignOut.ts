@@ -1,8 +1,10 @@
 import { useCallback } from 'react'
 import { useMutation } from 'convex/react'
 import { useAuthActions } from '@convex-dev/auth/react'
+import { toast } from 'sonner'
 import { api } from '../../convex/_generated/api'
 import { browserIntentStorage, clearEmailCodeStep } from '../lib/authReturn'
+import { UPDATE_TOAST_ID } from '../pwa/appUpdate'
 import { getCurrentSubscription, unsubscribe } from './pushClient'
 
 export const CLEANUP_TIMEOUT_MS = 3000
@@ -120,6 +122,8 @@ export function useSignOutResult(onForced?: () => void) {
   const { signOut } = useAuthActions()
   const deleteSubscription = useMutation(api.push.deleteSubscription)
   return useCallback(async () => {
+    // The message goes first, so that nothing on screen offers a reload while the sign-out is running.
+    toast.dismiss(UPDATE_TOAST_ID)
     return signOutSafely({
       cleanup: () => removeThisDevice(deleteSubscription),
       retryCleanup: unsubscribeLocally,

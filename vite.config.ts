@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath, URL } from "node:url";
+import { appBuild } from "./appBuild";
 
 // Development-only developer sign-in must never reach any `vite build` output, whatever the mode or NODE_ENV.
 // See docs/DECISIONS.md "Developer sign-in".
@@ -21,7 +22,7 @@ function excludeDeveloperSignIn(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), excludeDeveloperSignIn()],
+  plugins: [react(), tailwindcss(), excludeDeveloperSignIn(), appBuild()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: { host: "127.0.0.1", port: 5173, strictPort: true },
   build: { sourcemap: false },

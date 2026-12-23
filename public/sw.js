@@ -2,6 +2,8 @@
 // Venom Status service worker: offline app shell, cached build assets, and push notifications.
 // Hand-written; registered from src/pwa/register.ts in production builds only.
 // Only static files are cached. Convex data (cross-origin HTTP and websocket) never passes through here.
+// /build.json must never be saved or answered here: it tells an open page which build the site serves now.
+// The "A new version is ready" message comes from src/pwa/appUpdate.ts, not from a change to this file.
 const VERSION = 'v2';
 const SHELL_CACHE = `venom-shell-${VERSION}`;
 const ASSET_CACHE = `venom-assets-${VERSION}`;
@@ -11,8 +13,15 @@ const ICON = '/icons/icon-192.png';
 const BADGE = '/icons/badge-96.png';
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(SHELL_CACHE).then(cache => cache.addAll(PRECACHE.map(path => new Request(path, { cache: 'reload' })))));
+  event.waitUntil(precache());
 });
+
+// An already saved '/' is kept: it matches the files already saved, and every page load that reaches the network replaces it.
+async function precache() {
+  const cache = await caches.open(SHELL_CACHE);
+  const paths = (await cache.match('/')) ? PRECACHE.filter(path => path !== '/') : PRECACHE;
+  await cache.addAll(paths.map(path => new Request(path, { cache: 'reload' })));
+}
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
@@ -57,7 +66,9 @@ async function staleWhileRevalidate(event, request, cacheName) {
   const cache = await caches.open(cacheName);
   const cached = await cache.match(request);
   const network = fetch(request).then(async response => {
-    if (response.ok && response.type === 'basic') {
+    // Under /assets/ only a real file is saved: for a missing one the site answers with index.html and status 200.
+    const page = cacheName === ASSET_CACHE && (response.headers.get('content-type') || '').includes('text/html');
+    if (response.ok && response.type === 'basic' && !page) {
       await cache.put(request, response.clone());
       if (cacheName === ASSET_CACHE) await trim(cache);
     }
