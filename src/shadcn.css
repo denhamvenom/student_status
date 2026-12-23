@@ -3,7 +3,7 @@
    built CSS: it is part of the build id behind "A new version is ready" (appBuild.ts). */
 @source not "./**/*.test.ts";
 @import "tw-animate-css";
-@import "shadcn/tailwind.css";
+@import "./shadcn-tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
 
