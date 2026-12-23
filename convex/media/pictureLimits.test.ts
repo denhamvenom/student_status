@@ -137,8 +137,20 @@ describe("the limits in force", () => {
     const f = await fixture();
     await set(f, "editor", { picturesPerHour: 1 });
     await f.t.run(ctx => ctx.db.patch(id(f, "editor"), { role: "coach" }));
-    await takesExactly(f, "editor", PICTURE_LIMIT_PER_HOUR);
+    await saveTimes(f, "editor", PICTURE_LIMIT_PER_HOUR);
+    expect(await failure(save(f, "editor"))).toMatchObject({ code: "too_many_pictures" });
     expect((await list(f)).page.map(person => person.name)).not.toContain("editor");
+  });
+});
+
+describe("what reaching a limit says", () => {
+  it.each<[string, LibraryErrorCode, number, number, string]>([
+    ["hourly count", "too_many_pictures", PICTURE_LIMIT_PER_HOUR, 1000, "You’ve reached your hourly limit for saving pictures. Try again in an hour."],
+    ["daily size", "daily_picture_limit", DAILY_PICTURE_BYTES / CANVAS_JPEG_MAX_BYTES, CANVAS_JPEG_MAX_BYTES, "You’ve reached your daily limit for saving pictures. Try again in 24 hours."],
+  ])("does not tell a Coach to ask a Coach at the %s", async (_name, code, pictures, bytes, message) => {
+    const f = await fixture();
+    await saveTimes(f, "coach", Math.floor(pictures), bytes);
+    expect(await failure(save(f, "coach", bytes))).toEqual({ code, message });
   });
 });
 
@@ -254,7 +266,7 @@ describe("what setPictureLimits refuses", () => {
   it("an account that is gone", async () => {
     const f = await fixture();
     await f.t.run(ctx => ctx.db.delete(id(f, "editor")));
-    expect(await failure(set(f, "editor", { picturesPerHour: 5 }))).toBe("This account was not found. Reload the list, then try again.");
+    expect(await failure(set(f, "editor", { picturesPerHour: 5 }))).toBe("We can’t find this person. Reload the page, then try again.");
     await nothingWritten(f);
   });
 
@@ -299,6 +311,17 @@ describe("who may see and change limits", () => {
     const result = await list(f);
     expect(result.isDone).toBe(true);
     expect(result.page).toEqual(everyone(f));
+  });
+
+  it.each<[string, string, string]>([
+    ["their email in other capitals", "Editor@Example.INVALID", "No name saved"],
+    ["some other address", "someone@example.invalid", "No name saved"],
+    ["empty", "", "No name saved"],
+    ["a real name", "Sam Sample", "Sam Sample"],
+  ])("never lists an address as a name: a stored name that is %s", async (_name, stored, shown) => {
+    const f = await fixture();
+    await f.t.run(ctx => ctx.db.patch(id(f, "editor"), { name: stored }));
+    expect((await list(f)).page.find(person => person.userId === id(f, "editor"))?.name).toBe(shown);
   });
 
   it("pages through the same people", async () => {

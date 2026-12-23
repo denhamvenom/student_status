@@ -516,6 +516,7 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   /**
    * One person's own saved-picture limits, set by a Media Admin (`media/library.ts`). No row, or an unset number, means the standard limit
    * (`lib/mediaLibrary.ts`). The row stays when both go back to standard, so revision never restarts; revision is 0 when no row exists.
+   * It also stays when the person's access ends, and applies again if access returns.
    */
   mediaPictureLimits: defineTable({ userId: v.id("appUsers"), picturesPerHour: v.optional(v.number()), megabytesPerDay: v.optional(v.number()), revision: v.number(), updatedBy: v.id("appUsers"), updatedAt: v.number() })
     .index("by_userId", ["userId"]),

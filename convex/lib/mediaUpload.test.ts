@@ -16,7 +16,7 @@ describe("upload messages", () => {
     unknown: "The upload failed. Try again. If it keeps happening, contact a Coach.",
     phone_upload_off: "Phone uploads aren’t turned on for you. Ask a Coach.",
     too_many_open: "You already have two uploads going. Finish or cancel one, then try again.",
-    daily_limit: "You’ve reached today’s upload limit. Try again tomorrow.",
+    daily_limit: "You’ve reached your daily upload limit. Try again in 24 hours.",
     too_many_starts: "You’ve started a lot of uploads this hour. Wait a little while, then try again.",
     bad_part: "Some of the video didn’t upload. Reload the page and choose the video again.",
     session_not_found: "We can’t find this upload. Choose the video again to start over.",

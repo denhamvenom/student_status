@@ -67,9 +67,9 @@ function readHeader(bytes: Uint8Array, at: number, end: number): Header | null {
   return { size, headerLength, type: fourCC(bytes, at + 4) };
 }
 
-type Movie = { durationMs: number | null };
+type Movie = { hasHeader: boolean; durationMs: number | null };
 
-/** Walks the structure of one moov payload for the duration. False when a box is broken or the visit budget ran out. */
+/** Walks the structure of one moov payload for its header (mvhd) and the duration. False when a box is broken or the visit budget ran out. */
 function walk(bytes: Uint8Array, start: number, end: number, depth: number, movie: Movie, budget: { left: number }): boolean {
   let at = start;
   while (at + 8 <= end) {
@@ -78,6 +78,7 @@ function walk(bytes: Uint8Array, start: number, end: number, depth: number, movi
     if (!header) return false;
     const payload = at + header.headerLength, next = at + header.size;
     if (header.type === "mvhd") {
+      movie.hasHeader = true;
       const version = bytes[payload];
       if (version === 0 && payload + 20 <= next) {
         const scale = u32(bytes, payload + 12), duration = u32(bytes, payload + 16);
@@ -178,8 +179,9 @@ class BoxScanner {
       if (this.mimeType === "video/mp4" && this.brand === "qt  ") this.failure = "bad_header"; // a QuickTime file sent as MP4
     } else {
       this.sawMoov = true;
-      const movie: Movie = { durationMs: null };
-      if (walk(bytes, 0, bytes.length, 0, movie, this.budget)) this.durationMs = movie.durationMs;
+      const movie: Movie = { hasHeader: false, durationMs: null };
+      // Every playable MP4 and MOV has an mvhd, so a moov without one (empty, or zeros) is damaged.
+      if (walk(bytes, 0, bytes.length, 0, movie, this.budget) && movie.hasHeader) this.durationMs = movie.durationMs;
       else this.failure = "bad_header";
     }
   }

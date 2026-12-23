@@ -95,12 +95,12 @@ const MESSAGES: Record<LibraryErrorCode, string> = {
   drive_off: "Files can’t be added from the team Drive right now. Ask a Coach.",
   not_in_library: "That file can’t be used from the team Drive. Choose another one, or ask a Coach.",
   too_many_copies: "You’ve tried to add a lot of files this hour. Wait a little while, then try again.",
-  daily_copy_limit: "You’ve reached today’s limit for adding files from Drive. Try again tomorrow.",
+  daily_copy_limit: "You’ve reached your daily limit for adding files from Drive. Try again in 24 hours.",
   asset_not_found: "We can’t find that photo. Go back to the Media library and choose it again.",
   bad_target: PICTURE_MESSAGE,
   bad_dimensions: "That picture is the wrong shape or size for an Instagram post. Crop it again, then save.",
-  too_many_pictures: "You’ve reached your hourly limit for saving pictures. Wait a little while, then try again, or ask a Coach to raise it.",
-  daily_picture_limit: "You’ve reached your limit for saving pictures today. Try again tomorrow, or ask a Coach to raise it.",
+  too_many_pictures: "You’ve reached your hourly limit for saving pictures. Try again in an hour, or ask a Coach to raise it.",
+  daily_picture_limit: "You’ve reached your daily limit for saving pictures. Try again in 24 hours, or ask a Coach to raise it.",
   type_not_allowed: "That kind of file can’t be used. Choose a JPG or PNG photo, or an MP4 or MOV video.",
   too_large: "That file is too big (photos up to 25 MB, videos up to 300 MB). Choose a smaller one, or ask a Coach.",
   size_mismatch: "The file may have changed or moved in Drive while it was being added. Choose it again.",
@@ -118,6 +118,17 @@ export type LibraryErrorData = { code: LibraryErrorCode; message: string };
 /** What a library function throws to a client: a mapped code and its fixed message. Nothing from Drive, R2 or `fetch` is copied in. */
 export function libraryError(code: LibraryErrorCode): ConvexError<LibraryErrorData> {
   return new ConvexError({ code, message: MESSAGES[code] });
+}
+
+/** The two picture limits as a Coach reads them: a Coach is not told to ask a Coach. */
+const COACH_LIMIT_MESSAGES = {
+  too_many_pictures: "You’ve reached your hourly limit for saving pictures. Try again in an hour.",
+  daily_picture_limit: "You’ve reached your daily limit for saving pictures. Try again in 24 hours.",
+} as const;
+
+/** A picture limit that was reached: the same code for everyone, with the words for the person reading them. */
+export function pictureLimitError(code: keyof typeof COACH_LIMIT_MESSAGES, forCoach: boolean): ConvexError<LibraryErrorData> {
+  return forCoach ? new ConvexError({ code, message: COACH_LIMIT_MESSAGES[code] }) : libraryError(code);
 }
 
 /** A picture that could not be saved. The app made that file, so what is wrong inside it, or an unexpected error, is not something the person can fix. */

@@ -136,6 +136,8 @@ describe("checkVideoStream: bad files", () => {
     ["a file cut off inside a box header", concat(ftyp(), mdat(), Uint8Array.from([0, 0, 1]))],
     ["a box smaller than its own header", concat(ftyp(), u32(4), ascii("free"), moov())],
     ["a 64-bit box size that is too large to hold", concat(ftyp(), u32(1), ascii("mdat"), u32(0x7fffffff), u32(0))],
+    ["an empty moov, with no mvhd", concat(ftyp(), mdat(), box("moov"))],
+    ["a moov filled with zeros, with no mvhd", concat(ftyp(), mdat(), box("moov", new Uint8Array(200)))],
     ["a moov with a broken child", concat(ftyp(), mdat(), box("moov", mvhd(), concat(u32(9999), ascii("trak"), new Uint8Array(4))))],
     ...["trak", "mdia", "minf", "edts", "dinf"].map((type): [string, Uint8Array] => [`a broken child in ${type}`, good(box(type, concat(u32(9999), ascii("junk"), new Uint8Array(4))))]),
     ["a child in moov smaller than its own header", good(concat(u32(3), ascii("free")))],

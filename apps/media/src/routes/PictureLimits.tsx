@@ -31,7 +31,7 @@ function LimitsForm({ person, handle, onSaved }: { person: Person; handle: Dialo
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    const result = readLimits(draft);
+    const result = readLimits(person, draft);
     if (!result.ok) {
       setState({ status: "invalid", problems: result.problems });
       const first = LIMIT_FIELDS.find(field => result.problems[field]);
@@ -40,8 +40,7 @@ function LimitsForm({ person, handle, onSaved }: { person: Person; handle: Dialo
     }
     setState({ status: "saving" });
     try {
-      // The revision read when the form opened: a change someone else saved since then is refused, not written over.
-      await save({ userId: person.userId, ...result.args, expectedRevision: person.revision });
+      await save(result.args);
       close();
       onSaved();
     } catch (error) {
@@ -110,7 +109,7 @@ function LimitsList() {
       {results.length === 0 && status === "Exhausted" ? <div className="qempty limits-empty"><p><strong>{copy.empty}</strong><span className="muted">{copy.emptyNote}</span></p></div> : null}
       {status === "CanLoadMore" ? <div className="more"><button type="button" className="btn" onClick={() => loadMore(PAGE_SIZE)}>{copy.showMore}</button></div> : null}
       {open ? (
-        <Dialog title={open.name} onClose={() => { setOpen(null); opener.current?.focus(); }}>
+        <Dialog title={copy.dialogTitle(open.name)} onClose={() => { setOpen(null); opener.current?.focus(); }}>
           {handle => <LimitsForm person={open} handle={handle} onSaved={() => show(copy.saved(open.name))} />}
         </Dialog>
       ) : null}

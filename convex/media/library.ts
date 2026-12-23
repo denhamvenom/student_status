@@ -8,11 +8,12 @@ import { audit } from "../lib/access";
 import { canUseAsset, mediaRoleOf, mediaRolesForList, requireMediaRole } from "../lib/mediaAccess";
 import {
   assetMessage, checkPictureShape, COPY_LIMIT_PER_HOUR, COPY_STALE_MS, DAILY_COPY_BYTES, isImageTarget, libraryError,
-  pictureAllowance, pictureError, pictureLimitProblem, type ImageTarget,
+  pictureAllowance, pictureError, pictureLimitError, pictureLimitProblem, type ImageTarget,
 } from "../lib/mediaLibrary";
 import { CANVAS_JPEG_MAX_BYTES, checkCanvasJpeg, IMAGE_SOURCE_MAX_BYTES } from "../lib/mediaSpec";
 import { CHECK_STALE_MS, cleanAssetName, DAY_MS, HOUR_MS, isVideoType, MAX_VIDEO_BYTES } from "../lib/mediaUpload";
 import { mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaMimeTypeValidator, mediaVariantTargetValidator } from "../lib/mediaValidators";
+import { usableParentName } from "../lib/parentDisplayName";
 import { sha256Hex } from "../lib/r2";
 import { r2EnvConfigured } from "../lib/r2Env";
 import { driveConfigured, DriveFailure, driveFromEnv, type DriveFile } from "./drive";
@@ -178,7 +179,9 @@ export const pictureLimits = query({
       if (role === "none") return null;
       const person = await ctx.db.get(grant.userId);
       if (!person || person.role === "coach") return null;
-      return { userId: person._id, name: person.name, role, ...ownLimits(await limitsRow(ctx, person._id)) };
+      // An email sign-in can leave the address saved as the name (parentEmailAuth), and this list never shows one.
+      const name = usableParentName(person.name, person.email) ?? "No name saved";
+      return { userId: person._id, name, role, ...ownLimits(await limitsRow(ctx, person._id)) };
     }));
     return { ...page, page: people.flatMap(person => (person ? [person] : [])) };
   },
@@ -196,7 +199,7 @@ export const setPictureLimits = mutation({
     const problem = pictureLimitProblem(args);
     if (problem) throw new ConvexError(problem);
     const target = await ctx.db.get(args.userId);
-    if (!target) throw new ConvexError("This account was not found. Reload the list, then try again.");
+    if (!target) throw new ConvexError("We can’t find this person. Reload the page, then try again.");
     if (target.role === "coach") throw new ConvexError("Coaches always have the standard picture limits. Choose someone else.");
     if ((await mediaRoleOf(ctx, target._id)) === "none") throw new ConvexError("This person doesn’t have access to Venom Media right now. Ask a Coach to give them access, then try again.");
     const row = await limitsRow(ctx, target._id);
@@ -403,11 +406,12 @@ export const variantGate = internalMutation({
     if (args.bytes === 0) throw pictureError("bad_header");
     if (args.bytes > CANVAS_JPEG_MAX_BYTES) throw pictureError("too_large");
     // A Coach keeps the standard limits, even if limits were set for them before they became a Coach.
-    const { perHour, bytesPerDay } = pictureAllowance(user.role === "coach" ? null : await limitsRow(ctx, user._id));
+    const isCoach = user.role === "coach";
+    const { perHour, bytesPerDay } = pictureAllowance(isCoach ? null : await limitsRow(ctx, user._id));
     const hourly = await limiter.limit(ctx, "mediaPictureUploads", { key: user._id, config: { kind: "fixed window", rate: perHour, period: HOUR_MS } });
-    if (!hourly.ok) throw libraryError("too_many_pictures");
+    if (!hourly.ok) throw pictureLimitError("too_many_pictures", isCoach);
     const daily = await limiter.limit(ctx, "mediaPictureBytes", { key: user._id, count: args.bytes, config: { kind: "fixed window", rate: bytesPerDay, period: DAY_MS } });
-    if (!daily.ok) throw libraryError("daily_picture_limit");
+    if (!daily.ok) throw pictureLimitError("daily_picture_limit", isCoach);
     return user._id;
   },
 });
