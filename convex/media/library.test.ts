@@ -23,6 +23,10 @@ import { cameraJpeg, canvasJpeg, jpegSegment, png } from "../../testImageBytes";
 
 // Expected behaviour is milestones/M5.md and IMPLEMENTATION.md 6.2, 6.3 and 3.5. Google and R2 are the in-memory fakes; all bytes are synthetic.
 
+// Some video-copy tests really wait about 3 s (retry pauses) and take close to the default 5 s. On a busy computer one can
+// overrun, and its leftover copy job then takes the failure planned for the next test. Hence the longer limit.
+vi.setConfig({ testTimeout: 30_000 });
+
 // Root-relative: from this folder a relative glob would give its own files keys the test backend cannot resolve.
 const modules = import.meta.glob("/convex/**/*.ts");
 const { driveId, testFolderId } = FAKE_DRIVE;
