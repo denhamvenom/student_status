@@ -1,6 +1,6 @@
 # Handoff
 
-December 22, 2026 | main `4c26bf0`
+December 23, 2026 | main `47ee8ab` (before #140)
 
 ## Student Status
 
@@ -11,6 +11,7 @@ December 22, 2026 | main `4c26bf0`
 
 ## Timeclock
 
+- December 23, VenomTime event limits and End event (#168, main `47ee8ab`; production Convex deployed the same day; 790 functions): at most 10 unscheduled events per person per Chicago day, no new ones once the month holds 100 VenomTime sessions, 18 hours at most for unscheduled and all-day events, and a Coach can end an open event early with the operator PIN. [Decisions](docs/DECISIONS.md#venomtime-event-limits-and-end-event-december-22-2026).
 - Clocking, PIN controls, automatic closing, fixed event roster and historical import are implemented; rollout reached 100% (shown as VenomTime since the brand alignment). Calendar checks run at 6 AM/3 PM Central plus manual refresh. Coaches, Mentors and Travel Leads sign in; Group clock-in asks for the PIN ([receipt](docs/releases/RELEASE_2026-11-08_TIMECLOCK_ACCESS_GROUP_PIN.md)). Group clock-in needs `TIMECLOCK_OPERATOR_PIN` on production (VERIFY; no receipt records it).
 
 ## Venom Media
@@ -20,7 +21,7 @@ December 22, 2026 | main `4c26bf0`
 ## In progress
 
 - Active checkout: feature work happens in `wt-*` worktrees made from origin/main (docs/REPOSITORY.md); the shared `student-status-app` checkout is stale and is left alone.
-- Open PRs on December 22: #161 (draft, Venom Media M5), #140 (draft, on hold, see Next), #129 (volunteer Phase 2 receipt).
+- Open PRs on December 23: #161 (draft, Venom Media M5), #129 (volunteer Phase 2 receipt).
 - Score, baseline and decisions D-1 to D-11: [docs/EFFICIENCY.md](docs/EFFICIENCY.md), [docs/DECISIONS.md](docs/DECISIONS.md#efficiency-audit-and-phase-1-december-18-2026). Last score: 81.7% after Phase 1 (baseline 79.1%).
 
 ## Owner decisions
@@ -41,7 +42,7 @@ December 22, 2026 | main `4c26bf0`
 ## Next
 
 - The owner checks the Zeffy review list (after #110 and #153).
-- PR #140 removes `attendanceOperations.workspace`, `withdrawals.wholeTeamLeaveNotices`, `app.readinessEvents` and `app.studentDashboard`, which Phase 1 kept for old copies of the app. The owner lifted the December 26 hold on December 23, 2026. A copy of the app left open since before December 19 shows an error on Student Home, Readiness, attendance corrections or leave notices until it is reloaded.
+- PR #140 removes `attendanceOperations.workspace`, `withdrawals.wholeTeamLeaveNotices`, `app.readinessEvents` and `app.studentDashboard`, which Phase 1 kept for old copies of the app; expected 786 functions after its production deploy. The owner lifted the December 26 hold on December 23, 2026. A copy of the app left open since before December 19 shows an error on Student Home, Readiness, attendance corrections or leave notices until it is reloaded.
 - Removal PR for what Phase 2a deprecated, about December 27, 2026 or later, with the owner's OK; the list and what must change first are in the receipt. Then re-score with rubric v1.1.
 - P2-4b (skip unchanged spreadsheets) is parked. Efficiency Phases 3 to 5 are not approved.
 - The owner picks other work from docs/BACKLOG.md.
