@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type Ref } from "react";
 import { Plus } from "lucide-react";
 import { CAPTION_FIELDS, fieldToken, isCaptionField, splitCaption, type CaptionField } from "../../../convex/lib/mediaFields";
 import { fieldNames, templates } from "./copy";
@@ -7,7 +7,20 @@ import { fieldNames, templates } from "./copy";
 // The value it reports is the stored text, with each field written the way convex/lib/mediaFields.ts reads it.
 // The box is built with DOM calls, never from HTML text: eslint bans innerHTML for Venom Media.
 
-export type ChipFieldHandle = { insert: (field: CaptionField) => void };
+export type ChipFieldHandle = {
+  insert: (field: CaptionField) => void;
+  /** Puts `text` in the place of the "@…" that is being typed. */
+  finishMention: (text: string) => void;
+};
+
+/** The "@te" right before the caret, in plain text. Null when there is none: an @ inside a word is an email address. */
+function typedMention(box: HTMLElement | null): { node: Node; start: number; end: number; query: string } | null {
+  const selection = window.getSelection();
+  const node = selection?.anchorNode;
+  if (!box || !selection?.isCollapsed || !node || node.nodeType !== Node.TEXT_NODE || !box.contains(node) || node.parentElement?.closest(".tokchip")) return null;
+  const found = /(?:^|[^\p{L}\p{N}_])@([\w.]{0,30})$/u.exec((node.nodeValue ?? "").slice(0, selection.anchorOffset));
+  return found ? { node, start: selection.anchorOffset - found[1].length - 1, end: selection.anchorOffset, query: found[1] } : null;
+}
 
 function chipElement(field: CaptionField): HTMLSpanElement {
   const chip = document.createElement("span");
@@ -41,24 +54,45 @@ function readValue(node: Node): string {
   return text;
 }
 
-type Props = { id: string; labelId: string; initial: string; placeholder: string; onChange: (text: string) => void; ref?: Ref<ChipFieldHandle> };
+type Props = {
+  id: string; labelId: string; initial: string; placeholder: string; onChange: (text: string) => void; ref?: Ref<ChipFieldHandle>;
+  /** For a box whose text can also change from outside (a template, Undo). Text this box reported itself never rebuilds it. */
+  value?: string;
+  /** What is typed after an "@", or null when the caret is not in one. */
+  onMention?: (query: string | null) => void;
+  /** Sees each key first; true means it was used. */
+  onKey?: (event: ReactKeyboardEvent) => boolean;
+};
 
 /** Starts from `initial` and then belongs to the person typing: it is not re-rendered from props, so the caret stays where it is. */
-export function ChipField({ id, labelId, initial, placeholder, onChange, ref }: Props) {
+export function ChipField({ id, labelId, initial, placeholder, onChange, ref, value, onMention, onKey }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const caret = useRef<Range | null>(null);
-  const report = useRef(onChange);
-  useEffect(() => { report.current = onChange; });
+  /** The text as this box last had it, from either side. */
+  const known = useRef(initial);
+  const report = useRef((_text: string) => {});
+  const mention = useRef(onMention);
+  useEffect(() => {
+    report.current = text => { known.current = text; onChange(text); };
+    mention.current = onMention;
+  });
 
   // Filled once, when the box appears. Typing must never rebuild it, or the caret would jump back to the start.
   const start = useRef(initial);
   useLayoutEffect(() => { if (box.current) fill(box.current, start.current); }, []);
+
+  useLayoutEffect(() => {
+    if (value === undefined || value === known.current || !box.current) return;
+    known.current = value;
+    fill(box.current, value);
+  }, [value]);
 
   // Remember the caret while it is inside the box, so Insert field can drop a chip where the person was typing.
   useEffect(() => {
     const remember = () => {
       const selection = window.getSelection();
       if (selection && selection.rangeCount > 0 && box.current?.contains(selection.anchorNode)) caret.current = selection.getRangeAt(0).cloneRange();
+      mention.current?.(typedMention(box.current)?.query ?? null);
     };
     document.addEventListener("selectionchange", remember);
     return () => document.removeEventListener("selectionchange", remember);
@@ -84,13 +118,26 @@ export function ChipField({ id, labelId, initial, placeholder, onChange, ref }: 
       selection?.addRange(after);
       report.current(readValue(element));
     },
+    finishMention(text) {
+      const element = box.current, at = typedMention(element);
+      if (!element || !at) return;
+      const range = document.createRange();
+      range.setStart(at.node, at.start);
+      range.setEnd(at.node, at.end);
+      range.deleteContents();
+      const words = document.createTextNode(`${text} `);
+      range.insertNode(words);
+      const selection = window.getSelection();
+      selection?.collapse(words, words.length);
+      report.current(readValue(element));
+    },
   }), []);
 
   return (
     <div
       ref={box} id={id} className="inp tokfield" role="textbox" aria-multiline="true" aria-labelledby={labelId} contentEditable suppressContentEditableWarning tabIndex={0} data-placeholder={placeholder}
       onInput={event => report.current(readValue(event.currentTarget))}
-      onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); document.execCommand("insertLineBreak"); } }}
+      onKeyDown={event => { if (onKey?.(event)) { event.preventDefault(); return; } if (event.key === "Enter") { event.preventDefault(); document.execCommand("insertLineBreak"); } }}
       onPaste={event => { event.preventDefault(); document.execCommand("insertText", false, event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n")); }}
     />
   );
@@ -98,7 +145,7 @@ export function ChipField({ id, labelId, initial, placeholder, onChange, ref }: 
 
 /** The Insert field menu: a button that opens the list of fields. Picking one adds its chip to the box. */
 /** `target` is the name of the text box it adds to, so each menu has its own name for a screen reader. */
-export function InsertField({ target, onPick }: { target: string; onPick: (field: CaptionField) => void }) {
+export function InsertField({ target, onPick, fields = CAPTION_FIELDS }: { target: string; onPick: (field: CaptionField) => void; fields?: readonly CaptionField[] }) {
   const menu = useRef<HTMLDetailsElement>(null);
   // Close on a click outside or Escape, as a menu should.
   useEffect(() => {
@@ -112,7 +159,7 @@ export function InsertField({ target, onPick }: { target: string; onPick: (field
     <details ref={menu} className="insfield">
       <summary className="btn sm" aria-label={templates.insertFieldIn(target)}><Plus aria-hidden="true" strokeWidth={1.75} />{templates.insertField}</summary>
       <div className="ins-menu card" role="group" aria-label={templates.insertFieldIn(target)}>
-        {CAPTION_FIELDS.map(field => (
+        {fields.map(field => (
           <button key={field} type="button" onClick={() => { onPick(field); if (menu.current) menu.current.open = false; }}>{fieldNames[field]}</button>
         ))}
       </div>

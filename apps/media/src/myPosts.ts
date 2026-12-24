@@ -12,7 +12,7 @@ const WEEK_MS = 7 * 86_400_000;
 const central = new Intl.DateTimeFormat("en-US", { timeZone: TEAM_TIME_ZONE, weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
 
 /** "Thu, Oct 29" and "9:00 am", read piece by piece because the marks between them differ from one browser to the next. */
-function centralWords(at: number, now: number): { date: string; time: string } {
+export function centralWords(at: number, now: number): { date: string; time: string } {
   const pieces = central.formatToParts(at);
   const piece = (type: Intl.DateTimeFormatPartTypes) => pieces.find(item => item.type === type)?.value ?? "";
   const thisYear = central.formatToParts(now).find(item => item.type === "year")?.value;

@@ -497,3 +497,218 @@ body:has(.selbar) .fab { display: none; }
 @media (max-width: 860px) {
   .mine-row a { grid-template-columns: 56px minmax(0, 1fr); grid-template-areas: "pic main" "pic status"; }
 }
+
+/* New post (demo: .cz-*, .med-*, .phone). The form, and beside it the preview where there is room. */
+.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface2); }
+.seg button { min-height: 34px; padding: 0 14px; border: 0; border-radius: 7px; background: none; color: var(--muted); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.seg button:hover { color: var(--text); }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(16, 16, 20, .14); }
+[data-theme="dark"] .seg button[aria-pressed="true"] { background: var(--line2); }
+.np { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 40px; align-items: start; }
+.np-form { min-width: 0; }
+.np-form-in { display: flex; flex-direction: column; gap: 24px; }
+.np-form-in[inert] { opacity: .6; }
+.np-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 24px; }
+.np-form-in > .np-top + .np-note { margin-top: -12px; }
+.np-closed .np-note { margin-top: 12px; }
+.np-note { max-width: 60ch; padding: 12px; border: 1px solid var(--line2); border-radius: var(--r); font-size: 13px; }
+.np-link { display: inline-flex; align-items: center; min-height: 32px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 13px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+.np-own { align-self: flex-start; margin-top: -16px; }
+.np-types { align-self: flex-start; }
+.np-head { font: 600 var(--fs-md) / 1.3 Inter, system-ui, sans-serif; letter-spacing: -.01em; }
+.np-part { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+.np-part > .btn { align-self: flex-start; }
+.np-quiet { color: var(--muted); font-size: 13px; }
+
+.np-caption { display: flex; flex-direction: column; gap: 16px; }
+.np-text { display: flex; flex-direction: column; gap: 6px; }
+.np-text .tokfield { min-height: 128px; }
+#np-facebook { min-height: 96px; }
+.np-text .fhead .lbl { font-size: 13px; }
+.np-box { position: relative; }
+.np-mentions { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 30; padding: 4px; box-shadow: var(--pop); }
+.np-mentions .np-options { max-height: 232px; }
+.np-mentions > .np-quiet { padding: 12px; }
+.np-counts { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.np-counts:empty { display: none; }
+.np-over { color: var(--t-failed); font-weight: 600; }
+.np-missing { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line2); border-radius: var(--r); }
+.np-missing li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 48px; padding: 8px 12px; font-size: 13px; }
+.np-missing li + li { border-top: 1px solid var(--line); }
+.np-missing li > span { min-width: 0; overflow-wrap: anywhere; }
+.np-typed { display: flex; flex: 1 1 240px; gap: 8px; max-width: 360px; }
+.np-typed .btn { flex: none; }
+.np .btn[aria-disabled="true"], .np-pick .btn[aria-disabled="true"] { opacity: .6; cursor: default; }
+
+.np-rows { border-top: 1px solid var(--line); }
+.np-row { border-bottom: 1px solid var(--line); }
+.np-row-top { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 4px; border: 0; background: none; text-align: left; }
+.np-row-top:hover { background: var(--hover); }
+.np-row-top:focus-visible { outline-offset: -2px; }
+.np-row-top svg { width: 18px; height: 18px; flex: none; color: var(--muted); transition: transform .18s ease-out; }
+.np-row-top[aria-expanded="true"] svg { transform: rotate(180deg); }
+.np-row-name { flex: none; width: 80px; color: var(--muted); font-size: 13px; font-weight: 500; }
+.np-row-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.np-row-panel { padding: 4px 0 12px; }
+.np-row-panel[hidden] { display: none; }
+.np-row-panel .inp, .np-tag-search .inp { margin-bottom: 8px; }
+.np-options { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow-y: auto; }
+.np-option { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 12px; border: 0; border-radius: var(--r); background: none; text-align: left; color: var(--text); }
+.np-option:hover, .np-active { background: var(--hover); }
+.np-option:focus-visible { outline-offset: -2px; }
+.np-option[aria-pressed="true"] { color: var(--accent); }
+.np-option svg { width: 18px; height: 18px; flex: none; }
+.np-option .np-star { width: 14px; height: 14px; color: var(--muted); }
+.np-option-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.np-option-main strong { font-weight: 500; overflow-wrap: anywhere; }
+.np-option-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+
+.np-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 16px 12px; list-style: none; margin: 0; padding: 0; }
+.np-tile { position: relative; display: flex; flex-direction: column; min-width: 0; max-width: 200px; }
+.np-tile-pic { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 5; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface2); }
+.np-tile-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.np-tile-icon { width: 32px; height: 32px; color: var(--muted); }
+.np-busy::after { content: ""; position: absolute; left: 0; bottom: 0; width: 40%; height: 3px; background: var(--accent); animation: np-busy 1.4s ease-in-out infinite; }
+@keyframes np-busy { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+.np-tile-failed .np-tile-pic { border-color: var(--c-failed); }
+/* The controls sit under the picture, not on it: nothing covers the photo. */
+.np-tile-tools { display: flex; justify-content: space-between; min-height: 40px; }
+.np-tile-tools:not(:has(.np-grip)) { justify-content: flex-end; }
+.np-grip, .np-tile-remove, .np-tile-menu summary { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: var(--r); background: none; color: var(--muted); }
+.np-grip:hover, .np-tile-remove:hover, .np-tile-menu summary:hover { background: var(--hover); color: var(--text); }
+.np-grip { cursor: grab; touch-action: none; }
+.np-dragging .np-grip { cursor: grabbing; }
+.np-dragging { opacity: .5; }
+.np-drop-before::before, .np-drop-after::before { content: ""; position: absolute; top: 0; bottom: 0; left: -8px; width: 3px; border-radius: 2px; background: var(--accent); }
+.np-drop-after::before { left: auto; right: -8px; }
+.np-tile-tools svg { width: 18px; height: 18px; }
+.np-tile-menu summary { list-style: none; cursor: pointer; }
+.np-tile-menu summary::-webkit-details-marker { display: none; }
+.np-tile-pop { position: absolute; left: 4px; right: 4px; top: 4px; z-index: 5; display: flex; flex-direction: column; padding: 4px; box-shadow: var(--pop); }
+.np-tile-pop button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px; border: 0; border-radius: 6px; background: none; text-align: left; font-size: 13px; }
+.np-tile-pop button:hover { background: var(--hover); }
+.np-tile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.np-tile-state, .np-tile-why { min-height: 18px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.np-tile-why { color: var(--t-failed); overflow-wrap: anywhere; }
+.np-tile-fix { margin-top: 6px; }
+
+.np-cover { display: flex; flex-direction: column; gap: 8px; max-width: 480px; }
+.np-frames { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.np-frame { position: relative; aspect-ratio: 9 / 16; padding: 0; overflow: hidden; border: 1px solid var(--line2); border-radius: var(--r); background: var(--surface2); }
+.np-frame video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.np-frame[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+.np-cover-off { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+
+.np-chips { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.np-chip { display: inline-flex; align-items: center; max-width: 100%; min-height: 40px; padding-left: 12px; border: 1px solid var(--line2); border-radius: 99px; background: var(--surface); font-size: 13px; }
+.np-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.np-chip-photo { display: inline-flex; flex: none; align-items: center; gap: 4px; min-height: 28px; margin-left: 8px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 99px; background: none; color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.np-chip-photo svg { width: 14px; height: 14px; }
+.np-chip-photo[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); color: var(--accent); font-weight: 600; }
+.np-chip-x { display: grid; flex: none; place-items: center; width: 40px; height: 38px; border: 0; border-radius: 99px; background: none; color: var(--muted); }
+.np-chip-x:hover { color: var(--text); }
+.np-chip-x svg { width: 16px; height: 16px; }
+.np-tag-search { max-width: 480px; }
+
+.np-platforms, .np-when { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.np-platform { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px 0 12px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--surface); font-weight: 500; }
+.np-platform:hover { background: var(--hover); }
+.np-platform[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); color: var(--accent); }
+.np-tick { display: grid; place-items: center; width: 18px; height: 18px; border: 1.5px solid var(--field-line); border-radius: 5px; }
+.np-platform[aria-pressed="true"] .np-tick { border-color: var(--purple); background: var(--purple); color: #fff; }
+.np-tick svg { width: 12px; height: 12px; }
+.np-when .inp { width: 168px; }
+.np-remove { padding-top: 16px; border-top: 1px solid var(--line); }
+
+/* Beside the form, the bar stays at the bottom of the window while the form scrolls. */
+.np-bar { position: sticky; bottom: 0; z-index: 25; display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 72px; margin-top: 24px; padding: 12px 0; border-top: 1px solid var(--line); background: var(--bg); }
+.np-bar:has(.np-bar-problem) { flex-direction: column; align-items: stretch; }
+.np-bar-problem { justify-content: space-between; }
+.np-bar-save .btn { flex: none; }
+.np-bar-save { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.np-save { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.np-save svg { width: 14px; height: 14px; flex: none; }
+.np-bar-send { display: flex; flex: 1; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; }
+.np-bar-send .btn { flex: none; }
+.np-why { color: var(--muted); font-size: 13px; line-height: 1.35; text-align: right; }
+
+.np-preview { position: sticky; top: 96px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.np-preview-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
+.np-post { overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
+.np-account { display: flex; align-items: center; gap: 10px; padding: 10px 12px; font-size: 13px; }
+.np-account strong { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.np-face { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #222; }
+.np-face img { width: 22px; height: auto; }
+.np-frame-box { position: relative; display: grid; place-items: center; overflow: hidden; background: var(--surface2); }
+/* A tall frame stays inside the window, so all of it is seen at once. */
+.np-tall { max-height: min(560px, 100vh - 260px); margin: 0 auto; }
+.np-frame-box > img, .np-frame-box > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.np-frame-box > video { background: #000; }
+.np-frame-off { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px; color: var(--muted); font-size: 13px; text-align: center; }
+.np-marked { position: absolute; left: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 16px); padding: 4px 10px; border-radius: 99px; background: rgba(17, 17, 20, .8); color: #fff; font-size: 12px; overflow-wrap: anywhere; }
+.np-marked svg { width: 14px; height: 14px; flex: none; }
+.np-stickers { position: absolute; left: 12px; right: 12px; top: 12px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
+.np-stickers span { padding: 4px 10px; border-radius: 6px; background: #fff; color: #461D7C; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.np-carousel { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; }
+.np-carousel .btn { border-color: transparent; background: none; }
+.np-carousel .btn:hover { background: var(--hover); }
+.np-dots { display: flex; gap: 5px; }
+.np-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--line2); }
+.np-dots .on { background: var(--accent); }
+.np-words { padding: 10px 12px 14px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.np-words strong { font-weight: 600; }
+.np-mention { color: var(--accent); font-weight: 500; }
+.np-gap { padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--c-changes) 18%, transparent); color: var(--t-changes); font-weight: 500; }
+.np-closed .rows { margin-top: 16px; }
+
+/* The library in a dialog has less room than on its own screen: folders stay above the files, and the buttons stay in view. */
+dialog.modal:has(.np-pick) { width: min(960px, calc(100% - 32px)); }
+.np-pick .lib-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.np-pick .lib-folders { flex-flow: row nowrap; gap: 8px; max-height: none; overflow: auto hidden; }
+.np-pick .lib-folders .fchip { flex: none; height: var(--ctl-sm); min-height: var(--ctl-sm); padding: 0 12px; border: 1px solid var(--line2); border-radius: 99px; font-size: 13px; white-space: nowrap; }
+.np-pick .lib-folders .fchip[aria-pressed="true"] { border-color: var(--accent); }
+.np-pick-bar { position: sticky; bottom: -1px; z-index: 5; display: flex; justify-content: flex-end; gap: 8px; margin: 16px -24px -24px; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--surface); }
+
+@media (max-width: 1100px) {
+  .np { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .np-preview { position: static; width: 100%; max-width: 400px; margin: 0 auto; }
+}
+@media (max-width: 860px) {
+  .np-form-in { gap: 28px; }
+  .np-types { align-self: stretch; }
+  .np-types button { flex: 1; }
+  .seg button, .np-link { min-height: 44px; }
+  .np-own { margin-top: -24px; }
+  .np-text .insfield summary, .np-missing .btn, .np-tile-fix .btn, .np-cover-off .btn, .np-frame-off .btn, .np-bar-save .btn, .np-post .iconbtn { height: 44px; min-height: 44px; }
+  .np-post .iconbtn { width: 44px; }
+  .np .btn, .np .inp:not(.tokfield), .np-pick .btn { min-height: 44px; }
+  .np-tiles { display: flex; gap: 12px; margin: 0 -16px; padding: 4px 16px; overflow-x: auto; scroll-padding: 16px; }
+  .np-tile { flex: none; width: 148px; }
+  .np-grip, .np-tile-remove, .np-tile-menu summary { width: 44px; height: 44px; }
+  .np-chip { min-height: 46px; }
+  /* The pill looks smaller than the 44px that can be pressed. */
+  .np-chip-photo { min-height: 44px; border-width: 6px 0; border-color: transparent; background: var(--surface2); background-clip: padding-box; }
+  .np-chip-photo[aria-pressed="true"] { border-color: transparent; background-clip: padding-box; }
+  .np-chip-x { width: 44px; height: 44px; }
+  .np-when .field { flex: 1 1 130px; }
+  .np-when .inp { width: 100%; }
+  .np-mentions .np-options { max-height: 196px; }
+  .np-pick .lib-folders .fchip { height: 44px; min-height: 44px; }
+  .np-pick-bar { margin: 16px -16px -16px; padding: 12px 16px; }
+  .np-pick-bar .primary { flex: 1; }
+  .np-tall { max-height: 520px; }
+  /* Above the tab bar, always in reach. The page scrolls far enough that it never hides anything. */
+  .content:has(.np-bar) { padding-bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 150px); }
+  .np-bar { position: fixed; left: 0; right: 0; bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px)); min-height: 64px; margin: 0; padding: 10px 16px; background: var(--surface); }
+  /* What is saved and what is missing, one above the other, beside the button. A sentence takes the full width above both. */
+  .np-bar, .np-bar:has(.np-bar-problem) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; }
+  .np-bar-send { display: contents; }
+  .np-bar-send .btn { grid-column: 2; grid-row: 1 / span 2; }
+  .np-why { grid-column: 1; text-align: left; }
+  .np-bar-save:empty { display: none; }
+  .np-bar-problem { grid-column: 1 / -1; margin-bottom: 8px; }
+  .np-bar-problem ~ .np-bar-send .btn { grid-row: 2; }
+  .np-form :focus-visible { scroll-margin-block: 80px 160px; }
+  body:has(.np-bar) .toasts { bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 76px); }
+  body:has(.np-bar-problem) .toasts { bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 140px); }
+}

@@ -63,7 +63,6 @@ export const pages = {
 export const empty = {
   calendar: "No posts",
   mine: "No posts yet",
-  compose: "New post",
   composeShared: "No media",
   review: "Nothing to review",
   reviewPost: "Post not found",
@@ -147,7 +146,6 @@ export const myPosts = {
 /** The one plain line under an empty screen that has somewhere to start, or that is not built yet. */
 export const emptyNote = {
   calendar: "Scheduled posts show here. Start with New post.",
-  compose: "Writing posts isn’t available yet.",
 } as const;
 
 export const settings = {
