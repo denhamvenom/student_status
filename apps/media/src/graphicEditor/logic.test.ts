@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import type { GraphicLayer } from "../../../../convex/lib/mediaValidators";
 import { asset, calls, kickoff, settled } from "../compose/testing";
+import { fillGraphicText } from "../../../../convex/lib/mediaFill";
 import { STARTER_GRAPHICS, type LayerBoxes } from "../graphics";
 import { cardLayers, CARD_VALUES, fitProblem, fittingFirst, gapOf, missingOn, nextEvent, OFFERED_FIELDS, postingDay, usesPostingDate, valuesFor, type Details } from "./fill";
 import { addLayer, changeLayer, dragBy, isPlaced, layerAt, mayChange, mayDesign, moveLayer, nudge, opened, pictureUses, withoutPicture, type Placed } from "./model";
@@ -115,7 +116,7 @@ describe("filling", () => {
     ["event words without an event", text(1, "{{event.name}}"), nothing, "Choose event"],
     ["a sponsor's name without a sponsor", text(1, "{{sponsor.name}}"), nothing, "Choose sponsor"],
     ["words about a student", text(1, "{{student.name}}"), nothing, "Missing: student name"],
-    ["a start time the event does not have", text(1, "{{event.time}}"), { ...nothing, event: { ...kickoff, allDay: true } }, "This event has no start time. Choose another event or type over it."],
+    ["a start time the event does not have", text(1, "{{event.time}}"), { ...nothing, event: { ...kickoff, allDay: true } }, "This event has no start time. Choose another event."],
     ["a filled text", text(1, "{{event.name}} 42"), { ...nothing, event: kickoff }, null],
     ["a chosen photo", photo(1, "p"), nothing, null],
     ["a shape, which has nothing to fill", grain(1), nothing, null],
@@ -143,14 +144,25 @@ describe("filling", () => {
     expect(nextEvent([begun], NOW)).toBeNull();
   });
   it("shows names, not gaps, on the cards of all starters", () => {
-    for (const { layers } of STARTER_GRAPHICS) for (const layer of cardLayers(layers)) { expect(missingOn(layer, CARD_VALUES)).toBeNull(); expect("text" in layer ? layer.text : "x").not.toBe(""); }
+    for (const { layers } of STARTER_GRAPHICS) for (const layer of cardLayers(layers, true)) { expect(missingOn(layer, CARD_VALUES)).toBeNull(); expect("text" in layer ? layer.text : "x").not.toBe(""); }
   });
+});
+
+describe("a card", () => {
+  const wordsOf = (starter: string, ours: boolean) => cardLayers(STARTER_GRAPHICS.find(({ id }) => id === starter)!.layers, ours).flatMap(layer => ("text" in layer ? [fillGraphicText(layer.text, CARD_VALUES).text] : []));
+  it("of a starter looks finished", () => {
+    expect(wordsOf("result", true)).toEqual(["W", "vs Team 1234", "112–87", "Regional"]);
+    expect(wordsOf("match-day", true)).toEqual(["MATCH", "DAY", "9:00 am", "Sat, Mar 6", "Regional"]);
+    expect(wordsOf("countdown", true)).toEqual(["DAYS UNTIL", "09", "Regional", "Sat, Mar 6 · 9:00 am"]);
+    expect(wordsOf("sponsor", true)).toEqual(["THANKS", "THANK YOU TO", "Sponsor name", "for supporting Team 8044"]);
+  });
+  it("of a team template names a text that is still empty", () => { expect(wordsOf("result", false)).toEqual(["W", "Opponent", "Score", "Regional"]); });
 });
 
 describe("the post it is for", () => {
   it.each([
-    ["9:16", null, null], ["9:16", { type: "story", files: 1 }, null], ["4:5", { type: "story", files: 0 }, "This Story needs a 9:16 graphic. Change it under Details."],
-    ["1:1", { type: "post", files: 9 }, null], ["9:16", { type: "post", files: 0 }, "This Post needs a 4:5 or 1:1 graphic. Change it under Details."], ["4:5", { type: "post", files: 10 }, "This Post already has 10 files. Remove one in New post."],
+    ["9:16", null, null], ["9:16", { type: "story", files: 1 }, null], ["4:5", { type: "story", files: 0 }, "This Story needs a 9:16 graphic. Change the graphic shape under Details."],
+    ["1:1", { type: "post", files: 9 }, null], ["9:16", { type: "post", files: 0 }, "This Post needs a 4:5 or 1:1 graphic. Change the graphic shape under Details."], ["4:5", { type: "post", files: 10 }, "This Post already has 10 files. Remove one in New post."],
     ["4:5", { type: "reel", files: 0 }, "A Reel takes a video. Use this graphic in a Post or Story."],
   ] as const)("a %s graphic for %j", (aspect, into, words) => { expect(fitProblem(aspect, into)).toBe(words); });
   it("puts the graphics that fit first", () => {

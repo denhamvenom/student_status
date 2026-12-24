@@ -113,18 +113,23 @@ export const graphics = {
   changeDate: "Change the posting date",
   otherEvent: "Choose another event",
   eventGaps: {
-    late: "The posting date is after this event. Pick an earlier date or another event.",
-    noTime: "This event has no start time. Choose another event or type over it.",
-    noLocation: "This event has no location. Choose another event or type over it.",
-    gone: "This event isn’t available anymore. Choose another event or type over it.",
+    late: "This event has started by the posting date. Choose another event or an earlier date.",
+    noTime: "This event has no start time. Choose another event.",
+    noLocation: "This event has no location. Choose another event.",
+    gone: "This event isn’t available anymore. Choose another event.",
   },
+
+  eventGoneShort: "Event not available",
+
+  /** Shown on the cards of the gallery only, so that a graphic looks finished there. */
+  samples: { event: "Regional", date: "Sat, Mar 6", time: "9:00 am", days: "09", when: "in 9 days", score: "112–87", opponent: "vs Team 1234" },
 
   use: "Use in post",
   preparing: "Preparing…",
   makeFailed: "This graphic couldn’t be added to your post. Check your connection and try again.",
   fit: {
-    story: "This Story needs a 9:16 graphic. Change it under Details.",
-    post: "This Post needs a 4:5 or 1:1 graphic. Change it under Details.",
+    story: "This Story needs a 9:16 graphic. Change the graphic shape under Details.",
+    post: "This Post needs a 4:5 or 1:1 graphic. Change the graphic shape under Details.",
     reel: "A Reel takes a video. Use this graphic in a Post or Story.",
     full: (max: number) => `This Post already has ${max} files. Remove one in New post.`,
   },

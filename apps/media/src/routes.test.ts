@@ -19,7 +19,15 @@ describe("My posts", () => {
 });
 
 describe("New post in the top bar", () => {
-  it("is quiet on Templates for every role, because Use in post is its gold action", () => {
+  it("is gold in the gallery of graphic templates, and quiet on its captions and beside an open graphic", () => {
+    for (const role of ROLES) {
+      const on = (search: string) => newPostFor(route("templates"), role, search);
+      expect(on("?tab=graphic")).toBe("show"); expect(on("?tab=graphic&post=p1")).toBe("show");
+      expect(on("?tab=graphic&graphic=countdown")).toBe("quiet"); expect(on("?tab=caption")).toBe("quiet"); expect(on("")).toBe("quiet");
+      expect(newPostFor(route("compose"), role, "?tab=graphic")).toBe("hide");
+    }
+  });
+  it("is quiet on the captions of Templates for every role, because Use in post is their gold action", () => {
     for (const role of ROLES) expect(stateFor("templates", role)).toBe("quiet");
   });
   it("is gold on the Directory for an Editor, who has no gold action there, and quiet for a Reviewer and an Admin, who have Add entry", () => {

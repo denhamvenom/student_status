@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { layersProblem } from "../../../../convex/lib/graphicLayers";
+import { CANVAS_HEIGHTS, layersProblem } from "../../../../convex/lib/graphicLayers";
 import type { GraphicLayer } from "../../../../convex/lib/mediaValidators";
 import type { Context, Picture } from "./canvas";
 import { drawGraphic, missingFields, TEXT_MARGIN } from "./draw";
@@ -130,6 +130,18 @@ describe("starter graphics", () => {
       const at = (layer.y / 100) * HEIGHT, half = layer.size / 2;
       expect([layer.name, at - half >= top, at + half <= bottom + 1]).toEqual([layer.name, true, true]);
     }
+  });
+
+  it.each(["match-day", "countdown"])("%s has one even shade over the whole photo, under everything else, in every shape", id => {
+    const { layers } = STARTER_GRAPHICS.find(starter => starter.id === id)!;
+    expect(layers[0].kind).toBe("photo");
+    expect(layers[1]).toMatchObject({ kind: "shape", shape: "bar", x: 50, y: 50, width: 1080, height: 1920, locked: true });
+    expect(layers.filter(layer => layer.kind === "shape" && layer.opacity < 100)).toHaveLength(1);
+  });
+  it.each(Object.values(CANVAS_HEIGHTS))("the gold strip of Match day reaches the bottom edge of a graphic %i high", height => {
+    const strip = STARTER_GRAPHICS.find(starter => starter.id === "match-day")!.layers.find(layer => layer.name === "Gold strip")!;
+    if (strip.kind !== "shape") throw new Error("no strip");
+    expect((strip.y / 100) * height + strip.height / 2).toBeGreaterThanOrEqual(height);
   });
 
   it.each(STARTER_GRAPHICS.map(starter => [starter.name, starter] as const))("%s can be saved and holds nothing made up", (_name, starter) => {

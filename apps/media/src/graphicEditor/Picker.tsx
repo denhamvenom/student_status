@@ -36,7 +36,7 @@ const CARD_HEIGHT = 140;
 const NO_PICTURES: ReadonlyMap<string, ImageBitmap> = new Map();
 
 /** The real drawing, small. Its pictures are opened for the drawing only: the canvas keeps what was drawn. */
-function CardDrawing({ aspect, layers }: { aspect: GraphicAspect; layers: readonly GraphicLayer[] }) {
+function CardDrawing({ aspect, layers, starter }: { aspect: GraphicAspect; layers: readonly GraphicLayer[]; starter: boolean }) {
   const convex = useConvex();
   const canvas = useRef<HTMLCanvasElement>(null);
   const seen = useSeen(canvas);
@@ -53,7 +53,7 @@ function CardDrawing({ aspect, layers }: { aspect: GraphicAspect; layers: readon
     const target = canvas.current;
     let stale = false;
     const draw = async () => {
-      const graphic = { aspect, layers: cardLayers(layers), values: CARD_VALUES };
+      const graphic = { aspect, layers: cardLayers(layers, starter), values: CARD_VALUES };
       try {
         await drawPreview(target, graphic, settled ? pictures.open : NO_PICTURES);
         if (stale) return;
@@ -64,17 +64,17 @@ function CardDrawing({ aspect, layers }: { aspect: GraphicAspect; layers: readon
     // After the screen has been shown, and each card on its own, so many cards never hold up a tap.
     const timer = window.setTimeout(() => { void draw(); }, 0);
     return () => { stale = true; window.clearTimeout(timer); };
-  }, [seen, pictures, aspect, layers, settled]);
+  }, [seen, pictures, aspect, layers, starter, settled]);
 
   const width = CARD_HEIGHT * CANVAS_WIDTH / CANVAS_HEIGHTS[aspect] * Math.min(window.devicePixelRatio || 1, 2);
   return <canvas ref={canvas} aria-hidden="true" width={Math.round(width)} height={Math.round(width * CANVAS_HEIGHTS[aspect] / CANVAS_WIDTH)} />;
 }
 
-function Card({ to, name, aspect, layers, onArchive }: { to: string; name: string; aspect: GraphicAspect; layers: readonly GraphicLayer[]; onArchive?: () => void }) {
+function Card({ to, name, aspect, layers, starter = false, onArchive }: { to: string; name: string; aspect: GraphicAspect; layers: readonly GraphicLayer[]; starter?: boolean; onArchive?: () => void }) {
   return (
     <li className="gt-card">
       <Link className="gt-card-pick" to={to}>
-        <span className="gt-thumb"><CardDrawing aspect={aspect} layers={layers} /></span>
+        <span className="gt-thumb"><CardDrawing aspect={aspect} layers={layers} starter={starter} /></span>
         <span className="gt-card-words"><strong>{name}</strong><small>{copy.shapes[aspect]}</small></span>
       </Link>
       {onArchive ? <button type="button" className="gt-card-archive" aria-label={copy.archiveNamed(name)} title={copy.archiveNamed(name)} onClick={onArchive}><Archive aria-hidden="true" strokeWidth={1.75} /></button> : null}
@@ -114,7 +114,7 @@ export function Picker({ templates, post, role, addressOf, show }: Props) {
       {post ? <Link className="np-link gt-back" to={`/compose?post=${post.postId}`}><ArrowLeft aria-hidden="true" strokeWidth={1.75} />{copy.backToPost}</Link> : null}
       <h2 id="gt-starters" className="np-head">{copy.starters}</h2>
       <ul className="gt-cards" aria-labelledby="gt-starters">
-        {fittingFirst(STARTER_GRAPHICS, post).map(({ id, name, aspect, layers }) => <Card key={id} to={addressOf(id)} name={name} aspect={aspect} layers={layers} />)}
+        {fittingFirst(STARTER_GRAPHICS, post).map(({ id, name, aspect, layers }) => <Card key={id} to={addressOf(id)} name={name} aspect={aspect} layers={layers} starter />)}
       </ul>
       {team ? <><h2 id="gt-team" className="np-head">{copy.team}</h2>{team}</> : null}
     </div>

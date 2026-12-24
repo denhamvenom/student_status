@@ -3,7 +3,7 @@ import { CANVAS_HEIGHTS, CANVAS_WIDTH } from "../../../../convex/lib/graphicLaye
 import type { GraphicLayer } from "../../../../convex/lib/mediaValidators";
 import { drawPreview, type Graphic, type LayerBoxes } from "../graphics";
 import { graphics as copy } from "./copy";
-import { inSight, placeLabels } from "./labels";
+import { inSight, labelAt, placeLabels } from "./labels";
 import { dragBy, isPlaced, isText, layerAt, nudge, type Placed } from "./model";
 import { createPainter } from "./painter";
 
@@ -44,6 +44,8 @@ export function Artwork({ name, graphic, pictures, picturesNow, selected, movabl
   const [said, setSaid] = useState("");
   const press = useRef<Press | null>(null);
   const presses = useRef(0);
+  /** Whether the last press was a tap on a layer. */
+  const tapped = useRef(false);
   const [dragging, setDragging] = useState(false);
 
   const [painter] = useState(() => createPainter<Drawing>(async drawing => {
@@ -75,18 +77,22 @@ export function Artwork({ name, graphic, pictures, picturesNow, selected, movabl
     return { x: ((event.clientX - left) / wide) * CANVAS_WIDTH, y: ((event.clientY - top) / tall) * height };
   };
 
+  /** A label is on top of everything, so it is what a press on it means. */
+  const pressedAt = (x: number, y: number) => labelAt(marks, labels, x, y) ?? layerAt(graphic.layers, boxes, x, y);
+
   function onPointerDown(event: PointerEvent) {
     if (event.button !== 0 || !event.isPrimary) return;
     const at = pointOf(event), onChosen = event.target instanceof Element && event.target.closest(".gt-chosen") !== null;
     let layer = onChosen && movable && selected && isPlaced(selected) ? selected : null;
     // A mouse can take any layer and move it at once. A finger chooses first, because it may be about to scroll.
     if (!onChosen && event.pointerType === "mouse") {
-      const id = layerAt(graphic.layers, boxes, at.x, at.y), hit = graphic.layers.find(other => other.id === id);
+      const id = pressedAt(at.x, at.y), hit = graphic.layers.find(other => other.id === id);
       onSelect(id);
-      layer = hit && isPlaced(hit) ? hit : null;
+      layer = hit && isPlaced(hit) && !hit.locked ? hit : null;
     }
     if (layer) frame.current?.setPointerCapture(event.pointerId);
     presses.current++;
+    tapped.current = false;
     press.current = { x: event.clientX, y: event.clientY, at, layer, moved: false };
   }
   function onPointerMove(event: PointerEvent) {
@@ -106,10 +112,16 @@ export function Artwork({ name, graphic, pictures, picturesNow, selected, movabl
     if (!now) return;
     if (now.moved) onSettle();
     else if (Math.hypot(event.clientX - now.x, event.clientY - now.y) < TAP_WITHIN) {
-      const id = layerAt(graphic.layers, boxes, now.at.x, now.at.y);
+      const id = pressedAt(now.at.x, now.at.y);
       onSelect(id);
-      if (id !== null) onTap();
+      tapped.current = id !== null;
     }
+  }
+  /** Only now the tap is over. What it opens must not be there yet when the click comes, or it would press a button under the finger. */
+  function onClick() {
+    if (!tapped.current) return;
+    tapped.current = false;
+    onTap();
   }
   /** The browser took the touch, to scroll. */
   function onPointerCancel() {
@@ -141,7 +153,7 @@ export function Artwork({ name, graphic, pictures, picturesNow, selected, movabl
     <>
       <div
         ref={frame} className="gt-art" role="group" tabIndex={0} aria-label={name} aria-describedby="gt-help" style={{ aspectRatio: `${CANVAS_WIDTH} / ${height}`, "--gt-ratio": CANVAS_WIDTH / height } as React.CSSProperties}
-        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onKeyDown={onKeyDown} onKeyUp={onSettle}
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onClick={onClick} onKeyDown={onKeyDown} onKeyUp={onSettle}
       >
         <canvas ref={canvas} role="img" aria-label={name} />
         {marks.map(({ id, box }) => <span key={id} className="gt-empty" style={share(box)} aria-hidden="true" />)}

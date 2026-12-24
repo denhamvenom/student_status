@@ -19,6 +19,12 @@ export function inSight(words: Box, strips: readonly Box[]): Box | null {
   return bottom > top ? { ...words, y: top, height: bottom - top } : null;
 }
 
+/** The layer whose label is at this place. A label can sit outside its layer's box. */
+export function labelAt(marks: ReadonlyArray<{ id: number }>, places: ReadonlyArray<Box | null>, x: number, y: number): number | null {
+  const at = places.findIndex(place => place !== null && x >= place.x && x <= place.x + place.width && y >= place.y && y <= place.y + place.height);
+  return at < 0 ? null : marks[at].id;
+}
+
 /** All in canvas units. `cssWidth` is how wide the drawing is on the screen. A label without any free place is null: the layer list still names what is missing. */
 export function placeLabels(empty: ReadonlyArray<{ box: Box; words: string }>, taken: readonly Box[], width: number, height: number, cssWidth: number): Array<Box | null> {
   const unit = width / Math.max(cssWidth, 1), used = [...taken];

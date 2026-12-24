@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { ChevronDown, ChevronUp, Eye, EyeOff, Image as ImageIcon, Lock, LockOpen, Plus, ScanFace, Shield, Slash, Sparkles, Trash2, Type, type LucideIcon } from "lucide-react";
 import { MAX_LAYERS } from "../../../../convex/lib/graphicLayers";
 import type { GraphicLayer } from "../../../../convex/lib/mediaValidators";
+import type { FieldValues } from "../../../../convex/lib/mediaFill";
 import { graphics as copy, type AddedKind } from "./copy";
 import { inOneLine } from "./fill";
 import { mayHide } from "./model";
@@ -10,10 +11,10 @@ export const LAYER_ICONS: Record<GraphicLayer["kind"], LucideIcon> = { photo: Im
 const ADDED: readonly AddedKind[] = ["bigText", "text", "shape", "cutout", "logo"];
 
 /** What is on a layer, in a few words. */
-function contentOf(layer: GraphicLayer, pictureName: (assetId: string) => string | null): string {
+function contentOf(layer: GraphicLayer, values: FieldValues, pictureName: (assetId: string) => string | null): string {
   switch (layer.kind) {
     case "photo": case "cutout": return layer.assetId ? pictureName(layer.assetId) ?? copy.photo : copy.noPhoto;
-    case "bigText": case "text": return inOneLine(layer.text).trim() || copy.noWords;
+    case "bigText": case "text": return inOneLine(layer.text, values).trim() || copy.noWords;
     case "shape": return `${copy.colors[layer.color]} ${copy.shapeKinds[layer.shape].toLowerCase()}`;
     case "logo": return copy.logos[layer.version];
     case "texture": return `${layer.amount}%`;
@@ -50,6 +51,8 @@ type Props = {
   missing: ReadonlyMap<number, string>;
   /** The visible layers when the graphic was opened. */
   shownAtFirst: ReadonlySet<number>;
+  /** What the fields become. */
+  values: FieldValues;
   pictureName: (assetId: string) => string | null;
   onSelect: (id: number) => void;
   onHide: (layer: GraphicLayer) => void;
@@ -60,7 +63,7 @@ type Props = {
 };
 
 /** The layers, the top one first. */
-export function Layers({ layers, selected, designs, missing, shownAtFirst, pictureName, onSelect, onHide, onLock, onAdd, onMove, onRemove }: Props) {
+export function Layers({ layers, selected, designs, missing, shownAtFirst, values, pictureName, onSelect, onHide, onLock, onAdd, onMove, onRemove }: Props) {
   const list = useRef<HTMLOListElement>(null);
   const place = selected ? layers.indexOf(selected) : -1;
   return (
@@ -73,7 +76,7 @@ export function Layers({ layers, selected, designs, missing, shownAtFirst, pictu
             <li key={layer.id} className={`gt-layer${layer.id === selected?.id ? " gt-on" : ""}${layer.hidden ? " gt-off" : ""}`}>
               <button type="button" className="gt-layer-main" aria-pressed={layer.id === selected?.id} onClick={() => onSelect(layer.id)}>
                 <span className="gt-icon"><Icon aria-hidden="true" strokeWidth={1.75} /></span>
-                <span className="gt-layer-words"><strong>{layer.name}</strong><small className={gap ? "gt-missing" : undefined}>{layer.hidden ? copy.hidden : gap ?? contentOf(layer, pictureName)}</small></span>
+                <span className="gt-layer-words"><strong>{layer.name}</strong><small className={gap ? "gt-missing" : undefined}>{layer.hidden ? copy.hidden : gap ?? contentOf(layer, values, pictureName)}</small></span>
               </button>
               {!mayHide(layer, gap !== undefined, shownAtFirst.has(layer.id)) ? null : (
                 <button type="button" className="gt-tool" aria-label={layer.hidden ? copy.show(layer.name) : copy.hide(layer.name)} title={layer.hidden ? copy.show(layer.name) : copy.hide(layer.name)} onClick={() => onHide(layer)}>

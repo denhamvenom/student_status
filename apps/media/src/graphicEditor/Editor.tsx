@@ -17,7 +17,7 @@ import { useNow } from "../useNow";
 import { Artwork } from "./Artwork";
 import { graphics as copy } from "./copy";
 import { DetailsPanel } from "./DetailsPanel";
-import { countsFrom, drawsNothing, eventGone, fitProblem, fixedInPost, gapOf, guessEvent, missingOn, usesPostingDate, valuesFor, type Details } from "./fill";
+import { countsFrom, drawsNothing, eventGone, fitProblem, fixedInPost, gapOf, guessEvent, listWords, missingOn, usesPostingDate, valuesFor, type Details } from "./fill";
 import type { ForPost } from "./forPost";
 import { Layers } from "./Layers";
 import { LeaveQuestion } from "./LeaveQuestion";
@@ -99,7 +99,7 @@ export function Editor({ source: from, work: start, unlocked: unlockedAtFirst, r
   const first = gaps.at(-1);
   const fit = fitProblem(aspect, into);
   const reason = fit ?? first?.gap.words ?? (hasVisible(layers) ? null : copy.noneVisible);
-  const missing = new Map(gaps.map(({ layer, gap }) => [layer.id, missingOn(layer, values) ?? gap.words]));
+  const missing = new Map(gaps.map(({ layer, gap }) => [layer.id, listWords(layer, gap, values)]));
   const empty = new Map(gaps.flatMap(({ layer }) => (drawsNothing(layer, values) ? [[layer.id, missingOn(layer, values) ?? layer.name] as const] : [])));
 
   useEffect(() => {
@@ -189,7 +189,7 @@ export function Editor({ source: from, work: start, unlocked: unlockedAtFirst, r
   const panels: Record<Panel, React.ReactNode> = {
     layers: (
       <Layers
-        layers={layers} selected={selected} designs={designs} missing={missing} shownAtFirst={shownAtFirst} pictureName={assetId => views.get(assetId)?.name ?? null}
+        layers={layers} selected={selected} designs={designs} missing={missing} shownAtFirst={shownAtFirst} values={values} pictureName={assetId => views.get(assetId)?.name ?? null}
         onSelect={id => { session.select(id); if (!wide) openPanel("edit"); }}
         onHide={hide}
         onLock={layer => { unlocked.current.delete(layer.id); change(changeLayer(work, layer.id, now => ({ ...now, locked: !now.locked }))); }}

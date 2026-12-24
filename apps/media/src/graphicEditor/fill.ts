@@ -8,6 +8,7 @@ import { compose } from "../compose/copy";
 import { maxFiles, type PostEvent, type PostSponsor } from "../compose/post";
 import { fieldNames } from "../copy";
 import { missingFields } from "../graphics";
+import { layerNames } from "../graphics/copy";
 import { graphics as copy } from "./copy";
 import { isPicture, isText } from "./model";
 
@@ -61,8 +62,8 @@ const LISTED_MS = 59 * 86_400_000;
 export const eventGone = (event: PostEvent, events: readonly EventRow[] | undefined, now: number) =>
   events !== undefined && event.startsAt > now - LISTED_MS && !events.some(({ _id }) => _id === event.eventId);
 
-/** Why a layer is not ready, and how it is put right. `rule` is a text that is there but can't be used. */
-export type Gap = { fix: "picture" | "words" | "event" | "date" | "sponsor" | "rule"; words: string };
+/** Why a layer is not ready, and how it is put right. `rule` is a text that is there but can't be used. `short` is for the layer list, where the words are too long. */
+export type Gap = { short?: string; fix: "picture" | "words" | "event" | "date" | "sponsor" | "rule"; words: string };
 
 /** The details an event itself can lack. A day count is missing when the event has begun by the posting date, so there is nothing left to count. */
 const EVENT_GAPS: Partial<Record<GraphicField, Gap>> = {
@@ -80,7 +81,7 @@ export function gapOf(layer: GraphicLayer, values: FieldValues, { event, sponsor
   if (!hasVisibleText(layer.text)) return { fix: "words", words: copy.addWords(layer.name) };
   const problem = layersProblem([layer]);
   if (problem) return { fix: "rule", words: problem };
-  if (event && away && usedFields([{ ...layer, hidden: false }]).some(used => used.startsWith("event."))) return { fix: "event", words: copy.eventGaps.gone };
+  if (event && away && usedFields([{ ...layer, hidden: false }]).some(used => used.startsWith("event."))) return { fix: "event", words: copy.eventGaps.gone, short: copy.eventGoneShort };
   const [field] = missingFields([{ ...layer, hidden: false }], values);
   if (!field) return null;
   if (field === "sponsor.name" && !sponsor) return { fix: "sponsor", words: compose.missing.chooseSponsor };
@@ -93,6 +94,9 @@ export const missingOn = (layer: GraphicLayer, values: FieldValues): string | nu
   const missing = missingFields([{ ...layer, hidden: false }], values);
   return missing.length > 0 ? missingText(missing) : null;
 };
+
+/** What the layer list says about a layer that is not ready. */
+export const listWords = (layer: GraphicLayer, gap: Gap, values: FieldValues) => gap.short ?? missingOn(layer, values) ?? gap.words;
 
 /** Whether a layer that misses something draws nothing at all, so the screen shows where it is. A photo's place is the whole graphic. */
 export const drawsNothing = (layer: GraphicLayer, values: FieldValues) => (isText(layer) ? !hasVisibleText(fillGraphicText(layer.text, values).text) : layer.kind === "cutout");
@@ -120,11 +124,18 @@ export const fittingFirst = <Graphic extends { aspect: GraphicAspect }>(graphics
   return into ? [...graphics.filter(fits), ...graphics.filter(graphic => !fits(graphic))] : [...graphics];
 };
 
-/** For the drawing on a card: a field shows its name and an empty text its layer's name, so a card never looks broken. */
-export function cardLayers(layers: readonly GraphicLayer[]): GraphicLayer[] {
-  return layers.map(layer => (isText(layer) && !hasVisibleText(layer.text) ? { ...layer, text: layer.name } : layer));
+const { samples } = copy;
+/** What a person types on the starters. */
+const TYPED: Partial<Record<string, string>> = { [layerNames.score]: samples.score, [layerNames.opponent]: samples.opponent };
+/** For the drawing on a card. An empty text shows a sample on a starter and else its layer's name, so a card never looks broken. */
+export function cardLayers(layers: readonly GraphicLayer[], starter: boolean): GraphicLayer[] {
+  return layers.map(layer => (isText(layer) && !hasVisibleText(layer.text) ? { ...layer, text: (starter ? TYPED[layer.name] : undefined) ?? layer.name } : layer));
 }
-export const CARD_VALUES: FieldValues = { ...fieldNames, ...fieldValues({ event: null, sponsorName: null, plannedAt: null, now: 0 }) };
+/** The fields on a card: samples, and a name where there is no sample. */
+export const CARD_VALUES: FieldValues = {
+  ...fieldNames, ...fieldValues({ event: null, sponsorName: null, plannedAt: null, now: 0 }),
+  "event.name": samples.event, "event.date": samples.date, "event.time": samples.time, "event.days": samples.days, "event.when": samples.when,
+};
 
-/** A text in one line for the layer list, with its fields by name. */
-export const inOneLine = (text: string) => splitGraphicText(text).map(piece => (piece.kind === "field" ? fieldNames[piece.field satisfies GraphicField] : piece.text)).join("");
+/** A text for the layer list, as it will be on the graphic. A field without a value shows its name. */
+export const inOneLine = (text: string, values: FieldValues) => fillGraphicText(text, { ...fieldNames, ...values }).text;

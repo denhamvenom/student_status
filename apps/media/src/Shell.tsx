@@ -31,7 +31,7 @@ function ThemeButton() {
 
 export function Shell({ member }: { member: Member }) {
   const signOut = useSignOut();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const route = currentRoute(pathname);
   const ownTitle = useShownTitle();
   const items = useMemo(() => navFor(member.role), [member.role]);
@@ -52,7 +52,7 @@ export function Shell({ member }: { member: Member }) {
   // The entry page sends each role to its own start screen. An unknown address, or a screen another role owns, goes there too.
   if (!route || !route.audience.includes(member.role)) return <Navigate to={homePath(member.role)} replace />;
 
-  const newPost = newPostFor(route, member.role);
+  const newPost = newPostFor(route, member.role, search);
   return (
     <>
       <a className="skip" href="#view">{shell.skip}</a>

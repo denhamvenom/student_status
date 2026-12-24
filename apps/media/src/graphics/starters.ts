@@ -40,17 +40,16 @@ export const STARTER_GRAPHICS: readonly StarterGraphic[] = [
     id: "match-day", name: titles.matchDay, aspect: "4:5",
     layers: layers([
       { kind: "photo", name: names.photo, tint: "purple", tintAmount: 20 },
-      // The dark strips keep the words readable on a bright photo. They let some of it through.
-      { kind: "shape", name: names.darkStripTop, shape: "bar", color: "gray", x: 50, y: 27.5, width: 1080, height: 743, scale: 100, opacity: 65, locked: true },
+      // One even shade over the whole photo, as high as the tallest shape, keeps the words readable on a bright photo.
+      { kind: "shape", name: names.shade, shape: "bar", color: "gray", x: 50, y: 50, width: 1080, height: 1920, scale: 100, opacity: 70, locked: true },
       { kind: "bigText", name: names.outlineWord, text: words.match, font: "display", outline: true, upper: false, size: 330, color: "white", x: 50, y: 21, opacity: 85 },
       { kind: "bigText", name: names.bigWord, text: words.day, font: "display", outline: false, upper: false, size: 420, color: "gold", x: 50, y: 42 },
-      { kind: "shape", name: names.goldStrip, shape: "bar", color: "gold", x: 50, y: 96.4, width: 1080, height: 98, scale: 100, locked: true },
+      { kind: "shape", name: names.goldStrip, shape: "bar", color: "gold", x: 50, y: 97.3, width: 1080, height: 123, scale: 100, locked: true },
       { kind: "cutout", name: names.cutout, x: 64, y: 93.2, scale: 72 },
-      { kind: "shape", name: names.darkStrip, shape: "bar", color: "gray", x: 25, y: 77.5, width: 540, height: 170, scale: 100, opacity: 75, locked: true },
       { kind: "text", name: names.startTime, text: field("event.time"), weight: 900, upper: true, track: 0, anchor: "start", size: 84, color: "white", x: 6.5, y: 76 },
       { kind: "text", name: names.date, text: field("event.date"), weight: 700, upper: true, track: 3, anchor: "start", size: 28, color: "white", x: 6.5, y: 81.5 },
       { kind: "text", name: names.eventName, text: field("event.name"), weight: 900, upper: true, track: 4, anchor: "middle", size: 32, color: "gray", x: 50, y: 96.4 },
-      { kind: "logo", name: names.logo, version: "white", size: 116, x: 89, y: 7, locked: true },
+      { kind: "logo", name: names.logo, version: "white", size: 96, x: 90, y: 5.6, locked: true },
       { kind: "texture", name: names.grain, amount: 40 },
     ]),
   },
@@ -58,10 +57,9 @@ export const STARTER_GRAPHICS: readonly StarterGraphic[] = [
     id: "countdown", name: titles.countdown, aspect: "9:16",
     layers: layers([
       { kind: "photo", name: names.photo, tint: "purple", tintAmount: 45 },
-      // The dark strips keep the words readable on a bright photo. They let some of it through.
-      { kind: "shape", name: names.darkStripTop, shape: "bar", color: "purple", x: 50, y: 25, width: 1080, height: 960, scale: 100, opacity: 65, locked: true },
-      { kind: "shape", name: names.darkStrip, shape: "bar", color: "purple", x: 50, y: 88.75, width: 1080, height: 432, scale: 100, opacity: 80, locked: true },
-      { kind: "shape", name: names.goldSlash, shape: "slash", color: "gold", x: 87.4, y: 6.4, width: 96, height: 246, scale: 100, locked: true },
+      // One even shade over the whole photo, as high as the tallest shape, keeps the words readable on a bright photo.
+      { kind: "shape", name: names.shade, shape: "bar", color: "purple", x: 50, y: 50, width: 1080, height: 1920, scale: 100, opacity: 70, locked: true },
+      { kind: "shape", name: names.goldSlash, shape: "slash", color: "gold", x: 87.8, y: 6.4, width: 96, height: 246, scale: 100, locked: true },
       { kind: "text", name: names.label, text: words.daysUntil, weight: 900, upper: false, track: 14, anchor: "middle", size: 42, color: "white", x: 50, y: 12 },
       // Under the number, which it would hide on a shorter graphic.
       { kind: "cutout", name: names.cutout, x: 64, y: 77.5, scale: 56 },

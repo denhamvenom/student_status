@@ -4,9 +4,9 @@ import { id, kickoff, settled } from "../compose/testing";
 import type { ServerPost } from "../compose/post";
 import { STARTER_GRAPHICS } from "../graphics";
 import { OfflineError, whileOnline } from "./connection";
-import { countsFrom, eventGone, gapOf, guessEvent, valuesFor, type Details } from "./fill";
+import { countsFrom, eventGone, gapOf, guessEvent, inOneLine, listWords, valuesFor, type Details } from "./fill";
 import { forPost } from "./forPost";
-import { inSight, placeLabels } from "./labels";
+import { inSight, labelAt, placeLabels } from "./labels";
 import { hasVisible, mayHide, mayMove, relocked, reshaped, unlockedToFill, type Work } from "./model";
 import { createSession } from "./session";
 import { tabAddress } from "./tabs";
@@ -23,6 +23,21 @@ const NOW = Date.UTC(2027, 0, 1, 18), DAY = 86_400_000;
 const nothing: Details = { event: null, sponsor: null, date: "2027-01-01", plannedAt: null };
 const row = (name: string, startsAt: number) => ({ _id: id<"events">(name), name, startsAt, destination: "Arena", locationType: "inPerson" as const, allDay: false });
 const here = () => false;
+
+describe("a text in the layer list", () => {
+  const values = valuesFor({ ...nothing, event: kickoff }, NOW), none = valuesFor(nothing, NOW);
+  it("is read as it will be on the graphic", () => {
+    expect(inOneLine("for supporting Team {{team.number}}", values)).toBe("for supporting Team 8044");
+    expect(inOneLine("{{event.name}}", values)).toBe(kickoff.name);
+  });
+  it("names a field only while it has no value", () => { expect(inOneLine("{{event.name}} with Team {{team.number}}", none)).toBe("Event name with Team 8044"); });
+  it("says in short that the event is not available", () => {
+    const layer = text(1, "{{event.name}}"), details = { ...nothing, event: kickoff };
+    expect(listWords(layer, gapOf(layer, values, details, here, true)!, values)).toBe("Event not available");
+    expect(listWords(layer, gapOf(layer, none, nothing, here)!, none)).toBe("Missing: event name");
+    expect(listWords(photo(2), gapOf(photo(2), none, nothing, here)!, none)).toBe("Add a photo");
+  });
+});
 
 describe("changing the shape", () => {
   const big = (key: number, size: number, extra: Partial<GraphicLayer> = {}) => text(key, "DAY", { kind: "bigText", size, font: "display", outline: false, ...extra } as Partial<GraphicLayer>);
@@ -74,7 +89,7 @@ describe("the event a graphic starts with", () => {
   });
   it("is named on the layer when it was canceled meanwhile", () => {
     const details = { ...nothing, event: kickoff }, layer = text(1, "{{event.name}}");
-    expect(gapOf(layer, valuesFor(details, NOW), details, here, true)).toMatchObject({ fix: "event", words: "This event isn’t available anymore. Choose another event or type over it." });
+    expect(gapOf(layer, valuesFor(details, NOW), details, here, true)).toMatchObject({ fix: "event", words: "This event isn’t available anymore. Choose another event." });
     expect(gapOf(text(1, "No field"), {}, details, here, true)).toBeNull();
   });
   it("is gone only when the list that should have it does not", () => {
@@ -84,12 +99,12 @@ describe("the event a graphic starts with", () => {
 });
 
 describe("why an event leaves a gap", () => {
-  const LATE = "The posting date is after this event. Pick an earlier date or another event.";
+  const LATE = "This event has started by the posting date. Choose another event or an earlier date.";
   it.each([
     ["a posting date after the event", "{{event.days}}", { ...nothing, event: kickoff, date: "2027-01-09" }, "date", LATE],
     ["a planned time after its start", "{{event.when}}", { ...nothing, event: kickoff, date: "2027-01-08", plannedAt: Date.UTC(2027, 0, 8, 20) }, "date", LATE],
-    ["an all-day event", "{{event.time}}", { ...nothing, event: { ...kickoff, allDay: true } }, "event", "This event has no start time. Choose another event or type over it."],
-    ["no location", "{{event.location}}", { ...nothing, event: { ...kickoff, destination: "" } }, "event", "This event has no location. Choose another event or type over it."],
+    ["an all-day event", "{{event.time}}", { ...nothing, event: { ...kickoff, allDay: true } }, "event", "This event has no start time. Choose another event."],
+    ["no location", "{{event.location}}", { ...nothing, event: { ...kickoff, destination: "" } }, "event", "This event has no location. Choose another event."],
   ] as const)("says so for %s", (_name, words, details, fix, sentence) => { expect(gapOf(text(1, words), valuesFor(details, NOW), details, here)).toMatchObject({ fix, words: sentence }); });
 });
 
@@ -199,6 +214,10 @@ describe("the labels of empty layers", () => {
     const [large, small] = placeLabels([{ box: cutout, words: "Cut-out photo" }, { box: score, words: "Score" }], [box(0, 0, 1080, 953)], 1080, 1350, 360);
     expect(small!.y + small!.height / 2).toBeCloseTo(1085); expect(small!.x + small!.width / 2).toBeCloseTo(540);
     expect(large).not.toBeNull(); expect(large!.y + large!.height <= small!.y || large!.y >= small!.y + small!.height || large!.x + large!.width <= small!.x || large!.x >= small!.x + small!.width).toBe(true);
+  });
+  it("choose their layer when they are tapped, also outside its box", () => {
+    const marks = [{ id: 7 }, { id: 8 }, { id: 9 }], places = [box(100, 100, 200, 50), null, box(400, 100, 200, 50)];
+    expect(labelAt(marks, places, 150, 120)).toBe(7); expect(labelAt(marks, places, 590, 149)).toBe(9); expect(labelAt(marks, places, 350, 120)).toBeNull();
   });
   it("are left out where there is no room", () => { expect(placeLabels([{ box: box(300, 500, 500, 700), words: "Cut-out photo" }], [box(0, 0, 1080, 1350)], 1080, 1350, 360)).toEqual([null]); });
 });
