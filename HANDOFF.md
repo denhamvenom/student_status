@@ -1,10 +1,11 @@
 # Handoff
 
-December 24, 2026 | main (#177)
+December 24, 2026 | main (#181)
 
 ## Student Status
 
-- Latest: December 24, the Convex library (which the apps and their server are built on) updated from 1.46.0 to 1.48.0 (PR #175): no change in how the apps work; production Convex is deployed from main right after that merge and the result is recorded on PR #175.
+- Latest: December 24, Coach Home (#181, main `9ec7753`; production Convex deployed the same day): a Coach’s first page is now Home, and the roster is on Team. [Receipt](docs/releases/RELEASE_2026-12-24_COACH_HOME.md).
+- December 24, the Convex library (which the apps and their server are built on) updated from 1.46.0 to 1.48.0 (PR #175): no change in how the apps work; production Convex is deployed from main right after that merge and the result is recorded on PR #175.
 - December 23, library updates (#174, main `6474512`): build, publishing and code-checking tools and one backend helper library refreshed, the `shadcn` package removed; the three built apps did not change.
 - December 23, update message (#170, main `efdc892`; no Convex deploy needed): "A new version is ready" with Refresh after every release that changes the app. Checked on the live site; not tried on a real iPhone or Android phone. [Decisions](docs/DECISIONS.md#update-message-december-23-2026).
 - December 22, three small fixes (#165 to #167; production Convex deployed for #165 and #167; 789 functions): the Attendance spreadsheet keeps its last numbers when a meeting changes during a build, and the next update builds it; VenomTime and the attendance pages share limits of 100 clock-ins and 500 corrections per student and meeting; nine rate limit tests use a fixed date (test only).
@@ -24,7 +25,6 @@ December 24, 2026 | main (#177)
 ## In progress
 
 - Active checkout: feature work happens in `wt-*` worktrees made from origin/main (docs/REPOSITORY.md); the shared `student-status-app` checkout is stale and is left alone.
-- Coach Home (a Coach's new first page, roster on Team) is finished (PR #181) and waits for the owner's OK to merge and deploy. The owner also has to confirm that Needs you leaves permission forms out while signing is paused, including signed forms waiting for review. [Receipt](docs/releases/RELEASE_2026-12-24_COACH_HOME.md).
 - `wt-roster-first` (branch `feat/roster-first-bulk`; verifying or sending back FIRST registration for several students at once, last touched November 13) holds unfinished work only as uncommitted files. Owner, December 23, 2026: keep it; finishing it needs the owner's go-ahead; do not remove the folder.
 - Score, baseline and decisions D-1 to D-11: [docs/EFFICIENCY.md](docs/EFFICIENCY.md), [docs/DECISIONS.md](docs/DECISIONS.md#efficiency-audit-and-phase-1-december-18-2026). Last score: 87.4% on December 24, after Phase 2a (baseline 79.1%).
 
