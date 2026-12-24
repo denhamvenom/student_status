@@ -37,8 +37,12 @@ describe('the website before the backend', () => {
   it('keeps the heading, team money, pinned messages and the create links', () => {
     for (const text of ['Good afternoon, Coach Rivera', '$8,915', 'Open House parking change', 'href="/events/new"', 'href="/volunteer-lists/new"', 'New announcement']) expect(page).toContain(text)
   })
-  it('says which blocks did not load', () => {
-    for (const block of ['what needs you', 'coming up', 'volunteer needs', 'who’s here now', 'season reminders']) expect(page).toContain(`Couldn’t load ${block}.`)
+  it('says which blocks did not load, with a named Try again for each', () => {
+    for (const line of ['Your waiting list didn’t load.', 'Events didn’t load.', 'Volunteer needs didn’t load.', 'The clock-in list didn’t load.', 'Season reminders didn’t load.', 'Key dates didn’t load.', 'Team numbers didn’t load.']) expect(page).toContain(line)
+    for (const heading of ['Needs you', 'Coming up', 'Volunteer needs', 'Who’s here now', 'Season reminders']) expect(page).toContain(`aria-label="Try again: ${heading}"`)
     expect(page).not.toContain('All caught up')
+  })
+  it('interrupts a screen reader once, for Needs you only', () => {
+    expect(page.split('role="alert"')).toHaveLength(2)
   })
 })

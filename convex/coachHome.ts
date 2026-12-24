@@ -35,7 +35,7 @@ import { transportSummary } from "./travel";
  * Every read is indexed and bounded by `take(...)` or `.unique()`; no `.filter` on queries.
  *
  * Read limits (32,000 documents, 4,096 database calls and 16 MiB per query). Everything except the per-event facts is capped at
- * about 15,800 documents and 2,150 calls together, and is read first. The per-event facts (forms, transport, rooms) then check
+ * about 18,600 documents and 2,400 calls together, and is read first. The per-event facts (forms, transport, rooms) then check
  * what is really left (`ctx.meta.getTransactionMetrics`) before each step and stop early with `truncated` instead of failing.
  */
 
@@ -50,14 +50,20 @@ export const COACH_HOME_VOLUNTEER_ITEMS = 4;
 /** Events within the 14-day permission-form window returned in Needs you. */
 export const COACH_HOME_FORMS_DUE_EVENTS = 6;
 /** Clocked-in students listed by name in Who's here now (the true count is returned separately). */
-export const COACH_HOME_WHO_IS_HERE_LISTED = 6;
+export const COACH_HOME_WHO_IS_HERE_LISTED = 5;
 /** Chicago calendar days ahead that permission forms count as due (day 0 = today through day 14 inclusive). */
 export const COACH_HOME_FORMS_WINDOW_DAYS = 14;
+/** Chicago calendar days ahead that Coming up gives transport, rooms and volunteer places (day 7 inclusive, the same day rule). */
+export const COACH_HOME_DETAILS_DAYS = 7;
 
-/** Other "Needs you" counts (withdrawals, leave notices, connection and assistant requests): read up to 101 rows, then "100+". */
+/** Other "Needs you" counts (withdrawals, leave notices, connection and assistant requests, profile corrections, sign-ups): read up to 101 rows, then "100+". */
 const COUNT_CAP = 100;
 /** Upcoming events read by start time (`events.by_seasonId_and_startsAt`), shared by Coming up, the forms window and Key dates. */
 const UPCOMING_EVENTS_READ = 300;
+/** Events under way read for sign-ups to approve (an event is archived when it ends, so only a few are ever under way). */
+const UNDER_WAY_EVENTS_READ = 20;
+/** Events whose pending sign-ups are read (one call each), and how many of them at a time. */
+const MAX_SIGNUP_EVENTS = 150, SIGNUP_EVENTS_AT_ONCE = 25;
 /** Active students of the season read once, so counting an event's sign-ups needs no read per student (the team has about 60). */
 const MAX_ROSTER = 500;
 /** Confirmed participants read per event (eventReadiness and transportSummary use 500). */
@@ -125,23 +131,25 @@ const comingUpEvent = v.object({
   /** Permission forms; null when the event needs no forms (`permissionRequired` false). */
   forms: v.union(formsCounts, v.null()),
   /**
-   * travel.transportSummary: notApplicable (`teamTransportEnabled` false), ready, or open with seatsNeeded = demand - seats
+   * Null for an event more than COACH_HOME_DETAILS_DAYS Chicago calendar days ahead: the page shows no details for it, so they
+   * are not read. Otherwise travel.transportSummary: notApplicable (`teamTransportEnabled` false), ready, or open with seatsNeeded = demand - seats
    * (0 when it is open for another reason, such as a tow-capable driver still needed or Whole Team enrollment not finished).
    */
   transport: v.union(
     v.object({ state: v.literal("ready") }),
     v.object({ state: v.literal("open"), seatsNeeded: v.number() }),
     v.object({ state: v.literal("notApplicable") }),
+    v.null(),
   ),
   /**
-   * Rooms, as eventReadiness `rooming`: notApplicable unless overnight with rooming on; final when every room group
+   * Null beyond COACH_HOME_DETAILS_DAYS, as transport. Otherwise rooms, as eventReadiness `rooming`: notApplicable unless overnight with rooming on; final when every room group
    * (`roomGroups.by_eventId`, up to 100) is finalized and not under review and every signed-up student is in one; else notFinal (also while
    * Whole Team enrollment is not finished).
    */
-  rooms: v.union(v.literal("final"), v.literal("notFinal"), v.literal("notApplicable")),
+  rooms: v.union(v.literal("final"), v.literal("notFinal"), v.literal("notApplicable"), v.null()),
   /**
    * Volunteer places filled and offered across the event's live jobs and slots (lib/volunteerOverview.eventVolunteerCounts, the
-   * count on the Events list); null when the event has no job.
+   * count on the Events list); null when the event has no job, and beyond COACH_HOME_DETAILS_DAYS, as transport.
    */
   volunteerSpots: v.union(v.object({ filled: v.number(), capacity: v.number() }), v.null()),
 });
@@ -192,6 +200,17 @@ const summaryReturns = v.object({
      * excluding expired (expiresAt <= asOf), unknown operations and the "requests" category, as that query does.
      */
     assistantRequests: cappedCount,
+    /**
+     * workflowSummaries.profileCorrections: `profileCorrectionRequests.by_seasonId_and_status` pending, take 101, keeping requests
+     * for active students of this season (as that query does).
+     */
+    profileCorrections: cappedCount,
+    /**
+     * Sign-ups waiting for approval, as the staff Events list counts them (workflowSummaries.waitingSignupsForEvents: every
+     * `participants.by_eventId_and_status` "pending" row of an event that is not archived), without cancelled events. Events under
+     * way first, then the shared upcoming read, up to MAX_SIGNUP_EVENTS. capped = more than 100, or some events were not read.
+     */
+    signupsToApprove: cappedCount,
     /**
      * eventCalendar.syncProblems: events still to end (endsAt > asOf, calendarChoice set) in `calendarSyncState` failed or
      * conflict via `events.by_seasonId_and_calendarSyncState_and_archived_and_startsAt` (newest start first, 100 per state);
@@ -273,7 +292,6 @@ const summaryReturns = v.object({
 const whoIsHereStudent = v.object({
   /** Short name: preferred (else legal) first name plus the last-name initial and a period, e.g. "Avery P.". */
   displayName: v.string(),
-  clockedInAt: v.number(),
 });
 
 const whoIsHereReturns = v.object({
@@ -281,7 +299,7 @@ const whoIsHereReturns = v.object({
   count: v.number(),
   /** Earliest open clock-in among them; null when nobody is clocked in. */
   firstClockInAt: v.union(v.number(), v.null()),
-  /** At most COACH_HOME_WHO_IS_HERE_LISTED students, earliest clock-in first. No ids, contact, health or money. */
+  /** At most COACH_HOME_WHO_IS_HERE_LISTED students, earliest clock-in first. No clock-in times, ids, contact, health or money. */
   students: v.array(whoIsHereStudent),
   /** True when a read cap was reached, so some clocked-in students may be missing from count. */
   truncated: v.boolean(),
@@ -452,6 +470,17 @@ async function volunteerNeeds(ctx: QueryCtx, season: Doc<"seasons">, now: number
   return { needs: { items, openSpots: spots.length, more }, changesAt };
 }
 
+/** Pending sign-ups on these events, stopping once there are more than COUNT_CAP. `allRead` is false when the caller left events out. */
+async function signupsToApprove(ctx: QueryCtx, events: readonly Doc<"events">[], allRead: boolean) {
+  const read = events.slice(0, MAX_SIGNUP_EVENTS);
+  let waiting = 0;
+  for (let i = 0; i < read.length && waiting <= COUNT_CAP; i += SIGNUP_EVENTS_AT_ONCE) {
+    const pages = await Promise.all(read.slice(i, i + SIGNUP_EVENTS_AT_ONCE).map(event => ctx.db.query("participants").withIndex("by_eventId_and_status", q => q.eq("eventId", event._id).eq("status", "pending")).take(COUNT_CAP + 1)));
+    for (const page of pages) waiting += page.length;
+  }
+  return { count: Math.min(waiting, COUNT_CAP), capped: waiting > COUNT_CAP || !allRead || read.length < events.length };
+}
+
 // ---------- Queries ----------
 
 /**
@@ -482,6 +511,9 @@ export const summary = query({
     const assistantWaiting = assistantRows.filter(row => row.expiresAt > now && isAssistantOperationName(row.operation) && ASSISTANT_OPERATIONS[row.operation].category !== "requests");
     changesAt.push(...assistantWaiting.map(row => row.expiresAt));
 
+    const correctionRows = await ctx.db.query("profileCorrectionRequests").withIndex("by_seasonId_and_status", q => q.eq("seasonId", season._id).eq("status", "pending")).take(COUNT_CAP + 1);
+    const corrections = (await Promise.all(correctionRows.map(row => ctx.db.get(row.studentId)))).filter(student => student?.active && student.seasonId === season._id).length;
+
     let syncCount = 0, syncMore = false;
     if (teamCalendarWriteEnabled()) {
       for (const syncState of ["failed", "conflict"] as const) {
@@ -511,6 +543,10 @@ export const summary = query({
     if (upcomingPage.length > UPCOMING_EVENTS_READ) truncated = true;
     const upcoming = upcomingPage.slice(0, UPCOMING_EVENTS_READ).filter(event => !event.archived && !event.cancelled);
     if (upcoming.length > 0) changesAt.push(upcoming[0].startsAt);
+    // Events under way stay on the Events list until they are archived, so an event that starts keeps its waiting sign-ups in the count.
+    const underWayPage = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_startsAt", q => q.eq("seasonId", season._id).eq("archived", false).lte("startsAt", now)).order("desc").take(UNDER_WAY_EVENTS_READ + 1);
+    const underWay = underWayPage.slice(0, UNDER_WAY_EVENTS_READ).filter(event => !event.cancelled);
+    const signups = await signupsToApprove(ctx, [...underWay, ...upcoming], underWayPage.length <= UNDER_WAY_EVENTS_READ && upcomingPage.length <= UPCOMING_EVENTS_READ);
     const facts = eventFacts(ctx, season, await activeRoster(ctx, season));
     const signingPaused = await permissionSigningPaused(ctx);
 
@@ -524,7 +560,10 @@ export const summary = query({
       }
       comingUpEvents.push(event);
     }
-    const volunteerCounts = new Map((await eventVolunteerCounts(ctx, season, comingUpEvents.map(event => event._id))).map(row => [row.eventId, { filled: row.filled, capacity: row.capacity }]));
+    const today = chicagoCalendarDateAt(now);
+    const detailsEndDate = addDays(today, COACH_HOME_DETAILS_DAYS);
+    const detailed = new Set(comingUpEvents.filter(event => chicagoCalendarDateAt(event.startsAt) <= detailsEndDate).map(event => event._id));
+    const volunteerCounts = new Map((await eventVolunteerCounts(ctx, season, [...detailed])).map(row => [row.eventId, { filled: row.filled, capacity: row.capacity }]));
     const comingUp = [];
     for (const event of comingUpEvents) {
       const { students } = await facts.people(event);
@@ -534,14 +573,14 @@ export const summary = query({
         repeats: event.seriesId !== undefined || event.calendarRecurring === true,
         signedUp: students.length,
         forms: event.permissionRequired ? await facts.forms(event) : null,
-        transport: await facts.transport(event),
-        rooms: await facts.rooms(event),
+        transport: detailed.has(event._id) ? await facts.transport(event) : null,
+        rooms: detailed.has(event._id) ? await facts.rooms(event) : null,
         volunteerSpots: volunteerCounts.get(event._id) ?? null,
       });
     }
 
     // ----- Needs you: permission forms in the 14-day window (Chicago calendar days) -----
-    const windowEndDate = addDays(chicagoCalendarDateAt(now), COACH_HOME_FORMS_WINDOW_DAYS);
+    const windowEndDate = addDays(today, COACH_HOME_FORMS_WINDOW_DAYS);
     const formsDueEvents = [];
     let formsMore = false;
     for (const event of upcoming) {
@@ -565,6 +604,8 @@ export const summary = query({
         wholeTeamLeaveNotices: capped(noticeRows.length, notices),
         connectionRequests: capped(connectionRows.length),
         assistantRequests: capped(assistantRows.length, assistantWaiting.length),
+        profileCorrections: capped(correctionRows.length, corrections),
+        signupsToApprove: signups,
         calendarSyncProblems: { count: syncCount, more: syncMore },
         timeclockCalendarStale,
         formsDue: { events: formsDueEvents, more: formsMore },
@@ -630,7 +671,7 @@ export const whoIsHere = query({
     return {
       count: here.length,
       firstClockInAt: here[0]?.clockedInAt ?? null,
-      students: here.slice(0, COACH_HOME_WHO_IS_HERE_LISTED),
+      students: here.slice(0, COACH_HOME_WHO_IS_HERE_LISTED).map(({ displayName }) => ({ displayName })),
       truncated,
       nextChangeAt: nextChange(now, openSessions.filter(session => session.studentIds.some(id => counted.has(id))).map(session => session.effectiveEnd)),
     };

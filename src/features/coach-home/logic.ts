@@ -16,9 +16,13 @@ export const links = {
   joinRequests: '/enroll',
   /** Join requests has a Bulk Invite tab that holds the account connection requests; ?tab=bulk opens it. */
   connectionRequests: '/enroll?tab=bulk',
+  profileCorrections: '/adults',
+  signupsToApprove: '/events',
   withdrawals: '/withdrawals',
   assistantRequests: ASSISTANT_KEYS_PATH,
-  permissionForms: '/permissions',
+  /** Event readiness lists each student's permission forms; ?event= opens it on that event. */
+  readiness: '/readiness',
+  eventReadiness: (eventId: string) => `/readiness?event=${eventId}`,
   events: '/events',
   newEvent: '/events/new',
   event: (eventId: string) => `/events/${eventId}`,
@@ -105,22 +109,22 @@ export function formsPlan(events: readonly FormsDueEvent[], now: number): FormsP
 
 // ---------- Needs you ----------
 
-export type NeedsIcon = 'join' | 'withdrawal' | 'connection' | 'assistant' | 'notice' | 'calendar' | 'clock' | 'alert' | 'forms'
+export type NeedsIcon = 'join' | 'withdrawal' | 'connection' | 'signup' | 'correction' | 'assistant' | 'notice' | 'calendar' | 'clock' | 'alert' | 'forms'
 /** `external` rows leave Venom Status (VenomTime), so they are a plain link. */
 export type NeedsRow = { key: string; icon: NeedsIcon; text: string; to: string; badge: { tone: ChipTone; text: string } | null; external?: boolean }
 export type UrgentCard = { badge: string; title: string; fact: string | null; action: string; label: string; to: string }
 
-export function urgentCard(plan: FormsPlan, paused: boolean): UrgentCard | null {
+export function urgentCard(plan: FormsPlan): UrgentCard | null {
   const { urgent } = plan
   if (!urgent) return null
   const single = urgent.events.length === 1
-  const where = single ? copy.needs.eventWhen(urgent.soonest.name, formatShortDate(urgent.soonest.startsAt)) : copy.needs.eventsThisWeek(urgent.events.length)
-  const title = copy.needs.formsMissing(urgent.missing, where, paused)
-  // The fact line needs one event's totals and a form that is open to sign.
-  const fact = single && !paused ? copy.needs.turnedIn(urgent.soonest.forms.turnedIn, urgent.soonest.forms.total) : null
+  const where = single ? copy.needs.eventWhen(urgent.soonest.name, formatShortDate(urgent.soonest.startsAt)) : copy.needs.eventsSoon(urgent.events.length)
+  const title = copy.needs.formsMissing(urgent.missing, where)
+  // The fact line needs one event's totals.
+  const fact = single ? copy.needs.turnedIn(urgent.soonest.forms.turnedIn, urgent.soonest.forms.total) : null
   const badge = copy.needs.dayBadge(urgent.days)
-  const action = copy.needs.reviewForms
-  return { badge, title, fact, action, label: copy.needs.urgentLabel(title, badge, fact, action), to: links.permissionForms }
+  const action = single ? copy.needs.seeMissing : copy.needs.seeMissingFor(urgent.soonest.name)
+  return { badge, title, fact, action, label: copy.needs.urgentLabel(title, badge, fact, action), to: links.eventReadiness(urgent.soonest.eventId) }
 }
 
 /** `money` says why nothing can be called caught up yet: team money is still loading or did not load. */
@@ -129,27 +133,34 @@ export type NeedsView = { urgent: UrgentCard | null; rows: NeedsRow[]; allClear:
 /** Needs you: the red card, then gold forms rows (first), then one count row per kind that is not zero. */
 export function needsView(summary: CoachSummary, money: Loadable<TeamMoneyData>, now: number): NeedsView {
   const needs = summary.needsYou
-  const plan = formsPlan(needs.formsDue.events, now)
+  // While signing is paused nobody can turn a form in, so nothing about forms is waiting on the Coach.
+  const forms = summary.signingPaused ? { events: [], more: false } : needs.formsDue
+  const plan = formsPlan(forms.events, now)
   const rows: NeedsRow[] = plan.gold.map(({ event, days }) => ({
-    key: `forms-${event.eventId}`, icon: 'forms' as const, to: links.permissionForms,
-    text: copy.needs.formsMissing(event.forms.missing, copy.needs.eventWhen(event.name, formatShortDate(event.startsAt)), summary.signingPaused),
+    key: `forms-${event.eventId}`, icon: 'forms' as const, to: links.eventReadiness(event.eventId),
+    text: copy.needs.formsMissing(event.forms.missing, copy.needs.eventWhen(event.name, formatShortDate(event.startsAt))),
     badge: { tone: 'warning' as const, text: copy.needs.dayBadge(days) },
   }))
-  const count = (key: string, icon: NeedsIcon, value: { count: number; capped: boolean }, text: (count: number, capped: boolean) => string, to: string) => {
-    if (value.count > 0) rows.push({ key, icon, text: text(value.count, value.capped), to, badge: null })
+  const unchecked = copy.needs.unchecked
+  /** A row per kind that has something waiting. Zero with `capped` means not everything was read, which gets a row too. */
+  const count = (key: string, icon: NeedsIcon, value: { count: number; capped: boolean }, text: (count: number, capped: boolean) => string, unread: string, to: string) => {
+    if (value.count > 0 || value.capped) rows.push({ key, icon, text: value.count > 0 ? text(value.count, value.capped) : unread, to, badge: null })
   }
-  if (needs.formsDue.more) rows.push({ key: 'more-forms', icon: 'forms', text: copy.needs.moreForms, to: links.permissionForms, badge: null })
-  count('join', 'join', needs.joinRequests, copy.needs.join, links.joinRequests)
-  count('withdrawals', 'withdrawal', needs.withdrawalRequests, copy.needs.withdrawals, links.withdrawals)
-  count('connections', 'connection', needs.connectionRequests, copy.needs.connections, links.connectionRequests)
-  count('assistant', 'assistant', needs.assistantRequests, copy.needs.assistant, links.assistantRequests)
-  count('leave', 'notice', needs.wholeTeamLeaveNotices, copy.needs.leaveNotices, links.withdrawals)
-  if (needs.calendarSyncProblems.count > 0) rows.push({ key: 'calendar', icon: 'calendar', text: copy.needs.calendar(needs.calendarSyncProblems.count, needs.calendarSyncProblems.more), to: links.events, badge: null })
+  if (forms.more) rows.push({ key: 'more-forms', icon: 'forms', text: copy.needs.moreForms, to: links.readiness, badge: null })
+  count('signups', 'signup', needs.signupsToApprove, copy.needs.signups, unchecked.signups, links.signupsToApprove)
+  count('join', 'join', needs.joinRequests, copy.needs.join, unchecked.join, links.joinRequests)
+  count('withdrawals', 'withdrawal', needs.withdrawalRequests, copy.needs.withdrawals, unchecked.withdrawals, links.withdrawals)
+  count('connections', 'connection', needs.connectionRequests, copy.needs.connections, unchecked.connections, links.connectionRequests)
+  count('corrections', 'correction', needs.profileCorrections, copy.needs.corrections, unchecked.corrections, links.profileCorrections)
+  count('assistant', 'assistant', needs.assistantRequests, copy.needs.assistant, unchecked.assistant, links.assistantRequests)
+  count('leave', 'notice', needs.wholeTeamLeaveNotices, copy.needs.leaveNotices, unchecked.leaveNotices, links.withdrawals)
+  const sync = needs.calendarSyncProblems
+  count('calendar', 'calendar', { count: sync.count, capped: sync.more }, copy.needs.calendar, unchecked.calendar, links.events)
   if (needs.timeclockCalendarStale) rows.push({ key: 'venomtime-calendar', icon: 'clock', text: copy.needs.venomTimeCalendar, to: links.venomTime, badge: null, external: true })
   // Team money's "failed" state is what says some student accounts need a Coach's review.
   const unknown = money === undefined ? 'loading' : money instanceof Error ? 'error' : null
   if (money !== undefined && !(money instanceof Error) && money.state === 'failed') rows.push({ key: 'money', icon: 'alert', text: copy.needs.moneyAccounts, to: links.money, badge: null })
-  const urgent = urgentCard(plan, summary.signingPaused)
+  const urgent = urgentCard(plan)
   return { urgent, rows, allClear: urgent === null && rows.length === 0 && unknown === null, money: unknown }
 }
 
@@ -185,13 +196,15 @@ export function eventRow(event: ComingUpEvent, now: number, plan: FormsPlan, pau
   const meta = [eventTypeLabel(event.type), formatTime(event.startsAt), event.location, event.repeats ? copy.comingUp.repeats : null].filter((item): item is string => !!item).join(' · ')
   const chips: EventChip[] = [{ key: 'signed', tone: 'calm', text: copy.comingUp.signedUp(event.signedUp), icon: null }]
   const missing = event.forms?.missing ?? 0
-  if (event.forms && missing > 0) chips.push({ key: 'forms', tone: formsChipTone(days, event.eventId, plan), text: copy.comingUp.formsChip(missing, paused), icon: 'forms' })
+  // Paused forms can't be turned in yet, so their chip raises no alarm however close the event is.
+  if (event.forms && missing > 0) chips.push({ key: 'forms', tone: paused ? 'calm' : formsChipTone(days, event.eventId, plan), text: copy.comingUp.formsChip(missing, paused), icon: 'forms' })
   let details: EventDetails | null = null
   if (urgencyOf(days) === 'red') {
     const meter = event.forms && event.forms.total > 0 && !paused ? { pct: percent(event.forms.turnedIn, event.forms.total), label: copy.comingUp.formsMeter(event.forms.turnedIn, event.forms.total) } : null
     const extra: EventChip[] = []
-    if (event.transport.state === 'ready') extra.push({ key: 'drivers', tone: 'success', text: copy.comingUp.driversSet, icon: 'check' })
-    if (event.transport.state === 'open') extra.push({ key: 'seats', tone: 'calm', text: copy.comingUp.seatsNeeded(event.transport.seatsNeeded), icon: 'seats' })
+    const { transport } = event
+    if (transport?.state === 'ready') extra.push({ key: 'drivers', tone: 'success', text: copy.comingUp.driversSet, icon: 'check' })
+    if (transport?.state === 'open') extra.push({ key: 'seats', tone: 'calm', text: transport.seatsNeeded > 0 ? copy.comingUp.seatsNeeded(transport.seatsNeeded) : copy.comingUp.transportNotReady, icon: 'seats' })
     if (event.rooms === 'notFinal') extra.push({ key: 'rooms', tone: 'calm', text: copy.comingUp.roomsNotFinal, icon: 'rooms' })
     const volunteers = event.volunteerSpots ? { text: copy.comingUp.volunteerSpots(event.volunteerSpots.filled, event.volunteerSpots.capacity), to: links.eventVolunteers(event.eventId) } : null
     if (meter || extra.length || volunteers) details = { meter, chips: extra, volunteers }
@@ -306,6 +319,8 @@ export function pinnedRows(pinned: PinnedData, now: number): PinnedRow[] {
 
 export type KeyDateRow = { key: string; label: string; title: string; when: string; to: string }
 
+const KICKOFF_NAME = /kick[\s-]?off/i
+
 /** Kickoff and the next competition, only when their date is known, still ahead and not already one of the Coming up events. */
 export function keyDateRows(keyDates: CoachSummary['keyDates'], comingUp: readonly ComingUpEvent[], now: number): KeyDateRow[] {
   const rows: KeyDateRow[] = []
@@ -313,8 +328,9 @@ export function keyDateRows(keyDates: CoachSummary['keyDates'], comingUp: readon
   if (keyDates.kickoffAt !== null) {
     const kickoffAt = keyDates.kickoffAt
     const days = daysUntil(kickoffAt, now)
-    const sameDay = comingUp.some(event => daysUntil(event.startsAt, kickoffAt) === 0)
-    if (days >= 0 && !sameDay) rows.push({ key: 'kickoff', label: copy.pinned.season, title: copy.pinned.kickoff, when: copy.pinned.keyDateWhen(formatShortDate(kickoffAt), days), to: links.events })
+    const inComingUp = comingUp.some(event => daysUntil(event.startsAt, kickoffAt) === 0 && KICKOFF_NAME.test(event.name))
+    // Events, not Season: the Season page only shows the next season's kickoff.
+    if (days >= 0 && !inComingUp) rows.push({ key: 'kickoff', label: copy.pinned.buildSeason, title: copy.pinned.kickoff, when: copy.pinned.keyDateWhen(formatShortDate(kickoffAt), days), to: links.events })
   }
   const next = keyDates.nextCompetition
   if (next && !listed.has(next.eventId)) rows.push({ key: 'competition', label: copy.pinned.nextCompetition, title: next.name, when: copy.pinned.keyDateWhen(formatShortDate(next.startsAt), daysUntil(next.startsAt, now)), to: links.event(next.eventId) })
@@ -331,7 +347,13 @@ export function reminderRows(reminders: CoachSummary['seasonReminders'], kickoff
   switch (reminders.attendanceRecalc) {
     case 'running': rows.push({ key: 'recalc', icon: 'refresh', title: r.running, detail: r.runningDetail, to: links.attendance }); break
     case 'failed': rows.push({ key: 'recalc', icon: 'refresh', title: r.failed, detail: r.failedDetail(copy.pages.attendance), to: links.attendance }); break
-    case 'uninitialized': rows.push({ key: 'recalc', icon: 'refresh', title: r.recalculate, detail: kickoffAt !== null && daysUntil(kickoffAt, now) >= 0 ? r.before(formatShortDate(kickoffAt)) : null, to: links.attendance }); break
+    case 'uninitialized': {
+      const ahead = kickoffAt !== null && daysUntil(kickoffAt, now) >= 0 ? kickoffAt : null
+      rows.push(ahead === null
+        ? { key: 'recalc', icon: 'refresh', title: r.recalculate, detail: r.on(copy.pages.attendance), to: links.attendance }
+        : { key: 'recalc', icon: 'refresh', title: r.recalculateBeforeKickoff, detail: r.before(formatShortDate(ahead), copy.pages.attendance), to: links.attendance })
+      break
+    }
     case 'complete': break
   }
   const plan = reminders.nextSeasonPlan

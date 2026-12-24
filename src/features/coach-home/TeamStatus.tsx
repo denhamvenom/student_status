@@ -16,8 +16,12 @@ const copy = coachHomeCopy
 /** "Is the team OK?": three linked numbers, each from its own source. */
 export function SummaryRow({ here, money, summary }: { here: Loadable<WhoIsHereData>; money: Loadable<TeamMoneyData>; summary: Loadable<CoachSummary> }) {
   const id = useId()
+  const sources = [here, money, summary]
+  // The cells show "…" or "—"; this says the same thing once, in words.
+  const state = sources.some(source => source instanceof Error) ? copy.states.summary.failed : sources.includes(undefined) ? copy.states.summary.loading : ''
   return <DashboardTile aria-labelledby={id} className="p-0!">
-    <h2 id={id} className="sr-only">{copy.summary.region}</h2>
+    <h2 id={id} tabIndex={-1} className="sr-only">{copy.summary.region}</h2>
+    <p role="status" className="sr-only">{state}</p>
     <div className="grid grid-cols-3 divide-x divide-vs-border-subtle">
       {summaryCells(here, money, summary).map(cell => <Link key={cell.key} to={cell.to} className={cn('flex min-h-[76px] min-w-0 flex-col gap-0.5 p-3 text-vs-text! no-underline! hover:bg-vs-inset hover:no-underline!', focusRing, 'focus-visible:-outline-offset-3!')}>
         <span className="text-[20px] leading-[1.1] font-bold text-vs-heading tabular-nums [overflow-wrap:anywhere]">
@@ -44,8 +48,8 @@ function Here({ data }: { data: WhoIsHereData }) {
 
 export function WhoIsHereNow({ here, onRetry }: { here: Loadable<WhoIsHereData>; onRetry: () => void }) {
   return <Block title={copy.here.title} link={{ to: links.attendance, text: copy.open(copy.pages.attendance) }}>
-    {here === undefined ? <Loading name={copy.names.here} />
-      : here instanceof Error ? <Failed name={copy.names.here} onRetry={onRetry} />
+    {here === undefined ? <Loading text={copy.states.here.loading} />
+      : here instanceof Error ? <Failed heading={copy.here.title} message={copy.states.here.failed} onRetry={onRetry} />
         : <Here data={here} />}
   </Block>
 }
@@ -53,8 +57,8 @@ export function WhoIsHereNow({ here, onRetry }: { here: Loadable<WhoIsHereData>;
 function Money({ money, onRetry }: { money: Loadable<TeamMoneyData>; onRetry: () => void }) {
   const view = moneyView(money)
   switch (view.kind) {
-    case 'loading': return <Loading name={copy.names.money} />
-    case 'error': return <Failed name={copy.names.money} onRetry={onRetry} />
+    case 'loading': return <Loading text={copy.states.money.loading} />
+    case 'error': return <Failed heading={copy.money.title} message={copy.states.money.failed} onRetry={onRetry} />
     // The totals need a Coach's review on Money; asking again would not help.
     case 'failed': return <p className="m-0 text-[13px] text-vs-text">{copy.money.failed}</p>
     case 'updating': return <p className={cn(inset, 'm-0 flex items-start gap-2 p-3 text-[13px] text-vs-text')}><Clock size={16} aria-hidden="true" className="mt-px shrink-0 text-vs-accent-text" />{copy.money.updating}</p>

@@ -8,7 +8,7 @@ import { coachHomeCopy } from '@/copy/coach-home-copy'
 import type { CoachSummary, Loadable, PinnedData } from './contract'
 import { keyDateRows, links, pinnedRows, reminderRows } from './logic'
 import { Block, CreateLink, Empty, Failed, Loading, RowChevron } from './shared'
-import { rowLink, rowList, tiny } from './styles'
+import { rowLink, rowList, small, tiny } from './styles'
 
 const copy = coachHomeCopy
 const title = 'text-[13px] font-semibold text-vs-heading [overflow-wrap:anywhere]'
@@ -34,13 +34,15 @@ function Messages({ pinned, now }: { pinned: PinnedData; now: number }) {
   </>
 }
 
-/** Kickoff and the next competition. The subsection is left out when neither has a date to show. */
-function KeyDates({ summary, now }: { summary: CoachSummary; now: number }) {
+/** Kickoff and the next competition. The subsection is left out when neither has a date to show; a failed lookup says so. */
+function KeyDates({ summary, now }: { summary: CoachSummary | Error; now: number }) {
   const id = useId()
-  const rows = keyDateRows(summary.keyDates, summary.comingUp, now)
-  if (rows.length === 0) return null
+  const rows = summary instanceof Error ? [] : keyDateRows(summary.keyDates, summary.comingUp, now)
+  if (!(summary instanceof Error) && rows.length === 0) return null
+  const heading = <h3 id={id} className={cn(eyebrow, 'mt-1! mb-0! font-sans! text-[11px]! leading-[1.4]! font-semibold! tracking-[0.07em]!')}>{copy.pinned.keyDates}</h3>
+  if (summary instanceof Error) return <>{heading}<p role="status" className={cn(small, 'm-0')}>{copy.pinned.keyDatesFailed}</p></>
   return <>
-    <h3 id={id} className={cn(eyebrow, 'mt-1! mb-0! font-sans! text-[11px]! leading-[1.4]! font-semibold! tracking-[0.07em]!')}>{copy.pinned.keyDates}</h3>
+    {heading}
     <ul aria-labelledby={id} className={rowList}>
       {rows.map(row => <li key={row.key}>
         <Link to={row.to} className={rowLink}>
@@ -55,10 +57,10 @@ function KeyDates({ summary, now }: { summary: CoachSummary; now: number }) {
 
 export function PinnedAndKeyDates({ pinned, summary, now, onRetry }: { pinned: Loadable<PinnedData>; summary: Loadable<CoachSummary>; now: number; onRetry: () => void }) {
   return <Block title={copy.pinned.title}>
-    {pinned === undefined ? <Loading name={copy.names.pinned} />
-      : pinned instanceof Error ? <Failed name={copy.names.pinned} onRetry={onRetry} />
+    {pinned === undefined ? <Loading text={copy.states.pinned.loading} />
+      : pinned instanceof Error ? <Failed heading={copy.pinned.title} message={copy.states.pinned.failed} onRetry={onRetry} />
         : <Messages pinned={pinned} now={now} />}
-    {summary !== undefined && !(summary instanceof Error) && <KeyDates summary={summary} now={now} />}
+    {summary !== undefined && <KeyDates summary={summary} now={now} />}
     <CreateLink to={links.announcements}>{copy.pinned.newAnnouncement}</CreateLink>
   </Block>
 }
@@ -83,8 +85,8 @@ function Reminders({ summary, now }: { summary: CoachSummary; now: number }) {
 export function SeasonReminders({ summary, now, onRetry }: { summary: Loadable<CoachSummary>; now: number; onRetry: () => void }) {
   return <Block title={copy.reminders.title} link={{ to: links.season, text: copy.reminders.seeAll }}>
     <span className="inline-flex min-h-[22px] w-fit items-center gap-1 rounded-full border border-vs-border-subtle bg-vs-inset-raised px-2 text-[12px] font-semibold text-vs-text"><Lock size={14} aria-hidden="true" />{copy.reminders.lock}</span>
-    {summary === undefined ? <Loading name={copy.names.seasonReminders} />
-      : summary instanceof Error ? <Failed name={copy.names.seasonReminders} onRetry={onRetry} />
+    {summary === undefined ? <Loading text={copy.states.seasonReminders.loading} />
+      : summary instanceof Error ? <Failed heading={copy.reminders.title} message={copy.states.seasonReminders.failed} onRetry={onRetry} />
         : <Reminders summary={summary} now={now} />}
   </Block>
 }

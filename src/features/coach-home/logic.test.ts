@@ -46,17 +46,41 @@ describe('the red budget', () => {
   it('ignores events with no forms missing', () => {
     expect(formsPlan([due('done', day(2), 0)], NOW).urgent).toBeNull()
   })
-  it('words the card by event, count and signing state', () => {
+  it('words the card by event and count', () => {
     const one = needsView(summary(), teamMoney(), NOW).urgent
     expect(one?.title).toBe('4 permission forms missing for Robotics Open House (Sat, Dec 19)')
     expect(one?.badge).toBe('In 2 days')
     expect(one?.fact).toBe('18 of 22 permission forms are turned in.')
     const combined = needsView(coachHomeFixtures.twoBlocked.summary, teamMoney(), NOW).urgent
-    expect(combined?.title).toBe('7 permission forms missing for 2 events this week')
+    expect(combined?.title).toBe('7 permission forms missing for 2 events in the next 7 days')
     expect(combined?.fact).toBeNull()
-    const paused = needsView(coachHomeFixtures.paused.summary, teamMoney(), NOW).urgent
-    expect(paused?.title).toBe('4 permission forms not open yet for Robotics Open House (Sat, Dec 19)')
-    expect(paused?.fact).toBeNull()
+  })
+  it('opens Event readiness on the event, the soonest one when two are combined, and names it on the button', () => {
+    expect(needsView(summary(), teamMoney(), NOW).urgent).toMatchObject({ to: `/readiness?event=${openHouse.eventId}`, action: 'See who is missing' })
+    const view = needsView(coachHomeFixtures.twoBlocked.summary, teamMoney(), NOW)
+    expect(view.urgent).toMatchObject({ to: `/readiness?event=${openHouse.eventId}`, action: 'See who is missing for Robotics Open House' })
+    expect(view.rows[0].to).toBe('/readiness?event=fixture_event_Build Season Prep')
+  })
+  it('asks for nothing about forms while signing is paused, at any distance', () => {
+    const data = coachHomeFixtures.twoBlocked.summary
+    const paused = { ...data, signingPaused: true, needsYou: { ...data.needsYou, formsDue: { ...data.needsYou.formsDue, more: true } } }
+    const view = needsView(paused, teamMoney(), NOW)
+    expect(view.urgent).toBeNull()
+    expect(view.rows.filter(row => row.icon === 'forms')).toEqual([])
+    const chips = paused.comingUp.flatMap(event => eventRow(event, NOW, formsPlan(paused.needsYou.formsDue.events, NOW), true).chips).filter(chip => chip.key === 'forms')
+    expect(chips.map(chip => [chip.text, chip.tone])).toEqual([['4 permission forms not open yet', 'calm'], ['3 permission forms not open yet', 'calm']])
+    const calm = coachHomeFixtures.calm.summary
+    const onlyForms = { ...calm, signingPaused: true, needsYou: { ...calm.needsYou, formsDue: { events: summary().needsYou.formsDue.events, more: true } } }
+    expect(needsView(onlyForms, teamMoney(), NOW).allClear).toBe(true)
+  })
+  it('writes one form in the singular and keeps one period between the spoken parts', () => {
+    const one = summary({}, { formsDue: { events: [{ ...due('a', day(2), 1), forms: { missing: 1, turnedIn: 0, total: 1 } }], more: false } })
+    const card = needsView(one, teamMoney(), NOW).urgent
+    expect(card?.fact).toBe('0 of 1 permission form is turned in.')
+    expect(card?.label).not.toContain('..')
+    const event = comingUp('Solo', day(2), { forms: { missing: 1, turnedIn: 0, total: 1 }, volunteerSpots: { filled: 0, capacity: 1 } })
+    const { details } = eventRow(event, NOW, formsPlan([], NOW), false)
+    expect([details?.meter?.label, details?.volunteers?.text]).toEqual(['0 of 1 permission form turned in', '0 of 1 volunteer spot filled'])
   })
 })
 
@@ -70,6 +94,7 @@ describe('Needs you rows', () => {
   })
   it('puts gold forms rows first, with the day badge, and adds the other kinds when they are not zero', () => {
     const view = needsView(coachHomeFixtures.twoBlocked.summary, money.failed, NOW)
+    expect(view.rows.map(row => row.key)).toEqual(['forms-fixture_event_Build Season Prep', 'signups', 'join', 'withdrawals', 'connections', 'corrections', 'assistant', 'leave', 'calendar', 'venomtime-calendar', 'money'])
     expect(view.rows[0]).toMatchObject({ text: '3 permission forms missing for Build Season Prep (Tue, Dec 29)', badge: { tone: 'warning', text: 'In 12 days' } })
     expect(view.rows.map(row => row.text)).toEqual(expect.arrayContaining([
       '100+ join requests to review', '1 Whole Team leave notice to read', 'Team Calendar didn’t update for 2 events', 'VenomTime calendar stopped updating. Open VenomTime to refresh it.', 'Some student money accounts need review',
@@ -82,6 +107,22 @@ describe('Needs you rows', () => {
     expect(needsView(calm, new Error('x'), NOW)).toMatchObject({ allClear: false, money: 'error' })
     expect(needsView(calm, money.failed, NOW).allClear).toBe(false)
   })
+  it.each([
+    ['profileCorrections', '1 profile correction to review', '/adults'],
+    ['signupsToApprove', '1 event sign-up waiting for approval', '/events'],
+  ] as const)('is not caught up when only %s waits', (kind, text, to) => {
+    const calm = coachHomeFixtures.calm.summary
+    const view = needsView({ ...calm, needsYou: { ...calm.needsYou, [kind]: { count: 1, capped: false } } }, teamMoney(), NOW)
+    expect(view).toMatchObject({ allClear: false, rows: [{ text, to }] })
+  })
+  it.each(['joinRequests', 'withdrawalRequests', 'connectionRequests', 'profileCorrections', 'signupsToApprove', 'assistantRequests', 'wholeTeamLeaveNotices', 'calendarSyncProblems'] as const)('is not caught up when %s could not all be checked', kind => {
+    const calm = coachHomeFixtures.calm.summary
+    const unread = kind === 'calendarSyncProblems' ? { count: 0, more: true } : { count: 0, capped: true }
+    const view = needsView({ ...calm, needsYou: { ...calm.needsYou, [kind]: unread } }, teamMoney(), NOW)
+    expect(view.allClear).toBe(false)
+    expect(view.rows).toHaveLength(1)
+    expect(view.rows[0].text).toMatch(/^Some .+ couldn’t be checked here$/)
+  })
   it('takes the money-accounts row from the team money failed state only', () => {
     const calm = coachHomeFixtures.calm.summary
     expect(needsView(calm, money.failed, NOW).rows.map(row => row.key)).toEqual(['money'])
@@ -90,7 +131,7 @@ describe('Needs you rows', () => {
   it('is not caught up when some events could not be listed', () => {
     const calm = coachHomeFixtures.calm.summary
     const view = needsView({ ...calm, needsYou: { ...calm.needsYou, formsDue: { events: [], more: true } } }, teamMoney(), NOW)
-    expect(view).toMatchObject({ allClear: false, rows: [{ key: 'more-forms', to: '/permissions' }] })
+    expect(view).toMatchObject({ allClear: false, rows: [{ key: 'more-forms', to: '/readiness' }] })
   })
   it('bolds the leading count only', () => {
     expect(splitLead('100+ join requests to review')).toEqual({ lead: '100+', rest: ' join requests to review' })
@@ -139,6 +180,10 @@ describe('Coming up rows', () => {
     expect(row.meta).toBe('Team activity · 6:00 PM · Robotics room · Repeats')
     expect(row.details).toBeNull()
   })
+  it('never says "0 more seats" when transport is open for another reason', () => {
+    const banquet = coachHomeFixtures.twoBlocked.summary.comingUp[1]
+    expect(eventRow(banquet, NOW, plan, false).details?.chips).toMatchObject([{ text: 'Transport not ready', tone: 'calm' }])
+  })
   it('names open seats and rooms that are not final, and words forms as not open yet while signing is paused', () => {
     const event = comingUp('Trip', day(3), { transport: { state: 'open', seatsNeeded: 3 }, rooms: 'notFinal', forms: { missing: 2, turnedIn: 1, total: 3 } })
     const row = eventRow(event, NOW, plan, true)
@@ -150,6 +195,12 @@ describe('Coming up rows', () => {
 
 describe('key dates', () => {
   const keyDates = summary().keyDates
+  it('hides kickoff only when a Coming up event that day is the kickoff', () => {
+    const kickoffAt = keyDates.kickoffAt!
+    for (const [name, shown] of [['Kickoff', false], ['Season kick-off breakfast', false], ['Shop cleanup', true]] as const) {
+      expect(keyDateRows(keyDates, [comingUp(name, kickoffAt + 3_600_000 * 9)], NOW).some(row => row.key === 'kickoff')).toBe(shown)
+    }
+  })
   it('skips an event already in Coming up and a kickoff that is already listed', () => {
     const listedRegional = [comingUp('Week 1 Regional', at('2027-03-04T09:00'))]
     expect(keyDateRows(keyDates, listedRegional, NOW).map(row => row.key)).toEqual(['kickoff'])
@@ -219,7 +270,7 @@ describe('team money and the summary row', () => {
     expect(moneyView(coachHomeFixtures.moneyFailed.money).kind).toBe('failed')
   })
   it('builds the three summary cells from their own sources', () => {
-    expect(summaryCells(whoIsHere(14), teamMoney(), summary()).map(cell => `${cell.value} ${cell.label}`)).toEqual(['14 students clocked in', '$3,420 balance due', '11 volunteer spots open'])
+    expect(summaryCells(whoIsHere(14), teamMoney(), summary()).map(cell => `${cell.value} ${cell.label}`)).toEqual(['14 students clocked in', '$3,420 balance due', '7 volunteer spots open'])
     expect(summaryCells(whoIsHere(1), teamMoney(), summary({ volunteerNeeds: { items: [], openSpots: 1, more: false } })).map(cell => cell.label)).toEqual(['student clocked in', 'balance due', 'volunteer spot open'])
     expect(summaryCells(whoIsHere(1), teamMoney(), summary({ volunteerNeeds: { items: [], openSpots: 400, more: true } }))[2].value).toBe('400+')
   })
@@ -251,18 +302,17 @@ describe('season reminders', () => {
   const kickoffAt = at('2027-01-09T00:00')
   const plan = { state: 'reviewing', targetStartDate: '2027-05-01' } as const
   it.each([
-    ['not started, with a plan', { attendanceRecalc: 'uninitialized', nextSeasonPlan: plan }, ['Recalculate attendance before kickoff|Before Sat, Jan 9', 'Review returning students for next season|Starts May 1']],
+    ['not started, with a plan', { attendanceRecalc: 'uninitialized', nextSeasonPlan: plan }, ['Recalculate attendance before kickoff|Before Sat, Jan 9 · On Attendance', 'Review returning students for next season|Starts May 1']],
     ['running', { attendanceRecalc: 'running', nextSeasonPlan: plan }, ['Attendance is recalculating|Check back in a few minutes.', 'Review returning students for next season|Starts May 1']],
-    ['failed, with no plan', { attendanceRecalc: 'failed', nextSeasonPlan: null }, ['Attendance recalculation didn’t finish|Open Attendance to try again', 'Plan next season|']],
+    ['failed, with no plan', { attendanceRecalc: 'failed', nextSeasonPlan: null }, ['Attendance recalculation didn’t finish|Open Attendance, then More options, to try again', 'Plan next season|']],
     ['complete, with no plan', { attendanceRecalc: 'complete', nextSeasonPlan: null }, ['Plan next season|']],
     ['complete, plan finished', { attendanceRecalc: 'complete', nextSeasonPlan: { state: 'complete', targetStartDate: '2027-05-01' } }, []],
   ] as const)('%s', (_name, reminders, expected) => {
     expect(reminderRows(reminders, kickoffAt, NOW).map(row => `${row.title}|${row.detail ?? ''}`)).toEqual(expected)
   })
-  it('drops the date from the recalculate row when the kickoff is unknown or past', () => {
+  it('stops saying "before kickoff" when the kickoff is unknown or past', () => {
     const reminders = { attendanceRecalc: 'uninitialized', nextSeasonPlan: null } as const
-    expect(reminderRows(reminders, null, NOW)[0].detail).toBeNull()
-    expect(reminderRows(reminders, day(-2), NOW)[0].detail).toBeNull()
+    for (const kickoff of [null, day(-2)]) expect(reminderRows(reminders, kickoff, NOW)[0]).toMatchObject({ title: 'Recalculate attendance', detail: 'On Attendance' })
   })
 })
 

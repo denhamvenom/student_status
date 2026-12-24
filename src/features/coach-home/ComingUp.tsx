@@ -58,15 +58,18 @@ function Event({ row }: { row: EventRow }) {
 }
 
 function Events({ summary, now }: { summary: CoachSummary; now: number }) {
-  if (summary.comingUp.length === 0) return <Empty>{copy.comingUp.empty}</Empty>
   const plan = formsPlan(summary.needsYou.formsDue.events, now)
-  return <ul className={rowList}>{summary.comingUp.map(event => <Event key={event.eventId} row={eventRow(event, now, plan, summary.signingPaused)} />)}</ul>
+  return <>
+    {summary.comingUp.length === 0 ? <Empty>{copy.comingUp.empty}</Empty>
+      : <ul className={rowList}>{summary.comingUp.map(event => <Event key={event.eventId} row={eventRow(event, now, plan, summary.signingPaused)} />)}</ul>}
+    {summary.truncated && <p className={cn(small, 'm-0')}>{copy.comingUp.truncated}</p>}
+  </>
 }
 
 export function ComingUp({ summary, now, onRetry }: { summary: Loadable<CoachSummary>; now: number; onRetry: () => void }) {
   return <Block title={copy.comingUp.title} link={{ to: links.events, text: copy.comingUp.seeAll }} className="lg:p-5">
-    {summary === undefined ? <Loading name={copy.names.comingUp} />
-      : summary instanceof Error ? <Failed name={copy.names.comingUp} onRetry={onRetry} />
+    {summary === undefined ? <Loading text={copy.states.comingUp.loading} />
+      : summary instanceof Error ? <Failed heading={copy.comingUp.title} message={copy.states.comingUp.failed} onRetry={onRetry} />
         : <Events summary={summary} now={now} />}
     <CreateLink to={links.newEvent}>{copy.comingUp.newEvent}</CreateLink>
   </Block>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { menu, staysOnCurrentGroup } from './navigation-copy'
+import { activePathFor, menu, staysOnCurrentGroup } from './navigation-copy'
 import { primaryPaths } from '../AppShell'
 import { phoneLabel } from './ui-copy'
 
@@ -34,7 +34,7 @@ describe('staff navigation', () => {
     ['coach', '/team', ['/'], false],
     ['coach', '/team/synthetic-student', ['/'], false],
     ['coach', '/team', ['/team', '/enroll', '/attendance', '/reports'], true],
-    ['coach', '/team/synthetic-student', ['/team', '/enroll', '/attendance', '/reports'], true],
+    ['coach', '/team/synthetic-student', ['/team', '/enroll', '/attendance', '/reports'], false],
     ['coach', '/', ['/'], true],
     ['travelLead', '/team', ['/', '/enroll', '/attendance', '/reports'], true],
     ['travelLead', '/team/synthetic-student', ['/', '/enroll', '/attendance', '/reports'], true],
@@ -54,5 +54,22 @@ describe('staff navigation', () => {
   ])('%s phone bar order and labels', (role, paths, labels) => {
     expect(primaryPaths[role]).toEqual(paths)
     expect(paths.map((_, index) => phoneLabel(role, index, ''))).toEqual(labels)
+  })
+
+  it.each([
+    ['coach', '/', '/'],
+    ['coach', '/team', '/team'],
+    ['coach', '/team/abc', '/team'],
+    ['coach', '/events/abc', '/events'],
+    ['travelLead', '/team', '/team'],
+    ['travelLead', '/team/abc', '/team/abc'],
+    ['mentor', '/team', '/team'],
+    ['mentor', '/team/abc', '/team/abc'],
+    ['parent', '/team', '/team'],
+    ['parent', '/team/abc', '/team/abc'],
+    ['student', '/team', '/team'],
+    ['student', '/team/abc', '/team/abc'],
+  ])('marks the current menu path for a %s at %s: %s', (role, pathname, expected) => {
+    expect(activePathFor(pathname, role)).toBe(expected)
   })
 })

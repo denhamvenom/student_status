@@ -7,7 +7,7 @@ export type CoachSummary = FunctionReturnType<typeof api.coachHome.summary>
 type WhoIsHereReturn = FunctionReturnType<typeof api.coachHome.whoIsHere>
 
 /**
- * coachHome.whoIsHere: students clocked in now, team-wide, with at most six short names. `firstClockInAt` is null when nobody is
+ * coachHome.whoIsHere: students clocked in now, team-wide, with at most five short names. `firstClockInAt` is null when nobody is
  * clocked in (the server's validator says so; the type read from its handler does not).
  */
 export type WhoIsHereData = Omit<WhoIsHereReturn, 'firstClockInAt'> & { firstClockInAt: number | null }

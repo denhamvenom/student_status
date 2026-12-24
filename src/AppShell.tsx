@@ -2,7 +2,7 @@ import { RoleSwitchButton, RoleSwitchContext } from "./RoleChoice"
 import { userFacingError } from '@/lib/error-message'
 import { observeStickyHeader } from './lib/sticky-header'
 import { phoneLabel, uiCopy } from './lib/ui-copy'
-import { menu, navigationCopy, staysOnCurrentGroup } from './lib/navigation-copy'
+import { activePathFor, menu, navigationCopy, staysOnCurrentGroup } from './lib/navigation-copy'
 import { useContext, useState, useRef, useLayoutEffect, type ReactNode } from 'react'
 import { useMutation } from 'convex/react'
 import { Link, useLocation } from 'react-router'
@@ -44,7 +44,7 @@ export function AppShell({ children, viewer, familyContext, role = "coach", prof
   const [more, setMore] = useState(false)
   const openRoleChoice = useContext(RoleSwitchContext)
   const { pathname } = useLocation()
-  const activePath = pathname === '/attendance/report' ? '/attendance' : pathname.startsWith('/volunteer-lists') ? '/volunteer-lists' : pathname.startsWith('/events/archive') ? '/events/archive' : role === 'mentor' && pathname.startsWith('/events/') ? (pathname === '/events/new' ? pathname : '/') : pathname.startsWith('/events/') ? '/events' : role !== 'coach' && (pathname === '/team' || pathname.startsWith('/team/')) ? '/' : pathname
+  const activePath = activePathFor(pathname, role)
   const [previousPath, setPreviousPath] = useState(pathname)
   if (previousPath !== pathname) { setPreviousPath(pathname); setMore(false) }
   const [themeError, setThemeError] = useState('')

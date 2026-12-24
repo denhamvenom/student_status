@@ -31,15 +31,15 @@ function Row({ row }: { row: VolunteerRow }) {
 
 function Needs({ summary, now }: { summary: CoachSummary; now: number }) {
   const { items, more } = summary.volunteerNeeds
-  // "Every spot is full" only when every spot was read.
-  if (items.length === 0) return <Empty>{more ? copy.volunteers.more : copy.volunteers.empty}</Empty>
+  // "No open spots" only when every spot was read.
+  if (items.length === 0) return <Empty>{more ? copy.volunteers.unchecked : copy.volunteers.empty}</Empty>
   return <ul className={rowList}>{items.map(item => <Row key={item.jobId} row={volunteerRow(item, now)} />)}</ul>
 }
 
 export function VolunteerNeeds({ summary, now, onRetry }: { summary: Loadable<CoachSummary>; now: number; onRetry: () => void }) {
   return <Block title={copy.volunteers.title} link={{ to: links.openSpots, text: copy.volunteers.seeAll }} className="lg:p-5">
-    {summary === undefined ? <Loading name={copy.names.volunteers} />
-      : summary instanceof Error ? <Failed name={copy.names.volunteers} onRetry={onRetry} />
+    {summary === undefined ? <Loading text={copy.states.volunteers.loading} />
+      : summary instanceof Error ? <Failed heading={copy.volunteers.title} message={copy.states.volunteers.failed} onRetry={onRetry} />
         : <Needs summary={summary} now={now} />}
     <CreateLink to={links.newVolunteerList}>{copy.volunteers.newList}</CreateLink>
   </Block>

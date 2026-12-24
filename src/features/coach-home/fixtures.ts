@@ -30,8 +30,10 @@ export const openHouse = comingUp('Robotics Open House', at('2026-12-19T10:00'),
 })
 const openHouseDue = { eventId: openHouse.eventId, name: openHouse.name, startsAt: openHouse.startsAt, forms: openHouseForms }
 const teamMeeting = comingUp('Team Meeting', at('2026-12-22T18:00'), { location: 'Robotics room', repeats: true, signedUp: 31 })
-const carWash = comingUp('Winter Car Wash', at('2027-01-02T09:00'), { type: 'Fundraiser', signedUp: 12 })
-const kickoff = comingUp('Kickoff', at('2027-01-09T09:00'), { signedUp: 35 })
+/** Events more than 7 days away carry no transport, room or volunteer facts. */
+const far = { transport: null, rooms: null, volunteerSpots: null }
+const carWash = comingUp('Winter Car Wash', at('2027-01-02T09:00'), { ...far, type: 'Fundraiser', signedUp: 12 })
+const kickoff = comingUp('Kickoff', at('2027-01-09T09:00'), { ...far, signedUp: 35 })
 
 const volunteers: VolunteerItem[] = [
   { kind: 'list', jobId: jobId('greeters'), eventId: null, name: 'Open House greeters', eventName: null, filled: 3, capacity: 4, nextSpotStartsAt: at('2026-12-19T09:30') },
@@ -42,14 +44,15 @@ const volunteers: VolunteerItem[] = [
 export function summary(overrides: Partial<CoachSummary> = {}, needs: Partial<CoachSummary['needsYou']> = {}): CoachSummary {
   const needsYou: CoachSummary['needsYou'] = {
     joinRequests: { count: 2, capped: false }, withdrawalRequests: { count: 1, capped: false }, wholeTeamLeaveNotices: none,
-    connectionRequests: { count: 3, capped: false }, assistantRequests: { count: 1, capped: false },
+    connectionRequests: { count: 3, capped: false }, assistantRequests: { count: 1, capped: false }, profileCorrections: none, signupsToApprove: none,
     calendarSyncProblems: { count: 0, more: false }, timeclockCalendarStale: false,
     formsDue: { events: [openHouseDue], more: false },
     ...needs,
   }
   return {
     needsYou, comingUp: [openHouse, teamMeeting, carWash, kickoff], signingPaused: false,
-    volunteerNeeds: { items: volunteers, openSpots: 11, more: false },
+    // Open spots counts open time slots, so it is not the number of places left in the rows.
+    volunteerNeeds: { items: volunteers, openSpots: 7, more: false },
     keyDates: { kickoffAt: at('2027-01-09T00:00'), nextCompetition: { eventId: eventId('Week 1 Regional'), name: 'Week 1 Regional', startsAt: at('2027-03-04T09:00') } },
     seasonReminders: { attendanceRecalc: 'uninitialized', nextSeasonPlan: { state: 'reviewing', targetStartDate: '2027-05-01' } },
     truncated: false, nextChangeAt: NEXT_CHANGE_AT,
@@ -58,7 +61,7 @@ export function summary(overrides: Partial<CoachSummary> = {}, needs: Partial<Co
 }
 
 export function whoIsHere(count: number, names: string[] = ['Avery P.', 'Jordan K.', 'Maya R.', 'Sam L.', 'Devin T.', 'Riley B.'], truncated = false): WhoIsHereData {
-  return { count, firstClockInAt: count === 0 ? null : at('2026-12-17T15:05'), students: names.slice(0, Math.min(count, 6)).map((displayName, i) => ({ displayName, clockedInAt: at('2026-12-17T15:05') + i * 60_000 })), truncated, nextChangeAt: NEXT_CHANGE_AT }
+  return { count, firstClockInAt: count === 0 ? null : at('2026-12-17T15:05'), students: names.slice(0, Math.min(count, 5)).map(displayName => ({ displayName })), truncated, nextChangeAt: NEXT_CHANGE_AT }
 }
 
 export function teamMoney(overrides: Partial<Extract<TeamMoneyData, { state: 'ready' }>['finance']> = {}): TeamMoneyData {
@@ -95,9 +98,10 @@ export const coachHomeFixtures = {
   busy: { ...base, summary: summary() },
   twoBlocked: {
     ...base,
-    summary: summary({ comingUp: [openHouse, comingUp('Winter Banquet', second.startsAt, { signedUp: 23, forms: second.forms }), kickoff], volunteerNeeds: { items: [{ ...volunteers[1], filled: 3 }, volunteers[2]], openSpots: 12, more: false } }, {
+    summary: summary({ comingUp: [openHouse, comingUp('Winter Banquet', second.startsAt, { signedUp: 23, forms: second.forms, transport: { state: 'open', seatsNeeded: 0 } }), kickoff], volunteerNeeds: { items: [{ ...volunteers[1], filled: 3 }, volunteers[2]], openSpots: 9, more: false } }, {
       formsDue: { events: [openHouseDue, second, gold], more: false },
       calendarSyncProblems: { count: 2, more: false }, timeclockCalendarStale: true, wholeTeamLeaveNotices: { count: 1, capped: false }, joinRequests: { count: 100, capped: true },
+      signupsToApprove: { count: 2, capped: false }, profileCorrections: { count: 1, capped: false },
     }),
   },
   paused: { ...base, summary: summary({ signingPaused: true }) },

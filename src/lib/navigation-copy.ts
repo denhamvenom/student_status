@@ -31,8 +31,19 @@ export const menu: Record<string, [string, string][]> = {
   mentor: [[n.myProfile,'/'],[n.invitations,'/invited'],[n.teamReport,'/report'],[n.settings,'/settings']],
 }
 
+/** The menu path marked as current. Only a Coach has a Team page at '/team', so only their student records belong to it. */
+export function activePathFor(pathname: string, role: string): string {
+  if (pathname === '/attendance/report') return '/attendance'
+  if (pathname.startsWith('/volunteer-lists')) return '/volunteer-lists'
+  if (pathname.startsWith('/events/archive')) return '/events/archive'
+  if (role === 'mentor' && pathname.startsWith('/events/')) return pathname === '/events/new' ? pathname : '/'
+  if (pathname.startsWith('/events/')) return '/events'
+  if (role === 'coach' && pathname.startsWith('/team/')) return '/team'
+  return pathname
+}
+
 // A Coach's Home is its own page at '/', and the roster lives at '/team'. Everyone else keeps '/team' inside '/'.
 export function staysOnCurrentGroup(pathname: string, groupPaths: readonly string[], role?: string): boolean {
   const teamIsHome = role !== 'coach'
-  return groupPaths.some(path => pathname === path || (path === '/events' && pathname.startsWith('/events/')) || (path === '/team' && pathname.startsWith('/team/')) || (teamIsHome && path === '/' && (pathname === '/team' || pathname.startsWith('/team/'))))
+  return groupPaths.some(path => pathname === path || (path === '/events' && pathname.startsWith('/events/')) || (teamIsHome && path === '/' && (pathname === '/team' || pathname.startsWith('/team/'))))
 }

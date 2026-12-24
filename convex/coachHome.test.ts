@@ -197,6 +197,48 @@ describe("Needs you counts", () => {
     expect((await f.summary()).needsYou.assistantRequests).toEqual({ count: 1, capped: false });
   });
 
+  it("counts profile corrections as the old Coach page did: pending, this season, active students", async () => {
+    const f = await fixture();
+    const student = await f.add.student(), inactive = await f.add.student({ legalName: "Gone Student", active: false }), old = await f.add.student({ legalName: "Old Student", seasonId: f.oldSeason });
+    await f.t.run(async ctx => {
+      const correction = (studentId: Id<"students">, over: Partial<Doc<"profileCorrectionRequests">> = {}) => ctx.db.insert("profileCorrectionRequests", { seasonId: f.season, studentId, field: "legalName", requestedBy: f.people.parent.user, requestedAt: 1, note: "Synthetic", status: "pending", ...over });
+      await correction(student);
+      await correction(student, { field: "roomCategory" });
+      await correction(student, { status: "approved" });
+      await correction(student, { status: "denied" });
+      await correction(inactive);
+      await correction(old);
+      await correction(old, { seasonId: f.oldSeason });
+    });
+    expect(await f.coach.query(api.workflowSummaries.profileCorrections, {})).toEqual({ count: 2, more: false });
+    expect((await f.summary()).needsYou.profileCorrections).toEqual({ count: 2, capped: false });
+  });
+
+  it("counts sign-ups waiting for approval on the events the Events list shows, events under way included", async () => {
+    const f = await fixture();
+    const student = await f.add.student();
+    const listed = [await f.add.event({ signupMode: "approval" }), await f.add.event({ startsAt: NOW + 90 * DAY }), await f.add.event({ name: "Under way", startsAt: NOW - HOUR })];
+    for (const event of listed) await f.add.signUp(event, student, { status: "pending" });
+    for (const status of ["confirmed", "waitlist", "withdrawn"] as const) await f.add.signUp(listed[0], await f.add.student({ legalName: `Student ${status}` }), { status });
+    for (const over of [{ cancelled: true }, { cancelled: true, startsAt: NOW - HOUR }, { archived: true }, { archived: true, startsAt: NOW - HOUR }, { seasonId: f.oldSeason }]) await f.add.signUp(await f.add.event(over), student, { status: "pending" });
+    const list = await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: listed });
+    expect(list.reduce((sum, row) => sum + row.count, 0)).toBe(3);
+    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 3, capped: false });
+  });
+
+  it.each([
+    ["exactly 100 waiting", 100, 1, { count: 100, capped: false }],
+    ["more than 100 waiting, over two events", 101, 1, { count: 100, capped: true }],
+    ["more events than are read", 1, 151, { count: 1, capped: true }],
+  ])("sign-ups to approve: %s", async (_name, waiting, events, expected) => {
+    const f = await fixture();
+    const first = await f.add.event({ startsAt: NOW + HOUR }), second = await f.add.event({ startsAt: NOW + 2 * HOUR });
+    const student = await f.add.student();
+    await f.add.many(waiting, (ctx, i) => ctx.db.insert("participants", { eventId: i % 2 ? second : first, studentId: student, status: "pending", createdAt: 1, updatedAt: 1 }));
+    for (let i = 2; i < events; i++) await f.add.event({ startsAt: NOW + (i + 1) * HOUR });
+    expect((await f.summary()).needsYou.signupsToApprove).toEqual(expected);
+  });
+
   it("counts Team Calendar problems as the staff alert lists them, and none while Calendar writes are off", async () => {
     const f = await fixture();
     const linked = { calendarChoice: "create", calendarSyncState: "failed" } as const;
@@ -365,6 +407,23 @@ describe("Coming up", () => {
     expect(await f.coach.query(api.volunteerStaff.eventCounts, { eventIds: [event, plain] })).toEqual([{ eventId: event, filled: 3, capacity: 6 }]);
     expect((await f.summary()).comingUp.map(row => row.volunteerSpots)).toEqual([{ filled: 3, capacity: 6 }, null]);
   });
+
+  // Day 7 is Thursday, December 24 in Chicago (UTC-6).
+  it.each([
+    ["day 7, late in the evening", "2026-12-25T05:30:00Z", { transport: { state: "ready" }, rooms: "final", volunteerSpots: { filled: 1, capacity: 4 } }],
+    ["day 8, at midnight", "2026-12-25T06:00:00Z", { transport: null, rooms: null, volunteerSpots: null }],
+  ])("transport, rooms and volunteer places on %s", async (_name, startsAt, details) => {
+    const f = await fixture();
+    const event = await f.add.event({ startsAt: Date.parse(startsAt), travel: "School Bus", busSeats: 9, overnight: true, roomingEnabled: true, permissionRequired: true });
+    const [student] = await f.add.crowd(event, 1);
+    await f.t.run(async ctx => {
+      const groupId = await ctx.db.insert("roomGroups", { eventId: event, category: "Girls", name: "Room", finalized: true, needsReview: false, adultFifthException: false, createdBy: f.people.coach.user });
+      await ctx.db.insert("roomMemberships", { eventId: event, groupId, studentId: student, joinedAt: 1 });
+    });
+    await f.add.slot(await f.add.job("Snacks", { eventId: event }), undefined, 1, 4, { eventId: event });
+    // Sign-ups and forms are given for every listed event.
+    expect((await f.summary()).comingUp).toEqual([expect.objectContaining({ signedUp: 1, forms: { missing: 1, turnedIn: 0, total: 1 }, ...details })]);
+  });
 });
 
 describe("Volunteer needs", () => {
@@ -426,7 +485,7 @@ describe("Key dates and season reminders", () => {
 });
 
 describe("Who's here now", () => {
-  it("lists six short names, earliest first, with the full count, and leaves out everyone not here", async () => {
+  it("lists five short names, earliest first and without times, with the full count, and leaves out everyone not here", async () => {
     const f = await fixture();
     const open = await f.add.session(NOW + 2 * HOUR), second = await f.add.session(NOW + 3 * HOUR);
     const over = await f.add.session(NOW - MINUTE), closed = await f.add.session(NOW + HOUR, { state: "closed" });
@@ -442,7 +501,7 @@ describe("Who's here now", () => {
     await f.add.clockIn(closed, await f.add.student({ legalName: "Session Closed" }), NOW - 2 * HOUR);
     const result = await f.here();
     expect(result).toMatchObject({ count: 7, firstClockInAt: NOW - HOUR, truncated: false });
-    expect(result.students.map(student => student.displayName)).toEqual(["Avery P.", "Blake R.", "Mary S.", "Drew D.", "Emery", "Finley U."]);
+    expect(result.students).toEqual([{ displayName: "Avery P." }, { displayName: "Blake R." }, { displayName: "Mary S." }, { displayName: "Drew D." }, { displayName: "Emery" }]);
     expect(JSON.stringify(result)).not.toMatch(/Parkerson|Quillan|Rowntree|Sandoval|Tillman|Cruzado|Underhill|Vandermeer/);
   });
 
@@ -534,7 +593,7 @@ it("returns no contact details, addresses, health answers, full names or money",
   await f.add.clockIn(await f.add.session(NOW + HOUR), student, NOW - HOUR);
   const summary = await f.summary(), here = await f.here();
   expect(summary).toMatchObject({ needsYou: { joinRequests: { count: 1 }, withdrawalRequests: { count: 1 }, wholeTeamLeaveNotices: { count: 1 }, assistantRequests: { count: 1 } } });
-  expect(here.students).toEqual([{ displayName: "Avery P.", clockedInAt: NOW - HOUR }]);
+  expect(here.students).toEqual([{ displayName: "Avery P." }]);
   expect(JSON.stringify([summary, here])).not.toMatch(/@|555-|Parkerson|Guardian|Emergency|Driver|Requester|peanut|inhaler|98765|allerg|medication|phone|email|address|cents/i);
 });
 

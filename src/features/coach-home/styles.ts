@@ -3,8 +3,8 @@ import { focusRing, inset } from '@/components/dashboard/styles'
 
 /* Global h1-h4, a and p rules are unlayered and beat Tailwind utilities, so those properties carry "!". */
 
-/** A block's h2. */
-export const blockTitle = 'm-0! font-sans! text-[17px]! leading-[1.25]! font-semibold! tracking-normal! text-vs-heading!'
+/** A block's h2. It can take focus after "Try again". */
+export const blockTitle = cn('m-0! rounded-sm font-sans! text-[17px]! leading-[1.25]! font-semibold! tracking-normal! text-vs-heading!', focusRing)
 
 /** "See all events ›" at the end of a heading row. */
 export const headingLink = cn('inline-flex min-h-11 shrink-0 items-center gap-0.5 rounded-lg text-[13px] font-semibold! text-vs-accent-text! no-underline! hover:underline!', focusRing)

@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import { Link } from 'react-router'
-import { CalendarX, Check, ChevronRight, CircleAlert, Clock, FileText, Link2, Megaphone, Sparkles, UserMinus, UserPlus } from 'lucide-react'
+import { CalendarX, Check, ChevronRight, CircleAlert, ClipboardCheck, Clock, FileText, Link2, Megaphone, PencilLine, Sparkles, UserMinus, UserPlus } from 'lucide-react'
 import { cn } from 'cn'
 import { DashboardTile } from '@/components/dashboard/DashboardTile'
 import { StatusBadge } from '@/components/dashboard/StatusBadge'
@@ -14,21 +14,21 @@ import { blockTitle, rowLink, rowList } from './styles'
 const copy = coachHomeCopy
 
 const icons: Record<NeedsIcon, typeof UserPlus> = {
-  join: UserPlus, withdrawal: UserMinus, connection: Link2, assistant: Sparkles, notice: Megaphone, calendar: CalendarX, clock: Clock, alert: CircleAlert, forms: FileText,
+  join: UserPlus, withdrawal: UserMinus, connection: Link2, signup: ClipboardCheck, correction: PencilLine, assistant: Sparkles, notice: Megaphone, calendar: CalendarX, clock: Clock, alert: CircleAlert, forms: FileText,
 }
 
 /** The one red card: the whole card is one link, and its action only looks like a button. */
 function Urgent({ card }: { card: UrgentCard }) {
   const lead = splitLead(card.title)
-  return <Link to={card.to} aria-label={card.label} className={cn('flex min-h-11 flex-col gap-2 rounded-inset border border-vs-urgent-border bg-vs-urgent-soft p-4 text-vs-text! no-underline! hover:no-underline!', focusRing)}>
+  return <Link to={card.to} aria-label={card.label} className={cn('flex min-h-11 flex-col gap-2 rounded-inset border border-vs-urgent-border bg-vs-urgent-soft p-4 text-vs-text! no-underline! hover:no-underline!', focusRing, 'min-[1180px]:self-start')}>
     <StatusBadge tone="urgent"><Clock size={14} aria-hidden="true" />{card.badge}</StatusBadge>
     <span className="flex items-start gap-3">
       {lead && <span className="text-[34px] leading-none font-bold text-vs-urgent tabular-nums">{lead.lead}</span>}
       <span className="min-w-0 text-[17px] leading-[1.3] font-semibold text-balance text-vs-heading [overflow-wrap:anywhere]">{lead ? lead.rest.trim() : card.title}</span>
     </span>
     {card.fact && <span className="text-[13px] font-normal text-vs-text tabular-nums">{card.fact}</span>}
-    <span className="mt-auto inline-flex min-h-11 items-center justify-center gap-1 self-stretch rounded-[10px] border border-vs-urgent bg-vs-card px-4 text-[13px] font-bold text-vs-urgent lg:self-start">
-      {card.action}<ChevronRight size={18} aria-hidden="true" />
+    <span className="mt-auto inline-flex min-h-11 items-center justify-center gap-1 self-stretch rounded-[10px] border border-vs-urgent bg-vs-card px-4 py-2 text-center text-[13px] font-bold text-vs-urgent [overflow-wrap:anywhere] lg:self-start">
+      {card.action}<ChevronRight size={18} aria-hidden="true" className="shrink-0" />
     </span>
   </Link>
 }
@@ -55,8 +55,8 @@ export function NeedsYou({ summary, money, now, onRetry, onRetryMoney }: {
   const id = useId()
   const view = summary === undefined || summary instanceof Error ? null : needsView(summary, money, now)
   let body
-  if (summary === undefined) body = <Loading name={copy.names.needs} />
-  else if (!view) body = <Failed name={copy.names.needs} onRetry={onRetry} />
+  if (summary === undefined) body = <Loading text={copy.states.needs.loading} />
+  else if (!view) body = <Failed heading={copy.needs.title} message={copy.states.needs.failed} urgent onRetry={onRetry} />
   else if (view.urgent || view.rows.length > 0) {
     body = <div className={cn('flex flex-col gap-3', view.urgent && view.rows.length > 0 && 'min-[1180px]:grid min-[1180px]:grid-cols-2 min-[1180px]:gap-4')}>
       {view.urgent && <Urgent card={view.urgent} />}
@@ -69,10 +69,10 @@ export function NeedsYou({ summary, money, now, onRetry, onRetryMoney }: {
     </p>
   } else {
     // Nothing is waiting in the summary, but team money can't be checked yet, so nothing is called caught up.
-    body = view.money === 'error' ? <Failed name={copy.names.money} onRetry={onRetryMoney} /> : <Loading name={copy.names.money} />
+    body = view.money === 'error' ? <Failed heading={copy.needs.title} message={copy.states.money.failed} urgent onRetry={onRetryMoney} /> : <Loading text={copy.states.needs.loading} />
   }
   return <DashboardTile surface="hero" aria-labelledby={id} className="gap-3">
-    <h2 id={id} className={blockTitle}>{copy.needs.title}</h2>
+    <h2 id={id} tabIndex={-1} className={blockTitle}>{copy.needs.title}</h2>
     {body}
   </DashboardTile>
 }
