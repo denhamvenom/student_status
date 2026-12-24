@@ -433,6 +433,8 @@ body:has(.update-bar) .content { padding-bottom: 180px; }
 @media (min-width: 1200px) {
   .lib-layout { grid-template-columns: 216px minmax(0, 1fr); gap: 32px; }
   .lib-folders { flex-direction: column; flex-wrap: nowrap; gap: 2px; max-height: max(240px, 100vh - 240px); overflow-y: auto; margin: -4px; padding: 4px; }
+  /* Below the top bar, in view while the pictures scroll. A list longer than the window scrolls by itself. */
+  .lib-side { position: sticky; top: 84px; }
   .lib-folders .fchip { flex: none; height: auto; min-height: var(--ctl); justify-content: flex-start; padding: 8px 12px; border: 0; border-radius: var(--r); background: transparent; font-size: var(--fs-sm); text-align: left; overflow-wrap: anywhere; }
   .lib-folders .fchip:hover { background: var(--hover); }
   .lib-folders .fchip[aria-pressed="true"] { background: var(--accent-tint); }
@@ -502,7 +504,7 @@ body:has(.selbar) .fab { display: none; }
 .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface2); }
 .seg button { min-height: 34px; padding: 0 14px; border: 0; border-radius: 7px; background: none; color: var(--muted); font-size: 13px; font-weight: 500; white-space: nowrap; }
 .seg button:hover { color: var(--text); }
-.seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(16, 16, 20, .14); }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: 0 1px 2px rgba(16, 16, 20, .14); }
 [data-theme="dark"] .seg button[aria-pressed="true"] { background: var(--line2); }
 .np { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 40px; align-items: start; }
 .np-form { min-width: 0; }
@@ -573,7 +575,8 @@ body:has(.selbar) .fab { display: none; }
 .np-tile-failed .np-tile-pic { border-color: var(--c-failed); }
 /* The controls sit under the picture, not on it: nothing covers the photo. */
 .np-tile-tools { display: flex; justify-content: space-between; min-height: 40px; }
-.np-tile-tools:not(:has(.np-grip)) { justify-content: flex-end; }
+.np-tile-tools .np-tile-name { flex: 1; min-width: 0; align-self: center; }
+.np-tile-tools .np-tile-remove { flex: none; }
 .np-grip, .np-tile-remove, .np-tile-menu summary { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: var(--r); background: none; color: var(--muted); }
 .np-grip:hover, .np-tile-remove:hover, .np-tile-menu summary:hover { background: var(--hover); color: var(--text); }
 .np-grip { cursor: grab; touch-action: none; }
@@ -664,6 +667,7 @@ body:has(.selbar) .fab { display: none; }
 /* The library in a dialog has less room than on its own screen: folders stay above the files, and the buttons stay in view. */
 dialog.modal:has(.np-pick) { width: min(960px, calc(100% - 32px)); }
 .np-pick .lib-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.np-pick .lib-side { position: static; min-width: 0; }
 .np-pick .lib-folders { flex-flow: row nowrap; gap: 8px; max-height: none; overflow: auto hidden; }
 .np-pick .lib-folders .fchip { flex: none; height: var(--ctl-sm); min-height: var(--ctl-sm); padding: 0 12px; border: 1px solid var(--line2); border-radius: 99px; font-size: 13px; white-space: nowrap; }
 .np-pick .lib-folders .fchip[aria-pressed="true"] { border-color: var(--accent); }

@@ -12,11 +12,12 @@ import { LibraryBrowser } from "../library/LibraryBrowser";
 import { centralWords } from "../myPosts";
 import { lengthInWords } from "../mediaLibrary";
 import { ScreenBoundary } from "../ScreenBoundary";
+import type { useToasts } from "../Toasts";
 import { useNow } from "../useNow";
 import { compose as copy } from "./copy";
 import { coverOf, coverTimes, dayCountOf, stageOf, wasCropped, type PostFile } from "./files";
 import { maxFiles, plannedOf, type Words } from "./post";
-import type { Session } from "./session";
+import type { Removal, Session } from "./session";
 import { useVideo, type VideoAddresses } from "./video";
 
 // The photos and videos of the post: adding them from the team library, where each one is, their order, and a Reel's cover.
@@ -158,9 +159,9 @@ function Strip({ files, type, session, onRemove }: { files: readonly PostFile[];
                 ) : null}
                 {many
                   ? <TileMenu name={name} first={at === 0} last={at === files.length - 1} onMove={by => move(file, at + by)} onRemove={() => onRemove(file)} />
-                  : <button type="button" className="np-tile-remove" aria-label={copy.file.removeNamed(name)} title={copy.file.removeNamed(name)} onClick={() => onRemove(file)}><Trash2 aria-hidden="true" strokeWidth={1.75} /></button>}
+                  : <><span className="np-tile-name">{name}</span><button type="button" className="np-tile-remove" aria-label={copy.file.removeNamed(name)} title={copy.file.removeNamed(name)} onClick={() => onRemove(file)}><Trash2 aria-hidden="true" strokeWidth={1.75} /></button></>}
               </div>
-              <span className="np-tile-name">{name}</span>
+              {many ? <span className="np-tile-name">{name}</span> : null}
               <DayCount file={file} words={words} />
               {stage.at === "failed" ? (
                 <>
@@ -213,7 +214,8 @@ function CoverPicker({ file, videos, onPick }: { file: PostFile; videos: VideoAd
   );
 }
 
-type Props = { files: readonly PostFile[]; type: PostType; session: Session; videos: VideoAddresses; say: (text: string) => void };
+type Say = ReturnType<typeof useToasts>["show"];
+type Props = { files: readonly PostFile[]; type: PostType; session: Session; videos: VideoAddresses; say: Say };
 
 export function MediaPart({ files, type, session, videos, say }: Props) {
   const navigate = useNavigate();
@@ -229,6 +231,22 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
   function add(chosen: DriveChoice[]) {
     const left = session.addDrive(chosen);
     if (left > 0) say(copy.didNotFit[type](left));
+  }
+  function offerUndo(removal: Removal) {
+    say(copy.file.removed(nameOf(removal.file)), "ok", {
+      label: dialogs.undo,
+      run() {
+        const { back, madeRoom } = removal.undo();
+        // While the post is being sent nothing changes, so the way back stays.
+        if (!back) offerUndo(removal);
+        else if (madeRoom) offerUndo(madeRoom);
+      },
+    });
+  }
+  function remove(file: PostFile) {
+    const removal = session.removeFile(file.key);
+    if (removal) offerUndo(removal);
+    addButton.current?.focus({ preventScroll: true });
   }
   /** The next worker's screen gives the graphic back to this post, so what is written goes there first. */
   async function makeGraphic() {
@@ -248,7 +266,7 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
   return (
     <section id="np-media" className="np-part">
       <h2 className="np-head">{copy.media}</h2>
-      {files.length > 0 ? <Strip files={files} type={type} session={session} onRemove={file => { session.removeFile(file.key); addButton.current?.focus({ preventScroll: true }); }} /> : null}
+      {files.length > 0 ? <Strip files={files} type={type} session={session} onRemove={remove} /> : null}
       <div className="row">
         {room > 0 ? <button ref={addButton} type="button" className="btn" data-fix aria-label={single && files.length > 0 ? undefined : copy.addTitle} onClick={() => setAdding(true)}><Plus aria-hidden="true" strokeWidth={1.75} />{single && files.length > 0 ? copy.replace : copy.add}</button> : null}
         {type !== "reel" && room > 0 ? <button type="button" className="btn" onClick={() => { void makeGraphic(); }}>{copy.makeGraphic}</button> : null}

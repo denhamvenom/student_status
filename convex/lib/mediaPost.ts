@@ -118,6 +118,30 @@ export function sendCheck(input: SendInput): { problems: SendProblem[]; instagra
   return { problems, instagramText: instagram?.text ?? null, facebookText: facebook?.text ?? null };
 }
 
+/** What belongs to the character before it: an accent, an emoji's color or skin tone, a joiner, and the letters inside a flag of England, Scotland or Wales. */
+const CONTINUES = /^[\p{M}\p{Emoji_Modifier}\u200d\u{E0020}-\u{E007F}]$/u;
+/** Two of these make the flag of a country. */
+const FLAG_HALF = /^\p{Regional_Indicator}$/u;
+
+/** Whether a new character begins at this place, so that a cut there goes through none. */
+function beginsAt(characters: readonly string[], at: number): boolean {
+  if (CONTINUES.test(characters[at]) || characters[at - 1] === "\u200d") return false;
+  if (!FLAG_HALF.test(characters[at])) return true;
+  let halves = 0;
+  while (halves < at && FLAG_HALF.test(characters[at - 1 - halves])) halves++;
+  return halves % 2 === 0;
+}
+
+/** The text within `max`, with "…" for what was cut off. */
+function shortened(text: string, max: number): string {
+  const characters = Array.from(text);
+  if (characters.length <= max) return text;
+  let end = max - 1;
+  while (end > 0 && !beginsAt(characters, end)) end--;
+  // One character longer than the whole limit is cut anyway.
+  return `${characters.slice(0, end || max - 1).join("").trimEnd()}…`;
+}
+
 /**
  * What a post is called in lists: the first line of the text its platforms will post, else its event, else its type. Text that goes nowhere is not
  * used, because nobody checks it. While no platform is chosen, the caption is what there is.
@@ -126,7 +150,7 @@ export function postTitle({ type, platforms, caption, facebookCaption, values }:
   const posted = type === "story" ? [] : [...(platforms.includes("instagram") || platforms.length < 1 ? [caption] : []), ...(platforms.includes("facebook") ? [facebookCaption ?? caption] : [])];
   for (const text of posted) {
     const line = fillCaption(text, values).text.split("\n").map(visibleText).find(hasVisibleText);
-    if (line) return Array.from(line).slice(0, MAX_POST_TITLE).join("");
+    if (line) return shortened(line, MAX_POST_TITLE);
   }
   return values["event.name"] ?? { post: "Untitled post", reel: "Untitled Reel", story: "Untitled Story" }[type];
 }

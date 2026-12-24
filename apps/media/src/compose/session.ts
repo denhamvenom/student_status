@@ -5,6 +5,7 @@ import type { ComposeIncoming } from "./incoming";
 import { createFiles, type FileWork, type PostFile } from "./files";
 import { contentOf, filesThatFit, maxFiles, type Editing, type PostContent, type PostStatus, type Words } from "./post";
 import { createSaver, type PostServer, type SaveView } from "./saving";
+import { pictureTargetFor } from "../../../../convex/lib/mediaPost";
 import type { PostType } from "../../../../convex/lib/mediaValidators";
 
 // One post on the screen: its words, its files and its saving, joined. Every change goes through here, so every change is also saved.
@@ -17,6 +18,13 @@ export type SessionState = {
   /** From the press of Send until it has ended. Nothing can be changed meanwhile. */
   sending: boolean;
 };
+
+/** A file taken out of the post, and the way to have it back. */
+export type Removal = { file: PostFile; undo: () => Undone };
+/** `back` is false while the post is being sent: nothing can be changed then. `madeRoom` is a file that had to go for it. */
+export type Undone = { back: boolean; madeRoom: Removal | null };
+
+const sameFile = (a: PostFile, b: PostFile) => a.key === b.key || (a.assetId !== null && a.assetId === b.assetId) || (a.driveFileId !== null && a.driveFileId === b.driveFileId);
 
 export type Session = ReturnType<typeof createSession>;
 
@@ -74,8 +82,7 @@ export function createSession({ stored, saved, words, files: startFiles, server,
       removed: before.files.length - keep.length,
       undo() {
         // Added since, but not a file that was removed and then added again: that one is back already.
-        const isBack = (file: PostFile) => before.files.some(old => old.key === file.key || (old.assetId !== null && old.assetId === file.assetId) || (old.driveFileId !== null && old.driveFileId === file.driveFileId));
-        const since = files.get().filter(file => !isBack(file));
+        const since = files.get().filter(file => !before.files.some(old => sameFile(old, file)));
         apply(before.type, filesThatFit([...before.files, ...since], before.type));
       },
     };
@@ -84,6 +91,36 @@ export function createSession({ stored, saved, words, files: startFiles, server,
     if (saver.sending()) return;
     store.setState(({ words: now }) => ({ words: { ...now, type } }));
     files.setType(type, keep);
+  }
+
+  /** `before`: the files as they were with this one, which is how its place is found again. */
+  function removalOf(file: PostFile, before: readonly PostFile[]): Removal {
+    const place = before.indexOf(file);
+    const { type: typeThen } = store.getState().words;
+    return {
+      file,
+      undo() {
+        if (saver.sending()) return { back: false, madeRoom: null };
+        const typeNow = store.getState().words.type;
+        // A photo can't go in a Reel, so then the post becomes what it was.
+        const type = filesThatFit([file], typeNow).length > 0 ? typeNow : typeThen;
+        // The same file may have been added again meanwhile. The one that comes back has its pictures and its cover.
+        const current = files.get().filter(other => !sameFile(other, file));
+        // A full post gives up what was added last.
+        const added = current.filter(other => !before.some(old => old.key === other.key));
+        const extra = current.length < maxFiles(type) ? undefined : added.at(-1) ?? current.at(-1);
+        const madeRoom = extra ? removalOf(extra, current) : null;
+        const others = current.filter(other => other !== extra);
+        const indexOf = (old: PostFile) => others.findIndex(other => other.key === old.key);
+        const previous = before.slice(0, place).map(indexOf).filter(at => at >= 0).at(-1);
+        const following = before.slice(place + 1).map(indexOf).find(at => at >= 0);
+        const at = previous === undefined ? following ?? 0 : previous + 1;
+        // A picture that failed in the shape of another type is tried again in the one that is needed now.
+        const reshaped = pictureTargetFor(typeThen) !== pictureTargetFor(type) && file.failure?.again && file.asset?.state === "ready";
+        apply(type, [...others.slice(0, at), reshaped ? { ...file, failure: null } : file, ...others.slice(at)]);
+        return { back: true, madeRoom };
+      },
+    };
   }
 
   return {
@@ -116,7 +153,14 @@ export function createSession({ stored, saved, words, files: startFiles, server,
       }
       return left + (driveFiles ? this.addDrive(driveFiles) : 0);
     },
-    removeFile: files.remove,
+    /** Null when it is not in the post anymore. */
+    removeFile(key: string): Removal | null {
+      const before = files.get();
+      const file = before.find(other => other.key === key);
+      if (!file || saver.sending()) return null;
+      files.remove(key);
+      return removalOf(file, before);
+    },
     retryFile: files.retry,
     moveFile: files.move,
     setCover: files.setCover,

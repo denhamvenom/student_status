@@ -8,6 +8,7 @@ import { hasVisibleText } from "../../../../convex/lib/mediaFields";
 import type { PostType } from "../../../../convex/lib/mediaValidators";
 import { dialogs, sentPostTitle } from "../copy";
 import { Dialog } from "../Dialog";
+import { useWide } from "../library/LibraryBrowser";
 import { usePageTitle } from "../pageTitle";
 import { StatusMark } from "../postStatus";
 import { useToasts } from "../Toasts";
@@ -163,11 +164,15 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLo
   const row = (id: ChooserId) => ({ row: id, open: chooser === id, onOpen: (open: boolean) => setChooser(open ? id : null), failed: failedWords[id] });
   const showSponsor = askedSponsor || words.sponsor !== null || usesField(words, "sponsor.name");
   const facebookText = words.type !== "story" && words.facebook;
+  const busy = sending || save.status === "removing";
+  // On a phone it comes after the preview: the last thing on the screen, not halfway.
+  const wide = useWide();
+  const removePost = postId && !sent ? <div className="np-remove" inert={busy}><RemovePost returned={status === "changes"} session={session} /></div> : null;
 
   return (
     <div className="np">
       <div className="np-form">
-        <div className="np-form-in" inert={sending || save.status === "removing"}>
+        <div className="np-form-in" inert={busy}>
           {status !== "draft" || linkToMine ? (
             <div className="np-top">
               {status !== "draft" ? <StatusMark status={status} /> : <span />}
@@ -207,7 +212,7 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLo
           <MediaPart files={files} type={words.type} session={session} videos={videos} say={show} />
           <TagsPart words={words} files={files} session={session} say={show} />
           <WherePart words={words} session={session} />
-          {postId && !sent ? <div className="np-remove"><RemovePost returned={status === "changes"} session={session} /></div> : null}
+          {wide ? removePost : null}
         </div>
         <SendBar
           save={save} sent={sent} block={block} sending={sending} onSend={() => { void session.send(); }} onFix={() => { if (block) goTo(block.place); }}
@@ -215,6 +220,7 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLo
         />
       </div>
       <Preview words={words} files={files} now={now} videos={videos} />
+      {wide ? null : removePost}
       <LeaveGuard session={session} leaving={leaving} onAddress={onAddress} />
       {region}
     </div>
