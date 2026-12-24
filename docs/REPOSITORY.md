@@ -31,7 +31,7 @@ Use feature branches and pull requests. Keep backend and frontend changes togeth
 - Coordinate parallel agents through one integration owner for staging, commits and pushes in a shared working tree. Do not stage another agent's unfinished files or overwrite their changes.
 - Preserve published history: use follow-up commits for corrections; do not amend published commits, force-push or move published tags without explicit authorization.
 - Use commit IDs for development checkpoints. Assign intentional semantic version numbers and matching immutable tags to approved releases, with release notes describing changes, checks and known limitations. Do not label ordinary development checkpoints as production releases or bump versions for every commit. (Stale as of 2026-12-17: the last tag named in any receipt is `v0.1.0-onboarding.19` of 2026-10-25, and no tag is recorded since; `git tag` was not run. Whether tagging stopped on purpose is the owner's call.)
-- Version control does not authorize merging into a deploying branch, publishing a release or deploying production. Existing main/GitHub Pages and production approval boundaries remain in force.
+- Version control does not authorize merging into a deploying branch, publishing a release or deploying production. Existing main/GitHub Pages and production approval boundaries remain in force; for merges, see the merge rule in [CLAUDE.md](../CLAUDE.md#roles-and-standing-oks).
 
 ## Parallel sessions
 
@@ -62,7 +62,7 @@ In the shared folder, read-only Git commands, `git worktree add/list/remove`, an
 
 ### Production releases
 
-Only with the owner's explicit approval each time, one feature at a time:
+Only with the owner's explicit approval each time, one feature at a time. A merge that leaves every published app and the backend unchanged is not a release; the merge rule in [CLAUDE.md](../CLAUDE.md#roles-and-standing-oks) covers it.
 
 1. The owner approves and the PR is merged into main on GitHub.
 2. Update a clean main checkout. A dedicated release worktree works well: create it once with `git worktree add ../wt-release main` (Git refuses if main is checked out in another worktree), then `cd ../wt-release; git pull --ff-only` before every release.

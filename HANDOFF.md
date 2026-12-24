@@ -31,6 +31,7 @@ December 24, 2026 | main (#175)
 ## Owner decisions
 
 - Owner (November 8, 2026): signed-in production walkthroughs are the owner's own routine; do not list them as open items. More: docs/DECISIONS.md "Roles and standing OKs".
+- Owner (December 24, 2026): the lead may merge into main without asking only when no published app or backend changes; ask for anything that reaches production. Conditions: the merge rule in CLAUDE.md.
 
 ## Top open risks
 
