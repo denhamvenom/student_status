@@ -5,7 +5,7 @@ import { postTitle, sendCheck, type SendInput, type SendItem, type SendProblemCo
 // The rules are the M6 contract ("Checks at send") and PLAN.md 4.
 const photo: SendItem = { kind: "image", state: "ready", bytes: 10, durationMs: null, pictureTarget: "ig_feed" };
 const video: SendItem = { kind: "video", state: "ready", bytes: 10, durationMs: 30_000, pictureTarget: null };
-const base: SendInput = { type: "post", platforms: ["instagram", "facebook"], caption: "Go Venom", facebookCaption: null, items: [photo], values: { "event.name": "Kickoff" } };
+const base: SendInput = { type: "post", platforms: ["instagram", "facebook"], caption: "Go Venom", facebookCaption: null, items: [photo], plannedAt: null, now: 1_000_000, values: { "event.name": "Kickoff" } };
 const codes = (extra: Partial<SendInput>) => sendCheck({ ...base, ...extra }).problems.map(problem => problem.code);
 const story = { type: "story", platforms: ["instagram"], caption: "" } as const;
 const storyPhoto = { ...photo, pictureTarget: "ig_story" } as const;
@@ -30,6 +30,10 @@ describe("what may be sent", () => {
     ["a photo still being copied", { items: [{ ...photo, state: "snapshotting", pictureTarget: null }] }, ["item_copying"]],
     ["a video still being checked", { items: [{ ...video, state: "checking" }] }, ["item_copying"]],
     ["a failed file", { items: [{ ...video, state: "failed" }] }, ["item_failed"]],
+    ["a planned time ahead", { plannedAt: 1_000_001 }, []],
+    ["a planned time that has passed", { plannedAt: 999_999 }, ["planned_passed"]],
+    ["a Story planned for a time that has passed", { ...story, items: [storyPhoto], plannedAt: 999_999 }, ["planned_passed"]],
+    ["a caption nobody can see", { caption: "\u3164\u00ad\u{E0041}" }, ["no_caption", "text_characters"]],
     ["hidden characters", { caption: "Go\u202e Venom" }, ["text_characters"]],
     ["a half-written field", { caption: "Go {{event.nam}}" }, ["unknown_field"]],
     ["the graphic-only field", { caption: "{{event.days}}" }, ["unknown_field"]],
@@ -95,4 +99,10 @@ it.each<[string, Partial<SendInput>, string]>([
   ["the first line, filled", { caption: "\n{{event.name}} is here\nMore" }, "Kickoff is here"],
   ["the event", { caption: "" }, "Kickoff"],
   ["the type", { caption: "", type: "story", values: {} }, "New Story"],
+  ["the caption while no platform is chosen", { platforms: [], caption: "Hi", facebookCaption: "Facebook words" }, "Hi"],
+  ["the Facebook text on Facebook only", { platforms: ["facebook"], caption: "Not posted", facebookCaption: "Facebook words" }, "Facebook words"],
+  ["the caption on Facebook only without its own text", { platforms: ["facebook"], caption: "Hi" }, "Hi"],
+  ["the event, not a Facebook text that goes nowhere", { platforms: ["instagram"], caption: "", facebookCaption: "Not posted" }, "Kickoff"],
+  ["the event, not a caption a Story does not post", { type: "story", platforms: ["instagram"], caption: "Not posted" }, "Kickoff"],
+  ["one clean line", { caption: "\u3164\nGo\u202e  \u{E0041}Venom" }, "Go Venom"],
 ])("is called by %s", (_name, extra, title) => { expect(postTitle({ ...base, ...extra })).toBe(title); });

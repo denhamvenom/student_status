@@ -1,5 +1,5 @@
 import { chicagoDateString, TEAM_TIME_ZONE } from "../../shared/chicago-time";
-import { splitCaption, splitGraphicText, visibleText, type GraphicField, type TextPart } from "./mediaFields";
+import { hasVisibleText, splitCaption, splitGraphicText, visibleText, type GraphicField, type TextPart } from "./mediaFields";
 
 // What the fields in a caption or on a graphic become (Venom Media M6). Pure, so the preview on screen and the text the server freezes at send
 // come from the same code. Dates and times are Central, written as DESIGN.md 9.5 says. The time is always passed in.
@@ -8,7 +8,8 @@ const TEAM_NUMBER = "8044";
 const DAY_MS = 86_400_000;
 
 export type FillSource = {
-  event: { name: string; startsAt: number; destination: string; locationType: "inPerson" | "virtual" } | null;
+  /** An all-day event starts at Central midnight of its first day; that midnight is not a time to show. */
+  event: { name: string; startsAt: number; destination: string; locationType: "inPerson" | "virtual"; allDay: boolean } | null;
   /** The name of the directory entry chosen as the sponsor. Never typed text. */
   sponsorName: string | null;
   plannedAt: number | null;
@@ -45,16 +46,17 @@ const calendarDays = (from: number, to: number) => Math.round((Date.parse(chicag
 export function fieldValues({ event, sponsorName, plannedAt, now }: FillSource): FieldValues {
   const values: FieldValues = { "team.number": TEAM_NUMBER };
   // A name from elsewhere is one clean line, so it cannot bring a new line or a hidden character into a post.
-  const set = (field: GraphicField, text: string) => { const clean = visibleText(text); if (clean) values[field] = clean; };
+  const set = (field: GraphicField, text: string) => { const clean = visibleText(text); if (hasVisibleText(clean)) values[field] = clean; };
   if (sponsorName !== null) set("sponsor.name", sponsorName);
   if (event) {
     const from = Math.max(plannedAt ?? now, now);
     set("event.name", event.name);
     set("event.date", dateText(event.startsAt, from));
-    set("event.time", timeText(event.startsAt));
+    if (!event.allDay) set("event.time", timeText(event.startsAt));
     set("event.location", event.locationType === "virtual" ? "Online" : event.destination);
-    if (event.startsAt > from) {
-      const days = calendarDays(from, event.startsAt);
+    const days = calendarDays(from, event.startsAt);
+    // An all-day event is still "today" all through its first day.
+    if (event.allDay ? days >= 0 : event.startsAt > from) {
       set("event.when", days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`);
       set("event.days", String(days).padStart(2, "0")); // two digits, as on the countdown graphic
     }

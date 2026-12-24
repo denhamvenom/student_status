@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { captionProblem, directorySearchText, fieldToken, formatHashtags, isNumericId, isTeamNumber, normalizeInstagramHandle, parseHashtags, splitCaption, verifiedTagTarget, searchTerms, nameKey, tidyName, countHashtags, captionLengthWithHashtags, hasHiddenCaptionCharacters, hasHiddenNameCharacters, hasVisibleText } from "./mediaFields";
+import { captionProblem, directorySearchText, fieldToken, formatHashtags, isNumericId, isTeamNumber, normalizeInstagramHandle, parseHashtags, splitCaption, verifiedTagTarget, searchTerms, nameKey, tidyName, countHashtags, captionLengthWithHashtags, hasHiddenCaptionCharacters, hasHiddenNameCharacters, hasVisibleText, visibleText } from "./mediaFields";
 
 describe("splitCaption", () => {
   it("splits plain text and known fields, in order", () => {
@@ -107,6 +107,31 @@ describe("hidden characters in captions", () => {
   });
   it.each([["woman technologist", "\u{1F469}\u200D\u{1F4BB}"], ["rainbow flag", "\u{1F3F3}\uFE0F\u200D\u{1F308}"], ["a joiner in a script that needs it", "\u0915\u094D\u200D\u0937"]])("accepts a caption with %s, which is built with a zero-width joiner", (_label, text) => {
     expect(captionProblem(`Go Venom ${text}`, { allowEmpty: false })).toBeNull();
+  });
+});
+
+describe("invisible characters that spell or pad something nobody sees", () => {
+  const tags = (text: string) => Array.from(text, letter => String.fromCodePoint(0xe0000 + letter.charCodeAt(0))).join("");
+  const flag = (region: string) => `\u{1F3F4}${tags(region)}\u{E007F}`;
+  it.each([
+    ["Unicode tag letters", tags("hidden")], ["the Hangul filler", "\u3164"], ["the half-width Hangul filler", "\uffa0"], ["a Hangul choseong filler", "\u115f"], ["a Hangul jungseong filler", "\u1160"],
+    ["the combining grapheme joiner", "\u034f"], ["the Mongolian vowel separator", "\u180e"], ["a musical format character", "\u{1d173}"], ["an annotation mark", "\ufff9"],
+  ])("refuses %s in a caption, takes it out of a name, and does not count it as text", (_name, hidden) => {
+    expect(captionProblem(`Go${hidden} Venom`, { allowEmpty: false })).toBe("hiddenCharacters");
+    expect(visibleText(`Go${hidden} Venom`)).toBe("Go Venom");
+    expect(captionProblem(hidden, { allowEmpty: false })).toBe("empty");
+  });
+  it("takes a soft hyphen out of a name, and does not count it as text", () => {
+    expect(visibleText("Go\u00ad Venom")).toBe("Go Venom");
+    expect(hasVisibleText("\u00ad")).toBe(false);
+  });
+  it.each([["England", flag("gbeng")], ["Scotland", flag("gbsct")], ["Wales", flag("gbwls")], ["a red heart", "\u2764\ufe0f"], ["a keycap", "8\ufe0f\u20e3"], ["the woman technologist", "\u{1F469}\u200D\u{1F4BB}"]])("keeps %s", (_name, emoji) => {
+    expect(captionProblem(`Go ${emoji}`, { allowEmpty: false })).toBeNull();
+    expect(captionProblem(emoji, { allowEmpty: false })).toBeNull();
+    expect(visibleText(`Go ${emoji}`)).toBe(`Go ${emoji}`);
+  });
+  it.each([["a flag of no place, spelling something", flag("secret")], ["a flag with more after it", `${flag("gbeng")}${tags("x")}`], ["a flag without its end", `\u{1F3F4}${tags("gbeng")}`], ["the letters without the flag", `${tags("gbeng")}\u{E007F}`]])("refuses %s", (_name, text) => {
+    expect(captionProblem(`Go ${text}`, { allowEmpty: false })).toBe("hiddenCharacters");
   });
 });
 

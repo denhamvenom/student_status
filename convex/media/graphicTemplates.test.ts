@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { GraphicLayer } from "../lib/mediaValidators";
 import { mediaFixture, refusalOf, type MediaFixture } from "../../testMediaFixture";
@@ -76,6 +76,19 @@ it("brings an archived template back while its name is free", async () => {
   await f.patch(taker, { archived: true });
   await restore(2);
   expect(await names(f)).toEqual(["Match day"]);
+});
+
+it("takes at most 60 saves an hour from one person", async () => {
+  vi.useFakeTimers();
+  try {
+    const f = await mediaFixture(modules);
+    const { templateId } = await save(f);
+    for (let revision = 1; revision < 60; revision++) await save(f, { templateId, expectedRevision: revision });
+    expect(await refusalOf(save(f, { templateId, expectedRevision: 60 }))).toBe("You’ve reached your hourly limit for saving templates. Try again in an hour.");
+    await f.mutation("admin", "media/graphicTemplates:save", { name: "Theirs", aspect: "1:1", layers: [text("GO")] });
+    vi.setSystemTime(Date.now() + 3_600_000);
+    await save(f, { templateId, expectedRevision: 60 });
+  } finally { vi.useRealTimers(); }
 });
 
 it("keeps at most 60 live templates", async () => {

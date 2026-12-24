@@ -130,7 +130,10 @@ describe("asset", () => {
     ["someone else's phone upload", "editor", { source: "upload" }, false],
     ["someone else's graphic", "editor", { source: "canvas" }, false],
     ["their own phone upload", "other", { source: "upload" }, true],
-    ["someone else's phone upload, to a Reviewer", "reviewer", { source: "upload" }, true],
+    ["a Drive photo, to a Reviewer", "reviewer", {}, true],
+    // A Reviewer sees other people's pictures in a post they open, not one by one (IMPLEMENTATION.md 3.5).
+    ["someone else's phone upload, to a Reviewer", "reviewer", { source: "upload" }, false],
+    ["someone else's graphic, to an Admin", "admin", { source: "canvas" }, false],
   ])("shows %s", async (_name, who, extra, shown) => {
     const f = await mediaFixture(modules);
     const storageId = await f.t.run(ctx => ctx.storage.store(new Blob(["original"])));
@@ -155,6 +158,13 @@ describe("videoPreview", () => {
   ])("refuses %s", async (_name, extra, message) => {
     const f = await mediaFixture(modules);
     expect(await refusalOf(preview(f, await f.asset(f.ids.other, extra)))).toBe(message);
+  });
+
+  it.each<[Who, Partial<Doc<"mediaAssets">>, boolean]>([["reviewer", { source: "upload" }, false], ["admin", { source: "upload" }, false], ["reviewer", {}, true], ["other", { source: "upload" }, true]])("answers %s about %j: %s", async (who, extra, plays) => {
+    const f = await mediaFixture(modules);
+    const asked = preview(f, await f.asset(f.ids.other, { ...video, ...extra }), who);
+    if (plays) expect(await asked).toEqual({ url: expect.any(String), expiresAt: expect.any(Number) });
+    else expect(await refusalOf(asked)).toBe(NO_VIDEO);
   });
 
   it("gives an address for at most 15 minutes and keeps it nowhere", async () => {

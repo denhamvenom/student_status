@@ -54,13 +54,6 @@ export const MAX_TEMPLATE_NAME = 60;
 export type CaptionProblem = "empty" | "tooLong" | "controlCharacters" | "hiddenCharacters" | "unknownField";
 
 /**
- * Invisible or direction-changing characters that look like nothing on screen but change what is posted: C1 controls, zero-width space,
- * the Arabic letter mark, left-to-right and right-to-left marks, line and paragraph separators, embeds and overrides, invisible operators
- * and the byte order mark. Caption texts allow the zero-width non-joiner and joiner (U+200C, U+200D), because emoji such as the woman
- * technologist and the rainbow flag are built with them. Captions are plain text, so no other set applies.
- */
-const HIDDEN_IN_CAPTION = /[\u0080-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
-/**
  * Names, handles and Page names are short plain labels, so every character Unicode marks Default_Ignorable_Code_Point is refused (soft hyphen,
  * Arabic letter mark, Hangul and half-width fillers, zero-width characters and joiners, direction marks and overrides, invisible operators,
  * variation selectors including FE0E and FE0F, the byte order mark, tag characters), plus C1 controls, the line and paragraph separators
@@ -68,19 +61,31 @@ const HIDDEN_IN_CAPTION = /[\u0080-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u
  */
 const HIDDEN_IN_NAME = /[\p{Default_Ignorable_Code_Point}\u0080-\u009f\u2028\u2029\ufff9-\ufffb]/u;
 
-/** True when the text has something a person can see: not only spaces and the zero-width joiners that caption texts allow. */
-export function hasVisibleText(text: string): boolean {
-  return /[^\s\u200c\u200d]/.test(text);
-}
+/**
+ * Longer texts (captions, words on a graphic, names from elsewhere) refuse the same characters, except the ones real writing and emoji are built
+ * with: the zero-width non-joiner and joiner, variation selectors, and the tag characters of the three flags that have them. Any other run of
+ * tag characters could spell words nobody sees.
+ */
+const TAG_FLAGS = ["gbeng", "gbsct", "gbwls"].map(region => `\u{1F3F4}${Array.from(region, letter => String.fromCodePoint(0xe0000 + letter.charCodeAt(0))).join("")}\u{E007F}`);
+const KEPT_OR_HIDDEN = new RegExp(`(${TAG_FLAGS.join("|")}|[\\u200c\\u200d\\p{Variation_Selector}])|${HIDDEN_IN_NAME.source}`, "gu");
 
-export function hasHiddenCaptionCharacters(text: string): boolean {
-  return HIDDEN_IN_CAPTION.test(text);
-}
-
-const ALL_HIDDEN_IN_CAPTION = new RegExp(HIDDEN_IN_CAPTION, "g");
-/** The text without the characters a caption refuses. For names nobody typed here (files and folders), which are cleaned, not refused. Emoji stay whole. */
+/** The text without hidden characters. For names nobody typed here (events, files and folders), which are cleaned, not refused. Emoji stay whole. */
 export function withoutHiddenCharacters(text: string): string {
-  return text.replace(ALL_HIDDEN_IN_CAPTION, "");
+  return text.replace(KEPT_OR_HIDDEN, (_match, kept: string | undefined) => kept ?? "");
+}
+
+/** True when the text has something a person can see: not only spaces and characters that show nothing. */
+export function hasVisibleText(text: string): boolean {
+  return Array.from(text).some(character => !/\s/.test(character) && !HIDDEN_IN_NAME.test(character));
+}
+
+export function hasHiddenTextCharacters(text: string): boolean {
+  return withoutHiddenCharacters(text) !== text;
+}
+
+/** For captions. The soft hyphen and U+206A pass here, as they have since M4. */
+export function hasHiddenCaptionCharacters(text: string): boolean {
+  return hasHiddenTextCharacters(text.replace(/[\u00ad\u206a]/g, ""));
 }
 
 export function hasHiddenNameCharacters(text: string): boolean {
@@ -92,7 +97,7 @@ export const HIDDEN_TEXT_MESSAGE = "That text has hidden characters that can’t
 /** Plain text only: new lines and tabs are fine, other control characters and hidden characters are not. Unknown or half-written fields are refused so they never reach a post. */
 export function captionProblem(text: string, options: { allowEmpty: boolean }): CaptionProblem | null {
   const trimmed = text.trim();
-  // A text of only spaces and joiners has nothing to show, so it is empty.
+  // A text of only spaces and characters that show nothing is empty.
   if (!hasVisibleText(trimmed)) return options.allowEmpty ? null : "empty";
   if (trimmed.length > MAX_CAPTION_LENGTH) return "tooLong";
   return plainTextProblem(trimmed, isCaptionField);

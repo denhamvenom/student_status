@@ -1,4 +1,4 @@
-import { hasHiddenNameCharacters, isGraphicField, isPlainLine, plainTextProblem, HIDDEN_TEXT_MESSAGE } from "./mediaFields";
+import { hasHiddenNameCharacters, hasHiddenTextCharacters, isGraphicField, isPlainLine, plainTextProblem, HIDDEN_TEXT_MESSAGE } from "./mediaFields";
 import type { GraphicAspect, GraphicLayer } from "./mediaValidators";
 
 // The rules for the layers of a graphic template (Venom Media M6). Pure, and types only from the validators, so the app draws and checks with the
@@ -48,6 +48,7 @@ function numbersFit(layer: GraphicLayer): boolean {
 
 function textProblem(text: string): string | null {
   if (text.length > MAX_LAYER_TEXT || !isPlainLine(text)) return `Use text of up to ${MAX_LAYER_TEXT} characters on one line.`;
+  if (hasHiddenTextCharacters(text)) return HIDDEN_TEXT_MESSAGE;
   const problem = plainTextProblem(text, isGraphicField);
   return problem === null ? null : problem === "unknownField" ? "Use Insert field to add event details." : HIDDEN_TEXT_MESSAGE;
 }

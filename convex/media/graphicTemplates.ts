@@ -1,10 +1,13 @@
+import { RateLimiter } from "@convex-dev/rate-limiter";
 import { ConvexError, v } from "convex/values";
+import { components } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { audit } from "../lib/access";
 import { layersProblem } from "../lib/graphicLayers";
 import { requireMediaRole } from "../lib/mediaAccess";
 import { HIDDEN_TEXT_MESSAGE, MAX_TEMPLATE_NAME, hasHiddenNameCharacters, isPlainLine, nameKey, tidyName } from "../lib/mediaFields";
+import { HOUR_MS } from "../lib/mediaUpload";
 import { graphicAspectValidator, graphicLayerValidator, type GraphicLayer } from "../lib/mediaValidators";
 
 // Graphic templates (IMPLEMENTATION.md 3.5, 4), in the manner of the caption templates in templates.ts. Everyone with Venom Media access reads them;
@@ -15,6 +18,8 @@ const staleMessage = "This template changed since you opened it. Close it and op
 const notFoundMessage = "This template is no longer available. Close this to see the current list.";
 /** At most this many active templates, so the list is one bounded read. */
 const MAX_TEMPLATES = 60;
+/** Old versions are never deleted, so the number of saves is what limits their growth. */
+const limiter = new RateLimiter(components.rateLimiter, { mediaGraphicTemplateSaves: { kind: "fixed window", rate: 60, period: HOUR_MS } });
 
 const rowValidator = v.object({
   _id: v.id("graphicTemplates"), name: v.string(), aspect: graphicAspectValidator, archived: v.boolean(), revision: v.number(), updatedAt: v.number(),
@@ -108,6 +113,7 @@ export const save = mutation({
     const fields = { name, nameKey: nameKey(name), aspect: args.aspect, archived: false, revision, updatedBy: user._id, updatedAt: now };
     const before = existing ? await currentVersion(ctx, existing) : null;
     if (!existing) await requireRoom(ctx);
+    if (!(await limiter.limit(ctx, "mediaGraphicTemplateSaves", { key: user._id })).ok) throw new ConvexError("You’ve reached your hourly limit for saving templates. Try again in an hour.");
     const templateId = existing?._id ?? await ctx.db.insert("graphicTemplates", fields);
     const version = (before?.version ?? 0) + 1;
     const versionId = await ctx.db.insert("graphicTemplateVersions", { templateId, version, layers: args.layers, createdBy: user._id, createdAt: now });

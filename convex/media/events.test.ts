@@ -25,7 +25,14 @@ it("returns only what a Mentor sees of an event", async () => {
   const f = await mediaFixture(modules);
   await f.event({ feeCents: 12_300, travel: "Bus at 5", calendarEventId: "calendar-secret", createdBy: f.ids.coach });
   const [event] = await list(f);
-  expect(Object.keys(event).sort()).toEqual(["_id", "cancelled", "destination", "endsAt", "enrollmentState", "locationType", "mediaSupportRequested", "name", "startsAt", "type"]);
+  expect(Object.keys(event).sort()).toEqual(["_id", "allDay", "cancelled", "destination", "endsAt", "enrollmentState", "locationType", "mediaSupportRequested", "name", "startsAt", "type"]);
+});
+
+it("says which events are all day", async () => {
+  const f = await mediaFixture(modules);
+  await f.event({ name: "Day", startsAt: Date.parse("2027-01-10T06:00:00Z"), endsAt: Date.parse("2027-01-11T06:00:00Z"), calendarAllDayStartDate: "2027-01-10", calendarAllDayEndDate: "2027-01-11" });
+  await f.event({ name: "Meeting", startsAt: NOW + 20 * DAY });
+  expect((await list(f)).map(event => [event.name, event.allDay])).toEqual([["Day", true], ["Meeting", false]]);
 });
 
 it.each<[Who, string[]]>([["editor", ["Mentors only"]], ["kid", []]])("shows %s the Mentors-only events they may know about", async (who, names) => {

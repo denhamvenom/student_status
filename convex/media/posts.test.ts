@@ -96,6 +96,7 @@ describe("what a draft may point at", () => {
     ["two pictures of one photo", async (f, { assetId, variantId }) => item(assetId, variantId, await f.variant(assetId, f.ids.editor)), PICTURE],
     ["a video’s own version", async (f, { assetId }) => item(assetId, await f.variant(assetId, f.ids.editor, { origin: "video" })), PICTURE],
     ["last season’s event", async f => ({ eventId: await f.event({ seasonId: f.lastSeasonId }) }), EVENT],
+    ["a canceled event", async f => ({ eventId: await f.event({ cancelled: true }) }), EVENT],
     ["an archived event", async f => ({ eventId: await f.event({ archived: true }) }), EVENT],
     ["an archived organization", async f => ({ tags: [{ orgId: await f.org({ archived: true }) }] }), TAG],
     ["an archived sponsor", async f => ({ sponsorOrgId: await f.org({ archived: true }) }), SPONSOR],
@@ -169,6 +170,8 @@ describe("sending", () => {
   });
 
   it.each<[string, (f: MediaFixture, seed: Awaited<ReturnType<typeof ready>>) => Promise<unknown>, string]>([
+    ["the event was canceled", (f, s) => f.patch(s.eventId, { cancelled: true }), EVENT],
+    ["the planned time has passed", async f => f.patch((await f.rows("posts"))[0]._id, { plannedAt: NOW - 1 }), "The planned time has passed. Pick a later time or clear it, then send it again."],
     ["the event was archived", (f, s) => f.patch(s.eventId, { archived: true }), EVENT],
     ["the season ended", f => f.patch(f.seasonId, { status: "archived" } as Partial<Doc<"seasons">>), EVENT],
     ["the tag was archived", (f, s) => f.patch(s.orgId, { archived: true }), TAG],
@@ -253,11 +256,80 @@ describe("editing a post that was sent", () => {
     expect((await reviews(f))[1].snapshot.instagramText).toContain("in 5 days");
   });
 
+  it("keeps the approval when what was read is sent back as it was", async () => {
+    const f = await mediaFixture(modules);
+    const seed = await ready(f);
+    const videoId = await f.asset(f.ids.editor, { kind: "video", mimeType: "video/mp4", backend: "r2", durationMs: 9_000 });
+    const [tagged, untagged] = [await f.org(), await f.org()];
+    // Every optional value once with something in it and once without, in the forms a screen may write.
+    const contents: Partial<Content>[] = [
+      { ...seed.content, facebookCaption: "For Facebook", plannedAt: NOW + DAY, items: [...seed.content.items, { assetId: videoId, variantIds: [], coverMs: 0 }], tags: [{ orgId: tagged, inPhoto: true }, { orgId: untagged, inPhoto: false }, { orgId: seed.orgId }] },
+      { caption: "Plain", facebookCaption: " ", platforms: ["facebook", "instagram"], items: [{ assetId: videoId, variantIds: [] }] },
+    ];
+    for (const content of contents) {
+      const { postId } = await create(f, content);
+      await act(f, "submit", { postId, revision: 1 });
+      await f.patch(postId, { status: "approved", approvedBy: f.ids.reviewer, reviewedRevision: 2 });
+      const before = await f.row(postId);
+      type Read = Omit<Content, "eventId" | "sponsorOrgId" | "items"> & { revision: number; event: { eventId: Id<"events"> } | null; sponsor: { orgId: Id<"directoryOrgs"> } | null; items: Array<{ assetId: Id<"mediaAssets">; variantIds: Id<"mediaVariants">[]; coverMs: number | null }> };
+      const read = await f.query<Read>("editor", "media/posts:get", { postId });
+      const sentBack: Content = {
+        type: read.type, caption: read.caption, facebookCaption: read.facebookCaption, platforms: read.platforms, plannedAt: read.plannedAt, captionTemplateId: read.captionTemplateId,
+        eventId: read.event?.eventId ?? null, sponsorOrgId: read.sponsor?.orgId ?? null, tags: read.tags.map(({ orgId, inPhoto }) => ({ orgId, inPhoto })),
+        items: read.items.map(({ assetId, variantIds, coverMs }) => ({ assetId, variantIds, ...(coverMs === null ? {} : { coverMs }) })),
+      };
+      expect(await change(f, "resubmit", { postId, revision: read.revision }, sentBack)).toEqual({ revision: 2 });
+      expect(await f.row(postId)).toEqual(before);
+    }
+  });
+
   it("is checked as strictly as the first send", async () => {
     const f = await mediaFixture(modules);
     const { post, content } = await sent(f);
     expect(await refusalOf(change(f, "resubmit", post, { ...content, caption: " " }))).toBe("Write a caption first.");
     expect(await f.row(post.postId)).toMatchObject({ status: "pending", revision: 2, caption: content.caption });
+  });
+});
+
+describe("how many", () => {
+  const HOUR = 3_600_000;
+  it("starts at most 60 posts an hour, each person their own", async () => {
+    const f = await mediaFixture(modules);
+    for (let i = 0; i < 60; i++) await act(f, "deleteDraft", await create(f));
+    expect(await refusalOf(create(f))).toBe("You’ve reached your hourly limit for new posts. Try again in an hour.");
+    await create(f, {}, "other");
+    vi.setSystemTime(NOW + HOUR);
+    await create(f);
+  });
+
+  it("sends at most 60 times an hour, first sends and edits together, and does not count an edit that changed nothing", async () => {
+    const f = await mediaFixture(modules);
+    const { post, content } = await sent(f); // the first
+    let revision = post.revision;
+    const edit = (caption: string) => change(f, "resubmit", { ...post, revision }, { ...content, caption });
+    for (let i = 2; i < 60; i++) ({ revision } = await edit(`Edit ${i}`));
+    for (let i = 0; i < 3; i++) expect(await edit("Edit 59")).toEqual({ revision });
+    ({ revision } = await edit("Edit 60"));
+    const limit = "You’ve reached your hourly limit for sending posts. Try again in an hour.";
+    expect(await refusalOf(edit("Edit 61"))).toBe(limit);
+    const draft = await create(f, content);
+    expect(await refusalOf(act(f, "submit", draft))).toBe(limit);
+    expect(await edit("Edit 60")).toEqual({ revision }); // still fine, because it changes nothing
+    expect(await f.row(draft.postId)).toMatchObject({ status: "draft" });
+    vi.setSystemTime(NOW + HOUR);
+    await act(f, "submit", draft);
+  });
+
+  it("holds at most 100 posts in review a person", async () => {
+    const f = await mediaFixture(modules);
+    const { post, content } = await sent(f);
+    const draft = await create(f, content);
+    const { _id, _creationTime, ...row } = (await f.row(post.postId))!;
+    const more = await f.t.run(async ctx => { const ids = []; for (let i = 0; i < 99; i++) ids.push(await ctx.db.insert("posts", row)); return ids; });
+    expect(await refusalOf(act(f, "submit", draft))).toBe("You already have 100 posts in review. Wait until some of them have been reviewed, then send this one.");
+    await change(f, "resubmit", post, { ...content, caption: "An edit is still fine" });
+    await f.patch(more[0], { status: "approved" });
+    await act(f, "submit", draft);
   });
 });
 
@@ -317,7 +389,12 @@ describe("student data", () => {
 });
 
 describe("reading posts", () => {
-  it("lists the caller’s own, last changed first, with the saved picture, then the library’s preview, then none", async () => {
+  const driveEnv = { MEDIA_DRIVE_ID: FAKE_DRIVE.driveId, MEDIA_DRIVE_SA_EMAIL: FAKE_DRIVE.email, MEDIA_DRIVE_SA_KEY: ["BEGIN", "END"].map(word => `-----${word} PRIVATE KEY-----`).join("synthetic"), MEDIA_DRIVE_TEST_FOLDER_ID: FAKE_DRIVE.testFolderId, MEDIA_DRIVE_SCOPE: "test" };
+  const driveFile = (thumbStorageId: Id<"_storage">) => ({
+    driveFileId: "file1", driveId: FAKE_DRIVE.driveId, name: "clip.mp4", folderId: "folder", folderPath: "", mimeType: "video/mp4", kind: "video", bytes: 10, md5: "m", modifiedTime: 1, thumbStorageId, thumbWidth: 400, thumbHeight: 225,
+    thumbState: "ready", thumbTries: 1, thumbAfter: 0, removed: false, seenWalk: 1, searchText: "clip", indexedAt: 1,
+  }) satisfies Partial<Doc<"driveFiles">>;
+  it("lists the caller’s own, last changed first, with a picture where there is one", async () => {
     vi.stubEnv("MEDIA_DRIVE_ID", "");
     const f = await mediaFixture(modules);
     const { content, variantId } = await ready(f);
@@ -336,20 +413,61 @@ describe("reading posts", () => {
   });
 
   it("uses the library’s preview of a Drive file only while the file is there", async () => {
-    const driveEnv = { MEDIA_DRIVE_ID: FAKE_DRIVE.driveId, MEDIA_DRIVE_SA_EMAIL: FAKE_DRIVE.email, MEDIA_DRIVE_SA_KEY: ["BEGIN", "END"].map(word => `-----${word} PRIVATE KEY-----`).join("synthetic"), MEDIA_DRIVE_TEST_FOLDER_ID: FAKE_DRIVE.testFolderId, MEDIA_DRIVE_SCOPE: "test" };
     for (const [name, value] of Object.entries(driveEnv)) vi.stubEnv(name, value);
     const f = await mediaFixture(modules);
     const thumbStorageId = await f.t.run(ctx => ctx.storage.store(new Blob(["thumb"])));
-    const file = await f.insert("driveFiles", {
-      driveFileId: "file1", driveId: FAKE_DRIVE.driveId, name: "clip.mp4", folderId: "folder", folderPath: "", mimeType: "video/mp4", kind: "video", bytes: 10, md5: "m", modifiedTime: 1, thumbStorageId, thumbWidth: 400, thumbHeight: 225,
-      thumbState: "ready", thumbTries: 1, thumbAfter: 0, removed: false, seenWalk: 1, searchText: "clip", indexedAt: 1,
-    });
+    const file = await f.insert("driveFiles", driveFile(thumbStorageId));
     const assetId = await f.asset(f.ids.editor, { kind: "video", mimeType: "video/mp4", backend: "r2", r2Key: "v/secret", driveFileId: "file1" });
     await create(f, { type: "reel", items: [{ assetId, variantIds: [] }] });
     const picture = async () => (await f.query<{ page: Array<{ picture: unknown }> }>("editor", "media/posts:listMine", { paginationOpts: { numItems: 5, cursor: null } })).page[0].picture;
     expect(await picture()).toMatchObject({ width: 400, height: 225 });
     await f.patch(file, { removed: true });
     expect(await picture()).toBeNull();
+  });
+
+  it("shows the library's preview before the saved picture", async () => {
+    for (const [name, value] of Object.entries(driveEnv)) vi.stubEnv(name, value);
+    const f = await mediaFixture(modules);
+    const { content, assetId, variantId } = await ready(f);
+    const store = (words: string) => f.t.run(ctx => ctx.storage.store(new Blob([words])));
+    await f.patch(variantId, { storageId: await store("saved") });
+    await f.patch(assetId, { driveFileId: "file1" });
+    const file = await f.insert("driveFiles", driveFile(await store("thumb")));
+    await create(f, content);
+    const picture = async () => (await f.query<{ page: Array<{ picture: unknown }> }>("editor", "media/posts:listMine", { paginationOpts: { numItems: 5, cursor: null } })).page[0].picture;
+    expect(await picture()).toMatchObject({ width: 400, height: 225 });
+    await f.patch(file, { removed: true });
+    expect(await picture()).toMatchObject({ width: 1080, height: 1350 });
+  });
+
+  it("says nothing of an event the reader may not see, and keeps one that is only unavailable", async () => {
+    const f = await mediaFixture(modules);
+    const seasonId = f.seasonId;
+    const studentRow = (await f.rows("students")).find(row => row.userId === f.ids.kid)!;
+    const access = (await f.rows("mediaAccess")).find(row => row.userId === f.ids.kid)!;
+    await f.patch(access._id, { role: "reviewer" });
+    expect([studentRow.seasonId, access.studentId]).toEqual([seasonId, studentRow._id]);
+    const eventId = await f.event({ name: "Mentor dinner", audienceKind: "mentorsOnly" });
+    const { postId } = await create(f, { eventId });
+    expect(await f.query("kid", "media/posts:get", { postId })).toMatchObject({ id: postId, event: null });
+    expect(await f.query("reviewer", "media/posts:get", { postId })).toMatchObject({ event: { name: "Mentor dinner", available: true, allDay: false } });
+    for (const gone of [{ cancelled: true }, { cancelled: false, archived: true }, { archived: false, seasonId: f.lastSeasonId }]) {
+      await f.patch(eventId, gone);
+      expect(await f.query("editor", "media/posts:get", { postId })).toMatchObject({ event: { eventId, available: false } });
+      expect(await f.query("kid", "media/posts:get", { postId })).toMatchObject({ event: null });
+    }
+  });
+
+  it("fills an all-day event without a start time, and says it is all day", async () => {
+    const f = await mediaFixture(modules);
+    const { content, eventId } = await ready(f);
+    // Friday, January 1, 2027, the whole day; it is noon now.
+    await f.patch(eventId, { startsAt: Date.parse("2027-01-01T06:00:00Z"), endsAt: Date.parse("2027-01-02T06:00:00Z"), calendarAllDayStartDate: "2027-01-01", calendarAllDayEndDate: "2027-01-02" });
+    const timed = await create(f, { ...content, caption: "At {{event.time}}" });
+    expect(await refusalOf(act(f, "submit", timed))).toBe("Missing: start time. Add what’s missing or take it out of the caption, then send it again.");
+    await act(f, "submit", await create(f, content));
+    expect((await reviews(f))[0].snapshot.instagramText).toBe("Kickoff is today, thanks to Synthetic Steel");
+    expect(await f.query("editor", "media/posts:get", { postId: timed.postId })).toMatchObject({ event: { allDay: true } });
   });
 
   it("says what has to be chosen again, and hides an original the reader may not use", async () => {

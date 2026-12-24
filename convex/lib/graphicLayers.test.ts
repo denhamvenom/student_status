@@ -46,6 +46,9 @@ describe("a set of layers", () => {
     ["two lines", [{ ...layers.bigText, text: "MATCH\nDAY" }], false],
     ["an unknown field", [{ ...layers.text, text: "{{match.score}}" }], false],
     ["hidden characters", [{ ...layers.text, text: "Go\u202eVenom" }], false],
+    ["a soft hyphen", [{ ...layers.text, text: "Go\u00adVenom" }], false],
+    ["a Hangul filler", [{ ...layers.bigText, text: "\u3164" }], false],
+    ["the flag of Wales", [{ ...layers.text, text: "\u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}" }], true],
     ["a layer without a name", [{ ...layers.logo, name: " " }], false],
   ])("%s", (_name, set, allowed) => { expect(layersProblem(set) === null).toBe(allowed); });
 });

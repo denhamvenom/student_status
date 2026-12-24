@@ -28,8 +28,8 @@ import { startSync } from "./driveIndex";
 // reads and sets each person's saved-picture limits (`pictureLimits`, `setPictureLimits`).
 // `browseIndex`, `searchIndex`, `folders` and `indexStatus` read the index of the Drive folder that driveIndex.ts keeps, and never ask Drive. What
 // they return may be some minutes old, so `snapshot` never trusts it.
-// Nothing here returns `r2Key`, `r2UploadId`, a storage id, a checksum or the Shared Drive's id, and nothing logs. An Editor sees a Drive file's
-// id only in the index, to hand to `snapshot`.
+// Nothing here returns `r2UploadId`, a storage id, a checksum or the Shared Drive's id, and nothing logs. No field holds `r2Key`, but the signed
+// address `videoPreview` returns has it in its path. An Editor sees a Drive file's id only in the index, to hand to `snapshot`.
 
 const limiter = new RateLimiter(components.rateLimiter, {
   mediaDriveCopies: { kind: "fixed window", rate: COPY_LIMIT_PER_HOUR, period: HOUR_MS },
@@ -181,14 +181,20 @@ export async function viewAsset(ctx: QueryCtx, asset: Doc<"mediaAssets">): Promi
   };
 }
 
-/** One asset the caller may use, such as a Drive photo that someone else copied first. Null for any other, as for one that does not exist. */
+/**
+ * What `asset` and `videoPreview` answer for: the caller's own files and Drive files, whatever their role (IMPLEMENTATION.md 3.5). A Reviewer sees
+ * other people's in the post they are in (`posts.get`), so this asks the rule as an Editor.
+ */
+const ownOrDrive = (user: Doc<"appUsers">, row: Doc<"mediaAssets">) => canUseAsset(user._id, "editor", row);
+
+/** One of the caller's own assets, or a Drive file that someone else copied first. Null for any other, as for one that does not exist. */
 export const asset = query({
   args: { assetId: v.id("mediaAssets") },
   returns: v.union(assetView, v.null()),
   handler: async (ctx, args) => {
-    const { user, role } = await requireMediaRole(ctx, "editor");
+    const { user } = await requireMediaRole(ctx, "editor");
     const row = await ctx.db.get(args.assetId);
-    return row && canUseAsset(user._id, role, row) ? await viewAsset(ctx, row) : null;
+    return row && ownOrDrive(user, row) ? await viewAsset(ctx, row) : null;
   },
 });
 
@@ -210,14 +216,14 @@ export const videoPreview = action({
   },
 });
 
-/** The object behind a ready video the caller may use, for `videoPreview` only. */
+/** The object behind a ready video of the caller's own or from Drive, for `videoPreview` only. */
 export const previewKey = internalQuery({
   args: { assetId: v.id("mediaAssets") },
   returns: v.string(),
   handler: async (ctx, args) => {
-    const { user, role } = await requireMediaRole(ctx, "editor");
+    const { user } = await requireMediaRole(ctx, "editor");
     const row = await ctx.db.get(args.assetId);
-    if (!row || row.kind !== "video" || !canUseAsset(user._id, role, row)) throw libraryError("video_not_found");
+    if (!row || row.kind !== "video" || !ownOrDrive(user, row)) throw libraryError("video_not_found");
     if (row.state !== "ready" || !row.r2Key) throw libraryError("video_not_ready");
     return row.r2Key;
   },

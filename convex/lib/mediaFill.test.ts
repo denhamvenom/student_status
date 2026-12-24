@@ -4,7 +4,7 @@ import { fieldValues, fillCaption, fillGraphicText, type FillSource } from "./me
 // Expected words are the M6 contract (decision 6) and DESIGN.md 9.5. Central time is UTC-6 in winter and UTC-5 in summer; in 2027 it changes on
 // March 14 and November 7.
 const at = (iso: string) => Date.parse(iso);
-const event = (startsAt: number, extra: Partial<NonNullable<FillSource["event"]>> = {}) => ({ name: "Kickoff", startsAt, destination: "Denham Springs High School", locationType: "inPerson" as const, ...extra });
+const event = (startsAt: number, extra: Partial<NonNullable<FillSource["event"]>> = {}) => ({ name: "Kickoff", startsAt, destination: "Denham Springs High School", locationType: "inPerson" as const, allDay: false, ...extra });
 const values = (source: Partial<FillSource>) => fieldValues({ event: null, sponsorName: null, plannedAt: null, now: at("2027-01-01T18:00:00Z"), ...source });
 
 describe("days until an event", () => {
@@ -26,6 +26,25 @@ describe("days until an event", () => {
   ])("%s", (_name, now, planned, start, when, days) => {
     const filled = values({ now: at(now), plannedAt: planned === null ? null : at(planned), event: event(at(start)) });
     expect([filled["event.when"], filled["event.days"]]).toEqual([when, days]);
+  });
+});
+
+describe("an all-day event, which is stored as starting at Central midnight", () => {
+  const start = "2027-01-10T06:00:00Z"; // Sunday, January 10, 12:00 am Central
+  it.each<[string, string, string | null, string | undefined, string | undefined]>([
+    ["the day before", "2027-01-10T05:59:00Z", null, "tomorrow", "01"],
+    ["its first minute", start, null, "today", "00"],
+    ["the evening of its first day", "2027-01-11T05:59:00Z", null, "today", "00"],
+    ["planned for its first day", "2027-01-01T18:00:00Z", "2027-01-10T20:00:00Z", "today", "00"],
+    ["the day after its first day", "2027-01-11T06:00:00Z", null, undefined, undefined],
+  ])("%s", (_name, now, planned, when, days) => {
+    const filled = values({ now: at(now), plannedAt: planned === null ? null : at(planned), event: event(at(start), { allDay: true }) });
+    expect([filled["event.when"], filled["event.days"]]).toEqual([when, days]);
+  });
+  it("has a date and no start time", () => {
+    const filled = values({ event: event(at(start), { allDay: true }) });
+    expect(filled["event.date"]).toBe("Sun, Jan 10");
+    expect(filled["event.time"]).toBeUndefined();
   });
 });
 
@@ -56,6 +75,11 @@ describe("the other fields", () => {
 
   it("makes a name one clean line", () => {
     expect(values({ sponsorName: "Synthetic\u202e\n Steel" })["sponsor.name"]).toBe("Synthetic Steel");
+    expect(values({ sponsorName: "Synth\u00adetic\u3164 Steel\u{E0041}" })["sponsor.name"]).toBe("Synthetic Steel");
+  });
+
+  it("counts a name nobody can see as missing", () => {
+    expect(values({ event: event(at("2027-01-10T15:00:00Z"), { name: "\u3164\u200d" }) })["event.name"]).toBeUndefined();
   });
 });
 

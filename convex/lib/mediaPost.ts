@@ -1,4 +1,4 @@
-import { countHashtags, countMentions, hasVisibleText, HIDDEN_TEXT_MESSAGE, isCaptionField, MAX_CAPTION_LENGTH, MAX_HASHTAGS, MAX_MENTIONS, plainTextProblem, type GraphicField } from "./mediaFields";
+import { countHashtags, countMentions, hasVisibleText, HIDDEN_TEXT_MESSAGE, isCaptionField, MAX_CAPTION_LENGTH, MAX_HASHTAGS, MAX_MENTIONS, plainTextProblem, visibleText, type GraphicField } from "./mediaFields";
 import { fillCaption, type FieldValues } from "./mediaFill";
 import type { MediaVariantTarget, PostPlatform, PostType } from "./mediaValidators";
 
@@ -43,9 +43,9 @@ export type SendItem = {
   /** What the saved picture of a photo is for, or null when it has none. */
   pictureTarget: MediaVariantTarget | null;
 };
-export type SendInput = { type: PostType; platforms: readonly PostPlatform[]; caption: string; facebookCaption: string | null; items: readonly SendItem[]; values: FieldValues };
+export type SendInput = { type: PostType; platforms: readonly PostPlatform[]; caption: string; facebookCaption: string | null; items: readonly SendItem[]; plannedAt: number | null; now: number; values: FieldValues };
 export type SendProblemCode =
-  | "no_platform" | "story_facebook" | "story_caption" | "item_count" | "item_copying" | "item_failed" | "no_picture" | "video_length" | "video_size"
+  | "no_platform" | "planned_passed" | "story_facebook" | "story_caption" | "item_count" | "item_copying" | "item_failed" | "no_picture" | "video_length" | "video_size"
   | "no_caption" | "text_characters" | "unknown_field" | "missing_field" | "too_long" | "too_many_hashtags" | "too_many_mentions";
 export type SendProblem = { code: SendProblemCode; message: string };
 
@@ -107,6 +107,7 @@ export function sendCheck(input: SendInput): { problems: SendProblem[]; instagra
   const problems: SendProblem[] = [];
   if (platforms.length < 1) problems.push({ code: "no_platform", message: "Pick a platform." });
   if (type === "story" && platforms.includes("facebook")) problems.push({ code: "story_facebook", message: "Stories go to Instagram only. Turn off Facebook, then send it again." });
+  if (input.plannedAt !== null && input.plannedAt < input.now) problems.push({ code: "planned_passed", message: "The planned time has passed. Pick a later time or clear it, then send it again." });
   problems.push(...itemProblems(input));
   if (type === "story") {
     if (hasVisibleText(caption) || (facebookCaption !== null && hasVisibleText(facebookCaption))) problems.push({ code: "story_caption", message: "A Story has no caption. Clear the caption, then send it again." });
@@ -119,11 +120,15 @@ export function sendCheck(input: SendInput): { problems: SendProblem[]; instagra
   return { problems, instagramText: instagram?.text ?? null, facebookText: facebook?.text ?? null };
 }
 
-/** What a post is called in lists: the first line of its caption, else its event, else its type. */
-export function postTitle({ type, caption, facebookCaption, values }: Pick<SendInput, "type" | "caption" | "facebookCaption" | "values">): string {
-  for (const text of [caption, facebookCaption ?? ""]) {
-    const line = fillCaption(text, values).text.split("\n").find(hasVisibleText);
-    if (line) return Array.from(line.trim()).slice(0, MAX_POST_TITLE).join("");
+/**
+ * What a post is called in lists: the first line of the text its platforms will post, else its event, else its type. Text that goes nowhere is not
+ * used, because nobody checks it. While no platform is chosen, the caption is what there is.
+ */
+export function postTitle({ type, platforms, caption, facebookCaption, values }: Pick<SendInput, "type" | "platforms" | "caption" | "facebookCaption" | "values">): string {
+  const posted = type === "story" ? [] : [...(platforms.includes("instagram") || platforms.length < 1 ? [caption] : []), ...(platforms.includes("facebook") ? [facebookCaption ?? caption] : [])];
+  for (const text of posted) {
+    const line = fillCaption(text, values).text.split("\n").map(visibleText).find(hasVisibleText);
+    if (line) return Array.from(line).slice(0, MAX_POST_TITLE).join("");
   }
   return values["event.name"] ?? { post: "New post", reel: "New Reel", story: "New Story" }[type];
 }

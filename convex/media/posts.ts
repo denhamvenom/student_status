@@ -1,5 +1,7 @@
+import { RateLimiter } from "@convex-dev/rate-limiter";
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
+import { components } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { env, mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { authorTeamLabel, canUseAsset, requireMediaRole } from "../lib/mediaAccess";
@@ -7,8 +9,9 @@ import { hasVisibleText } from "../lib/mediaFields";
 import { fieldValues, type FieldValues } from "../lib/mediaFill";
 import { MAX_DRAFT_TEXT, MAX_POST_ITEMS, MAX_POST_TAGS, postTitle, sendCheck } from "../lib/mediaPost";
 import { postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, type MediaRole } from "../lib/mediaValidators";
+import { HOUR_MS } from "../lib/mediaUpload";
 import { libraryTopId } from "./drive";
-import { eventForPost } from "./events";
+import { canSeeEvent, eventForPost, isAllDay } from "./events";
 import { assetView, viewAsset } from "./library";
 
 // Posts (IMPLEMENTATION.md 3.5, 4, 7). A post is changed, sent and deleted only by its author, whatever anyone else's role: a Reviewer who wants
@@ -21,6 +24,12 @@ const notFoundMessage = "We can’t find that post. Go back to My posts and open
 const staleMessage = "This post changed since you opened it. Close it and open it again, then redo your change.";
 const loadMessage = "My posts could not load. Reload the page and try again.";
 const MAX_OPEN_DRAFTS = 100;
+const MAX_IN_REVIEW = 100;
+/** A person's hour. A canceled post and the frozen rows of every send stay for good, so these limit how fast they can grow. */
+const limiter = new RateLimiter(components.rateLimiter, {
+  mediaPosts: { kind: "fixed window", rate: 60, period: HOUR_MS },
+  mediaPostSends: { kind: "fixed window", rate: 60, period: HOUR_MS },
+});
 const MAX_PAGE = 50;
 /** The latest moment a date can hold. */
 const MAX_TIME = 8_640_000_000_000_000;
@@ -42,7 +51,7 @@ const contentOf = (post: Doc<"posts">): Content => ({
   eventId: post.eventId ?? null, sponsorOrgId: post.sponsorOrgId ?? null, plannedAt: post.plannedAt ?? null, captionTemplateId: post.captionTemplateId ?? null,
 });
 
-/** The bounds every draft keeps, and one way to write the same content. */
+/** The bounds every draft keeps, and one way to write the same content: what `get` returns, sent back as it was, compares equal to what is stored. */
 function tidyContent(content: Content): Content {
   if (content.caption.length > MAX_DRAFT_TEXT || (content.facebookCaption ?? "").length > MAX_DRAFT_TEXT) throw new ConvexError(`That text is too long to save. Shorten it to ${MAX_DRAFT_TEXT.toLocaleString("en-US")} characters.`);
   if (content.items.length > MAX_POST_ITEMS) throw new ConvexError(`A post can have up to ${MAX_POST_ITEMS} photos and videos. Remove some, then save again.`);
@@ -54,7 +63,7 @@ function tidyContent(content: Content): Content {
     ...content,
     facebookCaption: content.facebookCaption !== null && hasVisibleText(content.facebookCaption) ? content.facebookCaption : null,
     items: content.items.map(({ assetId, variantIds, coverMs }) => ({ assetId, variantIds, ...(coverMs === undefined ? {} : { coverMs }) })),
-    tags: content.tags.map(({ orgId, inPhoto }) => ({ orgId, ...(inPhoto === undefined ? {} : { inPhoto }) })),
+    tags: content.tags.map(({ orgId, inPhoto }) => ({ orgId, ...(inPhoto ? { inPhoto } : {}) })),
     platforms: (["instagram", "facebook"] as const).filter(platform => content.platforms.includes(platform)),
   };
 }
@@ -88,14 +97,14 @@ async function loadContent(ctx: QueryCtx, { user, role }: Author, content: Conte
   return { items, tags, event, sponsor };
 }
 
-const eventDetails = (event: Doc<"events">) => ({ name: event.name, startsAt: event.startsAt, destination: event.destination, locationType: event.locationType ?? "inPerson" as const });
+const eventDetails = (event: Doc<"events">) => ({ name: event.name, startsAt: event.startsAt, destination: event.destination, locationType: event.locationType ?? "inPerson" as const, allDay: isAllDay(event) });
 const valuesFor = (content: Content, { event, sponsor }: Loaded, now: number): FieldValues =>
   fieldValues({ event: event ? eventDetails(event) : null, sponsorName: sponsor?.name ?? null, plannedAt: content.plannedAt, now });
 
 /** The content as it will be posted, or a refusal that says the first thing to fix. */
 function freeze(content: Content, loaded: Loaded, now: number): Snapshot {
   const { problems, instagramText, facebookText } = sendCheck({
-    type: content.type, platforms: content.platforms, caption: content.caption, facebookCaption: content.facebookCaption, values: valuesFor(content, loaded, now),
+    type: content.type, platforms: content.platforms, caption: content.caption, facebookCaption: content.facebookCaption, plannedAt: content.plannedAt, now, values: valuesFor(content, loaded, now),
     items: loaded.items.map(({ asset, picture }) => ({ kind: asset.kind, state: asset.state, bytes: asset.bytes, durationMs: asset.durationMs ?? null, pictureTarget: picture?.target ?? null })),
   });
   if (problems.length > 0) throw new ConvexError(problems[0].message);
@@ -151,6 +160,7 @@ export const create = mutation({
     const loaded = await loadContent(ctx, author, content);
     const drafts = await ctx.db.query("posts").withIndex("by_authorId_and_status", q => q.eq("authorId", user._id).eq("status", "draft")).take(MAX_OPEN_DRAFTS);
     if (drafts.length >= MAX_OPEN_DRAFTS) throw new ConvexError(`You already have ${MAX_OPEN_DRAFTS} drafts. Delete one or send it for review before starting another.`);
+    if (!(await limiter.limit(ctx, "mediaPosts", { key: user._id })).ok) throw new ConvexError("You’ve reached your hourly limit for new posts. Try again in an hour.");
     const now = Date.now();
     const postId = await ctx.db.insert("posts", { ...contentFields(content, loaded, now), authorId: user._id, status: "draft", authorTeamLabel: await teamLabel(ctx, user), revision: 1, createdAt: now, updatedAt: now });
     return { postId, revision: 1 };
@@ -179,6 +189,8 @@ export const submit = mutation({
   handler: async (ctx, args) => {
     const author = await requireMediaRole(ctx, "editor");
     const post = await ownPost(ctx, author.user, args, ["draft", "changes"], "This post was already sent. Close it and open it again to see where it is.");
+    const inReview = await ctx.db.query("posts").withIndex("by_authorId_and_status", q => q.eq("authorId", author.user._id).eq("status", "pending")).take(MAX_IN_REVIEW);
+    if (inReview.length >= MAX_IN_REVIEW) throw new ConvexError(`You already have ${MAX_IN_REVIEW} posts in review. Wait until some of them have been reviewed, then send this one.`);
     const content = contentOf(post);
     return await send(ctx, author, post, content, await loadContent(ctx, author, content));
   },
@@ -203,6 +215,7 @@ async function send(ctx: MutationCtx, { user }: Author, post: Doc<"posts">, cont
   const now = Date.now();
   const snapshot = freeze(content, loaded, now);
   if (post.status !== "draft" && post.status !== "changes" && same(content, contentOf(post)) && same(snapshot, (await latestSend(ctx, post._id))?.snapshot)) return { revision: post.revision };
+  if (!(await limiter.limit(ctx, "mediaPostSends", { key: user._id })).ok) throw new ConvexError("You’ve reached your hourly limit for sending posts. Try again in an hour.");
   const revision = post.revision + 1;
   if (post.scheduledJobId) {
     const job = await ctx.db.system.get("_scheduled_functions", post.scheduledJobId);
@@ -255,7 +268,7 @@ const summaryOf = (post: Doc<"posts">) => ({
   id: post._id, type: post.type, title: post.title, status: post.status, platforms: post.platforms, plannedAt: post.plannedAt ?? null, submittedAt: post.submittedAt ?? null, updatedAt: post.updatedAt, revision: post.revision,
 });
 
-/** The caller's own posts, last changed first. The picture is the first photo as it will be posted, else the library's small preview. */
+/** The caller's own posts, last changed first. The picture is the library's small preview of the first photo or video, else the photo as it will be posted. */
 export const listMine = query({
   args: { paginationOpts: paginationOptsValidator },
   returns: paginationResultValidator(v.object({ ...postSummary, eventName: v.union(v.string(), v.null()), itemCount: v.number(), picture: v.union(pictureView, v.null()) })),
@@ -268,9 +281,10 @@ export const listMine = query({
       ...result,
       page: await Promise.all(result.page.map(async post => {
         const first = post.items.at(0);
+        const event = post.eventId ? await ctx.db.get(post.eventId) : null;
         return {
-          ...summaryOf(post), itemCount: post.items.length, eventName: post.eventId ? (await ctx.db.get(post.eventId))?.name ?? null : null,
-          picture: first ? await savedPicture(ctx, first) ?? await drivePreview(ctx, await ctx.db.get(first.assetId)) : null,
+          ...summaryOf(post), itemCount: post.items.length, eventName: event && canSeeEvent(user, event) ? event.name : null,
+          picture: first ? await drivePreview(ctx, await ctx.db.get(first.assetId)) ?? await savedPicture(ctx, first) : null,
         };
       })),
     };
@@ -280,8 +294,8 @@ export const listMine = query({
 const orgView = { orgId: v.id("directoryOrgs"), name: v.string(), available: v.boolean() };
 const postDetail = v.object({
   ...postSummary, mine: v.boolean(), authorTeamLabel: v.union(v.string(), v.null()), caption: v.string(), facebookCaption: v.union(v.string(), v.null()), captionTemplateId: v.union(v.id("captionTemplates"), v.null()),
-  /** `available` is false when the author has to choose again before the post can be saved or sent. */
-  event: v.union(v.object({ eventId: v.id("events"), name: v.string(), startsAt: v.number(), destination: v.string(), locationType: v.union(v.literal("inPerson"), v.literal("virtual")), available: v.boolean() }), v.null()),
+  /** `available` is false when the author has to choose again before the post can be saved or sent. An event the reader may not see is null. */
+  event: v.union(v.object({ eventId: v.id("events"), name: v.string(), startsAt: v.number(), destination: v.string(), locationType: v.union(v.literal("inPerson"), v.literal("virtual")), allDay: v.boolean(), available: v.boolean() }), v.null()),
   sponsor: v.union(v.object(orgView), v.null()),
   tags: v.array(v.object({ ...orgView, inPhoto: v.boolean() })),
   /** `asset` is null when the reader may not use that photo or video; `picture` is the photo as it will be posted. */
@@ -301,7 +315,7 @@ export const get = query({
     const tags = await Promise.all(post.tags.map(async tag => ({ tag, org: await ctx.db.get(tag.orgId) })));
     return {
       ...summaryOf(post), mine: post.authorId === user._id, authorTeamLabel: post.authorTeamLabel ?? null, caption: post.caption, facebookCaption: post.facebookCaption ?? null, captionTemplateId: post.captionTemplateId ?? null,
-      event: event ? { eventId: event._id, ...eventDetails(event), available: await eventForPost(ctx, user, event._id) !== null } : null,
+      event: event && canSeeEvent(user, event) ? { eventId: event._id, ...eventDetails(event), available: await eventForPost(ctx, user, event._id) !== null } : null,
       sponsor: sponsor ? { orgId: sponsor._id, name: sponsor.name, available: !sponsor.archived && sponsor.category === "sponsors" } : null,
       tags: tags.flatMap(({ tag, org }) => (org ? [{ orgId: org._id, name: org.name, available: !org.archived, inPhoto: tag.inPhoto ?? false }] : [])),
       items: await Promise.all(post.items.map(async item => {
