@@ -77,6 +77,49 @@ describe("where a picture is made", () => {
   });
 });
 
+describe("work that never ends", () => {
+  it.each([
+    ["in the worker", true],
+    ["on the page", false],
+  ])("is given up %s, and the next picture is made", async (_name, inWorker) => {
+    vi.useFakeTimers();
+    const workers = [new FakeWorker(READY, () => null), new FakeWorker(READY)];
+    let started = 0;
+    const signals: AbortSignal[] = [];
+    const runOnPage = vi.fn<RunnerParts["runOnPage"]>((_job, signal) => { signals.push(signal); return signals.length === 1 ? new Promise(() => undefined) : Promise.resolve(OUTPUT); });
+    const run = createRunner({ startWorker: inWorker ? () => workers[started++] : null, runOnPage });
+    const stuck = expect(run(JOB)).rejects.toMatchObject({ code: "failed" }), next = run(JOB);
+    await vi.advanceTimersByTimeAsync(60_000); // An old phone may need this long.
+    expect(workers[0].terminated).toBe(false);
+    await vi.advanceTimersByTimeAsync(120_000);
+    await stuck;
+    expect((await next).ranOn).toBe(inWorker ? "worker" : "page");
+    if (inWorker) expect(workers[0].terminated).toBe(true);
+    else expect(signals[0].aborted).toBe(true);
+  }, 2000);
+
+  it("does not hold up the next picture after a cancel", async () => {
+    vi.useFakeTimers();
+    const workers = [new FakeWorker(READY, () => null), new FakeWorker(READY)];
+    let started = 0;
+    const run = createRunner({ startWorker: () => workers[started++], runOnPage: onPage() });
+    const cancel = new AbortController();
+    const stuck = expect(run(JOB, cancel.signal)).rejects.toMatchObject({ code: "cancelled" });
+    await vi.advanceTimersByTimeAsync(10);
+    cancel.abort();
+    await stuck;
+    const next = run(JOB);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await next).ranOn).toBe("worker");
+    expect(workers[0].terminated).toBe(true);
+  }, 2000);
+});
+
+it("hands out only its own kind of error", async () => {
+  const run = createRunner({ startWorker: null, runOnPage: () => Promise.reject(new TypeError("anything")) });
+  await expect(run(JOB)).rejects.toMatchObject({ name: "GraphicsError", code: "failed" });
+});
+
 describe("one at a time", () => {
   it("opens the next photo only when the one before is finished, also after a failure", async () => {
     const log: string[] = [];

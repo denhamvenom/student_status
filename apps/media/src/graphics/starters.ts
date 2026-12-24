@@ -24,6 +24,8 @@ export const STARTER_GRAPHICS: readonly StarterGraphic[] = [
       { kind: "photo", name: names.photo, tint: "white", tintAmount: 0 },
       { kind: "shape", name: names.goldSlash, shape: "slash", color: "gold", x: 81, y: 23, width: 150, height: 560, scale: 100, locked: true },
       { kind: "bigText", name: names.bigLetter, text: words.w, font: "display", outline: false, upper: false, size: 1120, color: "purple", x: 50, y: 45 },
+      // Behind the cut-out, so the light words and logo below can be read with and without one.
+      { kind: "shape", name: names.darkStrip, shape: "bar", color: "gray", x: 50, y: 87, width: 1080, height: 351, scale: 100, locked: true },
       { kind: "cutout", name: names.cutout, x: 50, y: 100, scale: 100 },
       { kind: "text", name: names.opponent, text: "", weight: 700, upper: true, track: 6, anchor: "middle", size: 28, color: "gray", x: 50, y: 6.5 },
       { kind: "bigText", name: names.score, text: "", font: "display", outline: false, upper: false, size: 170, color: "gold", x: 50, y: 80.5 },

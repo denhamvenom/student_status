@@ -1,8 +1,9 @@
 // Real-browser check of the picture engine (src/graphics): builds one small page with the real engine and serves it for 30 minutes.
 //   bun apps/media/scripts/picture-check.ts --out <folder> [--phone] [--port 5176]
-// Open the address it prints and press the button. The pictures and report.json arrive in <folder>/results. It answers this computer only, or with
+// Open the address it prints and press the button. The pictures and report.json arrive in <folder>/results, which must be empty at the start. It answers this computer only, or with
 // --phone also other devices on the local network. It takes nothing but the result files named in picture-check/names.ts.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { networkInterfaces } from "node:os";
 import { extname, join, relative, resolve, sep } from "node:path";
@@ -10,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { build } from "vite";
 import { contentSecurityPolicy } from "../headers.ts";
-import { REPORT_NAME, RESULT_NAMES } from "./picture-check/names.ts";
+import { REPORT_NAME, REPORT_NAMES, RESULT_NAMES } from "./picture-check/names.ts";
 
 const LIFETIME_MS = 30 * 60 * 1000;
 const MAX_PICTURE_BYTES = 12_000_000;
@@ -24,6 +25,11 @@ const port = Number(values.port);
 if (!values.out) throw new Error("Say where the results go: --out <folder>");
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("--port needs a whole number from 1024 to 65535.");
 const out = resolve(values.out), site = join(out, "site"), results = join(out, "results");
+
+if (existsSync(results) && readdirSync(results).length > 0) {
+  console.error(`There are already results in ${results}. Choose another folder, so two checks are never mixed.`);
+  process.exit(1);
+}
 
 await build({
   configFile: false,
@@ -67,7 +73,7 @@ const say = (response: ServerResponse, status: number, text: string) => reply(re
 function takeResult(request: IncomingMessage, response: ServerResponse, name: string): void {
   // Another web page open on the same device must not be able to send files here.
   if (request.headers.origin !== `http://${request.headers.host}`) return say(response, 403, "Only the check page can send results.");
-  const limit = name === REPORT_NAME ? MAX_REPORT_BYTES : MAX_PICTURE_BYTES;
+  const limit = REPORT_NAMES.includes(name) ? MAX_REPORT_BYTES : MAX_PICTURE_BYTES;
   const parts: Buffer[] = [];
   let size = 0;
   request.on("data", (part: Buffer) => {
@@ -78,7 +84,7 @@ function takeResult(request: IncomingMessage, response: ServerResponse, name: st
     if (size > limit) return;
     writeFileSync(join(results, name), Buffer.concat(parts));
     say(response, 200, "Saved.");
-    if (name === REPORT_NAME) console.log(`The report arrived: ${join(results, name)}`);
+    if (name === REPORT_NAME) console.log(`\nThe check is finished and the results have arrived. You can close this window.\n${join(results, name)}`);
   });
 }
 
@@ -101,9 +107,40 @@ server.on("error", (error: NodeJS.ErrnoException) => {
 });
 server.listen(port, values.phone ? "0.0.0.0" : "127.0.0.1", () => {
   if (!values.phone) return console.log(`Picture check: http://127.0.0.1:${port} (stops by itself after 30 minutes)`);
-  const addresses = Object.values(networkInterfaces()).flatMap(list => list ?? []).filter(entry => entry.family === "IPv4" && !entry.internal && isLocalAddress(entry.address));
-  if (addresses.length === 0) console.log("This computer has no local network address. Connect it to Wi-Fi, then start again.");
-  for (const { address } of addresses) console.log(`On the phone, type this into Safari:  http://${address}:${port}`);
-  console.log("If there is more than one address, try them in turn. The phone must be on the same Wi-Fi as this computer.");
-  console.log("If Windows asks, allow private networks only. The page stops by itself after 30 minutes.");
+  const [first, ...others] = phoneAddresses();
+  if (!first) return console.log("This computer has no local network address. Connect it to Wi-Fi, then start again.");
+  console.log(`\n${large("http://")}\n\n${large(`${first}:${port}`)}\n\n  http://${first}:${port}\n`);
+  console.log("  1. On the iPhone, on the same Wi-Fi as this computer, open Safari and type the address above.");
+  console.log("  2. Press Start the check, and keep this window open until the phone says it is done.\n");
+  if (others.length > 0) console.log(`  Only if that address does not open, try: ${others.map(address => `http://${address}:${port}`).join("  ")}`);
 });
+
+/** This computer's local addresses, the one a phone can most likely reach first: that of a real Wi-Fi or Ethernet adapter with a way to the internet. */
+function phoneAddresses(): string[] {
+  const all = Object.values(networkInterfaces()).flatMap(list => list ?? []).filter(entry => entry.family === "IPv4" && !entry.internal && isLocalAddress(entry.address)).map(entry => entry.address);
+  const likely = process.platform === "win32" ? gatewayAddresses().filter(address => all.includes(address)) : [];
+  return [...new Set([...likely, ...all])];
+}
+
+/** `-Physical` leaves out WSL, Hyper-V, VirtualBox and VPN adapters. */
+function gatewayAddresses(): string[] {
+  const command = `$real = (Get-NetAdapter -Physical | Where-Object Status -eq 'Up').ifIndex
+Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Where-Object { $real -contains $_.ifIndex } | Sort-Object { $_.RouteMetric + $_.ifMetric } |
+  ForEach-Object { (Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $_.ifIndex).IPAddress }`;
+  try {
+    return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8", timeout: 15_000 }).split(/\s+/).filter(Boolean);
+  } catch (error) {
+    console.log(`Windows didn’t say which address is the Wi-Fi one, so the first may not be right. (${error instanceof Error ? error.name : "unknown"})`);
+    return [];
+  }
+}
+
+/** The address in letters five lines high, to be read from across a desk. */
+function large(text: string): string {
+  const letters: Record<string, string> = {
+    "0": "███ █ █ █ █ █ █ ███", "1": " █  ██   █   █  ███", "2": "███   █ ███ █   ███", "3": "███   █ ███   █ ███", "4": "█ █ █ █ ███   █   █",
+    "5": "███ █   ███   █ ███", "6": "███ █   ███ █ █ ███", "7": "███   █   █   █   █", "8": "███ █ █ ███ █ █ ███", "9": "███ █ █ ███   █ ███",
+    ".": "                 █ ", ":": "     █       █     ", "/": "  █   █  █  █   █  ", h: "█   █   ███ █ █ █ █", t: " █  ███  █   █   ██", p: "    ██  █ █ ██  █  ",
+  };
+  return [0, 1, 2, 3, 4].map(row => `  ${[...text].map(letter => (letters[letter] ?? "").slice(row * 4, row * 4 + 3).padEnd(3)).join("  ")}`).join("\n");
+}

@@ -10,6 +10,7 @@ export const starterTitles = {
 /** An empty layer's name says what to type there. */
 export const layerNames = {
   lightBackdrop: "Light backdrop",
+  darkStrip: "Dark strip",
   photo: "Background photo",
   goldSlash: "Gold slash",
   bigLetter: "Big letter (W or L)",

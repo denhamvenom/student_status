@@ -8,11 +8,14 @@ export type PhotoTarget = "ig_feed" | "ig_story";
 
 export type Graphic = { aspect: GraphicAspect; layers: readonly GraphicLayer[]; values: FieldValues };
 
+/** Where the editor shows a picture. "photo": only as a background. "cutout": as a cut-out, or as both. */
+export type PictureUse = "photo" | "cutout";
+
 export type Job =
   | { kind: "photo"; photo: Blob; target: PhotoTarget }
   /** `pictures` by asset id. */
   | { kind: "graphic"; graphic: Graphic; pictures: ReadonlyMap<string, Blob> }
-  | { kind: "preview"; picture: Blob };
+  | { kind: "preview"; picture: Blob; use: PictureUse };
 
 export type JpegOutput = {
   kind: "jpeg";
@@ -33,7 +36,7 @@ export type GraphicsErrorCode =
   | "too_many_pixels"
   /** Not a JPEG or PNG, or damaged. */
   | "unreadable"
-  /** A font or logo did not load. Trying again can help. */
+  /** A font, a logo or the engine itself did not load. Trying again can help. */
   | "assets_failed"
   /** The browser is too old to make pictures. */
   | "unsupported"
@@ -50,6 +53,9 @@ export class GraphicsError extends Error {
     this.code = code;
   }
 }
+
+/** Every error the engine hands out is a GraphicsError: anything else gets `code`, and keeps its story as the cause. */
+export const asGraphicsError = (error: unknown, code: GraphicsErrorCode = "failed") => (error instanceof GraphicsError ? error : new GraphicsError(code, String(error), { cause: error }));
 
 /** Lets waiting work through (a tap, a cancel message), then throws when the job was cancelled. Called between the heavy steps. */
 export type Step = () => Promise<void>;

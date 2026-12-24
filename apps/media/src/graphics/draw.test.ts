@@ -73,6 +73,19 @@ describe("drawing a graphic", () => {
     expect(calls.map(call => [call.text, call.x])).toEqual([["a", 455], ["b", 515], ["c", 575]]);
   });
 
+  it.each([
+    ["joined emoji", "a👨‍👩‍👧b", ["a", "👨‍👩‍👧", "b"]],
+    ["flags", "🇺🇸🇲🇽", ["🇺🇸", "🇲🇽"]],
+    ["accents written apart", "e\u0301a", ["\u00e9", "a"]],
+  ])("spacing keeps %s whole", (_name, words, letters) => {
+    expect(drawn([text(1, words, { track: 10 })]).calls.map(call => call.text)).toEqual(letters);
+  });
+
+  it("shows the tint of a photo layer before there is a photo", () => {
+    const photo: GraphicLayer = { ...base, id: 1, kind: "photo", tint: "purple", tintAmount: 50, opacity: 50 };
+    expect(drawn([photo]).calls).toEqual([expect.objectContaining({ name: "fillRect", alpha: 0.25, color: "#461D7C" })]);
+  });
+
   const LONG = "A very long name of an event that cannot fit";
   it.each([
     ["in the middle", text(1, LONG)],
@@ -103,6 +116,22 @@ it.each([
 });
 
 describe("starter graphics", () => {
+  it("the result graphic has a dark strip behind its light words and logo", () => {
+    const { layers } = STARTER_GRAPHICS[0], HEIGHT = 1350;
+    const strip = layers.findIndex(layer => layer.kind === "shape" && layer.color === "gray");
+    const box = layers[strip];
+    if (box.kind !== "shape") throw new Error("no strip");
+    expect(box).toMatchObject({ width: 1080, locked: true, x: 50 });
+    expect(strip).toBeLessThan(layers.findIndex(layer => layer.kind === "cutout"));
+    const middle = (box.y / 100) * HEIGHT, top = middle - box.height / 2, bottom = middle + box.height / 2;
+    for (const layer of layers) {
+      const light = (layer.kind === "logo" && layer.version === "white") || (layer.kind === "text" && layer.color === "white") || layer.name === "Score";
+      if (!light || !("size" in layer)) continue;
+      const at = (layer.y / 100) * HEIGHT, half = layer.size / 2;
+      expect([layer.name, at - half >= top, at + half <= bottom + 1]).toEqual([layer.name, true, true]);
+    }
+  });
+
   it.each(STARTER_GRAPHICS.map(starter => [starter.name, starter] as const))("%s can be saved and holds nothing made up", (_name, starter) => {
     expect(layersProblem(starter.layers)).toBeNull();
     for (const layer of starter.layers) {

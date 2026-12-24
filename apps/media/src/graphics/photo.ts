@@ -23,7 +23,11 @@ export function photoFrame(source: ImageSize, target: PhotoTarget): PhotoFrame {
   const width = clamp(available, MIN_WIDTH, story ? STORY_MAX_WIDTH : FEED_MAX_WIDTH);
   const height = story ? Math.round((width * 16) / 9) : clamp(Math.round(width / shape), Math.ceil((width * 100) / 191), Math.floor((width * 5) / 4));
   // Cut to the shape of the rounded size, so nothing is stretched.
-  const cropWidth = Math.min(source.width, (source.height * width) / height);
-  const cropHeight = Math.min(source.height, (cropWidth * height) / width);
-  return { width, height, crop: { x: (source.width - cropWidth) / 2, y: (source.height - cropHeight) / 2, width: cropWidth, height: cropHeight } };
+  return { width, height, crop: centerCrop(source, width / height) };
+}
+
+/** The largest part of this shape (width by height) from the middle of a picture. */
+export function centerCrop({ width, height }: ImageSize, shape: number): Area {
+  const cropWidth = Math.min(width, height * shape), cropHeight = Math.min(height, width / shape);
+  return { x: (width - cropWidth) / 2, y: (height - cropHeight) / 2, width: cropWidth, height: cropHeight };
 }

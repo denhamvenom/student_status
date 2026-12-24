@@ -1,5 +1,5 @@
 import { runJob } from "./engine";
-import { GraphicsError, stepper, type FromWorker, type ToWorker } from "./jobs";
+import { asGraphicsError, stepper, type FromWorker, type ToWorker } from "./jobs";
 import { canDrawInWorker } from "./capabilities";
 
 // The worker side: one file from our own address, started by client.ts. The client sends one job at a time.
@@ -16,8 +16,7 @@ async function run({ id, job }: Extract<ToWorker, { kind: "run" }>): Promise<voi
     const output = await runJob(job, stepper(() => cancelled.has(id)));
     scope.postMessage({ kind: "done", id, output }, output.kind === "jpeg" ? [output.bytes.buffer, output.encoded.buffer] : [output.picture]);
   } catch (error) {
-    const code = error instanceof GraphicsError ? error.code : "failed";
-    scope.postMessage({ kind: "failed", id, code, detail: String(error) }, []);
+    scope.postMessage({ kind: "failed", id, code: asGraphicsError(error).code, detail: String(error) }, []);
   } finally {
     cancelled.delete(id);
   }

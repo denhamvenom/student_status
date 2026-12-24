@@ -1,11 +1,13 @@
-import { CANVAS_HEIGHTS, CANVAS_WIDTH } from "../../../../convex/lib/graphicLayers";
+import { CANVAS_HEIGHTS, CANVAS_WIDTH, LAYER_RANGES } from "../../../../convex/lib/graphicLayers";
 import { fillGraphicText, type FieldValues } from "../../../../convex/lib/mediaFill";
 import type { GraphicField } from "../../../../convex/lib/mediaFields";
+import type { ImageSize } from "../../../../convex/lib/mediaSpec";
 import type { GraphicLayer } from "../../../../convex/lib/mediaValidators";
-import { drawPart, newCanvas, type Context, type Picture } from "./canvas";
+import { newCanvas, type Context, type Picture } from "./canvas";
 import { fontStack, MIDDLE, type FontName } from "./fonts";
-import type { Graphic } from "./jobs";
-import type { Area } from "./photo";
+import type { Graphic, PictureUse } from "./jobs";
+import { centerCrop, type Area } from "./photo";
+import { wholeOf } from "./reduce";
 
 // Draws a graphic. The worker, the page's own copy and the editor's preview all come through here, so they look the same at any size.
 // Everything is in canvas units: 1080 wide, whatever the size of the real canvas.
@@ -35,7 +37,8 @@ const fontOf = (layer: TextLayer): FontName => (layer.kind === "text" ? "inter" 
 
 function wordsOf(layer: TextLayer, values: FieldValues): string {
   const text = fillGraphicText(layer.text, values).text.trim();
-  return layer.upper ? text.toUpperCase() : text;
+  // One way of writing each accented letter, so the fonts' own letters are found.
+  return (layer.upper ? text.toUpperCase() : text).normalize("NFC");
 }
 
 /** The fields on visible layers that nothing fills, each once. The graphic can't be used until this is empty. */
@@ -49,14 +52,25 @@ export const pictureIds = (layers: readonly GraphicLayer[]) =>
 export const textsOf = ({ layers, values }: Graphic) => visibleLayers(layers).filter(isText).map(layer => ({ font: fontOf(layer), text: wordsOf(layer, values) }));
 export const logoVersions = (layers: readonly GraphicLayer[]) => [...new Set(visibleLayers(layers).flatMap(layer => (layer.kind === "logo" ? [layer.version] : [])))];
 
-/** How much of its own size a picture needs at 1080 wide: the largest use of it on the graphic, never more than its own size. */
-export function neededScale(graphic: Graphic, assetId: string, size: { width: number; height: number }): number {
-  const uses = visibleLayers(graphic.layers).map(layer => {
-    if (layer.kind === "photo" && layer.assetId === assetId) return Math.max(CANVAS_WIDTH / size.width, CANVAS_HEIGHTS[graphic.aspect] / size.height);
-    if (layer.kind === "cutout" && layer.assetId === assetId) return (CUTOUT_WIDTH * layer.scale) / 100 / size.width;
-    return 0;
-  });
-  return Math.min(1, Math.max(...uses));
+/**
+ * The part of a picture that a graphic shows, and how much of its own size that needs at 1080 wide. A picture that is only a background is cut to the
+ * canvas first: the sides of a panorama are never seen, and would need a canvas no phone can make.
+ */
+export function neededPart(graphic: Graphic, assetId: string, size: ImageSize): { crop: Area; scale: number } {
+  const height = CANVAS_HEIGHTS[graphic.aspect];
+  const uses = visibleLayers(graphic.layers).filter(layer => (layer.kind === "photo" || layer.kind === "cutout") && layer.assetId === assetId);
+  const cutouts = uses.flatMap(layer => (layer.kind === "cutout" ? [(CUTOUT_WIDTH * layer.scale) / 100 / size.width] : []));
+  const cover = uses.length > cutouts.length ? [Math.max(CANVAS_WIDTH / size.width, height / size.height)] : [];
+  return { crop: cutouts.length === 0 ? centerCrop(size, CANVAS_WIDTH / height) : wholeOf(size), scale: Math.min(1, Math.max(...cutouts, ...cover)) };
+}
+
+const SHAPES = Object.values(CANVAS_HEIGHTS).map(height => CANVAS_WIDTH / height);
+const TALLEST = Math.max(...Object.values(CANVAS_HEIGHTS));
+/** The same for the editor, where the shape of the canvas and the size of a cut-out can still change: enough for the largest of each. */
+export function previewPart(size: ImageSize, use: PictureUse): { crop: Area; scale: number } {
+  if (use === "cutout") return { crop: wholeOf(size), scale: Math.min(1, (CUTOUT_WIDTH * LAYER_RANGES.cutoutScale.max) / 100 / size.width) };
+  const crop = centerCrop(size, Math.min(Math.max(size.width / size.height, Math.min(...SHAPES)), Math.max(...SHAPES)));
+  return { crop, scale: Math.min(1, Math.max(CANVAS_WIDTH / crop.width, TALLEST / crop.height)) };
 }
 
 /** `scale` is the real canvas's width divided by 1080. Fonts must be loaded first (`loadFonts`). */
@@ -89,13 +103,13 @@ function drawLayer(context: Context, layer: GraphicLayer, { height, scale, pictu
     case "photo": {
       const canvas = { x: 0, y: 0, width: CANVAS_WIDTH, height };
       const picture = layer.assetId && pictures.get(layer.assetId);
-      if (!picture) return canvas;
-      const fill = Math.max(CANVAS_WIDTH / picture.width, height / picture.height);
-      const width = CANVAS_WIDTH / fill, cropHeight = height / fill;
       // Photo and tint fade as one: these two shares give the same result as drawing both and then fading them together.
       const opacity = layer.opacity / 100, tint = opacity * (layer.tintAmount / 100);
-      context.globalAlpha = tint < 1 ? (opacity - tint) / (1 - tint) : 0;
-      drawPicture(context, picture, { x: (picture.width - width) / 2, y: (picture.height - cropHeight) / 2, width, height: cropHeight }, canvas, scale);
+      if (picture) {
+        context.globalAlpha = tint < 1 ? (opacity - tint) / (1 - tint) : 0;
+        drawPicture(context, picture, centerCrop(picture, CANVAS_WIDTH / height), canvas, scale);
+      }
+      // The tint shows before there is a photo, so the graphic already has its colors.
       context.globalAlpha = tint;
       context.fillStyle = LAYER_COLORS[layer.tint];
       context.fillRect(0, 0, CANVAS_WIDTH, height);
@@ -123,7 +137,7 @@ function drawLayer(context: Context, layer: GraphicLayer, { height, scale, pictu
       const width = (CUTOUT_WIDTH * layer.scale) / 100;
       const tall = width / (picture ? picture.width / picture.height : EMPTY_CUTOUT_SHAPE);
       const box = { x: at.x - width / 2, y: at.y - tall, width, height: tall };
-      if (picture) drawPicture(context, picture, { x: 0, y: 0, width: picture.width, height: picture.height }, box, scale);
+      if (picture) drawPicture(context, picture, wholeOf(picture), box, scale);
       return box;
     }
     case "logo": {
@@ -131,7 +145,7 @@ function drawLayer(context: Context, layer: GraphicLayer, { height, scale, pictu
       if (!picture) throw new Error(`The ${layer.version} logo was not loaded.`);
       const tall = (layer.size * picture.height) / picture.width;
       const box = { x: at.x - layer.size / 2, y: at.y - tall / 2, width: layer.size, height: tall };
-      drawPicture(context, picture, { x: 0, y: 0, width: picture.width, height: picture.height }, box, scale);
+      drawPicture(context, picture, wholeOf(picture), box, scale);
       return box;
     }
     case "texture":
@@ -147,8 +161,12 @@ function drawPicture(context: Context, picture: Picture, from: Area, to: Area, s
   let source = picture, area = from;
   while (area.width > 2 * to.width * scale && source.width > 1 && source.height > 1) {
     const width = Math.ceil(source.width / 2), height = Math.ceil(source.height / 2);
-    const half = halves.get(source) ?? drawPart(source, { x: 0, y: 0, width: source.width, height: source.height }, width, height, null);
-    halves.set(source, half);
+    let half = halves.get(source);
+    if (!half) {
+      const smaller = newCanvas(width, height);
+      smaller.context.drawImage(source, 0, 0, width, height);
+      halves.set(source, half = smaller.canvas);
+    }
     const across = width / source.width, down = height / source.height;
     area = { x: area.x * across, y: area.y * down, width: area.width * across, height: area.height * down };
     source = half;
@@ -163,6 +181,10 @@ function textRoom(layer: TextLayer, x: number): number {
   return Math.min(Math.max(room, MIN_TEXT_ROOM), CANVAS_WIDTH - 2 * TEXT_MARGIN);
 }
 
+/** What people see as one letter: with its accents, and a flag or a joined emoji whole. Firefox before 125 knows only the accents. */
+const lettersOf = (text: string): string[] =>
+  typeof Intl.Segmenter === "function" ? Array.from(new Intl.Segmenter("en").segment(text), part => part.segment) : (text.match(/\P{M}\p{M}*/gu) ?? [text]);
+
 function drawText(context: Context, layer: TextLayer, text: string, at: { x: number; y: number }): Area {
   const centered = layer.kind === "bigText" || layer.anchor === "middle";
   const left = (width: number) => (centered ? at.x - width / 2 : at.x);
@@ -175,8 +197,8 @@ function drawText(context: Context, layer: TextLayer, text: string, at: { x: num
   context.textAlign = "left";
   context.textBaseline = "alphabetic";
   context.direction = "ltr";
-  // Letters with their accents. Letter spacing is done here because not every browser's canvas has it.
-  const letters = layer.kind === "text" && layer.track > 0 ? (text.match(/\P{M}\p{M}*/gu) ?? [text]) : [text];
+  // Letter spacing is done here because not every browser's canvas has it.
+  const letters = layer.kind === "text" && layer.track > 0 ? lettersOf(text) : [text];
   const spacing = layer.kind === "text" ? layer.track : 0;
 
   setSize(layer.size);

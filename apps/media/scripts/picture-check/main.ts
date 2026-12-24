@@ -4,8 +4,8 @@ import type { Job, JpegOutput } from "../../src/graphics/jobs";
 import { STARTER_GRAPHICS } from "../../src/graphics/starters";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import type { GraphicLayer } from "../../../../convex/lib/mediaValidators";
-import { KINDS, pictureName, PATHS, REPORT_NAME, SOURCES, type CheckPath, type Kind, type Source } from "./names";
-import { makeSource } from "./sources";
+import { CHECKS, EARLY_REPORT_NAME, HUGE_CHECK, PATHS, pictureName, REPORT_NAME, type Check, type CheckPath, type Source } from "./names";
+import { CARD_SIZES, makeSource, TooLargeToMake } from "./sources";
 
 // Runs the real picture engine in this browser, on both of its paths, and sends the pictures and a short report back to the PC that serves the page.
 
@@ -17,7 +17,7 @@ const runners: Record<CheckPath, Runner> = {
 const PICTURE = "sample" as Id<"mediaAssets">;
 const matchDay = STARTER_GRAPHICS[1];
 
-function jobFor(source: Source, kind: Kind, blob: Blob): Job {
+function jobFor({ source, kind }: Check, blob: Blob): Job {
   if (kind === "feed") return { kind: "photo", photo: blob, target: "ig_feed" };
   if (kind === "story") return { kind: "photo", photo: blob, target: "ig_story" };
   // The PNG is the cut-out; the photos are the background.
@@ -79,7 +79,7 @@ async function difference(a: JpegOutput, b: JpegOutput): Promise<{ sameBytes: bo
 async function isUpright(output: JpegOutput, source: Source): Promise<boolean> {
   const { data, width, height } = await pixels(output.bytes);
   // The card's own shape, to find a place on it after the crop.
-  const shape = source === "exif" ? 600 / 750 : source === "large" ? 3024 / 4032 : 1;
+  const shape = CARD_SIZES[source].width / CARD_SIZES[source].height;
   const cardWidth = Math.max(width, height * shape), cardHeight = cardWidth / shape;
   const at = (x: number, y: number) => {
     const column = Math.round((width - cardWidth) / 2 + cardWidth * x), row = Math.round((height - cardHeight) / 2 + cardHeight * y);
@@ -90,37 +90,96 @@ async function isUpright(output: JpegOutput, source: Source): Promise<boolean> {
   return top[2] > 150 && top[0] < 100 && bottom[1] > 120 && bottom[2] < 130 && left[0] > 150 && left[2] < 100;
 }
 
-async function check(say: (text: string) => void): Promise<string[]> {
-  const problems: string[] = [];
-  const results: unknown[] = [];
-  const total = SOURCES.length * KINDS.length * PATHS.length;
-  let done = 0;
-  for (const source of SOURCES) {
-    const blob = await makeSource(source);
-    for (const kind of KINDS) {
-      const outputs: JpegOutput[] = [];
-      for (const path of PATHS) {
-        say(`Working… ${++done} of ${total}`);
-        const label = `${path} ${source} ${kind}`;
-        try {
-          const { result, ...times } = await watched(() => runners[path](jobFor(source, kind, blob)));
-          if (result.kind !== "jpeg") throw new Error("wrong kind of answer");
-          await send(pictureName(path, source, kind, "raw"), result.encoded);
-          await send(pictureName(path, source, kind, "final"), result.bytes);
-          const upright = kind === "graphic" ? null : await isUpright(result, source);
-          if (upright === false) problems.push(`${label}: turned the wrong way`);
-          outputs.push(result);
-          results.push({ path, source, kind, ranOn: result.ranOn, width: result.width, height: result.height, rawBytes: result.encoded.length, finalBytes: result.bytes.length, upright, ...times });
-        } catch (error) {
-          problems.push(`${label}: ${String(error)}`);
-          results.push({ path, source, kind, error: String(error) });
-        }
-      }
-      if (outputs.length === 2) results.push({ compare: `${source} ${kind}`, ...await difference(outputs[0], outputs[1]) });
+/** Longer than this and a person feels the page stop. */
+const LONGEST_BLOCK_MS = 200;
+const IN_A_ROW = 10;
+const PLACE: Record<CheckPath, string> = { worker: "in the background", page: "on the page" };
+const NAMES: Record<Source, string> = { exif: "small photo", large: "12-megapixel photo", png: "see-through picture", huge: "48-megapixel photo" };
+const SHAPES: Record<Check["kind"], string> = { feed: "as a post", story: "as a story", graphic: "on a graphic" };
+const nameOf = ({ source, kind }: Check) => `The ${NAMES[source]} ${SHAPES[kind]}`;
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} seconds`;
+
+type Notes = { problems: string[]; notes: string[]; results: unknown[] };
+
+/** One picture on both paths. Everything that is not as it should be becomes a problem in plain words. */
+async function checkPicture(check: Check, blob: Blob, { problems, results }: Notes, say: (text: string) => void): Promise<void> {
+  const outputs: JpegOutput[] = [];
+  for (const path of PATHS) {
+    const name = `${nameOf(check)}, made ${PLACE[path]}`;
+    say(`${name}…`);
+    try {
+      const { result, ...times } = await watched(() => runners[path](jobFor(check, blob)));
+      if (result.kind !== "jpeg") throw new Error("wrong kind of answer");
+      await send(pictureName(path, check, "raw"), result.encoded);
+      await send(pictureName(path, check, "final"), result.bytes);
+      const upright = check.kind === "graphic" ? null : await isUpright(result, check.source);
+      if (upright === false) problems.push(`${name}: it is turned the wrong way.`);
+      if (result.ranOn !== path) problems.push(`${name}: this browser couldn’t make it there and made it ${PLACE[result.ranOn]} instead.`);
+      // On the page a pause is expected. It is in the report.
+      if (path === "worker" && times.longestGap > LONGEST_BLOCK_MS) problems.push(`${name}: the page stopped for ${seconds(times.longestGap)} meanwhile.`);
+      outputs.push(result);
+      results.push({ path, ...check, ranOn: result.ranOn, width: result.width, height: result.height, rawBytes: result.encoded.length, finalBytes: result.bytes.length, upright, ...times });
+    } catch (error) {
+      problems.push(`${name}: it couldn’t be made (${String(error)}).`);
+      results.push({ path, ...check, error: String(error) });
     }
   }
-  await send(REPORT_NAME, JSON.stringify({ userAgent: navigator.userAgent, problems, results }, null, 1));
-  return problems;
+  if (outputs.length < 2) return;
+  const compared = await difference(outputs[0], outputs[1]);
+  if (!compared.sameBytes) problems.push(`${nameOf(check)}: the two ways of making it gave different pictures (up to ${compared.largestPixelDifference} of 255).`);
+  results.push({ compare: `${check.source} ${check.kind}`, ...compared });
+}
+
+/** Asked for all at once, as a post with ten photos does. The engine makes them one after another. */
+async function checkManyInARow(blob: Blob, { problems, results }: Notes, say: (text: string) => void): Promise<void> {
+  let made = 0;
+  const name = `${IN_A_ROW} photos in a row`;
+  say(`${name}…`);
+  try {
+    const { result, ...times } = await watched(() => Promise.all(Array.from({ length: IN_A_ROW }, async () => {
+      const output = await runners.worker({ kind: "photo", photo: blob, target: "ig_feed" });
+      say(`${name}: ${++made} of ${IN_A_ROW} made…`);
+      return output;
+    })));
+    const pictures = result.flatMap(output => (output.kind === "jpeg" ? [output] : []));
+    const same = pictures.length === IN_A_ROW && (await Promise.all(pictures.map(picture => difference(pictures[0], picture)))).every(compared => compared.sameBytes);
+    if (!same) problems.push(`${name}: they should all be the same, and are not.`);
+    if (times.longestGap > LONGEST_BLOCK_MS) problems.push(`${name}: the page stopped for ${seconds(times.longestGap)} meanwhile.`);
+    results.push({ inARow: IN_A_ROW, same, ranOn: [...new Set(result.map(output => output.ranOn))].join(), ...times });
+  } catch (error) {
+    problems.push(`${name}: only ${made} could be made (${String(error)}).`);
+    results.push({ inARow: IN_A_ROW, made, error: String(error) });
+  }
+}
+
+async function check(say: (text: string) => void): Promise<Notes> {
+  const notes: Notes = { problems: [], notes: [], results: [] };
+  const started = performance.now();
+  const report = (name: string) => send(name, JSON.stringify({ userAgent: navigator.userAgent, seconds: Math.round((performance.now() - started) / 1000), ...notes }, null, 1));
+  const total = CHECKS.length + 2;
+  let part = 0;
+  const next = () => { const at = ++part; return (text: string) => say(`Part ${at} of ${total}\n${text}`); };
+
+  const sources = new Map<Source, Blob>();
+  for (const one of CHECKS) {
+    const blob = sources.get(one.source) ?? await makeSource(one.source);
+    sources.set(one.source, blob);
+    await checkPicture(one, blob, notes, next());
+  }
+  const large = sources.get("large");
+  if (large) await checkManyInARow(large, notes, next());
+  await report(EARLY_REPORT_NAME);
+
+  const sayHuge = next();
+  sayHuge("Getting a 48-megapixel photo ready…");
+  try {
+    await checkPicture(HUGE_CHECK, await makeSource(HUGE_CHECK.source), notes, sayHuge);
+  } catch (error) {
+    if (!(error instanceof TooLargeToMake)) throw error;
+    notes.notes.push("The 48-megapixel photo was skipped: this browser can’t make one to test with.");
+  }
+  await report(REPORT_NAME);
+  return notes;
 }
 
 const button = document.querySelector<HTMLButtonElement>("#start");
@@ -132,10 +191,11 @@ async function start(button: HTMLButtonElement, status: HTMLElement): Promise<vo
   const say = (text: string) => { status.textContent = `${text}\nKeep this page open.`; };
   say("Getting ready…");
   try {
-    const problems = await check(say);
-    status.textContent = problems.length === 0
+    const { problems, notes } = await check(say);
+    const result = problems.length === 0
       ? "All done. Everything worked.\nYou can close this page."
-      : `The check finished, but ${problems.length === 1 ? "one picture" : `${problems.length} pictures`} went wrong. The details are on the computer.\nYou can close this page.\n\n${problems.join("\n")}`;
+      : `The check finished and found ${problems.length === 1 ? "one problem" : `${problems.length} problems`}. The details are on the computer.\nYou can close this page.`;
+    status.textContent = [result, ...problems, ...notes].join("\n\n");
   } catch (error) {
     status.textContent = `The check stopped: ${error instanceof Error ? error.message : String(error)}\nMake sure this phone is on the same Wi-Fi as the computer, then press the button again. If it stops again, take a screenshot of this page.`;
     button.textContent = "Try again";

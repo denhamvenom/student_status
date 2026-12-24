@@ -1,4 +1,3 @@
-import type { Area } from "./photo";
 import { GraphicsError } from "./jobs";
 
 export type Canvas = OffscreenCanvas | HTMLCanvasElement;
@@ -25,12 +24,4 @@ export function newCanvas(width: number, height: number): { canvas: Canvas; cont
 export function release(picture: Picture): void {
   if ("close" in picture) picture.close();
   else { picture.width = 0; picture.height = 0; }
-}
-
-/** One drawing step of a reduction. More than twice as large at once leaves jagged edges in some browsers, so callers go by halves. */
-export function drawPart(picture: Picture, area: Area, width: number, height: number, background: string | null): Canvas {
-  const { canvas, context } = newCanvas(width, height);
-  if (background !== null) { context.fillStyle = background; context.fillRect(0, 0, width, height); }
-  context.drawImage(picture, area.x, area.y, area.width, area.height, 0, 0, width, height);
-  return canvas;
 }

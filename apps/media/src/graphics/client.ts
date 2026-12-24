@@ -1,4 +1,4 @@
-import { GraphicsError, type FromWorker, type Job, type JobOutput, type ToWorker } from "./jobs";
+import { asGraphicsError, GraphicsError, type FromWorker, type GraphicsErrorCode, type Job, type JobOutput, type ToWorker } from "./jobs";
 
 // Chooses where a picture is made: in the worker, or on the page when the worker can't start or can't draw. One job at a time on either path, so two
 // large photos are never open together on a phone.
@@ -8,11 +8,16 @@ export type Runner = (job: Job, signal?: AbortSignal) => Promise<JobOutput & { r
 export type RunnerParts = {
   /** Null: never use a worker. */
   startWorker: (() => WorkerLike) | null;
-  runOnPage: (job: Job, signal: AbortSignal | undefined) => Promise<JobOutput>;
+  /** Stops at its next step when the signal is aborted. */
+  runOnPage: (job: Job, signal: AbortSignal) => Promise<JobOutput>;
 };
 
 /** A worker that has not answered by then is given up. */
 const START_LIMIT_MS = 15_000;
+/** Work that takes longer has stopped. Generous: an old phone with several 48-megapixel photos in one graphic must fit. */
+const JOB_LIMIT_MS = 120_000;
+/** After a cancel, the time to reach the next step. Opening a photo can't be interrupted, so longer than that ends the worker. */
+const CANCEL_GRACE_MS = 3_000;
 
 export function createRunner({ startWorker, runOnPage }: RunnerParts): Runner {
   /** The usable worker, or null when this browser has none. */
@@ -25,18 +30,23 @@ export function createRunner({ startWorker, runOnPage }: RunnerParts): Runner {
     const worker = await (starting ??= startWorker ? startedWorker(startWorker) : Promise.resolve(null));
     throwIfAborted(signal);
     if (worker) {
+      const id = nextId++;
+      const forget = () => { worker.terminate(); starting = null; }; // The next job starts a new one.
       try {
-        return { ...await askWorker(worker, nextId++, job, signal, () => { starting = null; }), ranOn: "worker" };
+        return { ...await limited(askWorker(worker, id, job, forget), signal, { cancel: () => worker.postMessage({ kind: "cancel", id } satisfies ToWorker), end: forget }), ranOn: "worker" };
       } catch (error) {
         // Fonts can fail only inside a worker, so the page gets a try before anyone hears about it.
         if (!(error instanceof GraphicsError) || error.code !== "assets_failed") throw error;
+        throwIfAborted(signal);
       }
     }
-    return { ...await runOnPage(job, signal), ranOn: "page" };
+    const stop = new AbortController();
+    const cancel = () => stop.abort();
+    return { ...await limited(runOnPage(job, stop.signal), signal, { cancel, end: cancel }), ranOn: "page" };
   }
 
   return (job, signal) => {
-    const mine = last.then(() => run(job, signal));
+    const mine = last.then(() => run(job, signal)).catch((error: unknown) => { throw asGraphicsError(error); });
     last = mine.catch(() => undefined); // The caller gets the error; the next job only waits for the end.
     return signal ? orAborted(mine, signal) : mine;
   };
@@ -44,6 +54,17 @@ export function createRunner({ startWorker, runOnPage }: RunnerParts): Runner {
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw new GraphicsError("cancelled");
+}
+
+/** Waits for the work, but not for ever: past the limit, or the grace after a cancel, it is ended and the next job can start. */
+function limited(work: Promise<JobOutput>, signal: AbortSignal | undefined, { cancel, end }: { cancel: () => void; end: () => void }): Promise<JobOutput> {
+  return new Promise((resolve, reject) => {
+    const endAfter = (ms: number, code: GraphicsErrorCode) => setTimeout(() => { end(); reject(new GraphicsError(code, "no answer")); }, ms);
+    let timer = endAfter(JOB_LIMIT_MS, "failed");
+    const onAbort = () => { clearTimeout(timer); timer = endAfter(CANCEL_GRACE_MS, "cancelled"); cancel(); };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    work.then(resolve, reject).finally(() => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); });
+  });
 }
 
 /** Answers a cancel at once, though the job itself stops at its next step. */
@@ -82,14 +103,11 @@ function startedWorker(start: () => WorkerLike): Promise<WorkerLike | null> {
   });
 }
 
-function askWorker(worker: WorkerLike, id: number, job: Job, signal: AbortSignal | undefined, onCrash: () => void): Promise<JobOutput> {
+function askWorker(worker: WorkerLike, id: number, job: Job, forget: () => void): Promise<JobOutput> {
   return new Promise((resolve, reject) => {
-    const send = (message: ToWorker) => worker.postMessage(message);
-    const cancel = () => send({ kind: "cancel", id });
     const stopListening = () => {
       worker.removeEventListener("message", onMessage);
       worker.removeEventListener("error", onError);
-      signal?.removeEventListener("abort", cancel);
     };
     const onMessage = (event: Event) => {
       const message = (event as MessageEvent<FromWorker>).data;
@@ -98,11 +116,10 @@ function askWorker(worker: WorkerLike, id: number, job: Job, signal: AbortSignal
       if (message.kind === "done") resolve(message.output);
       else reject(new GraphicsError(message.code, message.detail));
     };
-    // The engine answers for its own errors, so this is the worker itself breaking. The next job starts a new one.
-    const onError = () => { stopListening(); worker.terminate(); onCrash(); reject(new GraphicsError("failed", "the worker stopped")); };
+    // The engine answers for its own errors, so this is the worker itself breaking.
+    const onError = () => { stopListening(); forget(); reject(new GraphicsError("failed", "the worker stopped")); };
     worker.addEventListener("message", onMessage);
     worker.addEventListener("error", onError);
-    signal?.addEventListener("abort", cancel, { once: true });
-    send({ kind: "run", id, job });
+    worker.postMessage({ kind: "run", id, job } satisfies ToWorker);
   });
 }

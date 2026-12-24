@@ -1,4 +1,5 @@
 import { newCanvas } from "./canvas";
+import { download } from "./download";
 import { GraphicsError } from "./jobs";
 
 // The team's fonts, loaded under names of their own, so a graphic never picks up a font of the same name from the computer or waits for the page's CSS.
@@ -50,9 +51,8 @@ export async function loadFonts(texts: readonly { font: FontName; text: string }
 }
 
 async function loadFace({ font, file, range }: Face): Promise<void> {
-  const response = await fetch(`/assets/fonts/${file}`);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const face = new FontFace(FAMILY[font], await response.arrayBuffer(), { weight: `${THINNEST} ${BOLDEST}`, unicodeRange: range });
+  const bytes = await download(`/assets/fonts/${file}`);
+  const face = new FontFace(FAMILY[font], bytes, { weight: `${THINNEST} ${BOLDEST}`, unicodeRange: range });
   await face.load();
   const scope = globalThis as unknown as { document?: { fonts: FontFaceSet }; fonts?: FontFaceSet };
   const fonts = scope.document?.fonts ?? scope.fonts;

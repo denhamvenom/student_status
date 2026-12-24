@@ -4,6 +4,16 @@ import type { Source } from "./names";
 // The cards are plain so the results are small files.
 
 type Size = { width: number; height: number };
+/** The upright size of each card. The photos are stored turned, with Orientation 6. */
+export const CARD_SIZES: Record<Source, Size> = {
+  exif: { width: 600, height: 750 },
+  large: { width: 3024, height: 4032 },
+  png: { width: 700, height: 700 },
+  huge: { width: 6048, height: 8064 },
+};
+
+/** This browser can't make a picture this large, so there is nothing to test with. */
+export class TooLargeToMake extends Error {}
 
 function card({ width, height }: Size, seeThrough: boolean, turned: boolean): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
@@ -11,7 +21,7 @@ function card({ width, height }: Size, seeThrough: boolean, turned: boolean): HT
   canvas.width = turned ? height : width;
   canvas.height = turned ? width : height;
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("This browser can’t draw pictures.");
+  if (!context) throw new TooLargeToMake();
   if (turned) { context.translate(0, width); context.rotate(-Math.PI / 2); }
   if (!seeThrough) { context.fillStyle = "#e8e4f0"; context.fillRect(0, 0, width, height); }
   context.fillStyle = "#2050d0"; context.fillRect(width * 0.2, height * 0.2, width * 0.6, height * 0.15);
@@ -20,6 +30,9 @@ function card({ width, height }: Size, seeThrough: boolean, turned: boolean): HT
   // Thin slanted lines show jagged edges after a large reduction.
   context.strokeStyle = "#222"; context.lineWidth = width / 400;
   for (let i = 0; i < 8; i++) { context.beginPath(); context.moveTo(width * (0.5 + i * 0.03), height * 0.42); context.lineTo(width * (0.53 + i * 0.03), height * 0.58); context.stroke(); }
+  // A canvas over the browser's limit stays empty without an error. The middle of the card's blue bar tells.
+  const [x, y] = turned ? [height * 0.275, width * 0.5] : [width * 0.5, height * 0.275];
+  if (context.getImageData(Math.round(x), Math.round(y), 1, 1).data[2] !== 0xd0) { canvas.width = 0; throw new TooLargeToMake(); }
   return canvas;
 }
 
@@ -66,10 +79,6 @@ async function withExif(jpeg: Blob): Promise<Blob> {
 }
 
 export async function makeSource(source: Source): Promise<Blob> {
-  switch (source) {
-    case "exif": return withExif(await encoded(card({ width: 600, height: 750 }, false, true), "image/jpeg"));
-    case "large": return withExif(await encoded(card({ width: 3024, height: 4032 }, false, true), "image/jpeg"));
-    case "png": return encoded(card({ width: 700, height: 700 }, true, false), "image/png");
-    default: { const unreachable: never = source; throw new Error(String(unreachable)); }
-  }
+  const size = CARD_SIZES[source];
+  return source === "png" ? encoded(card(size, true, false), "image/png") : withExif(await encoded(card(size, false, true), "image/jpeg"));
 }
