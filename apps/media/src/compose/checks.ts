@@ -101,7 +101,7 @@ function blockFor({ code, message }: SendProblem, words: Words, input: SendInput
     case "video_length": case "video_size": return { place: "media", words: message };
     case "no_caption": { const place = text(); return { place, words: place === "caption" ? copy.block.caption : copy.block.facebook }; }
     case "missing_field": return { place: "missing", words: missingText(missingFields(words, input.now)) };
-    case "story_caption": case "text_characters": case "unknown_field": case "too_long": case "too_many_hashtags": case "too_many_mentions": return { place: text(), words: message };
+    case "text_characters": case "unknown_field": case "too_long": case "too_many_hashtags": case "too_many_mentions": return { place: text(), words: message };
     default: { const unreachable: never = code; throw new Error(`Unknown problem: ${String(unreachable)}`); }
   }
 }

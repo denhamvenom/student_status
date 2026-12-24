@@ -30,7 +30,7 @@ export function WherePart({ words, session }: { words: Words; session: Session }
           <label className="field" htmlFor="np-time">{copy.when.time}
             <input id="np-time" className="inp" type="time" value={words.time} data-fix onChange={event => session.update({ time: event.target.value })} />
           </label>
-          {words.date || words.time ? <button type="button" className="btn" onClick={() => { session.update({ date: "", time: "" }); document.getElementById("np-date")?.focus(); }}>{copy.when.clear}</button> : null}
+          {words.date || words.time ? <button type="button" className="btn" aria-label={copy.when.clearBoth} onClick={() => { session.update({ date: "", time: "" }); document.getElementById("np-date")?.focus(); }}>{copy.when.clear}</button> : null}
         </div>
         {planned.status === "impossible" ? <p className="form-error" role="alert">{copy.when.impossible}</p> : <p className="np-quiet">{copy.when.note}</p>}
       </section>

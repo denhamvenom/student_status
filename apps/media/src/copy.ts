@@ -58,6 +58,8 @@ export const pages = {
   templates: { title: "Templates", nav: "Templates", tab: "Templates" },
   settings: { title: "Settings", nav: "Settings", tab: "Settings" },
 } as const;
+/** The title of New post while it shows a post that was sent before. */
+export const sentPostTitle = "Post";
 
 /** The empty line each screen shows until its feature is built (DESIGN.md section 9.3, "Empty"). */
 export const empty = {

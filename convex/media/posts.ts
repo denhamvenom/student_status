@@ -53,10 +53,10 @@ const contentOf = (post: Doc<"posts">): Content => ({
 /** The bounds every draft keeps, and one way to write the same content: what `get` returns, sent back as it was, compares equal to what is stored. */
 function tidyContent(content: Content): Content {
   if (content.caption.length > MAX_DRAFT_TEXT || (content.facebookCaption ?? "").length > MAX_DRAFT_TEXT) throw new ConvexError(`That text is too long to save. Shorten it to ${MAX_DRAFT_TEXT.toLocaleString("en-US")} characters.`);
-  if (content.items.length > MAX_POST_ITEMS) throw new ConvexError(`A post can have up to ${MAX_POST_ITEMS} photos and videos. Remove some, then save again.`);
-  if (content.tags.length > MAX_POST_TAGS) throw new ConvexError(`You can tag up to ${MAX_POST_TAGS} organizations. Remove some, then save again.`);
-  if (new Set(content.items.map(item => item.assetId)).size !== content.items.length) throw new ConvexError("The same photo or video is in this post twice. Remove one, then save again.");
-  if (new Set(content.tags.map(tag => tag.orgId)).size !== content.tags.length) throw new ConvexError("The same organization is tagged twice. Remove one, then save again.");
+  if (content.items.length > MAX_POST_ITEMS) throw new ConvexError(`A post can have up to ${MAX_POST_ITEMS} photos and videos. Remove some.`);
+  if (content.tags.length > MAX_POST_TAGS) throw new ConvexError(`You can tag up to ${MAX_POST_TAGS} organizations. Remove some.`);
+  if (new Set(content.items.map(item => item.assetId)).size !== content.items.length) throw new ConvexError("The same photo or video is in this post twice. Remove one.");
+  if (new Set(content.tags.map(tag => tag.orgId)).size !== content.tags.length) throw new ConvexError("The same organization is tagged twice. Remove one.");
   if (content.plannedAt !== null && !(content.plannedAt >= 0 && content.plannedAt <= MAX_TIME)) throw new ConvexError("That date doesn’t work. Pick another date and time.");
   return {
     ...content,
@@ -84,15 +84,17 @@ async function loadContent(ctx: QueryCtx, user: Doc<"appUsers">, content: Conten
   }));
   const tags = await Promise.all(content.tags.map(async ({ orgId }) => {
     const org = await ctx.db.get(orgId);
-    if (!org || org.archived) throw new ConvexError("An organization you tagged is no longer in the directory. Remove the tag, then save again.");
+    if (!org || org.archived) throw new ConvexError("An organization you tagged is no longer in the directory. Remove the tag.");
     return org;
   }));
   const event = content.eventId ? await eventForPost(ctx, user, content.eventId) : null;
-  if (content.eventId && !event) throw new ConvexError("That event isn’t available anymore. Choose another one, then save again.");
+  if (content.eventId && !event) throw new ConvexError("That event isn’t available anymore. Choose another one.");
   const sponsor = content.sponsorOrgId ? await ctx.db.get(content.sponsorOrgId) : null;
-  if (content.sponsorOrgId && (!sponsor || sponsor.archived || sponsor.category !== "sponsors")) throw new ConvexError("That sponsor is no longer in the directory. Choose another one, then save again.");
-  const template = content.captionTemplateId ? await ctx.db.get(content.captionTemplateId) : null;
-  if (content.captionTemplateId && (!template || template.archived)) throw new ConvexError("The caption template you used isn’t available anymore. Set the template to None and save again; your words stay.");
+  if (content.sponsorOrgId && (!sponsor || sponsor.archived || sponsor.category !== "sponsors")) throw new ConvexError("That sponsor is no longer in the directory. Choose another one.");
+  // A Story keeps its caption and template for if it becomes a Post again, but uses neither.
+  const captionTemplateId = content.type === "story" ? null : content.captionTemplateId;
+  const template = captionTemplateId ? await ctx.db.get(captionTemplateId) : null;
+  if (captionTemplateId && (!template || template.archived)) throw new ConvexError("That caption template isn’t available anymore. Set Template to None; your words stay.");
   return { items, tags, event, sponsor };
 }
 

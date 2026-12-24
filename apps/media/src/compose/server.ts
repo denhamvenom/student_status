@@ -4,6 +4,7 @@ import type { GraphicsErrorCode } from "../graphics/jobs";
 import { userFacingMessage } from "../userFacingMessage";
 import { compose as copy } from "./copy";
 import type { FileWork } from "./files";
+import { graphicsCode } from "./retrying";
 import type { PostServer } from "./saving";
 
 // What the New post screen asks of the server and of the picture engine, in the shape saving.ts and files.ts want it.
@@ -13,7 +14,8 @@ const LOAD_LIMIT_MS = 180_000;
 /** The live connection drops and returns by itself all the time. Only a longer gap is worth a word. */
 const OFFLINE_AFTER_MS = 4000;
 
-export function postServer(convex: ConvexReactClient): PostServer {
+/** `returned`: a post that came back with changes is canceled, not deleted. */
+export function postServer(convex: ConvexReactClient, returned: boolean): PostServer {
   const { posts } = api.media;
   return {
     create: content => convex.mutation(posts.create, { content }),
@@ -22,7 +24,7 @@ export function postServer(convex: ConvexReactClient): PostServer {
     resubmit: (postId, expectedRevision, content) => convex.mutation(posts.resubmit, { postId, expectedRevision, content }),
     remove: (postId, expectedRevision) => convex.mutation(posts.deleteDraft, { postId, expectedRevision }),
     read: postId => convex.query(posts.get, { postId }),
-    explain: (error, during) => userFacingMessage(error, { save: copy.save.failed, send: copy.sendFailed, remove: copy.remove.failed }[during]),
+    explain: (error, during) => userFacingMessage(error, { save: copy.save.failed, send: copy.sendFailed, remove: returned ? copy.remove.cancelFailed : copy.remove.failed }[during]),
   };
 }
 
@@ -55,13 +57,11 @@ function pictureWords(code: GraphicsErrorCode): string {
   }
 }
 
-/** The error of the engine without loading it: it says what it is by name. */
-const graphicsCode = (error: unknown) => (error instanceof Error && error.name === "GraphicsError" && "code" in error ? (error as { code: GraphicsErrorCode }).code : null);
-
-/** `release` lets go of the pictures made here; call it when the screen closes. */
-export function fileWork(convex: ConvexReactClient): FileWork & { release: () => void } {
+/** `release` lets go of the pictures made here, and of any that is still on its way; call it when the screen closes. `hold` keeps them again. */
+export function fileWork(convex: ConvexReactClient): FileWork & { hold: () => void; release: () => void } {
   const { library } = api.media;
   const urls: string[] = [];
+  let released = false;
   return {
     copy: async driveFileId => (await convex.action(library.snapshot, { driveFileId })).assetId,
     watch(assetId, onAsset, onError) {
@@ -87,7 +87,8 @@ export function fileWork(convex: ConvexReactClient): FileWork & { release: () =>
     async save(assetId, target, picture) {
       const { variantId, width, height } = await convex.action(library.uploadVariant, { assetId, target, image: await picture.arrayBuffer() });
       const url = URL.createObjectURL(picture);
-      urls.push(url);
+      if (released) URL.revokeObjectURL(url);
+      else urls.push(url);
       return { variantId, url, width, height };
     },
     explain(error, during) {
@@ -96,7 +97,8 @@ export function fileWork(convex: ConvexReactClient): FileWork & { release: () =>
       return userFacingMessage(error, { copy: copy.copyFailed, prepare: copy.pictureNotLoaded, save: copy.pictureNotSaved }[during]);
     },
     gone: copy.gone,
-    release() { urls.splice(0).forEach(url => URL.revokeObjectURL(url)); },
+    hold() { released = false; },
+    release() { released = true; urls.splice(0).forEach(url => URL.revokeObjectURL(url)); },
   };
 }
 

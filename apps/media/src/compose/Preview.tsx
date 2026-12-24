@@ -33,6 +33,8 @@ type Props = { words: Words; files: readonly PostFile[]; now: number; videos: Vi
 function Card({ platform, words, files, now, videos }: Props & { platform: PostPlatform }) {
   const [slide, setSlide] = useState(0);
   const { type, tags } = words;
+  const stages = files.map(file => stageOf(file, type).at);
+  const nothingYet = stages.includes("adding") ? copy.block.adding : stages.includes("preparing") ? copy.block.preparing : copy.noMedia;
   const ready = files.filter(file => stageOf(file, type).at === "ready");
   const at = Math.min(slide, Math.max(ready.length - 1, 0));
   const file = ready.at(at);
@@ -45,7 +47,7 @@ function Card({ platform, words, files, now, videos }: Props & { platform: PostP
     <article className="np-post" aria-label={copy.previewOf[platform]}>
       <div className="np-account"><span className="np-face" aria-hidden="true"><Logo /></span><strong>{account}</strong></div>
       <div className={type === "post" || files.length === 0 ? "np-frame-box" : "np-frame-box np-tall"} style={{ aspectRatio: frameShape(words, files.at(0)) }}>
-        {!file ? <span className="np-frame-off">{files.length > 0 ? copy.block.adding : copy.noMedia}</span>
+        {!file ? <span className="np-frame-off">{nothingYet}</span>
           : file.kind === "video" ? <VideoFrame key={file.key} file={file} reel={type === "reel"} videos={videos} />
           : <img src={picture?.url} alt={file.name || copy.file.unnamed} />}
         {type === "story" && tags.length > 0 ? <div className="np-stickers">{tags.map(tag => <span key={tag.orgId}>{tag.handle ? `@${tag.handle}` : tag.name}</span>)}</div> : null}

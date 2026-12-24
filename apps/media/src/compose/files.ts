@@ -6,6 +6,7 @@ import type { PostType } from "../../../../convex/lib/mediaValidators";
 import type { PhotoTarget } from "../graphics/jobs";
 import type { DriveChoice } from "../library/choosing";
 import type { ServerPost } from "./post";
+import { canRetry, copyCanRetry } from "./retrying";
 
 // The photos and videos of the post being written. Each goes its own way: copied from Drive, watched until the copy is ready, and for a photo made
 // into the picture that is posted. What a file still needs follows from what it has, so leaving, coming back, a new type and Try again are all the
@@ -159,7 +160,7 @@ export function createFiles({ work, type: startType, files: startFiles, onChange
         onDuplicate(file.name);
       } else finish(file.key, signal, { assetId });
     } catch (error) {
-      finish(file.key, signal, { failure: { message: work.explain(error, "copy"), again: true } });
+      finish(file.key, signal, { failure: { message: work.explain(error, "copy"), again: canRetry(error) } });
     }
   }
 
@@ -171,10 +172,10 @@ export function createFiles({ work, type: startType, files: startFiles, onChange
     const stop = work.watch(assetId, asset => {
       if (signal.aborted) return;
       if (!asset) finish(key, signal, { failure: { message: work.gone, again: false } });
-      else if (asset.state === "failed") finish(key, signal, { asset, failure: { message: asset.message ?? work.gone, again } });
+      else if (asset.state === "failed") finish(key, signal, { asset, failure: { message: asset.message ?? work.gone, again: again && copyCanRetry(asset.message) } });
       else if (asset.state === "ready") finish(key, signal, { asset, name: asset.name, ...firstPicture(key, asset) });
       else patch(key, { asset, name: asset.name });
-    }, error => finish(key, signal, { failure: { message: work.explain(error, "copy"), again: true } }));
+    }, error => finish(key, signal, { failure: { message: work.explain(error, "copy"), again: canRetry(error) } }));
     if (signal.aborted) stop();
     else signal.addEventListener("abort", stop, { once: true });
   }
@@ -201,7 +202,7 @@ export function createFiles({ work, type: startType, files: startFiles, onChange
       if (signal.aborted) { if (file) patch(key, { pictures: { ...file.pictures, [target]: saved } }); return; }
       finish(key, signal, { pictures: { ...file?.pictures, [target]: saved } });
     } catch (error) {
-      finish(key, signal, { failure: { message: work.explain(error, during), again: true } });
+      finish(key, signal, { failure: { message: work.explain(error, during), again: canRetry(error) } });
     }
   }
 

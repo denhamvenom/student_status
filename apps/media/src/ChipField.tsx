@@ -1,6 +1,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type Ref } from "react";
 import { Plus } from "lucide-react";
-import { CAPTION_FIELDS, isCaptionField, isGraphicField, splitCaption, splitGraphicText, type GraphicField } from "../../../convex/lib/mediaFields";
+import { CAPTION_FIELDS, splitCaption, splitGraphicText, type GraphicField } from "../../../convex/lib/mediaFields";
+import { readBox } from "./chipText";
 import { fieldNames, templates } from "./copy";
 
 // A text box whose fields show as chips with plain names ("Event name"), never as raw placeholder text (DESIGN.md section 5, "Chip field").
@@ -36,22 +37,9 @@ function fill(box: HTMLElement, value: string, graphic: boolean) {
     if (part.kind === "field") return [chipElement(part.field)];
     return part.text.split("\n").flatMap((line, index) => (index === 0 ? [document.createTextNode(line)] : [document.createElement("br"), document.createTextNode(line)]));
   });
+  // The last new line of a box only shows once something follows it.
+  if (!graphic && value.endsWith("\n")) nodes.push(document.createElement("br"));
   box.replaceChildren(...nodes);
-}
-
-/** Reads the box back into stored text: chips become fields, line breaks become new lines. */
-function readValue(node: Node, graphic: boolean): string {
-  let text = "";
-  node.childNodes.forEach((child, index) => {
-    if (child.nodeType === Node.TEXT_NODE) text += (child.nodeValue ?? "").replace(/\u00a0/g, " ");
-    else if (child instanceof HTMLElement) {
-      const field = child.dataset.field;
-      if (field && (graphic ? isGraphicField(field) : isCaptionField(field))) text += `{{${field}}}`;
-      else if (child.nodeName === "BR") text += graphic ? "" : "\n";
-      else text += (index > 0 && /^(DIV|P)$/.test(child.nodeName) ? (graphic ? " " : "\n") : "") + readValue(child, graphic);
-    }
-  });
-  return text;
 }
 
 type Props = {
@@ -87,6 +75,12 @@ export function ChipField({ id, labelId, initial, placeholder, onChange, ref, va
     if (value === undefined || value === known.current || !box.current) return;
     known.current = value;
     fill(box.current, value, graphic);
+    // The caret belonged to the old text. Insert field now adds to the end.
+    caret.current = null;
+    const selection = window.getSelection();
+    if (!selection || !box.current.contains(selection.anchorNode)) return;
+    if (document.activeElement === box.current) { selection.selectAllChildren(box.current); selection.collapseToEnd(); }
+    else selection.removeAllRanges();
   }, [value, graphic]);
 
   // Remember the caret while it is inside the box, so Insert field can drop a chip where the person was typing.
@@ -118,7 +112,7 @@ export function ChipField({ id, labelId, initial, placeholder, onChange, ref, va
       const selection = window.getSelection();
       selection?.removeAllRanges();
       selection?.addRange(after);
-      report.current(readValue(element, graphic));
+      report.current(readBox(element, graphic));
     },
     finishMention(text) {
       const element = box.current, at = typedMention(element);
@@ -131,15 +125,20 @@ export function ChipField({ id, labelId, initial, placeholder, onChange, ref, va
       range.insertNode(words);
       const selection = window.getSelection();
       selection?.collapse(words, words.length);
-      report.current(readValue(element, graphic));
+      report.current(readBox(element, graphic));
     },
   }), [graphic]);
 
   return (
     <div
       ref={box} id={id} className="inp tokfield" role="textbox" aria-multiline={!graphic} aria-labelledby={labelId} contentEditable suppressContentEditableWarning tabIndex={0} data-placeholder={placeholder}
-      onInput={event => report.current(readValue(event.currentTarget, graphic))}
-      onKeyDown={event => { if (onKey?.(event)) { event.preventDefault(); return; } if (event.key === "Enter") { event.preventDefault(); if (!graphic) document.execCommand("insertLineBreak"); } }}
+      onInput={event => report.current(readBox(event.currentTarget, graphic))}
+      onKeyDown={event => {
+        // While a word is being composed (Japanese, or an accent), Enter and the arrows belong to that.
+        if (event.nativeEvent.isComposing) return;
+        if (onKey?.(event)) { event.preventDefault(); return; }
+        if (event.key === "Enter") { event.preventDefault(); if (!graphic) document.execCommand("insertLineBreak"); }
+      }}
       onPaste={event => { event.preventDefault(); document.execCommand("insertText", false, event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n").replace(/\n+/g, graphic ? " " : "$&")); }}
     />
   );

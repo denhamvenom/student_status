@@ -23,10 +23,10 @@ const NOT_FOUND = "We can’t find that post. Go back to My posts and open it ag
 const STALE = "This post changed since you opened it. Close it and open it again, then redo your change.";
 const ASSET = "We can’t find one of the photos or videos in this post. Remove it, then add it again from the Media library.";
 const PICTURE = "We can’t find the saved picture for one of the photos. Remove the photo, then add it again.";
-const EVENT = "That event isn’t available anymore. Choose another one, then save again.";
-const TAG = "An organization you tagged is no longer in the directory. Remove the tag, then save again.";
-const SPONSOR = "That sponsor is no longer in the directory. Choose another one, then save again.";
-const TEMPLATE = "The caption template you used isn’t available anymore. Set the template to None and save again; your words stay.";
+const EVENT = "That event isn’t available anymore. Choose another one.";
+const TAG = "An organization you tagged is no longer in the directory. Remove the tag.";
+const SPONSOR = "That sponsor is no longer in the directory. Choose another one.";
+const TEMPLATE = "That caption template isn’t available anymore. Set Template to None; your words stay.";
 
 const create = (f: MediaFixture, content: Partial<Content> = {}, who: Who = "editor") => f.mutation<Ref>(who, "media/posts:create", { content: { ...empty, ...content } });
 const change = (f: MediaFixture, name: "updateDraft" | "resubmit", post: Ref, content: Partial<Content>, who: Who = "editor") =>
@@ -102,10 +102,10 @@ describe("what a draft may point at", () => {
     ["an archived sponsor", async f => ({ sponsorOrgId: await f.org({ archived: true }) }), SPONSOR],
     ["a sponsor from another group", async f => ({ sponsorOrgId: await f.org({ category: "teams" }) }), SPONSOR],
     ["an archived caption template", async f => ({ captionTemplateId: await f.captionTemplate({ archived: true }) }), TEMPLATE],
-    ["the same photo twice", async (_f, { content }) => ({ items: [content.items[0], content.items[0]] }), "The same photo or video is in this post twice. Remove one, then save again."],
-    ["the same tag twice", async (_f, { orgId }) => ({ tags: [{ orgId }, { orgId }] }), "The same organization is tagged twice. Remove one, then save again."],
-    ["eleven photos", async f => ({ items: await Promise.all(Array.from({ length: 11 }, async () => ({ assetId: await f.asset(f.ids.editor), variantIds: [] }))) }), "A post can have up to 10 photos and videos. Remove some, then save again."],
-    ["21 tags", async f => ({ tags: await Promise.all(Array.from({ length: 21 }, async () => ({ orgId: await f.org() }))) }), "You can tag up to 20 organizations. Remove some, then save again."],
+    ["the same photo twice", async (_f, { content }) => ({ items: [content.items[0], content.items[0]] }), "The same photo or video is in this post twice. Remove one."],
+    ["the same tag twice", async (_f, { orgId }) => ({ tags: [{ orgId }, { orgId }] }), "The same organization is tagged twice. Remove one."],
+    ["eleven photos", async f => ({ items: await Promise.all(Array.from({ length: 11 }, async () => ({ assetId: await f.asset(f.ids.editor), variantIds: [] }))) }), "A post can have up to 10 photos and videos. Remove some."],
+    ["21 tags", async f => ({ tags: await Promise.all(Array.from({ length: 21 }, async () => ({ orgId: await f.org() }))) }), "You can tag up to 20 organizations. Remove some."],
     ["10,001 characters", async () => ({ caption: "a".repeat(10_001) }), "That text is too long to save. Shorten it to 10,000 characters."],
     ["a date that is not one", async () => ({ plannedAt: Number.NaN }), "That date doesn’t work. Pick another date and time."],
     ["a cover on a photo", async (_f, { assetId }) => ({ items: [{ assetId, variantIds: [], coverMs: 0 }] }), "That cover isn’t in the video. Choose the cover again."],
@@ -189,7 +189,7 @@ describe("sending", () => {
     ["the event has started", (f, s) => f.patch(s.eventId, { startsAt: NOW }), "Missing: time until. Add what’s missing or take it out of the caption, then send it again."],
     ["the photo is still being copied", (f, s) => f.patch(s.assetId, { state: "snapshotting" }), "A photo or video is still being added. Wait until it’s ready, then send the post again."],
     ["the photo failed", (f, s) => f.patch(s.assetId, { state: "failed" }), "A photo or video in this post couldn’t be added. Remove it or choose another one."],
-    ["the picture is for a Story", (f, s) => f.patch(s.variantId, { target: "ig_story" }), "A photo in this post isn’t saved for this type of post yet. Open the post, save it, then send it again."],
+    ["the picture is for a Story", (f, s) => f.patch(s.variantId, { target: "ig_story" }), "A photo isn’t ready for this post type. Open the post and wait for it, then send it."],
   ])("is refused when %s, and leaves the draft", async (_name, change, message) => {
     const f = await mediaFixture(modules);
     const seed = await ready(f);
@@ -198,6 +198,20 @@ describe("sending", () => {
     expect(await refusalOf(act(f, "submit", draft))).toBe(message);
     expect(await f.row(draft.postId)).toMatchObject({ status: "draft", revision: 1 });
     expect(await reviews(f)).toEqual([]);
+  });
+
+  it("keeps the caption of a Story in the draft and leaves it out of what is sent", async () => {
+    const f = await mediaFixture(modules);
+    const { content, assetId, captionTemplateId } = await ready(f);
+    const variantId = await f.variant(assetId, f.ids.editor, { target: "ig_story", width: 1080, height: 1920 });
+    const kept = { caption: "Hello {{student.name}}", facebookCaption: "Hello, Facebook", captionTemplateId };
+    const draft = await create(f, { ...content, ...kept, type: "story", platforms: ["instagram"], items: [{ assetId, variantIds: [variantId] }], eventId: null });
+    // The Template row is hidden for a Story, so a template that is gone must not stop one.
+    await f.patch(captionTemplateId, { archived: true });
+    expect(await f.query("editor", "media/posts:get", { postId: draft.postId })).toMatchObject({ ...kept, title: "Untitled Story" });
+    await act(f, "submit", draft);
+    expect((await reviews(f))[0].snapshot).toMatchObject({ type: "story", instagramText: null, facebookText: null });
+    expect(await f.row(draft.postId)).toMatchObject({ status: "pending", title: "Untitled Story" });
   });
 
   it("is refused a second time", async () => {
@@ -462,7 +476,7 @@ describe("reading posts", () => {
     // The title is made of the event's words here, so it is worked out again without them.
     const story = await create(f, { type: "story", platforms: ["instagram"], eventId });
     const fields = await create(f, { platforms: ["instagram"], caption: "{{event.name}} {{event.date}} {{event.time}} {{event.location}}", eventId });
-    for (const [post, theirs, hidden] of [[story, "Mentor dinner", "New Story"], [fields, "Mentor dinner Sun, Jan 10 12:00 pm Secret place", "New post"]] as const) {
+    for (const [post, theirs, hidden] of [[story, "Mentor dinner", "Untitled Story"], [fields, "Mentor dinner Sun, Jan 10 12:00 pm Secret place", "Untitled post"]] as const) {
       expect(await f.query("editor", "media/posts:get", { postId: post.postId })).toMatchObject({ title: theirs });
       const read = await f.query("kid", "media/posts:get", { postId: post.postId });
       expect(read).toMatchObject({ event: null, title: hidden });

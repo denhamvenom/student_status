@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { ArrowLeft, ArrowRight, Film, GripVertical, Image as ImageIcon, MoreHorizontal, Plus, Trash2 } from "lucide-react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
+import { useStore } from "zustand";
 import { pictureTargetFor } from "../../../../convex/lib/mediaPost";
 import type { PostType } from "../../../../convex/lib/mediaValidators";
 import { dialogs } from "../copy";
@@ -29,8 +30,9 @@ function AddDialog({ type, room, onAdd, onClose }: { type: PostType; room: numbe
             <LibraryBrowser admin={false} accept={type === "reel" ? "videos" : "both"} max={room} chosen={chosen} onChange={setChosen} />
           </ScreenBoundary>
           <div className="np-pick-bar">
+            {chosen.length === 0 ? <span id="np-pick-why" className="np-why">{copy.addWaits[type]}</span> : null}
             <button type="button" className="btn" onClick={close}>{dialogs.cancel}</button>
-            <button type="button" className="btn primary" aria-disabled={chosen.length === 0} onClick={() => { if (chosen.length > 0) { onAdd(chosen); close(); } }}>{copy.addChosen(chosen.length)}</button>
+            <button type="button" className="btn primary" aria-disabled={chosen.length === 0} aria-describedby={chosen.length === 0 ? "np-pick-why" : undefined} onClick={() => { if (chosen.length > 0) { onAdd(chosen); close(); } }}>{copy.addChosen(chosen.length)}</button>
           </div>
         </div>
       )}
@@ -202,6 +204,9 @@ type Props = { files: readonly PostFile[]; type: PostType; session: Session; vid
 export function MediaPart({ files, type, session, videos, say }: Props) {
   const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
+  /** A new object for every press of Make a graphic, once what is written is saved. */
+  const [toGraphic, setToGraphic] = useState<object | null>(null);
+  const gone = useRef<object | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const single = maxFiles(type) === 1;
   const room = maxFiles(type) - (single ? 0 : files.length);
@@ -214,16 +219,24 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
   /** The next worker's screen gives the graphic back to this post, so what is written goes there first. */
   async function makeGraphic() {
     await session.flush();
-    const { postId } = session.store.getState();
-    void navigate(`/templates?tab=graphic${postId ? `&post=${postId}` : ""}`);
+    setToGraphic({});
   }
+  const { postId } = useStore(session.store);
+  const [params] = useSearchParams();
+  // A draft that was just made gets its address first, so Back returns to it and not to an empty post.
+  const hasAddress = params.get("post") === postId;
+  useEffect(() => {
+    if (toGraphic === gone.current || !hasAddress) return;
+    gone.current = toGraphic;
+    void navigate(`/templates?tab=graphic${postId ? `&post=${postId}` : ""}`);
+  }, [toGraphic, hasAddress, postId, navigate]);
 
   return (
     <section id="np-media" className="np-part">
       <h2 className="np-head">{copy.media}</h2>
       {files.length > 0 ? <Strip files={files} type={type} session={session} onRemove={file => { session.removeFile(file.key); addButton.current?.focus({ preventScroll: true }); }} /> : null}
       <div className="row">
-        {room > 0 ? <button ref={addButton} type="button" className="btn" data-fix onClick={() => setAdding(true)}><Plus aria-hidden="true" strokeWidth={1.75} />{single && files.length > 0 ? copy.replace : copy.add}</button> : null}
+        {room > 0 ? <button ref={addButton} type="button" className="btn" data-fix aria-label={single && files.length > 0 ? undefined : copy.addTitle} onClick={() => setAdding(true)}><Plus aria-hidden="true" strokeWidth={1.75} />{single && files.length > 0 ? copy.replace : copy.add}</button> : null}
         {type !== "reel" ? <button type="button" className="btn" onClick={() => { void makeGraphic(); }}>{copy.makeGraphic}</button> : null}
       </div>
       {reel?.kind === "video" && reel.assetId && stageOf(reel, type).at === "ready" ? <CoverPicker key={reel.key} file={reel} videos={videos} onPick={at => session.setCover(reel.key, at)} /> : null}

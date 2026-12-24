@@ -6,8 +6,9 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { hasVisibleText } from "../../../../convex/lib/mediaFields";
 import type { PostType } from "../../../../convex/lib/mediaValidators";
-import { dialogs } from "../copy";
+import { dialogs, sentPostTitle } from "../copy";
 import { Dialog } from "../Dialog";
+import { usePageTitle } from "../pageTitle";
 import { StatusMark } from "../postStatus";
 import { useToasts } from "../Toasts";
 import { useNow } from "../useNow";
@@ -17,9 +18,10 @@ import { ChooserRow, EventList, failedWords, SponsorList, TemplateList, useTempl
 import { compose as copy } from "./copy";
 import type { PostFile } from "./files";
 import type { ComposeIncoming } from "./incoming";
+import { createLeaving } from "./leaving";
 import { LeaveGuard } from "./LeaveGuard";
 import { MediaPart } from "./MediaPart";
-import { templateWords, type CaptionTemplate, type PostStatus, type Words } from "./post";
+import { templateWords, type CaptionTemplate, type PostContent, type PostStatus, type Words } from "./post";
 import { Preview } from "./Preview";
 import { SendBar } from "./SendBar";
 import { openSentPost } from "./sentPost";
@@ -31,7 +33,7 @@ import { WherePart } from "./WherePart";
 
 const TYPES: readonly PostType[] = ["post", "reel", "story"];
 
-export type Opened = { stored: { postId: Id<"posts">; revision: number; status: PostStatus } | null; words: Words; files: PostFile[]; note: string | null };
+export type Opened = { stored: { postId: Id<"posts">; revision: number; status: PostStatus } | null; saved: PostContent | null; words: Words; files: PostFile[]; note: string | null };
 
 type Props = {
   opened: Opened;
@@ -41,7 +43,8 @@ type Props = {
   takeIncoming: () => ComposeIncoming | null;
   /** "My posts" for the roles that don't have it in their navigation. */
   linkToMine: boolean;
-  onCreated: (postId: Id<"posts">) => void;
+  /** Shows the address of the draft that was made here. */
+  onAddress: (address: string) => void;
   onLoadAgain: () => void;
 };
 
@@ -77,7 +80,7 @@ function RemovePost({ returned, session }: { returned: boolean; session: Session
   );
 }
 
-export function Editor({ opened, live, takeIncoming, linkToMine, onCreated, onLoadAgain }: Props) {
+export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLoadAgain }: Props) {
   const convex = useConvex();
   const navigate = useNavigate();
   const now = useNow();
@@ -86,22 +89,20 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onCreated, onLo
   const [askedSponsor, setAskedSponsor] = useState(false);
   const [videos] = useState(() => createVideoAddresses(assetId => convex.action(api.media.library.videoPreview, { assetId }), Date.now));
 
-  const outside = useRef({ onCreated, show });
-  useEffect(() => { outside.current = { onCreated, show }; });
-  const [{ session, work }] = useState(() => {
+  const outside = useRef({ show });
+  useEffect(() => { outside.current = { show }; });
+  const [{ session, work, leaving }] = useState(() => {
     const files = fileWork(convex);
-    return {
-      work: files,
-      session: createSession({
-        ...opened, server: postServer(convex), work: files, online: true,
-        onCreated: postId => outside.current.onCreated(postId), onDuplicate: name => outside.current.show(copy.duplicate(name)),
-      }),
-    };
+    const made = createSession({
+      ...opened, server: postServer(convex, opened.stored?.status === "changes"), work: files, online: true, onDuplicate: name => outside.current.show(copy.duplicate(name)),
+    });
+    return { work: files, session: made, leaving: createLeaving(made) };
   });
-  const { words, files, save, postId, changed, sending } = useStore(session.store);
+  const { words, files, save, postId, sending } = useStore(session.store);
   const templateName = useTemplateName(words.captionTemplateId);
 
   useEffect(() => {
+    work.hold();
     session.start();
     const incoming = takeIncoming();
     const left = incoming ? session.receive(incoming) : 0;
@@ -115,18 +116,19 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onCreated, onLo
   const liveRevision = live?.revision;
   useEffect(() => { if (liveRevision !== undefined) session.see(liveRevision); }, [session, liveRevision]);
 
-  // Once, however often the effect runs: the post is gone from this screen either way.
+  // Once, however often the effect runs: the post is gone from this screen either way. Someone who is already leaving goes where they chose.
   const left = useRef(false);
   useEffect(() => {
-    if (left.current || (save.status !== "sent" && save.status !== "removed")) return;
+    if (left.current || leaving.going() || (save.status !== "sent" && save.status !== "removed")) return;
     left.current = true;
     if (save.status === "sent" && postId) openSentPost(navigate, postId);
     else void navigate("/mine", { replace: true });
-  }, [save.status, postId, navigate]);
+  }, [leaving, save.status, postId, navigate]);
 
   const status = live?.status ?? opened.stored?.status ?? "draft";
   const sent = session.editing() === "sent";
-  const block = sent && !changed ? { place: null, words: copy.unchanged } : sendBlock(words, files, now);
+  const block = sendBlock(words, files, now);
+  usePageTitle(opened.stored && opened.stored.status !== "draft" ? sentPostTitle : null);
   const undo = (run: () => void) => ({ label: dialogs.undo, run });
 
   function changeType(type: PostType) {
@@ -141,7 +143,14 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onCreated, onLo
     if (!template) { session.update({ captionTemplateId: null }); return; }
     const { caption, facebookCaption, captionTemplateId } = words;
     session.update(templateWords(template));
-    if (hasVisibleText(caption) || hasVisibleText(facebookCaption ?? "")) show(copy.templateUsed(template.name), "ok", undo(() => session.update({ caption, facebookCaption, captionTemplateId })));
+    const replaced = hasVisibleText(caption);
+    if (replaced || hasVisibleText(facebookCaption ?? "")) show(replaced ? copy.templateReplaced(template.name) : copy.templateUsed(template.name), "ok", undo(() => session.update({ caption, facebookCaption, captionTemplateId })));
+  }
+
+  function toggleFacebookText() {
+    const { caption, facebookCaption } = words;
+    session.update({ facebookCaption: facebookCaption === null ? caption : null });
+    if (facebookCaption !== null && hasVisibleText(facebookCaption)) show(copy.facebookTextRemoved, "ok", undo(() => session.update({ facebookCaption })));
   }
 
   function choose(row: "event" | "sponsor") {
@@ -173,7 +182,7 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onCreated, onLo
 
           <CaptionPart words={words} now={now} session={session} onChoose={choose} />
           {facebookText ? (
-            <button type="button" className="np-link np-own" onClick={() => session.update({ facebookCaption: words.facebookCaption === null ? words.caption : null })}>
+            <button type="button" className="np-link np-own" onClick={toggleFacebookText}>
               {words.facebookCaption === null ? copy.addFacebookText : copy.removeFacebookText}
             </button>
           ) : null}
@@ -201,12 +210,12 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onCreated, onLo
           {postId && !sent ? <div className="np-remove"><RemovePost returned={status === "changes"} session={session} /></div> : null}
         </div>
         <SendBar
-          save={save} sent={sent} block={block} sending={sending} onSend={() => { void session.send(); }} onFix={() => { if (block?.place) goTo(block.place); }}
+          save={save} sent={sent} block={block} sending={sending} onSend={() => { void session.send(); }} onFix={() => { if (block) goTo(block.place); }}
           onTryAgain={() => { void session.flush(); }} onLoadAgain={onLoadAgain}
         />
       </div>
       <Preview words={words} files={files} now={now} videos={videos} />
-      <LeaveGuard session={session} />
+      <LeaveGuard session={session} leaving={leaving} onAddress={onAddress} />
       {region}
     </div>
   );

@@ -7,7 +7,7 @@ import { chicagoInputTime, parseChicagoInput } from "../../../../src/lib/chicago
 import { itemOf, type PostFile } from "./files";
 
 // The post while it is being written, and every change to it. Plain functions: no React, no server.
-// What was typed for one type stays when the type changes (a Story hides the caption), and `contentOf` says what is saved.
+// What was typed for one type stays when the type changes, also in a saved draft: a Story only hides its caption, and the server leaves it out of what is sent.
 
 export type ServerPost = NonNullable<FunctionReturnType<typeof api.media.posts.get>>;
 export type PostContent = FunctionArgs<typeof api.media.posts.create>["content"];
@@ -59,12 +59,17 @@ export function platformsOf({ type, instagram, facebook }: Pick<Words, "type" | 
   return [...(instagram ? ["instagram" as const] : []), ...(facebook ? ["facebook" as const] : [])];
 }
 
+/** A date box hands over the year while it is being typed: 2, 20, 202, 2027. Nothing is planned before this one. */
+const FIRST_YEAR = 2000;
+const isWholeDate = (date: string) => /^\d{4}-/.test(date) && Number(date.slice(0, 4)) >= FIRST_YEAR;
+
 export type Planned = { status: "none" } | { status: "set"; at: number } | { status: "unfinished"; missing: "date" | "time" } | { status: "impossible" };
 
 /** "impossible" is an hour the clocks skip in spring. */
 export function plannedOf({ date, time }: Pick<Words, "date" | "time">): Planned {
   if (!date && !time) return { status: "none" };
-  if (!date || !time) return { status: "unfinished", missing: date ? "time" : "date" };
+  if (!isWholeDate(date)) return { status: "unfinished", missing: "date" };
+  if (!time) return { status: "unfinished", missing: "time" };
   const at = parseChicagoInput(`${date}T${time.slice(0, 5)}`);
   return Number.isNaN(at) ? { status: "impossible" } : { status: "set", at };
 }
@@ -76,16 +81,25 @@ export const plannedAtOf = (words: Pick<Words, "date" | "time">) => {
 
 /** What is saved. Always built the same way, so two contents are the same when their text is. */
 export function contentOf(words: Words, files: readonly PostFile[]): PostContent {
-  const story = words.type === "story";
   return {
     type: words.type,
-    caption: story ? "" : words.caption,
-    facebookCaption: !story && words.facebookCaption !== null && hasVisibleText(words.facebookCaption) ? words.facebookCaption : null,
+    caption: words.caption,
+    facebookCaption: words.facebookCaption !== null && hasVisibleText(words.facebookCaption) ? words.facebookCaption : null,
     items: files.flatMap(file => itemOf(file, words.type) ?? []),
     tags: words.tags.map(({ orgId, inPhoto }) => ({ orgId, ...(inPhoto && canTagInPhoto(words.type, files) ? { inPhoto } : {}) })),
     platforms: platformsOf(words),
     eventId: words.event?.eventId ?? null, sponsorOrgId: words.sponsor?.orgId ?? null, plannedAt: plannedAtOf(words),
-    captionTemplateId: story ? null : words.captionTemplateId,
+    captionTemplateId: words.captionTemplateId,
+  };
+}
+
+/** What is stored now, written the way `contentOf` writes it. What the screen adds by itself, as a Reel's first cover, then counts as a change. */
+export function storedContent(post: ServerPost): PostContent {
+  return {
+    type: post.type, caption: post.caption, facebookCaption: post.facebookCaption,
+    items: post.items.map(({ assetId, variantIds, coverMs }) => ({ assetId, variantIds, ...(coverMs === null ? {} : { coverMs }) })),
+    tags: post.tags.map(({ orgId, inPhoto }) => ({ orgId, ...(inPhoto ? { inPhoto } : {}) })),
+    platforms: post.platforms, eventId: post.event?.eventId ?? null, sponsorOrgId: post.sponsor?.orgId ?? null, plannedAt: post.plannedAt, captionTemplateId: post.captionTemplateId,
   };
 }
 

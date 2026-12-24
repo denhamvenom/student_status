@@ -3,7 +3,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import type { DriveChoice } from "../library/choosing";
 import type { ComposeIncoming } from "./incoming";
 import { createFiles, type FileWork, type PostFile } from "./files";
-import { contentOf, filesThatFit, maxFiles, type Editing, type PostStatus, type Words } from "./post";
+import { contentOf, filesThatFit, maxFiles, type Editing, type PostContent, type PostStatus, type Words } from "./post";
 import { createSaver, type PostServer, type SaveView } from "./saving";
 import type { PostType } from "../../../../convex/lib/mediaValidators";
 
@@ -14,8 +14,6 @@ export type SessionState = {
   files: readonly PostFile[];
   save: SaveView;
   postId: Id<"posts"> | null;
-  /** A sent post with something changed. */
-  changed: boolean;
   /** From the press of Send until it has ended. Nothing can be changed meanwhile. */
   sending: boolean;
 };
@@ -24,22 +22,23 @@ export type Session = ReturnType<typeof createSession>;
 
 type Options = {
   stored: { postId: Id<"posts">; revision: number; status: PostStatus } | null;
+  /** What the server has of it. Null for a new post. */
+  saved: PostContent | null;
   words: Words;
   files: readonly PostFile[];
   server: PostServer;
   work: FileWork;
   online: boolean;
-  onCreated: (postId: Id<"posts">) => void;
   onDuplicate: (name: string) => void;
 };
 
-export function createSession({ stored, words, files: startFiles, server, work, online, onCreated, onDuplicate }: Options) {
-  const store = createStore<SessionState>(() => ({ words, files: startFiles, save: { status: "nothing" }, postId: stored?.postId ?? null, changed: false, sending: false }));
+export function createSession({ stored, saved, words, files: startFiles, server, work, online, onDuplicate }: Options) {
+  const store = createStore<SessionState>(() => ({ words, files: startFiles, save: { status: "nothing" }, postId: stored?.postId ?? null, sending: false }));
   /** A graphic that opened a new post: a tall one makes it a Story. */
   let settlesType: Id<"mediaAssets"> | null = null;
 
-  const showSaving = () => store.setState({ save: saver.view(), postId: saver.stored()?.postId ?? null, changed: saver.editing() === "sent" && saver.dirty(), sending: saver.sending() });
-  const saver = createSaver({ server, stored, content: contentOf(words, startFiles), online, onChange: showSaving, onCreated });
+  const showSaving = () => store.setState({ save: saver.view(), postId: saver.stored()?.postId ?? null, sending: saver.sending() });
+  const saver = createSaver({ server, stored, content: contentOf(words, startFiles), saved, online, onChange: showSaving });
 
   function changed() {
     const { words: now, files: all } = store.getState();
@@ -74,7 +73,9 @@ export function createSession({ stored, words, files: startFiles, server, work, 
     return {
       removed: before.files.length - keep.length,
       undo() {
-        const since = files.get().filter(file => !before.files.some(old => old.key === file.key));
+        // Added since, but not a file that was removed and then added again: that one is back already.
+        const isBack = (file: PostFile) => before.files.some(old => old.key === file.key || (old.assetId !== null && old.assetId === file.assetId) || (old.driveFileId !== null && old.driveFileId === file.driveFileId));
+        const since = files.get().filter(file => !isBack(file));
         apply(before.type, filesThatFit([...before.files, ...since], before.type));
       },
     };

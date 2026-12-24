@@ -24,7 +24,7 @@ describe("what may be sent", () => {
     ["a Story with one photo", { ...story, items: [storyPhoto] }, []],
     ["a Story with two", { ...story, items: [storyPhoto, video] }, ["item_count"]],
     ["a Story on Facebook", { ...story, platforms: ["instagram", "facebook"], items: [storyPhoto] }, ["story_facebook"]],
-    ["a Story with a caption", { ...story, caption: "Hi", items: [storyPhoto] }, ["story_caption"]],
+    ["a Story that keeps a caption no Post could have", { ...story, caption: `{{event.nam}} {{sponsor.name}} \u202e ${"a".repeat(3000)}`, facebookCaption: " \u202e", items: [storyPhoto] }, []],
     ["a Story with the picture of a Post", { ...story, items: [photo] }, ["no_picture"]],
     ["a photo that was not saved", { items: [{ ...photo, pictureTarget: null }] }, ["no_picture"]],
     ["a photo still being copied", { items: [{ ...photo, state: "snapshotting", pictureTarget: null }] }, ["item_copying"]],
@@ -95,10 +95,14 @@ it.each<[string, string | null, SendInput["platforms"], string | null, string | 
   expect(sendCheck({ ...base, caption: " {{event.name}}! ", facebookCaption, platforms })).toEqual({ problems: [], instagramText, facebookText });
 });
 
+it("posts no text with a Story, whatever caption it keeps", () => {
+  expect(sendCheck({ ...base, ...story, caption: "Hi", facebookCaption: "Hello", items: [storyPhoto] })).toEqual({ problems: [], instagramText: null, facebookText: null });
+});
+
 it.each<[string, Partial<SendInput>, string]>([
   ["the first line, filled", { caption: "\n{{event.name}} is here\nMore" }, "Kickoff is here"],
   ["the event", { caption: "" }, "Kickoff"],
-  ["the type", { caption: "", type: "story", values: {} }, "New Story"],
+  ["the type", { caption: "", type: "story", values: {} }, "Untitled Story"],
   ["the caption while no platform is chosen", { platforms: [], caption: "Hi", facebookCaption: "Facebook words" }, "Hi"],
   ["the Facebook text on Facebook only", { platforms: ["facebook"], caption: "Not posted", facebookCaption: "Facebook words" }, "Facebook words"],
   ["the caption on Facebook only without its own text", { platforms: ["facebook"], caption: "Hi" }, "Hi"],

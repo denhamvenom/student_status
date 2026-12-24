@@ -667,33 +667,36 @@ dialog.modal:has(.np-pick) { width: min(960px, calc(100% - 32px)); }
 .np-pick .lib-folders { flex-flow: row nowrap; gap: 8px; max-height: none; overflow: auto hidden; }
 .np-pick .lib-folders .fchip { flex: none; height: var(--ctl-sm); min-height: var(--ctl-sm); padding: 0 12px; border: 1px solid var(--line2); border-radius: 99px; font-size: 13px; white-space: nowrap; }
 .np-pick .lib-folders .fchip[aria-pressed="true"] { border-color: var(--accent); }
-.np-pick-bar { position: sticky; bottom: -1px; z-index: 5; display: flex; justify-content: flex-end; gap: 8px; margin: 16px -24px -24px; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--surface); }
+.np-pick-bar { position: sticky; bottom: -1px; z-index: 5; display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 16px -24px -24px; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--surface); }
 
 @media (max-width: 1100px) {
   .np { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .np-preview { position: static; width: 100%; max-width: 400px; margin: 0 auto; }
 }
-@media (max-width: 860px) {
-  .np-form-in { gap: 28px; }
-  .np-types { align-self: stretch; }
-  .np-types button { flex: 1; }
+/* Every finger gets 44px, also on a wide tablet. */
+@media (pointer: coarse), (max-width: 860px) {
   .seg button, .np-link { min-height: 44px; }
-  .np-own { margin-top: -24px; }
   .np-text .insfield summary, .np-missing .btn, .np-tile-fix .btn, .np-cover-off .btn, .np-frame-off .btn, .np-bar-save .btn, .np-post .iconbtn { height: 44px; min-height: 44px; }
   .np-post .iconbtn { width: 44px; }
   .np .btn, .np .inp:not(.tokfield), .np-pick .btn { min-height: 44px; }
-  .np-tiles { display: flex; gap: 12px; margin: 0 -16px; padding: 4px 16px; overflow-x: auto; scroll-padding: 16px; }
-  .np-tile { flex: none; width: 148px; }
   .np-grip, .np-tile-remove, .np-tile-menu summary { width: 44px; height: 44px; }
   .np-chip { min-height: 46px; }
   /* The pill looks smaller than the 44px that can be pressed. */
   .np-chip-photo { min-height: 44px; border-width: 6px 0; border-color: transparent; background: var(--surface2); background-clip: padding-box; }
   .np-chip-photo[aria-pressed="true"] { border-color: transparent; background-clip: padding-box; }
   .np-chip-x { width: 44px; height: 44px; }
+  .np-pick .lib-folders .fchip { height: 44px; min-height: 44px; }
+}
+@media (max-width: 860px) {
+  .np-form-in { gap: 28px; }
+  .np-types { align-self: stretch; }
+  .np-types button { flex: 1; }
+  .np-own { margin-top: -24px; }
+  .np-tiles { display: flex; gap: 12px; margin: 0 -16px; padding: 4px 16px; overflow-x: auto; scroll-padding: 16px; }
+  .np-tile { flex: none; width: 148px; }
   .np-when .field { flex: 1 1 130px; }
   .np-when .inp { width: 100%; }
   .np-mentions .np-options { max-height: 196px; }
-  .np-pick .lib-folders .fchip { height: 44px; min-height: 44px; }
   .np-pick-bar { margin: 16px -16px -16px; padding: 12px 16px; }
   .np-pick-bar .primary { flex: 1; }
   .np-tall { max-height: 520px; }
@@ -706,7 +709,8 @@ dialog.modal:has(.np-pick) { width: min(960px, calc(100% - 32px)); }
   .np-bar-send .btn { grid-column: 2; grid-row: 1 / span 2; }
   .np-why { grid-column: 1; text-align: left; }
   .np-bar-save:empty { display: none; }
-  .np-bar-problem { grid-column: 1 / -1; margin-bottom: 8px; }
+  .np-bar:not(:has(.np-why)) .np-bar-save { grid-row: 1 / span 2; }
+  .np-bar .np-bar-save.np-bar-problem { grid-column: 1 / -1; grid-row: 1; margin-bottom: 8px; }
   .np-bar-problem ~ .np-bar-send .btn { grid-row: 2; }
   .np-form :focus-visible { scroll-margin-block: 80px 160px; }
   body:has(.np-bar) .toasts { bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 76px); }

@@ -4,12 +4,14 @@ import { Link, useNavigate, useOutletContext, useSearchParams } from "react-rout
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import type { Member } from "../accessRefusal";
+import { sentPostTitle } from "../copy";
+import { usePageTitle } from "../pageTitle";
 import { EmptyState } from "../components";
 import { compose as copy } from "../compose/copy";
 import { Editor, type Opened } from "../compose/Editor";
 import { filesOf } from "../compose/files";
 import { useComposeIncoming, type ComposeIncoming } from "../compose/incoming";
-import { editingFor, emptyWords, looksLikeId, templateWords, wordsOf, type CaptionTemplate, type ServerPost } from "../compose/post";
+import { editingFor, emptyWords, looksLikeId, storedContent, templateWords, wordsOf, type CaptionTemplate, type ServerPost } from "../compose/post";
 import { Preview } from "../compose/Preview";
 import { createVideoAddresses } from "../compose/video";
 import { centralWords } from "../myPosts";
@@ -28,6 +30,7 @@ function ClosedPost({ post, member }: { post: ServerPost; member: Member }) {
   const now = useNow();
   const [videos] = useState(() => createVideoAddresses(assetId => convex.action(api.media.library.videoPreview, { assetId }), Date.now));
   const words = wordsOf(post);
+  usePageTitle(sentPostTitle);
   const planned = post.plannedAt === null ? null : centralWords(post.plannedAt, now);
   return (
     <div className="np np-closed">
@@ -45,10 +48,10 @@ function ClosedPost({ post, member }: { post: ServerPost; member: Member }) {
 }
 
 type Answer<T> = T | null | Error | undefined;
-type OpenProps = { postId: Id<"posts"> | null; templateId: Id<"captionTemplates"> | null; member: Member; takeIncoming: () => ComposeIncoming | null; onCreated: (postId: Id<"posts">) => void; onLoadAgain: () => void };
+type OpenProps = { postId: Id<"posts"> | null; templateId: Id<"captionTemplates"> | null; member: Member; takeIncoming: () => ComposeIncoming | null; onAddress: (address: string) => void; onLoadAgain: () => void };
 
 /** Opens one post, or a new one, and keeps it open: what the server says later never replaces what is on the screen. */
-function Open({ postId, templateId, member, takeIncoming, onCreated, onLoadAgain }: OpenProps) {
+function Open({ postId, templateId, member, takeIncoming, onAddress, onLoadAgain }: OpenProps) {
   const [opened, setOpened] = useState<Opened | "none" | null>(null);
   // Not `useQuery`, which throws: a failure later on must not take the words off the screen.
   // The same object while the ids stay the same: a new one would ask again on every render.
@@ -64,18 +67,18 @@ function Open({ postId, templateId, member, takeIncoming, onCreated, onLoadAgain
     if (postId) {
       // A Reviewer can read other people's posts, but only the author changes one here.
       if (post === null || (post && !post.mine)) setOpened("none");
-      else if (post) setOpened({ stored: { postId, revision: post.revision, status: post.status }, words: wordsOf(post), files: filesOf(post, copy.gone), note: null });
-    } else if (!templateId) setOpened({ stored: null, words: emptyWords(), files: [], note: null });
+      else if (post) setOpened({ stored: { postId, revision: post.revision, status: post.status }, saved: storedContent(post), words: wordsOf(post), files: filesOf(post, copy.gone), note: null });
+    } else if (!templateId) setOpened({ stored: null, saved: null, words: emptyWords(), files: [], note: null });
     else if (template !== undefined) {
       const usable = template && !template.archived ? template : null;
-      setOpened({ stored: null, words: { ...emptyWords(), ...(usable ? templateWords(usable) : {}) }, files: [], note: usable ? null : copy.templateGone });
+      setOpened({ stored: null, saved: null, words: { ...emptyWords(), ...(usable ? templateWords(usable) : {}) }, files: [], note: usable ? null : copy.templateGone });
     }
     return <RowsSkeleton />;
   }
   if (opened === "none") return <NotFound />;
   const live = post && !(post instanceof Error) ? post : null;
   if (opened.stored && editingFor(opened.stored.status) === "closed") return live ? <ClosedPost post={live} member={member} /> : <NotFound />;
-  return <Editor opened={opened} live={live} takeIncoming={takeIncoming} linkToMine={linksToMine(member)} onCreated={onCreated} onLoadAgain={onLoadAgain} />;
+  return <Editor opened={opened} live={live} takeIncoming={takeIncoming} linkToMine={linksToMine(member)} onAddress={onAddress} onLoadAgain={onLoadAgain} />;
 }
 
 function ComposeScreen() {
@@ -91,17 +94,26 @@ function ComposeScreen() {
     return incoming;
   }, [incoming]);
 
-  /** The draft that was made on this screen. Its address is new, but the screen is the same one: any other new address opens a fresh one. */
+  /** The address of the draft that was made on this screen. It is new, but the screen is the same one: any other new address opens a fresh one. */
   const [made, setMade] = useState<string | null>(null);
   const address = `${post ?? ""} ${template ?? ""}`;
   const [open, setOpen] = useState({ address, turn: 0 });
-  if (open.address !== address) setOpen({ address, turn: post !== null && post === made ? open.turn : open.turn + 1 });
+  if (open.address !== address) {
+    const same = made !== null && template === null && made === `/compose?post=${post ?? ""}`;
+    setOpen({ address, turn: same ? open.turn : open.turn + 1 });
+    // Only its first address belongs to this screen. Coming back to it later opens the post again.
+    setMade(null);
+  }
+  const onAddress = useCallback((next: string) => {
+    setMade(next);
+    void navigate(next, { replace: true });
+  }, [navigate]);
 
   if (post !== null && !looksLikeId(post)) return <NotFound />;
   return (
     <Open
       key={open.turn} postId={post as Id<"posts"> | null} templateId={template !== null && looksLikeId(template) ? template as Id<"captionTemplates"> : null} member={member} takeIncoming={takeIncoming}
-      onCreated={postId => { setMade(postId); void navigate(`/compose?post=${postId}`, { replace: true }); }}
+      onAddress={onAddress}
       onLoadAgain={() => { setOpen({ address, turn: open.turn + 1 }); }}
     />
   );

@@ -6,6 +6,7 @@ import { homePath } from "./access";
 import { brand, roles, shell } from "./copy";
 import { Logo } from "./components";
 import { navFor } from "./nav";
+import { useShownTitle } from "./pageTitle";
 import { ROUTES, newPostFor, preloadRoute } from "./routes";
 import { useSignOut } from "./session";
 import { useTheme } from "./theme";
@@ -32,6 +33,7 @@ export function Shell({ member }: { member: Member }) {
   const signOut = useSignOut();
   const { pathname } = useLocation();
   const route = currentRoute(pathname);
+  const ownTitle = useShownTitle();
   const items = useMemo(() => navFor(member.role), [member.role]);
 
   // Preload the screens this role can reach while the browser is idle, so a tap on the nav opens at once.
@@ -45,7 +47,7 @@ export function Shell({ member }: { member: Member }) {
     };
   }, [items]);
 
-  useEffect(() => { document.title = `${route?.title ?? brand.name} · ${brand.name}`; }, [route]);
+  useEffect(() => { document.title = `${ownTitle ?? route?.title ?? brand.name} · ${brand.name}`; }, [ownTitle, route]);
 
   // The entry page sends each role to its own start screen. An unknown address, or a screen another role owns, goes there too.
   if (!route || !route.audience.includes(member.role)) return <Navigate to={homePath(member.role)} replace />;
@@ -87,8 +89,8 @@ export function Shell({ member }: { member: Member }) {
           <header className="topbar">
             <span className="logo-plate"><Logo /></span>
             <h1>
-              <span className="t-l">{route.title}</span>
-              <span className="t-s">{route.phoneTitle}</span>
+              <span className="t-l">{ownTitle ?? route.title}</span>
+              <span className="t-s">{ownTitle ?? route.phoneTitle}</span>
             </h1>
             <div className="tools">
               <ThemeButton />

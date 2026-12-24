@@ -45,7 +45,7 @@ export type SendItem = {
 };
 export type SendInput = { type: PostType; platforms: readonly PostPlatform[]; caption: string; facebookCaption: string | null; items: readonly SendItem[]; plannedAt: number | null; now: number; values: FieldValues };
 export type SendProblemCode =
-  | "no_platform" | "planned_passed" | "story_facebook" | "story_caption" | "item_count" | "item_copying" | "item_failed" | "no_picture" | "video_length" | "video_size"
+  | "no_platform" | "planned_passed" | "story_facebook" | "item_count" | "item_copying" | "item_failed" | "no_picture" | "video_length" | "video_size"
   | "no_caption" | "text_characters" | "unknown_field" | "missing_field" | "too_long" | "too_many_hashtags" | "too_many_mentions";
 export type SendProblem = { code: SendProblemCode; message: string };
 
@@ -68,7 +68,7 @@ function itemProblems({ type, platforms, items }: SendInput): SendProblem[] {
   if (items.some(item => item.state === "failed")) problems.push({ code: "item_failed", message: "A photo or video in this post couldn’t be added. Remove it or choose another one." });
   if (items.some(item => item.state !== "failed" && item.state !== "ready")) problems.push({ code: "item_copying", message: "A photo or video is still being added. Wait until it’s ready, then send the post again." });
   if (items.some(item => item.kind === "image" && item.state === "ready" && item.pictureTarget !== pictureTargetFor(type))) {
-    problems.push({ code: "no_picture", message: "A photo in this post isn’t saved for this type of post yet. Open the post, save it, then send it again." });
+    problems.push({ code: "no_picture", message: "A photo isn’t ready for this post type. Open the post and wait for it, then send it." });
   }
   for (const platform of platforms) {
     const length = VIDEO_LENGTHS[type][platform];
@@ -109,10 +109,8 @@ export function sendCheck(input: SendInput): { problems: SendProblem[]; instagra
   if (type === "story" && platforms.includes("facebook")) problems.push({ code: "story_facebook", message: "Stories go to Instagram only. Turn off Facebook, then send it again." });
   if (input.plannedAt !== null && input.plannedAt < input.now) problems.push({ code: "planned_passed", message: "The planned time has passed. Pick a later time or clear it, then send it again." });
   problems.push(...itemProblems(input));
-  if (type === "story") {
-    if (hasVisibleText(caption) || (facebookCaption !== null && hasVisibleText(facebookCaption))) problems.push({ code: "story_caption", message: "A Story has no caption. Clear the caption, then send it again." });
-    return { problems, instagramText: null, facebookText: null };
-  }
+  // A Story has no text. One that was written before the type changed stays in the post, for if it changes back.
+  if (type === "story") return { problems, instagramText: null, facebookText: null };
   const instagram = platforms.includes("instagram") ? platformText("instagram", caption, "caption", values) : null;
   const facebook = platforms.includes("facebook") ? (facebookCaption === null ? platformText("facebook", caption, "caption", values) : platformText("facebook", facebookCaption, "Facebook text", values)) : null;
   // With one text for both, what is wrong with it is said once.
@@ -130,5 +128,5 @@ export function postTitle({ type, platforms, caption, facebookCaption, values }:
     const line = fillCaption(text, values).text.split("\n").map(visibleText).find(hasVisibleText);
     if (line) return Array.from(line).slice(0, MAX_POST_TITLE).join("");
   }
-  return values["event.name"] ?? { post: "New post", reel: "New Reel", story: "New Story" }[type];
+  return values["event.name"] ?? { post: "Untitled post", reel: "Untitled Reel", story: "Untitled Story" }[type];
 }

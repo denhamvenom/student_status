@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { sendBlock, missingRows, counts, previewPieces, tagsOutsideText, valuesFor, type Place } from "./checks";
-import type { PostFile } from "./files";
-import { contentOf, editingFor, looksLikeId, plannedOf, replaceField, replaceInBoth, templateWords, type PostStatus, type Words } from "./post";
-import { file, id, kickoff, readyPhoto, readyVideo, words } from "./testing";
+import { filesOf, type PostFile } from "./files";
+import { contentOf, editingFor, looksLikeId, plannedOf, replaceField, replaceInBoth, storedContent, templateWords, wordsOf, type PostStatus, type ServerPost, type Words } from "./post";
+import { file, id, kickoff, readyPhoto, readyVideo, videoAsset, words } from "./testing";
 
 // The rules are the M6 contract (decisions 5 to 8) and the brief.
 const NOW = Date.UTC(2027, 0, 1, 18); // January 1, 2027, noon Central
@@ -10,9 +10,9 @@ const NOW = Date.UTC(2027, 0, 1, 18); // January 1, 2027, noon Central
 describe("what is saved", () => {
   const written = words({ caption: "Hello", facebookCaption: "Hello, Facebook", captionTemplateId: id("t"), tags: [{ orgId: id("o"), name: "Org", inPhoto: true }] });
 
-  it("leaves a Story’s caption, Facebook and photo marks out, and has them back as a Post", () => {
+  it("keeps a Story’s texts for when it becomes a Post again, and leaves Facebook and photo marks out", () => {
     const files = [readyPhoto("one")];
-    expect(contentOf({ ...written, type: "story" }, files)).toMatchObject({ caption: "", facebookCaption: null, platforms: ["instagram"], captionTemplateId: null, tags: [{ orgId: "o" }] });
+    expect(contentOf({ ...written, type: "story" }, files)).toEqual({ ...contentOf(written, files), type: "story", items: [{ assetId: "a-one", variantIds: [] }], platforms: ["instagram"], tags: [{ orgId: "o" }] });
     expect(contentOf({ ...written, type: "post" }, files)).toMatchObject({ caption: "Hello", facebookCaption: "Hello, Facebook", platforms: ["instagram", "facebook"], tags: [{ orgId: "o", inPhoto: true }] });
   });
 
@@ -35,7 +35,35 @@ describe("what is saved", () => {
     ["no time", "2027-01-08", "", { status: "unfinished", missing: "time" }],
     ["no date", "", "09:00", { status: "unfinished", missing: "date" }],
     ["the hour the clocks skip", "2027-03-14", "02:30", { status: "impossible" }],
+    // Chrome hands over the year as it is typed: 2, 20, 202, 2027.
+    ["a year of one digit so far", "0002-01-08", "09:00", { status: "unfinished", missing: "date" }],
+    ["a year of two", "0020-01-08", "09:00", { status: "unfinished", missing: "date" }],
+    ["a year of three", "0202-01-08", "09:00", { status: "unfinished", missing: "date" }],
+    ["a year of six", "202711-01-08", "09:00", { status: "unfinished", missing: "date" }],
   ])("reads the planned time as Central: %s", (_name, date, time, expected) => { expect(plannedOf({ date, time })).toEqual(expected); });
+});
+
+describe("a post that is opened again", () => {
+  const post = (extra: Partial<ServerPost>): ServerPost => ({
+    id: id("p"), type: "post", title: "", status: "draft", platforms: ["instagram", "facebook"], plannedAt: null, submittedAt: null, updatedAt: 0, revision: 1, mine: true, authorTeamLabel: null,
+    caption: "Hello", facebookCaption: null, captionTemplateId: null, event: null, sponsor: null, tags: [], items: [], ...extra,
+  });
+  const reopened = (opened: ServerPost) => contentOf(wordsOf(opened), filesOf(opened, ""));
+
+  it("shows a Story’s caption again as a Post", () => {
+    expect(contentOf({ ...wordsOf(post({ type: "story", platforms: ["instagram"], facebookCaption: "Hi" })), type: "post" }, [])).toMatchObject({ caption: "Hello", facebookCaption: "Hi", platforms: ["instagram", "facebook"] });
+  });
+
+  it("is unchanged when the screen shows what is stored", () => {
+    const opened = post({ plannedAt: kickoff.startsAt, event: { ...kickoff, available: true }, tags: [{ orgId: id("o"), name: "Org", available: true, inPhoto: false }] });
+    expect(reopened(opened)).toEqual(storedContent(opened));
+  });
+
+  it("is changed when the screen shows a cover that was never stored", () => {
+    const opened = post({ type: "reel", items: [{ assetId: id("a-clip"), variantIds: [], coverMs: null, asset: videoAsset("clip", { durationMs: 20_000 }), picture: null }] });
+    expect(storedContent(opened).items).toEqual([{ assetId: "a-clip", variantIds: [] }]);
+    expect(reopened(opened).items).toEqual([{ assetId: "a-clip", variantIds: [], coverMs: 2000 }]);
+  });
 });
 
 describe("words in the caption", () => {
@@ -86,7 +114,7 @@ describe("what the Send button says", () => {
   it.each<[string, Partial<Words>, PostFile[], Place, string]>([
     ["no platform", { ...good, instagram: false, facebook: false }, [], "platforms", "Pick a platform"],
     ["a date without a time", { ...good, date: "2027-01-08" }, [], "when", "Pick a time"],
-    ["a planned time that has passed", { ...good, date: "2026-12-31", time: "09:00" }, [readyPhoto("a")], "when", "Pick a later time"],
+    ["a planned time that has passed", { ...good, date: "2026-12-31", time: "09:00" }, [readyPhoto("a")], "when", "Pick a later date or time"],
     ["an empty Post", good, [], "media", "Add a photo or video"],
     ["an empty Reel", { ...good, type: "reel" }, [], "media", "Pick one video"],
     ["an empty Story", { type: "story" }, [], "media", "Pick one photo or video"],

@@ -19,7 +19,7 @@ export type PostServer = {
   explain: (error: unknown, during: During) => string;
 };
 
-type During = "save" | "send" | "remove";
+export type During = "save" | "send" | "remove";
 type Phase =
   | { at: "idle" }
   | { at: "saving" }
@@ -29,11 +29,13 @@ type Phase =
   /** Changed from somewhere else since it was opened here. Nothing is saved until the person chooses. */
   | { at: "conflict" }
   | { at: "sent" }
+  /** Sent again, but the server found nothing new in it. */
+  | { at: "unchanged" }
   | { at: "removed" };
 
 export type SaveView =
   | { status: "nothing" } | { status: "saved" } | { status: "unsaved" } | { status: "saving" } | { status: "sending" } | { status: "removing" }
-  | { status: "offline" } | { status: "failed"; message: string } | { status: "conflict" } | { status: "sent" } | { status: "removed" };
+  | { status: "offline" } | { status: "failed"; during: During; message: string } | { status: "conflict" } | { status: "sent" } | { status: "unchanged" } | { status: "removed" };
 
 export type Saver = ReturnType<typeof createSaver>;
 
@@ -44,18 +46,19 @@ type Options = {
   server: PostServer;
   /** Null for a post that has not been saved yet. */
   stored: Stored | null;
-  /** The content that was opened: what is on the screen before anything is changed. */
+  /** What is on the screen before anything is changed. */
   content: PostContent;
+  /** What the server has, when that is not the same. */
+  saved?: PostContent | null;
   online: boolean;
   onChange: () => void;
-  onCreated: (postId: PostId) => void;
 };
 
-export function createSaver({ server, stored: opened, content: start, online: startOnline, onChange, onCreated }: Options) {
+export function createSaver({ server, stored: opened, content: start, saved: startSaved, online: startOnline, onChange }: Options) {
   let stored = opened;
   const editing: Editing = opened ? editingFor(opened.status) : "draft";
   let latest = start;
-  let saved = start;
+  let saved = startSaved ?? start;
   let phase: Phase = { at: "idle" };
   let online = startOnline;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -67,7 +70,7 @@ export function createSaver({ server, stored: opened, content: start, online: st
 
   const dirty = () => !sameContent(latest, saved);
   /** Nothing on its way, and nothing that stops the next save. */
-  const free = () => phase.at === "idle" || phase.at === "failed";
+  const free = () => phase.at === "idle" || phase.at === "failed" || phase.at === "unchanged";
   const wantsSave = () => editing === "draft" && dirty() && (stored !== null || worthSaving(latest));
 
   function move(next: Phase) { phase = next; onChange(); }
@@ -96,7 +99,6 @@ export function createSaver({ server, stored: opened, content: start, online: st
         const { postId, revision } = await server.create(sending);
         stored = { postId, revision, status: "draft" };
         saved = sending;
-        onCreated(postId);
         settle(revision);
       }
       if (phase.at === "saving") move({ at: "idle" });
@@ -142,9 +144,9 @@ export function createSaver({ server, stored: opened, content: start, online: st
     unsaved: () => phase.at !== "sent" && phase.at !== "removed" && (running !== null || sendWaits || phase.at === "sending" || phase.at === "removing" || (editing === "sent" ? dirty() : wantsSave())),
     view(): SaveView {
       switch (phase.at) {
-        case "sending": case "removing": case "conflict": case "sent": case "removed": return { status: phase.at };
+        case "sending": case "removing": case "conflict": case "sent": case "unchanged": case "removed": return { status: phase.at };
         case "saving": return online ? { status: "saving" } : { status: "offline" };
-        case "failed": if (online && (phase.during !== "save" || dirty())) return { status: "failed", message: phase.message }; break;
+        case "failed": if (online && (phase.during !== "save" || dirty())) return { status: "failed", during: phase.during, message: phase.message }; break;
         case "idle": break;
         default: { const unreachable: never = phase; throw new Error(`Unknown phase: ${String(unreachable)}`); }
       }
@@ -154,7 +156,7 @@ export function createSaver({ server, stored: opened, content: start, online: st
     change(content: PostContent) {
       latest = content;
       // What was wrong with sending or deleting was about the post before this change.
-      if (phase.at === "failed" && phase.during !== "save") phase = { at: "idle" };
+      if ((phase.at === "failed" && phase.during !== "save") || (phase.at === "unchanged" && dirty())) phase = { at: "idle" };
       schedule();
     },
     setOnline(value: boolean) {
@@ -175,7 +177,11 @@ export function createSaver({ server, stored: opened, content: start, online: st
       if (editing === "sent" && stored) {
         const { postId, revision } = stored, sending = latest;
         move({ at: "sending" });
-        await finishSend(() => server.resubmit(postId, revision, sending));
+        await finishSend(async () => {
+          const answer = await server.resubmit(postId, revision, sending);
+          saved = sending;
+          return answer.revision === revision ? "unchanged" : "sent";
+        });
         return;
       }
       if (editing !== "draft") return;
@@ -185,7 +191,7 @@ export function createSaver({ server, stored: opened, content: start, online: st
         if (!await flush() || !stored) return;
         const { postId, revision } = stored;
         move({ at: "sending" });
-        await finishSend(() => server.submit(postId, revision));
+        await finishSend(async () => { await server.submit(postId, revision); return "sent"; });
       } finally {
         sendWaits = false;
         onChange();
@@ -213,10 +219,9 @@ export function createSaver({ server, stored: opened, content: start, online: st
     start() { schedule(); },
   };
 
-  async function finishSend(request: () => Promise<{ revision: number }>) {
+  async function finishSend(request: () => Promise<"sent" | "unchanged">) {
     try {
-      await request();
-      move({ at: "sent" });
+      move({ at: await request() });
     } catch (error) {
       move(await afterRefusal(error, "send"));
     }

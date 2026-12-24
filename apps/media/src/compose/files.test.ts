@@ -1,7 +1,9 @@
+import { ConvexError } from "convex/values";
 import { describe, expect, it } from "vitest";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import type { PostType } from "../../../../convex/lib/mediaValidators";
-import type { PhotoTarget } from "../graphics/jobs";
+import { assetMessage, type LibraryErrorCode } from "../../../../convex/lib/mediaLibrary";
+import type { MediaAssetErrorCode, PostType } from "../../../../convex/lib/mediaValidators";
+import { GraphicsError, type GraphicsErrorCode, type PhotoTarget } from "../graphics/jobs";
 import { createFiles, filesOf, stageOf, wasCropped, type Asset, type PostFile, type SavedPicture } from "./files";
 import { filesThatFit } from "./post";
 import { asset, calls, file, id, readyPhoto, readyVideo, settled, videoAsset } from "./testing";
@@ -134,6 +136,45 @@ describe("a step that fails", () => {
     const copied = words.startsWith("one: prepare") || words.startsWith("one: save");
     expect(s.copy.made).toHaveLength(copied ? 1 : 2);
     expect(s.stages()).toEqual([copied ? "one: preparing" : "one: adding"]);
+  });
+
+  const refused = (code: LibraryErrorCode) => new ConvexError({ code, message: "words" });
+  it.each<[string, unknown, boolean]>([
+    ["is not in the library", refused("not_in_library"), false], ["is of the wrong kind", refused("type_not_allowed"), false], ["is too large", refused("too_large"), false],
+    ["is damaged", refused("bad_header"), false], ["holds a location", refused("location_found"), false],
+    ["is over the hourly limit", refused("too_many_copies"), true], ["is over the daily limit", refused("daily_copy_limit"), true], ["changed while it was copied", refused("size_mismatch"), true],
+    ["did not arrive", new Error("network"), true],
+  ])("offers Try again only when that can help: a file that %s", async (_name, error, again) => {
+    const { files, copy } = setup();
+    files.addDrive([drive("one")]);
+    await copy.made[0].reject(error);
+    expect(files.get()[0].failure).toEqual({ message: "copy failed", again });
+  });
+
+  it.each<[GraphicsErrorCode, boolean]>([
+    ["file_too_large", false], ["too_many_pixels", false], ["unreadable", false], ["unsupported", false], ["assets_failed", true], ["failed", true],
+  ])("offers Try again only when that can help: a photo that was refused as %s", async (code, again) => {
+    const { files, prepare } = setup([file("one")]);
+    await settled();
+    await prepare.made[0].reject(new GraphicsError(code));
+    expect(files.get()[0].failure).toEqual({ message: "prepare failed", again });
+  });
+
+  it.each<[MediaAssetErrorCode, boolean]>([["bad_header", false], ["too_large", false], ["type_not_allowed", false], ["size_mismatch", true], ["storage", true], ["unknown", true]])("offers Try again only when that can help: a copy that ended as %s", async (code, again) => {
+    const { files, copy, answer } = setup();
+    files.addDrive([drive("one")]);
+    await copy.made[0].resolve(id("a-one"));
+    const message = assetMessage("drive", code);
+    answer("one", { state: "failed", message });
+    expect(files.get()[0].failure).toEqual({ message, again });
+  });
+
+  it("can’t be tried again when the photo is gone by the time its picture is saved", async () => {
+    const { files, prepare, save } = setup([file("one")]);
+    await settled();
+    await prepare.made[0].resolve(picture);
+    await save.made[0].reject(refused("asset_not_found"));
+    expect(files.get()[0].failure).toEqual({ message: "save failed", again: false });
   });
 
   it("can’t be tried again when the file is gone", () => {

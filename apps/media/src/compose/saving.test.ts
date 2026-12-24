@@ -18,17 +18,16 @@ function setup(opened: Stored | null, start = "old") {
   const remove = calls<[PostId, number], null>();
   /** The post as the server has it, for a refused save. */
   const now = { revision: opened?.revision ?? 0, status: opened?.status ?? ("draft" as PostStatus) };
-  const created: PostId[] = [];
   /** What a screen that asks at every report is told. */
   const unsavedSeen: boolean[] = [];
   const saver = createSaver({
     server: { create: create.call, update: update.call, submit: submit.call, resubmit: resubmit.call, remove: remove.call, read: async () => ({ ...now }), explain: (_error, during) => `${during} failed` },
-    stored: opened, content: content(opened ? start : ""), online: true, onChange() { unsavedSeen.push(saver.unsaved()); }, onCreated: post => created.push(post),
+    stored: opened, content: content(opened ? start : ""), online: true, onChange() { unsavedSeen.push(saver.unsaved()); },
   });
   const type = (text: string) => saver.change(content(text));
   const pause = async () => { await vi.advanceTimersByTimeAsync(SAVE_AFTER_MS); await settled(); };
   const captions = () => update.made.map(({ args: [, revision, { caption }] }) => [revision, caption]);
-  return { saver, create, update, submit, resubmit, remove, now, created, type, pause, captions, unsavedSeen };
+  return { saver, create, update, submit, resubmit, remove, now, type, pause, captions, unsavedSeen };
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -44,7 +43,7 @@ describe("saving a draft", () => {
   });
 
   it("makes the draft with the first real content, not before", async () => {
-    const { saver, create, created, type, pause } = setup(null);
+    const { saver, create, type, pause } = setup(null);
     type("  ");
     await pause();
     expect(create.made).toHaveLength(0);
@@ -53,7 +52,7 @@ describe("saving a draft", () => {
     await pause();
     expect(create.made).toHaveLength(1);
     await create.made[0].resolve({ postId, revision: 1 });
-    expect(created).toEqual([postId]);
+    expect(saver.stored()).toEqual({ postId, revision: 1, status: "draft" });
     expect(saver.view()).toEqual({ status: "saved" });
   });
 
@@ -123,7 +122,7 @@ describe("saving a draft", () => {
     type("a");
     await pause();
     await update.made[0].reject(new Error("no"));
-    expect(saver.view()).toEqual({ status: "failed", message: "save failed" });
+    expect(saver.view()).toEqual({ status: "failed", during: "save", message: "save failed" });
     expect(saver.unsaved()).toBe(true);
     const again = saver.flush();
     await update.made[1].resolve({ revision: 4 });
@@ -173,7 +172,7 @@ describe("sending", () => {
     await update.made[0].reject(new Error("no"));
     expect(submit.made).toHaveLength(0);
     expect(saver.sending()).toBe(false);
-    expect(saver.view()).toEqual({ status: "failed", message: "save failed" });
+    expect(saver.view()).toEqual({ status: "failed", during: "save", message: "save failed" });
   });
 
   it("can be sent again after a refusal, with nothing changed", async () => {
@@ -181,7 +180,7 @@ describe("sending", () => {
     void saver.send();
     await settled();
     await submit.made[0].reject(new Error("no"));
-    expect(saver.view()).toEqual({ status: "failed", message: "send failed" });
+    expect(saver.view()).toEqual({ status: "failed", during: "send", message: "send failed" });
     void saver.send();
     await settled();
     expect(submit.made).toHaveLength(2);
@@ -199,6 +198,28 @@ describe("sending", () => {
     expect(resubmit.made.map(call => call.args)).toEqual([[postId, 3, content("new words")]]);
     await resubmit.made[0].resolve({ revision: 4 });
     expect(saver.view()).toEqual({ status: "sent" });
+  });
+});
+
+describe("a sent post with nothing changed", () => {
+  it("can be sent again, because the event it names may have changed", async () => {
+    const { saver, resubmit } = setup(stored("approved"));
+    void saver.send();
+    expect(resubmit.made.map(call => call.args)).toEqual([[postId, 3, content("old")]]);
+    await resubmit.made[0].resolve({ revision: 4 });
+    expect(saver.view()).toEqual({ status: "sent" });
+  });
+
+  it("says so when the server found nothing new, and goes on from there", async () => {
+    const { saver, resubmit, type } = setup(stored("approved"));
+    void saver.send();
+    await resubmit.made[0].resolve({ revision: 3 });
+    expect(saver.view()).toEqual({ status: "unchanged" });
+    expect(saver.unsaved()).toBe(false);
+    type("new");
+    expect(saver.view()).toEqual({ status: "unsaved" });
+    void saver.send();
+    expect(resubmit.made[1].args).toEqual([postId, 3, content("new")]);
   });
 });
 
@@ -220,6 +241,6 @@ describe("deleting", () => {
     void saver.remove();
     await settled();
     await remove.made[0].reject(new Error("no"));
-    expect(saver.view()).toEqual({ status: "failed", message: "remove failed" });
+    expect(saver.view()).toEqual({ status: "failed", during: "remove", message: "remove failed" });
   });
 });

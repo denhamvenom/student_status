@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { CAPTION_FIELDS, type CaptionField } from "../../../../convex/lib/mediaFields";
+import { CAPTION_FIELDS, hasVisibleText, type CaptionField } from "../../../../convex/lib/mediaFields";
 import { MAX_POST_TAGS } from "../../../../convex/lib/mediaPost";
 import type { PostPlatform } from "../../../../convex/lib/mediaValidators";
 import { ChipField, InsertField, type ChipFieldHandle } from "../ChipField";
@@ -121,7 +121,7 @@ function Missing({ words, now, session, onChoose }: { words: Words; now: number;
 }
 
 export function CaptionPart({ words, now, session, onChoose }: { words: Words; now: number; session: Session; onChoose: Choose }) {
-  if (words.type === "story") return <p className="np-quiet">{copy.storyNoCaption}</p>;
+  if (words.type === "story") return <p className="np-quiet">{hasVisibleText(words.caption) || hasVisibleText(words.facebookCaption ?? "") ? copy.storyKeepsCaption : copy.storyNoCaption}</p>;
   const platforms = platformsOf(words);
   const own = words.facebookCaption !== null;
   return (

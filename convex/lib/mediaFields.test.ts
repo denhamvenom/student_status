@@ -110,6 +110,21 @@ describe("hidden characters in captions", () => {
   });
 });
 
+describe("runs of the invisible characters that real writing uses one at a time", () => {
+  const kept = ["\u200c", "\u200d", "\ufe0e", "\ufe0f"];
+  it.each(kept.flatMap(first => kept.map(second => [first + second] as const)))("%j is refused in a caption and dropped from a name, unless an emoji is built with it", run => {
+    const emoji = run === "\ufe0f\u200d";
+    expect(captionProblem(`Go${run}Venom`, { allowEmpty: false })).toBe(emoji ? null : "hiddenCharacters");
+    expect(visibleText(`Go${run}Venom`)).toBe(emoji ? `Go${run}Venom` : "GoVenom");
+  });
+  it("refuses a third one after the pair an emoji is built with", () => {
+    for (const run of ["\ufe0f\u200d\u200d", "\ufe0f\u200d\ufe0f\u200d"]) {
+      expect(captionProblem(`Go${run}Venom`, { allowEmpty: false })).toBe("hiddenCharacters");
+      expect(visibleText(`Go${run}Venom`)).toBe("GoVenom");
+    }
+  });
+});
+
 describe("invisible characters that spell or pad something nobody sees", () => {
   const tags = (text: string) => Array.from(text, letter => String.fromCodePoint(0xe0000 + letter.charCodeAt(0))).join("");
   const flag = (region: string) => `\u{1F3F4}${tags(region)}\u{E007F}`;

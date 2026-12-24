@@ -4,19 +4,19 @@ import type { Asset } from "./files";
 import { createSession } from "./session";
 import { asset, calls, id, readyPhoto, readyVideo, settled, words } from "./testing";
 import type { PostFile } from "./files";
-import type { PostContent, Words } from "./post";
+import { contentOf, type PostContent, type Words } from "./post";
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
-function setup(files: PostFile[] = [], extra: Partial<Words> = {}, isNew = false) {
+function setup(files: PostFile[] = [], extra: Partial<Words> = {}, isNew = false, saved: PostContent | null = null) {
   const update = calls<[Id<"posts">, number, PostContent], { revision: number }>();
   const submit = calls<[Id<"posts">, number], { revision: number }>();
   const copy = calls<[string], Id<"mediaAssets">>();
   const prepare = calls<unknown[], Blob>();
   const watched = new Map<string, (asset: Asset | null) => void>();
   const session = createSession({
-    stored: isNew ? null : { postId: id("p"), revision: 1, status: "draft" }, words: words(extra), files, online: true, onCreated() {}, onDuplicate() {},
+    stored: isNew ? null : { postId: id("p"), revision: 1, status: "draft" }, words: words(extra), files, saved, online: true, onDuplicate() {},
     server: { create: () => new Promise(() => {}), update: update.call, submit: submit.call, resubmit: () => new Promise(() => {}), remove: async () => null, read: async () => null, explain: () => "failed" },
     work: { copy: copy.call, prepare: prepare.call, save: () => new Promise(() => {}), explain: () => "failed", gone: "gone", watch(assetId, onAsset) { watched.set(assetId, onAsset); return () => { watched.delete(assetId); }; } },
   });
@@ -35,6 +35,30 @@ it("removes what a new type can’t hold, and Undo brings it back with what was 
   undo();
   expect(names()).toEqual(["a", "b", "c", "d"]);
   expect(state().words).toMatchObject({ type: "post", caption: "Hello again" });
+});
+
+it.each(["Drive file", "graphic"])("does not bring back twice what was added again since: a %s", async kind => {
+  const graphic = kind === "graphic";
+  const first = { ...readyPhoto("a"), driveFileId: graphic ? null : "a" };
+  const { session, names, watched, copy } = setup([first, readyVideo("b")]);
+  const { undo } = session.setType("reel");
+  session.setType("post");
+  if (graphic) session.receive({ graphic: { assetId: id("a-a"), variantId: id("v-a") } });
+  else { session.addDrive([{ driveFileId: "a", name: "a", kind: "image" }]); await copy.made[0].resolve(id("a-a")); }
+  watched.get("a-a")?.(asset("a"));
+  expect(names()).toEqual(["b", "a"]);
+  undo();
+  expect(names()).toEqual(["a", "b"]);
+});
+
+it("saves the cover the screen shows before a Reel is sent, though nothing was changed", async () => {
+  const reel = readyVideo("clip", { durationMs: 20_000 });
+  const extra = { type: "reel", caption: "Hello" } as const;
+  const { session, update, submit } = setup([reel], extra, false, { ...contentOf(words(extra), [reel]), items: [{ assetId: id("a-clip"), variantIds: [] }] });
+  void session.send();
+  expect(update.made[0].args[2].items).toEqual([{ assetId: "a-clip", variantIds: [], coverMs: 2000 }]);
+  await update.made[0].resolve({ revision: 2 });
+  expect(submit.made[0].args).toEqual(["p", 2]);
 });
 
 it("adds as many files as fit and says how many did not", () => {
