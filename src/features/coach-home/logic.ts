@@ -134,7 +134,7 @@ export type NeedsView = { urgent: UrgentCard | null; rows: NeedsRow[]; allClear:
 /** Needs you: the red card, then gold forms rows (first), then one count row per kind that is not zero. */
 export function needsView(summary: CoachSummary, money: Loadable<TeamMoneyData>, now: number): NeedsView {
   const needs = summary.needsYou
-  // While signing is paused nobody can turn a form in, so nothing about forms is waiting on the Coach.
+  // While online signing is off parents can't sign, so forms are left out. A Coach may still have a signed form to review or a paper one to record; Home shows neither.
   const forms = summary.signingPaused ? { events: [], more: false } : needs.formsDue
   const plan = formsPlan(forms.events, now)
   const rows: NeedsRow[] = plan.gold.map(({ event, days }) => ({

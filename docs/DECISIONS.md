@@ -386,7 +386,7 @@ The owner asked for an efficiency score to benchmark against, and an audit of Ve
 - **Front page (owner).** A Coach's first page is Home. The student roster has its own Team page.
 - **Needs you (owner).** It holds only things the app knows are waiting. There is no hand-typed to-do list.
 - **Devices and roles (owner).** Phone and laptop count equally. Travel Leads keep their Home.
-- **Forms while signing is paused (lead, December 24, 2026; awaiting the owner).** Needs you leaves permission forms out, because nobody can turn one in. The event rows still say the forms are not open yet.
+- **Forms while signing is paused (lead, December 24, 2026; awaiting the owner).** Needs you leaves permission forms out, because parents can't sign. Home also does not remind a Coach to review a signed form, or to record a paper one where the server allows signing; both are under Permission forms. The event rows still say the forms are not open yet.
 - Coaches see Volunteer needs on Home in place of the Home card in Parent volunteering D2; Travel Leads still see the card.
 
 ## Retention

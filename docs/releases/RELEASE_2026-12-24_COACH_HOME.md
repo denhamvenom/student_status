@@ -16,7 +16,7 @@ What changes for people:
 - `/enroll?tab=bulk` opens Bulk Invite.
 - Travel Leads and every other role are unchanged.
 
-Decisions: [DECISIONS.md](../DECISIONS.md#coach-home-december-17-2026). The owner still has to confirm one: while permission form signing is paused, Needs you leaves forms out.
+Decisions: [DECISIONS.md](../DECISIONS.md#coach-home-december-17-2026). The owner still has to confirm one: while permission form signing is paused, Needs you leaves forms out, including signed forms waiting for review.
 
 Words: [LANGUAGE_COACH_SCREENS.md](../LANGUAGE_COACH_SCREENS.md#coach-home-december-24).
 

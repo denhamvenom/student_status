@@ -206,10 +206,11 @@ const summaryReturns = v.object({
      */
     profileCorrections: cappedCount,
     /**
-     * Sign-ups waiting for approval, as the staff Events list counts them (workflowSummaries.waitingSignupsForEvents: every
-     * `participants.by_eventId_and_status` "pending" row of an event that is not archived), without cancelled events. Events under
-     * way first, then the shared upcoming read, up to MAX_SIGNUP_EVENTS. capped = more than 100, or some events were not read.
-     * eventId: the first of those events with someone waiting (one under way first, then by start time), so the page can open it: the
+     * Sign-ups the Coach can approve or decline: `participants.by_eventId_and_status` "pending" rows of students active this season,
+     * on events that are not archived or cancelled. The staff Events list (workflowSummaries.waitingSignupsForEvents) also counts
+     * inactive students' rows, which nobody can approve or decline. Events under way first, then the shared upcoming read, up to
+     * MAX_SIGNUP_EVENTS. capped = more than 100, or the count may be short: some events, sign-ups or students were not read.
+     * eventId: the first of those events with such a sign-up (one under way first, then by start time), so the page can open it: the
      * Events list shows no waiting count on a repeating series' card. Null when count is 0.
      */
     signupsToApprove: v.object({ count: v.number(), capped: v.boolean(), eventId: v.union(v.id("events"), v.null()) }),
@@ -472,18 +473,27 @@ async function volunteerNeeds(ctx: QueryCtx, season: Doc<"seasons">, now: number
   return { needs: { items, openSpots: spots.length, more }, changesAt };
 }
 
-/** Pending sign-ups on these events (soonest first) and the first event that has one, stopping once there are more than COUNT_CAP. `allRead` is false when the caller left events out. */
-async function signupsToApprove(ctx: QueryCtx, events: readonly Doc<"events">[], allRead: boolean) {
-  const read = events.slice(0, MAX_SIGNUP_EVENTS);
-  let waiting = 0, eventId: Id<"events"> | null = null;
-  for (let i = 0; i < read.length && waiting <= COUNT_CAP; i += SIGNUP_EVENTS_AT_ONCE) {
-    const pages = await Promise.all(read.slice(i, i + SIGNUP_EVENTS_AT_ONCE).map(event => ctx.db.query("participants").withIndex("by_eventId_and_status", q => q.eq("eventId", event._id).eq("status", "pending")).take(COUNT_CAP + 1)));
+/**
+ * Pending sign-ups of active students on these events (soonest first) and the first event that has one. Reading stops once more than
+ * COUNT_CAP rows were read, whoever they belong to, so inactive students' rows never raise the read limit. `allRead` is false when
+ * the caller left events out.
+ */
+async function signupsToApprove(ctx: QueryCtx, events: readonly Doc<"events">[], allRead: boolean, roster: Awaited<ReturnType<typeof activeRoster>>) {
+  const most = Math.min(events.length, MAX_SIGNUP_EVENTS);
+  let eventsRead = 0, rowsRead = 0, waiting = 0, pageCut = false, eventId: Id<"events"> | null = null;
+  while (eventsRead < most && rowsRead <= COUNT_CAP) {
+    const batch = events.slice(eventsRead, Math.min(eventsRead + SIGNUP_EVENTS_AT_ONCE, most));
+    const pages = await Promise.all(batch.map(event => ctx.db.query("participants").withIndex("by_eventId_and_status", q => q.eq("eventId", event._id).eq("status", "pending")).take(COUNT_CAP + 1)));
     for (const page of pages) {
-      waiting += page.length;
-      eventId ??= page[0]?.eventId ?? null;
+      const active = page.filter(row => roster.ids.has(row.studentId));
+      rowsRead += page.length;
+      waiting += active.length;
+      if (page.length > COUNT_CAP) pageCut = true;
+      eventId ??= active[0]?.eventId ?? null;
     }
+    eventsRead += batch.length;
   }
-  return { count: Math.min(waiting, COUNT_CAP), capped: waiting > COUNT_CAP || !allRead || read.length < events.length, eventId };
+  return { count: Math.min(waiting, COUNT_CAP), capped: waiting > COUNT_CAP || pageCut || eventsRead < events.length || !allRead || !roster.complete, eventId };
 }
 
 // ---------- Queries ----------
@@ -551,8 +561,9 @@ export const summary = query({
     // Events under way stay on the Events list until they are archived, so an event that starts keeps its waiting sign-ups in the count.
     const underWayPage = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_startsAt", q => q.eq("seasonId", season._id).eq("archived", false).lte("startsAt", now)).order("desc").take(UNDER_WAY_EVENTS_READ + 1);
     const underWay = underWayPage.slice(0, UNDER_WAY_EVENTS_READ).filter(event => !event.cancelled).reverse();
-    const signups = await signupsToApprove(ctx, [...underWay, ...upcoming], underWayPage.length <= UNDER_WAY_EVENTS_READ && upcomingPage.length <= UPCOMING_EVENTS_READ);
-    const facts = eventFacts(ctx, season, await activeRoster(ctx, season));
+    const roster = await activeRoster(ctx, season);
+    const signups = await signupsToApprove(ctx, [...underWay, ...upcoming], underWayPage.length <= UNDER_WAY_EVENTS_READ && upcomingPage.length <= UPCOMING_EVENTS_READ, roster);
+    const facts = eventFacts(ctx, season, roster);
     const signingPaused = await permissionSigningPaused(ctx);
 
     const comingUpEvents: Doc<"events">[] = [];

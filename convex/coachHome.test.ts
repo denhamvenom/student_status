@@ -259,6 +259,26 @@ describe("Needs you counts", () => {
     }
   });
 
+  it("leaves out sign-ups of students who are no longer active: nobody can approve or decline them", async () => {
+    const f = await fixture();
+    const soonest = await f.add.event({ startsAt: NOW + DAY }), later = await f.add.event({ startsAt: NOW + 2 * DAY });
+    await f.add.signUp(soonest, await f.add.student({ legalName: "Gone Student", active: false }), { status: "pending" });
+    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 0, capped: false, eventId: null });
+    await f.add.signUp(later, await f.add.student(), { status: "pending" });
+    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 1, capped: false, eventId: later });
+  });
+
+  it.each([
+    ["one event has more waiting rows than are read", 101, 0],
+    ["the roster is longer than is read", 0, 501],
+  ])("says the sign-ups count may be short when %s", async (_name, inactiveRows, activeStudents) => {
+    const f = await fixture();
+    const event = await f.add.event(), gone = await f.add.student({ legalName: "Gone Student", active: false });
+    await f.add.many(inactiveRows, ctx => ctx.db.insert("participants", { eventId: event, studentId: gone, status: "pending", createdAt: 1, updatedAt: 1 }));
+    await f.add.many(activeStudents, (ctx, i) => ctx.db.insert("students", { seasonId: f.season, legalName: `Student${i} Parkerson`, preferredName: "Student", email: "synthetic@example.invalid", subteam: "Build", active: true, travelTeam: false, roomCategoryLocked: false, allergies: { state: "unknown" }, medications: { state: "unknown" } }));
+    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 0, capped: true, eventId: null });
+  });
+
   it("counts Team Calendar problems as the staff alert lists them, and none while Calendar writes are off", async () => {
     const f = await fixture();
     const linked = { calendarChoice: "create", calendarSyncState: "failed" } as const;
