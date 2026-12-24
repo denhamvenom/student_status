@@ -1,4 +1,4 @@
-import { LAYER_RANGES } from "../../../../convex/lib/graphicLayers";
+import { CANVAS_HEIGHTS, LAYER_RANGES } from "../../../../convex/lib/graphicLayers";
 import type { GraphicAspect, GraphicLayer } from "../../../../convex/lib/mediaValidators";
 import type { LayerBoxes, PictureUse } from "../graphics";
 import { graphics as copy, type AddedKind } from "./copy";
@@ -23,6 +23,14 @@ export function changeLayer(work: Work, id: number, change: (layer: GraphicLayer
   const before = work.layers.find(layer => layer.id === id);
   const after = before && change(before);
   return !after || after === before ? work : { ...work, layers: work.layers.map(layer => (layer === before ? after : layer)) };
+}
+
+/** Another shape for the graphic. Places are a share of the height, so on a shorter canvas the big words shrink with it, or they would cover other words. */
+export function reshaped(work: Work, aspect: GraphicAspect): Work {
+  if (aspect === work.aspect) return work;
+  const share = CANVAS_HEIGHTS[aspect] / CANVAS_HEIGHTS[work.aspect];
+  if (share >= 1) return { ...work, aspect };
+  return { aspect, layers: work.layers.map(layer => (layer.kind === "bigText" ? { ...layer, size: clamp(Math.round(layer.size * share), LAYER_RANGES.bigTextSize) } : layer)) };
 }
 
 export function placeAt(layer: Placed, x: number, y: number): Placed {

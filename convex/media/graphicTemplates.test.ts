@@ -75,7 +75,7 @@ it("brings an archived template back while its name is free", async () => {
   await f.mutation("reviewer", "media/graphicTemplates:archive", { templateId, expectedRevision: 1 });
   expect(await names(f)).toEqual([]);
   const { templateId: taker } = await save(f);
-  expect(await refusalOf(restore(2))).toBe("A template named “Match day” already exists. Use another name.");
+  expect(await refusalOf(restore(2))).toBe("Another template is now named “Match day”. Archive that one first, then restore this one.");
   await f.patch(taker, { archived: true });
   await restore(2);
   expect(await names(f)).toEqual(["Match day"]);

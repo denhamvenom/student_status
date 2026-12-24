@@ -66,10 +66,10 @@ function summary(template: Pick<Doc<"graphicTemplates">, "name" | "aspect" | "ar
 const versionSummary = (row: Doc<"graphicTemplateVersions">) => ({ version: row.version, layers: row.layers.length });
 
 /** A name is used by one live template at a time (case and extra spaces do not make a new name). */
-async function requireFreeName(ctx: MutationCtx, name: string, selfId: Id<"graphicTemplates"> | undefined) {
+async function requireFreeName(ctx: MutationCtx, name: string, selfId: Id<"graphicTemplates"> | undefined, takenMessage: string) {
   const key = nameKey(name);
   const same = await ctx.db.query("graphicTemplates").withIndex("by_archived_and_nameKey", q => q.eq("archived", false).eq("nameKey", key)).take(2);
-  if (same.some(template => template._id !== selfId)) throw new ConvexError(`A template named “${name}” already exists. Use another name.`);
+  if (same.some(template => template._id !== selfId)) throw new ConvexError(takenMessage);
 }
 
 async function requireRoom(ctx: MutationCtx) {
@@ -105,7 +105,7 @@ export const save = mutation({
       if (!existing || existing.archived) throw new ConvexError("This template was archived. Use Save as new template to keep your changes.");
       if (args.expectedRevision !== existing.revision) throw new ConvexError("This template changed since you opened it. Use Save as new template to keep your changes.");
     }
-    await requireFreeName(ctx, name, existing?._id);
+    await requireFreeName(ctx, name, existing?._id, `A template named “${name}” already exists. Use another name.`);
     await requireSharedPictures(ctx, args.layers);
     const now = Date.now();
     const revision = (existing?.revision ?? 0) + 1;
@@ -149,7 +149,7 @@ export const restore = mutation({
     if (!template) throw new ConvexError("That template is no longer available.");
     if (!template.archived) throw new ConvexError("This template is already in the list.");
     if (template.revision !== args.expectedRevision) throw new ConvexError(justChangedMessage);
-    await requireFreeName(ctx, template.name, template._id);
+    await requireFreeName(ctx, template.name, template._id, `Another template is now named “${template.name}”. Archive that one first, then restore this one.`);
     await requireRoom(ctx);
     const revision = template.revision + 1;
     const version = versionSummary(await currentVersion(ctx, template));

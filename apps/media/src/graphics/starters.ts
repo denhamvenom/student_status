@@ -20,12 +20,14 @@ export const STARTER_GRAPHICS: readonly StarterGraphic[] = [
     id: "result", name: titles.result, aspect: "4:5",
     layers: layers([
       // Under the photo, so the purple letter can be read before there is one.
-      { kind: "shape", name: names.lightBackdrop, shape: "bar", color: "white", x: 50, y: 50, width: 1080, height: 1350, scale: 100, locked: true },
+      { kind: "shape", name: names.lightBackdrop, shape: "bar", color: "white", x: 50, y: 50, width: 1080, height: 1920, scale: 100, locked: true },
       { kind: "photo", name: names.photo, tint: "white", tintAmount: 0 },
       { kind: "shape", name: names.goldSlash, shape: "slash", color: "gold", x: 81, y: 23, width: 150, height: 560, scale: 100, locked: true },
       { kind: "bigText", name: names.bigLetter, text: words.w, font: "display", outline: false, upper: false, size: 1120, color: "purple", x: 50, y: 45 },
       // Behind the cut-out, so the light words and logo below can be read with and without one.
-      { kind: "shape", name: names.darkStrip, shape: "bar", color: "gray", x: 50, y: 85.3, width: 1080, height: 397, scale: 100, locked: true },
+      // Two strips that look like one: places are a share of the height, so on a Story the opponent line stands above the first one.
+      { kind: "shape", name: names.darkStrip, shape: "bar", color: "gray", x: 50, y: 88, width: 1080, height: 470, scale: 100, locked: true },
+      { kind: "shape", name: names.darkStrip, shape: "bar", color: "gray", x: 50, y: 75.5, width: 1080, height: 132, scale: 100, locked: true },
       { kind: "cutout", name: names.cutout, x: 50, y: 100, scale: 100 },
       { kind: "text", name: names.opponent, text: "", weight: 700, upper: true, track: 6, anchor: "middle", size: 28, color: "white", x: 50, y: 73.4 },
       { kind: "bigText", name: names.score, text: "", font: "display", outline: false, upper: false, size: 170, color: "gold", x: 50, y: 80.5 },
@@ -59,13 +61,14 @@ export const STARTER_GRAPHICS: readonly StarterGraphic[] = [
       // The dark strips keep the words readable on a bright photo. They let some of it through.
       { kind: "shape", name: names.darkStripTop, shape: "bar", color: "purple", x: 50, y: 25, width: 1080, height: 960, scale: 100, opacity: 65, locked: true },
       { kind: "shape", name: names.darkStrip, shape: "bar", color: "purple", x: 50, y: 88.75, width: 1080, height: 432, scale: 100, opacity: 80, locked: true },
-      { kind: "shape", name: names.goldSlash, shape: "slash", color: "gold", x: 88, y: 5, width: 96, height: 300, scale: 100, locked: true },
+      { kind: "shape", name: names.goldSlash, shape: "slash", color: "gold", x: 87.4, y: 6.4, width: 96, height: 246, scale: 100, locked: true },
       { kind: "text", name: names.label, text: words.daysUntil, weight: 900, upper: false, track: 14, anchor: "middle", size: 42, color: "white", x: 50, y: 12 },
-      { kind: "bigText", name: names.daysToGo, text: field("event.days"), font: "display", outline: false, upper: false, size: 800, color: "gold", x: 50, y: 32 },
+      // Under the number, which it would hide on a shorter graphic.
       { kind: "cutout", name: names.cutout, x: 64, y: 77.5, scale: 56 },
+      { kind: "bigText", name: names.daysToGo, text: field("event.days"), font: "display", outline: false, upper: false, size: 800, color: "gold", x: 50, y: 32 },
       { kind: "text", name: names.eventName, text: field("event.name"), weight: 900, upper: true, track: 0, anchor: "middle", size: 62, color: "white", x: 50, y: 81 },
       { kind: "text", name: names.dateAndTime, text: `${field("event.date")} · ${field("event.time")}`, weight: 500, upper: false, track: 0, anchor: "middle", size: 34, color: "white", x: 50, y: 84.6, opacity: 85 },
-      { kind: "logo", name: names.logo, version: "white", size: 150, x: 50, y: 92, locked: true },
+      { kind: "logo", name: names.logo, version: "white", size: 140, x: 50, y: 92.8, locked: true },
       { kind: "texture", name: names.grain, amount: 35 },
     ]),
   },

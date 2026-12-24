@@ -21,7 +21,7 @@ import { countsFrom, drawsNothing, eventGone, fitProblem, fixedInPost, gapOf, gu
 import type { ForPost } from "./forPost";
 import { Layers } from "./Layers";
 import { LeaveQuestion } from "./LeaveQuestion";
-import { addLayer, changeLayer, hasVisible, isPicture, mayDesign, mayMove, moveLayer, pictureUses, relocked, removeLayer, type Work } from "./model";
+import { addLayer, changeLayer, hasVisible, isPicture, mayDesign, mayMove, moveLayer, pictureUses, relocked, reshaped, removeLayer, type Work } from "./model";
 import { createPictures } from "./pictures";
 import { PicturePicker } from "./PicturePicker";
 import { Properties } from "./Properties";
@@ -209,7 +209,7 @@ export function Editor({ source: from, work: start, unlocked: unlockedAtFirst, r
     details: (
       <DetailsPanel
         details={details} now={now} aspect={aspect} asksDate={usesPostingDate(layers)} open={chooser} onOpen={setChooser}
-        onChange={session.pick} onAspect={next => { if (next !== aspect) change({ ...work, aspect: next }); }}
+        onChange={session.pick} onAspect={next => change(reshaped(work, next))}
       >{wide ? null : templateButtons}</DetailsPanel>
     ),
   };

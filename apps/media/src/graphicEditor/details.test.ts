@@ -7,7 +7,7 @@ import { OfflineError, whileOnline } from "./connection";
 import { countsFrom, eventGone, gapOf, guessEvent, valuesFor, type Details } from "./fill";
 import { forPost } from "./forPost";
 import { inSight, placeLabels } from "./labels";
-import { hasVisible, mayHide, mayMove, relocked, unlockedToFill } from "./model";
+import { hasVisible, mayHide, mayMove, relocked, reshaped, unlockedToFill, type Work } from "./model";
 import { createSession } from "./session";
 import { tabAddress } from "./tabs";
 
@@ -23,6 +23,29 @@ const NOW = Date.UTC(2027, 0, 1, 18), DAY = 86_400_000;
 const nothing: Details = { event: null, sponsor: null, date: "2027-01-01", plannedAt: null };
 const row = (name: string, startsAt: number) => ({ _id: id<"events">(name), name, startsAt, destination: "Arena", locationType: "inPerson" as const, allDay: false });
 const here = () => false;
+
+describe("changing the shape", () => {
+  const big = (key: number, size: number, extra: Partial<GraphicLayer> = {}) => text(key, "DAY", { kind: "bigText", size, font: "display", outline: false, ...extra } as Partial<GraphicLayer>);
+  const sizes = (work: Work) => work.layers.map(layer => ("size" in layer ? layer.size : null));
+  it("to a shorter one makes the big words smaller with it, hidden and locked ones too, and nothing else", () => {
+    const work: Work = { aspect: "9:16", layers: [big(1, 800), big(2, 333, { hidden: true }), big(3, 500, { locked: true }), text(4, "Kickoff", { size: 62 }), photo(5)] };
+    const next = reshaped(work, "4:5");
+    expect(next.aspect).toBe("4:5"); expect(sizes(next)).toEqual([563, 234, 352, 62, null]);
+    expect(next.layers[3]).toBe(work.layers[3]); expect(sizes(reshaped(work, "1:1"))).toEqual([450, 187, 281, 62, null]);
+  });
+  it("to a taller one changes no layer, and to the same one changes nothing", () => {
+    const work: Work = { aspect: "1:1", layers: [big(1, 330)] };
+    expect(reshaped(work, "9:16")).toEqual({ aspect: "9:16", layers: work.layers }); expect(reshaped(work, "1:1")).toBe(work);
+  });
+  it("keeps the sizes inside what is allowed", () => { expect(sizes(reshaped({ aspect: "9:16", layers: [big(1, 120), big(2, 150), big(3, 1600)] }, "1:1"))).toEqual([120, 120, 900]); });
+  it("is one step to undo", () => {
+    const work: Work = { aspect: "9:16", layers: [big(1, 800)] }, session = createSession({ name: "T", team: null }, work);
+    session.change(reshaped(work, "4:5"));
+    expect(session.store.getState().past).toHaveLength(1);
+    session.undo();
+    expect(session.store.getState().work).toBe(work);
+  });
+});
 
 describe("the event a graphic starts with", () => {
   const events = [row("next", NOW + DAY), row("later", NOW + 2 * DAY)];
