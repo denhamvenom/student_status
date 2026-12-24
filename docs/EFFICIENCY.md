@@ -118,9 +118,9 @@ Scored with rubric v1.1, unchanged, on origin/main `6573bd7` (Phase 2a, its remo
 | Client runtime | 58.7 | 71.7 | **71.7** | 84.4 | 100 | **84.4** |
 | Code health | 83.4 | 80.7 | **96.3** | 85.5 | 82.7 | **96.5** |
 
-- **2.5 of the 5.7 points come from the dependency check (C6), which went from 0 to 100** after the library update. The projection kept it at 0. With C6 still at 0 the overall is 84.9, which is 1.4 below the projection.
-- **Database:** the staff Events list reads 123 documents at both 150 and 250 events (synthetic data), and a VenomTime status refresh reads about 65 instead of 154. Home summaries and the spreadsheet update got cheaper but still count as at risk, so the Venom Status database score is below the projection.
+- **2.5 of the 5.7 points come from the dependency check (C6), which went from 0 to 100** after the library update. The projection kept it at 0. With C6 still at 0 the overall is 84.9, which is 1.4 below the projection. C6 is the least certain part of the total: its weights (40 per critical, 20 per high, 5 per low) were inferred from one worked line in the audit.
+- **Database:** the staff Events list reads 123 documents at both 150 and 250 events (synthetic data), and a VenomTime status refresh reads about 65 instead of 154. The Parent and Mentor Home summaries and the spreadsheet update got cheaper but still count as at risk, as does the Student Home summary, so the Venom Status database score is below the projection.
 - **Client runtime:** VenomTime did not move because its roster still waits for the console status.
 - **Loading:** no Phase 3 work yet. Lighthouse was carried from the baseline.
 - **Range:** changing any one judgement call keeps the overall between 86.9 and 88.6. Venom Media is not scored.
-- **Next by score:** loading screens only when opened (P3-4). **Next by reads:** skipping unchanged spreadsheets (P2-4).
+- **Next by score:** load each screen only when it is opened (P3-4). **Next by reads:** skip unchanged spreadsheets (P2-4b, parked).
