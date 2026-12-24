@@ -9,6 +9,8 @@ import type { CoachSummary, ComingUpEvent, PinnedData, TeamMoneyData, VolunteerI
 
 export const NOW = at('2026-12-17T15:30')
 export const NAME = 'Casey Rivera'
+/** Midnight: the next moment these answers would change on their own. */
+const NEXT_CHANGE_AT = at('2026-12-18T00:00')
 
 const eventId = (key: string) => `fixture_event_${key}` as Id<'events'>
 const jobId = (key: string) => `fixture_job_${key}` as Id<'volunteerJobs'>
@@ -17,44 +19,46 @@ const none = { count: 0, capped: false }
 export function comingUp(key: string, startsAt: number, overrides: Partial<ComingUpEvent> = {}): ComingUpEvent {
   return {
     eventId: eventId(key), name: key, type: 'Team', startsAt, location: null, repeats: false, signedUp: 12, forms: null,
-    transport: { state: 'notApplicable' }, rooms: 'notApplicable', volunteerSlots: null, ...overrides,
+    transport: { state: 'notApplicable' }, rooms: 'notApplicable', volunteerSpots: null, ...overrides,
   }
 }
 
+const openHouseForms = { missing: 4, turnedIn: 18, total: 22 }
 export const openHouse = comingUp('Robotics Open House', at('2026-12-19T10:00'), {
-  type: 'Outreach', location: 'Denham Springs High School gym', signedUp: 22, forms: { missing: 4, turnedIn: 18, total: 22 },
-  transport: { state: 'ready' }, volunteerSlots: { filled: 9, capacity: 14 },
+  type: 'Outreach', location: 'Denham Springs High School gym', signedUp: 22, forms: openHouseForms,
+  transport: { state: 'ready' }, volunteerSpots: { filled: 9, capacity: 14 },
 })
+const openHouseDue = { eventId: openHouse.eventId, name: openHouse.name, startsAt: openHouse.startsAt, forms: openHouseForms }
 const teamMeeting = comingUp('Team Meeting', at('2026-12-22T18:00'), { location: 'Robotics room', repeats: true, signedUp: 31 })
 const carWash = comingUp('Winter Car Wash', at('2027-01-02T09:00'), { type: 'Fundraiser', signedUp: 12 })
 const kickoff = comingUp('Kickoff', at('2027-01-09T09:00'), { signedUp: 35 })
 
 const volunteers: VolunteerItem[] = [
-  { kind: 'list', jobId: jobId('greeters'), eventId: null, name: 'Open House greeters', eventName: null, filled: 3, capacity: 4, nextSlotStartsAt: at('2026-12-19T09:30') },
-  { kind: 'list', jobId: jobId('concession'), eventId: null, name: 'Concession stand', eventName: null, filled: 6, capacity: 10, nextSlotStartsAt: at('2026-12-19T09:30') },
-  { kind: 'eventJob', jobId: jobId('snacks'), eventId: eventId('Week 1 Regional'), name: 'Pit snacks', eventName: 'Week 1 Regional', filled: 2, capacity: 8, nextSlotStartsAt: at('2027-03-04T08:00') },
+  { kind: 'list', jobId: jobId('greeters'), eventId: null, name: 'Open House greeters', eventName: null, filled: 3, capacity: 4, nextSpotStartsAt: at('2026-12-19T09:30') },
+  { kind: 'list', jobId: jobId('concession'), eventId: null, name: 'Concession stand', eventName: null, filled: 6, capacity: 10, nextSpotStartsAt: at('2026-12-19T09:30') },
+  { kind: 'eventJob', jobId: jobId('snacks'), eventId: eventId('Week 1 Regional'), name: 'Pit snacks', eventName: 'Week 1 Regional', filled: 2, capacity: 8, nextSpotStartsAt: at('2027-03-04T08:00') },
 ]
 
 export function summary(overrides: Partial<CoachSummary> = {}, needs: Partial<CoachSummary['needsYou']> = {}): CoachSummary {
-  // The cast keeps this fixture valid while the server's summary shape settles (one money field is being removed).
-  const needsYou = {
+  const needsYou: CoachSummary['needsYou'] = {
     joinRequests: { count: 2, capped: false }, withdrawalRequests: { count: 1, capped: false }, wholeTeamLeaveNotices: none,
     connectionRequests: { count: 3, capped: false }, assistantRequests: { count: 1, capped: false },
     calendarSyncProblems: { count: 0, more: false }, timeclockCalendarStale: false,
-    formsDue: { events: [{ eventId: openHouse.eventId, name: openHouse.name, startsAt: openHouse.startsAt, forms: openHouse.forms! }], more: false },
+    formsDue: { events: [openHouseDue], more: false },
     ...needs,
-  } as CoachSummary['needsYou']
+  }
   return {
     needsYou, comingUp: [openHouse, teamMeeting, carWash, kickoff], signingPaused: false,
-    volunteerNeeds: { items: volunteers, openSlots: 11, truncated: false },
+    volunteerNeeds: { items: volunteers, openSpots: 11, more: false },
     keyDates: { kickoffAt: at('2027-01-09T00:00'), nextCompetition: { eventId: eventId('Week 1 Regional'), name: 'Week 1 Regional', startsAt: at('2027-03-04T09:00') } },
     seasonReminders: { attendanceRecalc: 'uninitialized', nextSeasonPlan: { state: 'reviewing', targetStartDate: '2027-05-01' } },
+    truncated: false, nextChangeAt: NEXT_CHANGE_AT,
     ...overrides,
   }
 }
 
 export function whoIsHere(count: number, names: string[] = ['Avery P.', 'Jordan K.', 'Maya R.', 'Sam L.', 'Devin T.', 'Riley B.'], truncated = false): WhoIsHereData {
-  return { count, firstClockInAt: count === 0 ? null : at('2026-12-17T15:05'), students: names.slice(0, Math.min(count, 6)).map((displayName, i) => ({ displayName, clockedInAt: at('2026-12-17T15:05') + i * 60_000 })), truncated }
+  return { count, firstClockInAt: count === 0 ? null : at('2026-12-17T15:05'), students: names.slice(0, Math.min(count, 6)).map((displayName, i) => ({ displayName, clockedInAt: at('2026-12-17T15:05') + i * 60_000 })), truncated, nextChangeAt: NEXT_CHANGE_AT }
 }
 
 export function teamMoney(overrides: Partial<Extract<TeamMoneyData, { state: 'ready' }>['finance']> = {}): TeamMoneyData {
@@ -75,7 +79,7 @@ export const pinned: PinnedData = [
 ]
 
 const calm = summary(
-  { comingUp: [teamMeeting], volunteerNeeds: { items: [], openSlots: 0, truncated: false }, keyDates: { kickoffAt: null, nextCompetition: null }, seasonReminders: { attendanceRecalc: 'complete', nextSeasonPlan: null } },
+  { comingUp: [teamMeeting], volunteerNeeds: { items: [], openSpots: 0, more: false }, keyDates: { kickoffAt: null, nextCompetition: null }, seasonReminders: { attendanceRecalc: 'complete', nextSeasonPlan: null } },
   { joinRequests: none, withdrawalRequests: none, connectionRequests: none, assistantRequests: none, formsDue: { events: [], more: false } },
 )
 
@@ -91,8 +95,8 @@ export const coachHomeFixtures = {
   busy: { ...base, summary: summary() },
   twoBlocked: {
     ...base,
-    summary: summary({ comingUp: [openHouse, comingUp('Winter Banquet', second.startsAt, { signedUp: 23, forms: second.forms }), kickoff], volunteerNeeds: { items: [{ ...volunteers[1], filled: 3 }, volunteers[2]], openSlots: 12, truncated: false } }, {
-      formsDue: { events: [{ eventId: openHouse.eventId, name: openHouse.name, startsAt: openHouse.startsAt, forms: openHouse.forms! }, second, gold], more: false },
+    summary: summary({ comingUp: [openHouse, comingUp('Winter Banquet', second.startsAt, { signedUp: 23, forms: second.forms }), kickoff], volunteerNeeds: { items: [{ ...volunteers[1], filled: 3 }, volunteers[2]], openSpots: 12, more: false } }, {
+      formsDue: { events: [openHouseDue, second, gold], more: false },
       calendarSyncProblems: { count: 2, more: false }, timeclockCalendarStale: true, wholeTeamLeaveNotices: { count: 1, capped: false }, joinRequests: { count: 100, capped: true },
     }),
   },

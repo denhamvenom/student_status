@@ -4,8 +4,13 @@ import type { api } from '../../../convex/_generated/api'
 /** coachHome.summary: counts, forms due, Coming up, volunteer needs, key dates and season reminders (Coach only). */
 export type CoachSummary = FunctionReturnType<typeof api.coachHome.summary>
 
-/** coachHome.whoIsHere: students clocked in now, team-wide, with at most six short names. */
-export type WhoIsHereData = FunctionReturnType<typeof api.coachHome.whoIsHere>
+type WhoIsHereReturn = FunctionReturnType<typeof api.coachHome.whoIsHere>
+
+/**
+ * coachHome.whoIsHere: students clocked in now, team-wide, with at most six short names. `firstClockInAt` is null when nobody is
+ * clocked in (the server's validator says so; the type read from its handler does not).
+ */
+export type WhoIsHereData = Omit<WhoIsHereReturn, 'firstClockInAt'> & { firstClockInAt: number | null }
 
 /** dashboardReports.team: team money totals, or the updating / failed state. */
 export type TeamMoneyData = FunctionReturnType<typeof api.dashboardReports.team>

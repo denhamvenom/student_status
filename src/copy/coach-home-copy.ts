@@ -1,4 +1,5 @@
 import { readinessCopy } from '@/features/design-review/readinessCopy'
+import { operationsCopy } from '@/lib/operations-copy'
 import { announcementsCopy } from '@/features/announcements/copy'
 import { volunteerStaffCopy } from '@/features/volunteer/staff/copy'
 
@@ -16,8 +17,8 @@ const nav = readinessCopy.navigation
 export const coachHomeCopy = {
   /** "Thu, Dec 17 · Good afternoon, Coach Rivera". */
   greeting: (date: string, part: 'morning' | 'afternoon' | 'evening', name: string) => `${date} · Good ${part}${name ? `, ${name}` : ''}`,
-  /** Real page names, so a link says where it goes. */
-  pages: { events: 'Events', money: nav.money, season: nav.season, attendance: nav.attendance, permissionForms: nav.permissionForms, volunteerLists: volunteerStaffCopy.nav, announcements: announcementsCopy.title },
+  /** Real page names, so a link says where it goes. Attendance is named by its page heading. */
+  pages: { money: nav.money, season: nav.season, attendance: operationsCopy.attendance.attendance },
   open: (page: string) => `Open ${page}`,
   states: {
     loading: (title: string) => `Loading ${title}…`,
@@ -49,17 +50,22 @@ export const coachHomeCopy = {
     assistant: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'assistant request', 'assistant requests')} waiting for approval`,
     leaveNotices: (count: number, capped: boolean) => `${cappedLabel(count, capped)} Whole Team ${plural(count, 'leave notice', 'leave notices')} to read`,
     calendar: (count: number, more: boolean) => `Team Calendar didn’t update for ${cappedLabel(count, more)} ${plural(count, 'event', 'events')}`,
-    venomTimeCalendar: 'VenomTime calendar stopped updating',
+    /** Only the VenomTime app can refresh its calendar, so the row says where it goes. */
+    venomTimeCalendar: 'VenomTime calendar stopped updating. Open VenomTime to refresh it.',
     moneyAccounts: 'Some student money accounts need review',
+    moreForms: 'More events may have permission forms missing',
   },
   summary: {
     region: 'Team summary',
     clockedIn: (count: number) => plural(count, 'student clocked in', 'students clocked in'),
     balanceDue: 'balance due',
-    slotsOpen: (count: number) => plural(count, 'volunteer slot open', 'volunteer slots open'),
+    spotsOpen: (count: number) => plural(count, 'volunteer spot open', 'volunteer spots open'),
     updating: 'Updating…',
     unavailable: '—',
     loadingValue: '…',
+    /** Read out in place of "—" and "…". */
+    unavailableLabel: 'Not available',
+    loadingLabel: 'Loading',
   },
   comingUp: {
     title: 'Coming up',
@@ -74,16 +80,18 @@ export const coachHomeCopy = {
     driversSet: 'Drivers set',
     seatsNeeded: (count: number) => `${count} more ${plural(count, 'seat', 'seats')} needed`,
     roomsNotFinal: 'Rooms not final',
-    volunteerSlots: (filled: number, capacity: number) => `${filled} of ${capacity} volunteer slots filled`,
+    volunteerSpots: (filled: number, capacity: number) => `${filled} of ${capacity} volunteer spots filled`,
   },
+  /** The words the Volunteers page already uses, so both screens say the same thing. */
   volunteers: {
     title: 'Volunteer needs',
-    seeAll: 'See all volunteer lists',
-    empty: 'Every upcoming volunteer slot is filled.',
-    newList: 'New volunteer list',
+    seeAll: volunteerStaffCopy.homeCard.link,
+    empty: volunteerStaffCopy.openSpots.emptyUpcomingBody,
+    more: volunteerStaffCopy.openSpots.more,
+    newList: volunteerStaffCopy.list.newButton,
     eventJob: (job: string, event: string) => `${job} for ${event}`,
-    nextSlot: (date: string) => `Next slot ${date}`,
-    filled: (filled: number, capacity: number) => `${filled} of ${capacity} slots filled`,
+    nextSpot: volunteerStaffCopy.list.nextSpot,
+    filled: volunteerStaffCopy.list.filled,
     startsIn: (days: number) => (days <= 0 ? 'Starts today' : days === 1 ? 'Starts tomorrow' : `Starts in ${days} days`),
   },
   here: {
@@ -91,7 +99,7 @@ export const coachHomeCopy = {
     where: 'At VenomTime',
     empty: 'No students are clocked in.',
     firstClockIn: (time: string) => `First clock-in ${time}`,
-    more: (count: number) => `+${count} more`,
+    more: (count: number, truncated: boolean) => `+${cappedLabel(count, truncated)} more`,
     /** "14 students clocked in: Avery P., Jordan K. and 12 more". */
     label: (count: number, truncated: boolean, names: readonly string[], more: number) => {
       const total = `${cappedLabel(count, truncated)} ${plural(count, 'student', 'students')} clocked in`

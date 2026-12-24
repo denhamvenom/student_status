@@ -3,11 +3,15 @@ import { cappedLabel, coachHomeCopy } from '@/copy/coach-home-copy'
 import { eventTypeLabel } from '@/lib/event-copy'
 import { ASSISTANT_KEYS_PATH } from '../../../shared/assistant-keys'
 import { formatMoney, formatShortDate, initialsOf } from '../student-home/format'
+import { paramForWindow, SHOW_PARAM } from '../volunteer/staff/openSpots'
 import type { ComingUpEvent, CoachSummary, FormsDueEvent, Loadable, PinnedData, TeamMoneyData, VolunteerItem, WhoIsHereData } from './contract'
 
 const copy = coachHomeCopy
 
-/** Where every row and button goes. Only routes that exist in LiveApp. */
+/** The VenomTime app is its own site (port 5174 in development). */
+const VENOM_TIME_URL = import.meta.env.DEV ? 'http://localhost:5174' : 'https://timeclock.team8044.org'
+
+/** Where every row and button goes: routes that exist in LiveApp, and VenomTime for its own calendar. */
 export const links = {
   joinRequests: '/enroll',
   /** Join requests has a Bulk Invite tab that holds the account connection requests; ?tab=bulk opens it. */
@@ -20,10 +24,12 @@ export const links = {
   event: (eventId: string) => `/events/${eventId}`,
   eventTeamCalendar: (eventId: string) => `/events/${eventId}#team-calendar`,
   eventVolunteers: (eventId: string) => `/events/${eventId}#event-volunteers`,
-  volunteerLists: '/volunteer-lists',
+  /** The Volunteers page on All upcoming, so its rows match the open spots counted here. */
+  openSpots: `/volunteer-lists?${SHOW_PARAM}=${paramForWindow('upcoming')}`,
   newVolunteerList: '/volunteer-lists/new',
   volunteerList: (jobId: string) => `/volunteer-lists/${jobId}`,
   attendance: '/attendance',
+  venomTime: VENOM_TIME_URL,
   money: '/finances',
   announcements: '/announcements',
   season: '/season',
@@ -100,7 +106,8 @@ export function formsPlan(events: readonly FormsDueEvent[], now: number): FormsP
 // ---------- Needs you ----------
 
 export type NeedsIcon = 'join' | 'withdrawal' | 'connection' | 'assistant' | 'notice' | 'calendar' | 'clock' | 'alert' | 'forms'
-export type NeedsRow = { key: string; icon: NeedsIcon; text: string; to: string; badge: { tone: ChipTone; text: string } | null }
+/** `external` rows leave Venom Status (VenomTime), so they are a plain link. */
+export type NeedsRow = { key: string; icon: NeedsIcon; text: string; to: string; badge: { tone: ChipTone; text: string } | null; external?: boolean }
 export type UrgentCard = { badge: string; title: string; fact: string | null; action: string; label: string; to: string }
 
 export function urgentCard(plan: FormsPlan, paused: boolean): UrgentCard | null {
@@ -116,10 +123,11 @@ export function urgentCard(plan: FormsPlan, paused: boolean): UrgentCard | null 
   return { badge, title, fact, action, label: copy.needs.urgentLabel(title, badge, fact, action), to: links.permissionForms }
 }
 
-export type NeedsView = { urgent: UrgentCard | null; rows: NeedsRow[]; allClear: boolean }
+/** `money` says why nothing can be called caught up yet: team money is still loading or did not load. */
+export type NeedsView = { urgent: UrgentCard | null; rows: NeedsRow[]; allClear: boolean; money: 'loading' | 'error' | null }
 
 /** Needs you: the red card, then gold forms rows (first), then one count row per kind that is not zero. */
-export function needsView(summary: CoachSummary, moneyAccountsNeedReview: boolean, now: number): NeedsView {
+export function needsView(summary: CoachSummary, money: Loadable<TeamMoneyData>, now: number): NeedsView {
   const needs = summary.needsYou
   const plan = formsPlan(needs.formsDue.events, now)
   const rows: NeedsRow[] = plan.gold.map(({ event, days }) => ({
@@ -130,16 +138,19 @@ export function needsView(summary: CoachSummary, moneyAccountsNeedReview: boolea
   const count = (key: string, icon: NeedsIcon, value: { count: number; capped: boolean }, text: (count: number, capped: boolean) => string, to: string) => {
     if (value.count > 0) rows.push({ key, icon, text: text(value.count, value.capped), to, badge: null })
   }
+  if (needs.formsDue.more) rows.push({ key: 'more-forms', icon: 'forms', text: copy.needs.moreForms, to: links.permissionForms, badge: null })
   count('join', 'join', needs.joinRequests, copy.needs.join, links.joinRequests)
   count('withdrawals', 'withdrawal', needs.withdrawalRequests, copy.needs.withdrawals, links.withdrawals)
   count('connections', 'connection', needs.connectionRequests, copy.needs.connections, links.connectionRequests)
   count('assistant', 'assistant', needs.assistantRequests, copy.needs.assistant, links.assistantRequests)
   count('leave', 'notice', needs.wholeTeamLeaveNotices, copy.needs.leaveNotices, links.withdrawals)
   if (needs.calendarSyncProblems.count > 0) rows.push({ key: 'calendar', icon: 'calendar', text: copy.needs.calendar(needs.calendarSyncProblems.count, needs.calendarSyncProblems.more), to: links.events, badge: null })
-  if (needs.timeclockCalendarStale) rows.push({ key: 'venomtime-calendar', icon: 'clock', text: copy.needs.venomTimeCalendar, to: links.attendance, badge: null })
-  if (moneyAccountsNeedReview) rows.push({ key: 'money', icon: 'alert', text: copy.needs.moneyAccounts, to: links.money, badge: null })
+  if (needs.timeclockCalendarStale) rows.push({ key: 'venomtime-calendar', icon: 'clock', text: copy.needs.venomTimeCalendar, to: links.venomTime, badge: null, external: true })
+  // Team money's "failed" state is what says some student accounts need a Coach's review.
+  const unknown = money === undefined ? 'loading' : money instanceof Error ? 'error' : null
+  if (money !== undefined && !(money instanceof Error) && money.state === 'failed') rows.push({ key: 'money', icon: 'alert', text: copy.needs.moneyAccounts, to: links.money, badge: null })
   const urgent = urgentCard(plan, summary.signingPaused)
-  return { urgent, rows, allClear: urgent === null && rows.length === 0 }
+  return { urgent, rows, allClear: urgent === null && rows.length === 0 && unknown === null, money: unknown }
 }
 
 /** Splits "2 join requests to review" into the count ("2", "100+") and the rest, so the count can be bold. null when no count leads. */
@@ -147,9 +158,6 @@ export function splitLead(text: string): { lead: string; rest: string } | null {
   const match = /^(\d+\+?)( .*)$/.exec(text)
   return match ? { lead: match[1], rest: match[2] } : null
 }
-
-/** Team money's "failed" state is what puts "Some student money accounts need review" in Needs you. */
-export const moneyNeedsReview = (money: Loadable<TeamMoneyData>) => money !== undefined && !(money instanceof Error) && money.state === 'failed'
 
 // ---------- Coming up ----------
 
@@ -185,7 +193,7 @@ export function eventRow(event: ComingUpEvent, now: number, plan: FormsPlan, pau
     if (event.transport.state === 'ready') extra.push({ key: 'drivers', tone: 'success', text: copy.comingUp.driversSet, icon: 'check' })
     if (event.transport.state === 'open') extra.push({ key: 'seats', tone: 'calm', text: copy.comingUp.seatsNeeded(event.transport.seatsNeeded), icon: 'seats' })
     if (event.rooms === 'notFinal') extra.push({ key: 'rooms', tone: 'calm', text: copy.comingUp.roomsNotFinal, icon: 'rooms' })
-    const volunteers = event.volunteerSlots ? { text: copy.comingUp.volunteerSlots(event.volunteerSlots.filled, event.volunteerSlots.capacity), to: links.eventVolunteers(event.eventId) } : null
+    const volunteers = event.volunteerSpots ? { text: copy.comingUp.volunteerSpots(event.volunteerSpots.filled, event.volunteerSpots.capacity), to: links.eventVolunteers(event.eventId) } : null
     if (meter || extra.length || volunteers) details = { meter, chips: extra, volunteers }
   }
   return { key: event.eventId, to: links.event(event.eventId), title: event.name, date: dateBlock(event.startsAt), meta, chips, details, detailsLabel: copy.comingUp.detailsLabel(event.name) }
@@ -193,18 +201,17 @@ export function eventRow(event: ComingUpEvent, now: number, plan: FormsPlan, pau
 
 // ---------- Volunteer needs ----------
 
-export type VolunteerRow = { key: string; to: string; title: string; nextSlot: string; filled: number; capacity: number; pct: number; label: string; badge: string | null }
+export type VolunteerRow = { key: string; to: string; title: string; nextSpot: string; pct: number; full: boolean; label: string; badge: string | null }
 
 export function volunteerRow(item: VolunteerItem, now: number): VolunteerRow {
-  const days = daysUntil(item.nextSlotStartsAt, now)
+  const days = daysUntil(item.nextSpotStartsAt, now)
   const underHalf = item.capacity > 0 && item.filled * 2 < item.capacity
-  const eventJob = item.kind === 'eventJob' && item.eventId !== null
   return {
     key: item.jobId,
-    to: eventJob ? links.eventVolunteers(item.eventId as string) : links.volunteerList(item.jobId),
+    to: item.kind === 'eventJob' && item.eventId !== null ? links.eventVolunteers(item.eventId) : links.volunteerList(item.jobId),
     title: item.kind === 'eventJob' && item.eventName ? copy.volunteers.eventJob(item.name, item.eventName) : item.name,
-    nextSlot: copy.volunteers.nextSlot(formatShortDate(item.nextSlotStartsAt)),
-    filled: item.filled, capacity: item.capacity, pct: percent(item.filled, item.capacity), label: copy.volunteers.filled(item.filled, item.capacity),
+    nextSpot: copy.volunteers.nextSpot(formatShortDate(item.nextSpotStartsAt)),
+    pct: percent(item.filled, item.capacity), full: item.capacity > 0 && item.filled >= item.capacity, label: copy.volunteers.filled(item.filled, item.capacity),
     badge: underHalf && days <= 3 ? copy.volunteers.startsIn(days) : null,
   }
 }
@@ -221,13 +228,13 @@ export function shortName(name: string) {
 
 export const HERE_AVATARS = 5
 
-export type HereView = { count: number; truncated: boolean; avatars: { initials: string; name: string }[]; more: number; label: string; firstClockIn: string | null }
+export type HereView = { count: number; avatars: { initials: string; name: string }[]; more: string | null; label: string; firstClockIn: string | null }
 
 export function hereView(data: WhoIsHereData): HereView {
   const shown = data.students.slice(0, HERE_AVATARS).map(student => shortName(student.displayName))
   const more = Math.max(0, data.count - shown.length)
   return {
-    count: data.count, truncated: data.truncated, more,
+    count: data.count, more: more > 0 ? copy.here.more(more, data.truncated) : null,
     avatars: shown.map(name => ({ name, initials: initialsOf(name) })),
     label: copy.here.label(data.count, data.truncated, shown, more),
     firstClockIn: data.firstClockInAt === null ? null : copy.here.firstClockIn(formatTime(data.firstClockInAt)),
@@ -243,16 +250,18 @@ export type MoneyView =
 export function moneyView(data: Loadable<TeamMoneyData>): MoneyView {
   if (data === undefined) return { kind: 'loading' }
   if (data instanceof Error) return { kind: 'error' }
-  if (data.state === 'updating') return { kind: 'updating' }
   if (data.state === 'failed') return { kind: 'failed' }
   const { finance } = data
+  // The server's type allows no totals outside "updating" too; without them there is nothing to show yet.
+  if (data.state === 'updating' || !finance) return { kind: 'updating' }
   return {
     kind: 'ready', raised: finance.raisedCents === null ? null : formatMoney(finance.raisedCents), travelTeam: copy.money.students(data.travelTeamStudents),
     updated: finance.updatedAt === null ? null : copy.money.updated(formatTime(finance.updatedAt)), due: formatMoney(finance.dueCents),
   }
 }
 
-export type SummaryCell = { key: 'here' | 'money' | 'slots'; value: string; label: string; to: string }
+/** `spoken` replaces a "—" or "…" value for screen readers. */
+export type SummaryCell = { key: 'here' | 'money' | 'spots'; value: string; spoken: string | null; label: string; to: string }
 
 export function summaryCells(here: Loadable<WhoIsHereData>, money: Loadable<TeamMoneyData>, summary: Loadable<CoachSummary>): SummaryCell[] {
   const s = copy.summary
@@ -263,13 +272,16 @@ export function summaryCells(here: Loadable<WhoIsHereData>, money: Loadable<Team
     return { value: cappedLabel(n, capped), n }
   }
   const students = shown(here, data => ({ n: data.count, capped: data.truncated }))
-  const slots = shown(summary, data => ({ n: data.volunteerNeeds.openSlots, capped: data.volunteerNeeds.truncated }))
+  const spots = shown(summary, data => ({ n: data.volunteerNeeds.openSpots, capped: data.volunteerNeeds.more }))
   const m = moneyView(money)
   const moneyValue = m.kind === 'loading' ? s.loadingValue : m.kind === 'updating' ? s.updating : m.kind === 'ready' ? m.due : s.unavailable
+  const cell = (key: SummaryCell['key'], value: string, label: string, to: string): SummaryCell => ({
+    key, value, label, to, spoken: value === s.loadingValue ? s.loadingLabel : value === s.unavailable ? s.unavailableLabel : null,
+  })
   return [
-    { key: 'here', value: students.value, label: s.clockedIn(students.n), to: links.attendance },
-    { key: 'money', value: moneyValue, label: s.balanceDue, to: links.money },
-    { key: 'slots', value: slots.value, label: s.slotsOpen(slots.n), to: links.volunteerLists },
+    cell('here', students.value, s.clockedIn(students.n), links.attendance),
+    cell('money', moneyValue, s.balanceDue, links.money),
+    cell('spots', spots.value, s.spotsOpen(spots.n), links.openSpots),
   ]
 }
 

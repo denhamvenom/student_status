@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { at } from '../student-home/fixtures'
-import { coachHomeFixtures, comingUp, NOW, openHouse, pinned, summary, teamMoney, whoIsHere } from './fixtures'
+import { windowFromParam, SHOW_PARAM } from '../volunteer/staff/openSpots'
+import { coachHomeFixtures, comingUp, money, NOW, openHouse, pinned, summary, teamMoney, whoIsHere } from './fixtures'
 import {
-  daysUntil, dayPart, eventRow, formsChipTone, formsPlan, greetingName, hereView, keyDateRows, moneyNeedsReview, moneyView, needsView, pinnedRows,
+  daysUntil, dayPart, eventRow, formsChipTone, formsPlan, greetingName, hereView, keyDateRows, links, moneyView, needsView, pinnedRows,
   reminderRows, shortName, splitLead, summaryCells, urgencyOf, volunteerRow,
 } from './logic'
 import type { FormsDueEvent } from './contract'
@@ -46,14 +47,14 @@ describe('the red budget', () => {
     expect(formsPlan([due('done', day(2), 0)], NOW).urgent).toBeNull()
   })
   it('words the card by event, count and signing state', () => {
-    const one = needsView(summary(), false, NOW).urgent
+    const one = needsView(summary(), teamMoney(), NOW).urgent
     expect(one?.title).toBe('4 permission forms missing for Robotics Open House (Sat, Dec 19)')
     expect(one?.badge).toBe('In 2 days')
     expect(one?.fact).toBe('18 of 22 permission forms are turned in.')
-    const combined = needsView(coachHomeFixtures.twoBlocked.summary, false, NOW).urgent
+    const combined = needsView(coachHomeFixtures.twoBlocked.summary, teamMoney(), NOW).urgent
     expect(combined?.title).toBe('7 permission forms missing for 2 events this week')
     expect(combined?.fact).toBeNull()
-    const paused = needsView(coachHomeFixtures.paused.summary, false, NOW).urgent
+    const paused = needsView(coachHomeFixtures.paused.summary, teamMoney(), NOW).urgent
     expect(paused?.title).toBe('4 permission forms not open yet for Robotics Open House (Sat, Dec 19)')
     expect(paused?.fact).toBeNull()
   })
@@ -61,31 +62,53 @@ describe('the red budget', () => {
 
 describe('Needs you rows', () => {
   it('lists the board rows in order and hides every zero', () => {
-    const view = needsView(summary(), false, NOW)
+    const view = needsView(summary(), teamMoney(), NOW)
     expect(view.rows.map(row => row.text)).toEqual([
       '2 join requests to review', '1 withdrawal request to review', '3 account connection requests to review', '1 assistant request waiting for approval',
     ])
     expect(view.allClear).toBe(false)
   })
   it('puts gold forms rows first, with the day badge, and adds the other kinds when they are not zero', () => {
-    const view = needsView(coachHomeFixtures.twoBlocked.summary, true, NOW)
+    const view = needsView(coachHomeFixtures.twoBlocked.summary, money.failed, NOW)
     expect(view.rows[0]).toMatchObject({ text: '3 permission forms missing for Build Season Prep (Tue, Dec 29)', badge: { tone: 'warning', text: 'In 12 days' } })
     expect(view.rows.map(row => row.text)).toEqual(expect.arrayContaining([
-      '100+ join requests to review', '1 Whole Team leave notice to read', 'Team Calendar didn’t update for 2 events', 'VenomTime calendar stopped updating', 'Some student money accounts need review',
+      '100+ join requests to review', '1 Whole Team leave notice to read', 'Team Calendar didn’t update for 2 events', 'VenomTime calendar stopped updating. Open VenomTime to refresh it.', 'Some student money accounts need review',
     ]))
   })
-  it('is all caught up when nothing waits', () => {
-    expect(needsView(coachHomeFixtures.calm.summary, false, NOW)).toMatchObject({ urgent: null, rows: [], allClear: true })
+  it('is all caught up only when nothing waits and team money answered', () => {
+    const calm = coachHomeFixtures.calm.summary
+    expect(needsView(calm, teamMoney(), NOW)).toMatchObject({ urgent: null, rows: [], allClear: true, money: null })
+    expect(needsView(calm, undefined, NOW)).toMatchObject({ allClear: false, money: 'loading' })
+    expect(needsView(calm, new Error('x'), NOW)).toMatchObject({ allClear: false, money: 'error' })
+    expect(needsView(calm, money.failed, NOW).allClear).toBe(false)
   })
   it('takes the money-accounts row from the team money failed state only', () => {
-    expect(moneyNeedsReview(coachHomeFixtures.moneyFailed.money)).toBe(true)
-    expect(moneyNeedsReview(teamMoney())).toBe(false)
-    expect(moneyNeedsReview(undefined)).toBe(false)
-    expect(moneyNeedsReview(new Error('x'))).toBe(false)
+    const calm = coachHomeFixtures.calm.summary
+    expect(needsView(calm, money.failed, NOW).rows.map(row => row.key)).toEqual(['money'])
+    for (const state of [teamMoney(), money.updating, undefined, new Error('x')]) expect(needsView(calm, state, NOW).rows).toEqual([])
+  })
+  it('is not caught up when some events could not be listed', () => {
+    const calm = coachHomeFixtures.calm.summary
+    const view = needsView({ ...calm, needsYou: { ...calm.needsYou, formsDue: { events: [], more: true } } }, teamMoney(), NOW)
+    expect(view).toMatchObject({ allClear: false, rows: [{ key: 'more-forms', to: '/permissions' }] })
   })
   it('bolds the leading count only', () => {
     expect(splitLead('100+ join requests to review')).toEqual({ lead: '100+', rest: ' join requests to review' })
     expect(splitLead('Team Calendar didn’t update for 2 events')).toBeNull()
+  })
+})
+
+describe('links', () => {
+  it('opens the Volunteers page on All upcoming, so its spots match the count', () => {
+    const url = new URL(links.openSpots, 'https://example.com')
+    expect(url.pathname).toBe('/volunteer-lists')
+    expect(windowFromParam(url.searchParams.get(SHOW_PARAM))).toBe('upcoming')
+    expect(summaryCells(whoIsHere(1), teamMoney(), summary()).find(cell => cell.key === 'spots')?.to).toBe(links.openSpots)
+  })
+  it('leaves the app for the VenomTime calendar row only', () => {
+    const rows = needsView(coachHomeFixtures.twoBlocked.summary, money.failed, NOW).rows
+    expect(rows.filter(row => row.external).map(row => row.key)).toEqual(['venomtime-calendar'])
+    expect(rows.find(row => row.key === 'calendar')?.to).toBe('/events')
   })
 })
 
@@ -98,10 +121,16 @@ describe('Coming up rows', () => {
     expect(row.chips.map(chip => [chip.text, chip.tone])).toEqual([['22 signed up', 'calm'], ['4 permission forms missing', 'urgent']])
     expect(row.details?.meter).toMatchObject({ pct: 82, label: '18 of 22 permission forms turned in' })
     expect(row.details?.chips.map(chip => chip.text)).toEqual(['Drivers set'])
-    expect(row.details?.volunteers).toEqual({ text: '9 of 14 volunteer slots filled', to: `/events/${openHouse.eventId}#event-volunteers` })
+    expect(row.details?.volunteers).toEqual({ text: '9 of 14 volunteer spots filled', to: `/events/${openHouse.eventId}#event-volunteers` })
+  })
+  it('keeps one red chip on the page when two events are blocked', () => {
+    const data = coachHomeFixtures.twoBlocked.summary
+    const combined = formsPlan(data.needsYou.formsDue.events, NOW)
+    const tones = data.comingUp.flatMap(event => eventRow(event, NOW, combined, false).chips.map(chip => chip.tone))
+    expect(tones.filter(tone => tone === 'urgent')).toHaveLength(1)
   })
   it('shows details only for events within 7 days', () => {
-    const far = comingUp('Far', day(20), { forms: { missing: 2, turnedIn: 5, total: 7 }, volunteerSlots: { filled: 1, capacity: 4 } })
+    const far = comingUp('Far', day(20), { forms: { missing: 2, turnedIn: 5, total: 7 }, volunteerSpots: { filled: 1, capacity: 4 } })
     expect(eventRow(far, NOW, plan, false).details).toBeNull()
     expect(eventRow(far, NOW, plan, false).chips[1].tone).toBe('calm')
   })
@@ -139,14 +168,14 @@ describe('key dates', () => {
 describe('volunteer rows', () => {
   const [greeters, concession, snacks] = summary().volunteerNeeds.items
   it('names an event job with its event and links lists and event jobs to different pages', () => {
-    expect(volunteerRow(snacks, NOW)).toMatchObject({ title: 'Pit snacks for Week 1 Regional', label: '2 of 8 slots filled', pct: 25, to: `/events/${snacks.eventId}#event-volunteers` })
-    expect(volunteerRow(greeters, NOW)).toMatchObject({ title: 'Open House greeters', nextSlot: 'Next slot Sat, Dec 19', to: `/volunteer-lists/${greeters.jobId}` })
+    expect(volunteerRow(snacks, NOW)).toMatchObject({ title: 'Pit snacks for Week 1 Regional', label: '2 of 8 filled', pct: 25, to: `/events/${snacks.eventId}#event-volunteers` })
+    expect(volunteerRow(greeters, NOW)).toMatchObject({ title: 'Open House greeters', nextSpot: 'Next: Sat, Dec 19', to: `/volunteer-lists/${greeters.jobId}` })
   })
   it.each([
     ['under half and starting in 2 days', { ...concession, filled: 3 }, 'Starts in 2 days'],
     ['half full', { ...concession, filled: 5 }, null],
     ['under half but far off', { ...snacks }, null],
-    ['under half and starting today', { ...concession, filled: 1, nextSlotStartsAt: NOW + 3_600_000 }, 'Starts today'],
+    ['under half and starting today', { ...concession, filled: 1, nextSpotStartsAt: NOW + 3_600_000 }, 'Starts today'],
   ])('%s', (_name, item, badge) => {
     expect(volunteerRow(item, NOW).badge).toBe(badge)
   })
@@ -159,17 +188,19 @@ describe("Who's here now", () => {
   it('shows five initials, "+9 more" and the spoken list', () => {
     const view = hereView(whoIsHere(14))
     expect(view.avatars.map(avatar => avatar.initials)).toEqual(['AP', 'JK', 'MR', 'SL', 'DT'])
-    expect(view.more).toBe(9)
+    expect(view.more).toBe('+9 more')
     expect(view.label).toBe('14 students clocked in: Avery P., Jordan K., Maya R., Sam L., Devin T. and 9 more')
     expect(view.firstClockIn).toBe('First clock-in 3:05 PM')
   })
   it('lists everyone with "and" when nobody is left out, and has no list when empty', () => {
     expect(hereView(whoIsHere(3)).label).toBe('3 students clocked in: Avery P., Jordan K. and Maya R.')
     expect(hereView(whoIsHere(1)).label).toBe('1 student clocked in: Avery P.')
-    expect(hereView(whoIsHere(0))).toMatchObject({ label: '0 students clocked in', firstClockIn: null, more: 0 })
+    expect(hereView(whoIsHere(0))).toMatchObject({ label: '0 students clocked in', firstClockIn: null, more: null })
   })
   it('marks a count that stopped at the read cap', () => {
-    expect(hereView(whoIsHere(20, undefined, true)).label.startsWith('20+ students clocked in')).toBe(true)
+    const view = hereView(whoIsHere(20, undefined, true))
+    expect(view.label.startsWith('20+ students clocked in')).toBe(true)
+    expect(view.more).toBe('+15+ more')
   })
 })
 
@@ -188,11 +219,12 @@ describe('team money and the summary row', () => {
     expect(moneyView(coachHomeFixtures.moneyFailed.money).kind).toBe('failed')
   })
   it('builds the three summary cells from their own sources', () => {
-    expect(summaryCells(whoIsHere(14), teamMoney(), summary()).map(cell => `${cell.value} ${cell.label}`)).toEqual(['14 students clocked in', '$3,420 balance due', '11 volunteer slots open'])
-    expect(summaryCells(whoIsHere(1), teamMoney(), summary({ volunteerNeeds: { items: [], openSlots: 1, truncated: false } })).map(cell => cell.label)).toEqual(['student clocked in', 'balance due', 'volunteer slot open'])
+    expect(summaryCells(whoIsHere(14), teamMoney(), summary()).map(cell => `${cell.value} ${cell.label}`)).toEqual(['14 students clocked in', '$3,420 balance due', '11 volunteer spots open'])
+    expect(summaryCells(whoIsHere(1), teamMoney(), summary({ volunteerNeeds: { items: [], openSpots: 1, more: false } })).map(cell => cell.label)).toEqual(['student clocked in', 'balance due', 'volunteer spot open'])
+    expect(summaryCells(whoIsHere(1), teamMoney(), summary({ volunteerNeeds: { items: [], openSpots: 400, more: true } }))[2].value).toBe('400+')
   })
   it('shows zero as 0, "Updating…" while money updates and a placeholder for a source that has not loaded', () => {
-    expect(summaryCells(whoIsHere(0), coachHomeFixtures.moneyUpdating.money, summary({ volunteerNeeds: { items: [], openSlots: 0, truncated: false } })).map(cell => cell.value)).toEqual(['0', 'Updating…', '0'])
+    expect(summaryCells(whoIsHere(0), coachHomeFixtures.moneyUpdating.money, summary({ volunteerNeeds: { items: [], openSpots: 0, more: false } })).map(cell => cell.value)).toEqual(['0', 'Updating…', '0'])
     expect(summaryCells(undefined, undefined, undefined).map(cell => cell.value)).toEqual(['…', '…', '…'])
     expect(summaryCells(new Error('x'), new Error('x'), new Error('x')).map(cell => cell.value)).toEqual(['—', '—', '—'])
   })
@@ -221,7 +253,7 @@ describe('season reminders', () => {
   it.each([
     ['not started, with a plan', { attendanceRecalc: 'uninitialized', nextSeasonPlan: plan }, ['Recalculate attendance before kickoff|Before Sat, Jan 9', 'Review returning students for next season|Starts May 1']],
     ['running', { attendanceRecalc: 'running', nextSeasonPlan: plan }, ['Attendance is recalculating|Check back in a few minutes.', 'Review returning students for next season|Starts May 1']],
-    ['failed, with no plan', { attendanceRecalc: 'failed', nextSeasonPlan: null }, ['Attendance recalculation didn’t finish|Open Attendance fixes to try again', 'Plan next season|']],
+    ['failed, with no plan', { attendanceRecalc: 'failed', nextSeasonPlan: null }, ['Attendance recalculation didn’t finish|Open Attendance to try again', 'Plan next season|']],
     ['complete, with no plan', { attendanceRecalc: 'complete', nextSeasonPlan: null }, ['Plan next season|']],
     ['complete, plan finished', { attendanceRecalc: 'complete', nextSeasonPlan: { state: 'complete', targetStartDate: '2027-05-01' } }, []],
   ] as const)('%s', (_name, reminders, expected) => {
