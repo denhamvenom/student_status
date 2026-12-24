@@ -14,7 +14,7 @@ This file holds the global rules, Roles, Terms and the wordmark. Screen-by-scree
 | Assistant keys (November 13) | [LANGUAGE_ASSISTANT_KEYS.md](LANGUAGE_ASSISTANT_KEYS.md) |
 | Student Home (October 27); Attendance page (October 27) | [LANGUAGE_STUDENT_SCREENS.md](LANGUAGE_STUDENT_SCREENS.md) |
 | Team spreadsheets card, Connecting Google Drive, Drive states, file names and contents (were listed under "Attendance page"); Team spreadsheets — sheet names and headers | [LANGUAGE_SPREADSHEETS.md](LANGUAGE_SPREADSHEETS.md) |
-| Edit students on an event (November 30); Bulk adult invitations (November 30); Venom Media access (December 15) | [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md) |
+| Edit students on an event (November 30); Bulk adult invitations (November 30); Venom Media access (December 15); Coach Home (December 24) | [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md) |
 | Volunteering (December 16): intro, Spot and slot, Words used everywhere (Parent side), Notices, Parent Home: Help needed and Your volunteer spots, Parent sign-up steps | [LANGUAGE_VOLUNTEERING.md](LANGUAGE_VOLUNTEERING.md) |
 | Volunteering (December 16), staff side: Words used everywhere (staff), Volunteer lists page and wizard, list detail, the Volunteers section of an event, the New event step, Refusals from the server; Open spots, Home card and Events list counts (December 17) | [LANGUAGE_VOLUNTEER_STAFF.md](LANGUAGE_VOLUNTEER_STAFF.md) |
 | Error standard (see Writing rules, the two lines on errors) and the mechanism behind it | [ACTIONABLE_ERRORS.md](ACTIONABLE_ERRORS.md) |
@@ -52,6 +52,8 @@ This file holds the global rules, Roles, Terms and the wordmark. Screen-by-scree
 |---|---|---|---|
 | The money section | Money | Money (section); account (one student's money: "Dev Student's account") | Finances, Finance, Student accounts (as a section name) |
 | Landing page after sign-in | Home | Home (Coach); Team (Travel Lead); Profile (Mentor) | Status (as a page name) |
+| The Coach's front page | (not shown) | Home (Coach); the roster is Team | Dashboard, Status |
+| Students at the shop now | (not shown) | clocked in ("14 students clocked in") | people clocked in, checked in |
 | Profile pages | Profile (Student menu); {Student's name}'s profile (Parent menu, one or several students) | Profile (own); student record (a student's staff page) | Profile & health, health profile, Parent health and contact profile, My profile, Student profile |
 | Health section | Health information: Allergies, Medications, Insurance, Physician | Health information | Medical (as a step name), Prescriptions |
 | Event permission form | Permission form; Permission forms (menu) | Permission form; Permission forms (menu) | Forms (menu), field trip form, field trip PDF, consent snapshot/evidence, PDF wording version |

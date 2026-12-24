@@ -17,7 +17,8 @@ export const links = {
   /** Join requests has a Bulk Invite tab that holds the account connection requests; ?tab=bulk opens it. */
   connectionRequests: '/enroll?tab=bulk',
   profileCorrections: '/adults',
-  signupsToApprove: '/events',
+  /** The sign-ups section of the soonest event with someone waiting; a repeating meeting's card on Events doesn't say who is. */
+  signupsToApprove: (eventId: string | null) => (eventId ? `/events/${eventId}#event-participants` : '/events'),
   withdrawals: '/withdrawals',
   assistantRequests: ASSISTANT_KEYS_PATH,
   /** Event readiness lists each student's permission forms; ?event= opens it on that event. */
@@ -147,7 +148,7 @@ export function needsView(summary: CoachSummary, money: Loadable<TeamMoneyData>,
     if (value.count > 0 || value.capped) rows.push({ key, icon, text: value.count > 0 ? text(value.count, value.capped) : unread, to, badge: null })
   }
   if (forms.more) rows.push({ key: 'more-forms', icon: 'forms', text: copy.needs.moreForms, to: links.readiness, badge: null })
-  count('signups', 'signup', needs.signupsToApprove, copy.needs.signups, unchecked.signups, links.signupsToApprove)
+  count('signups', 'signup', needs.signupsToApprove, copy.needs.signups, unchecked.signups, links.signupsToApprove(needs.signupsToApprove.eventId))
   count('join', 'join', needs.joinRequests, copy.needs.join, unchecked.join, links.joinRequests)
   count('withdrawals', 'withdrawal', needs.withdrawalRequests, copy.needs.withdrawals, unchecked.withdrawals, links.withdrawals)
   count('connections', 'connection', needs.connectionRequests, copy.needs.connections, unchecked.connections, links.connectionRequests)

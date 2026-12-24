@@ -64,6 +64,11 @@ async function fixture(t: Test = createTest(schema, modules)) {
       const startsAt = over.startsAt ?? NOW + 3 * DAY;
       return ctx.db.insert("events", { seasonId: base.season, name: "Build night", type: "Team", startsAt, endsAt: startsAt + 2 * HOUR, destination: "Synthetic lab", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false, ...over });
     }),
+    series: () => t.run(ctx => ctx.db.insert("eventSeries", {
+      seasonId: base.season, createdBy: coachId, createdAt: 1, name: "Daily build", status: "active", origin: "created",
+      template: { type: "Team", destination: "Synthetic lab", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false },
+      localStartTime: "16:00", durationMinutes: 120, weekdays: [1], intervalWeeks: 1, startDate: "2026-12-01", timeZone: "America/Chicago", templateRevision: 1,
+    })),
     student: (over: Student = { legalName: "Avery Parkerson" }) => t.run(ctx => ctx.db.insert("students", { seasonId: base.season, preferredName: over.legalName.split(" ")[0], email: "synthetic@example.invalid", subteam: "Build", active: true, travelTeam: false, roomCategoryLocked: false, allergies: { state: "unknown" }, medications: { state: "unknown" }, ...over })),
     signUp: (eventId: Id<"events">, studentId: Id<"students">, over: Partial<Doc<"participants">> = {}) => t.run(ctx => ctx.db.insert("participants", { eventId, studentId, status: "confirmed", createdAt: 1, updatedAt: 1, ...over })),
     /** `count` students signed up for the event. */
@@ -223,7 +228,7 @@ describe("Needs you counts", () => {
     for (const over of [{ cancelled: true }, { cancelled: true, startsAt: NOW - HOUR }, { archived: true }, { archived: true, startsAt: NOW - HOUR }, { seasonId: f.oldSeason }]) await f.add.signUp(await f.add.event(over), student, { status: "pending" });
     const list = await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: listed });
     expect(list.reduce((sum, row) => sum + row.count, 0)).toBe(3);
-    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 3, capped: false });
+    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 3, capped: false, eventId: listed[2] });
   });
 
   it.each([
@@ -236,7 +241,22 @@ describe("Needs you counts", () => {
     const student = await f.add.student();
     await f.add.many(waiting, (ctx, i) => ctx.db.insert("participants", { eventId: i % 2 ? second : first, studentId: student, status: "pending", createdAt: 1, updatedAt: 1 }));
     for (let i = 2; i < events; i++) await f.add.event({ startsAt: NOW + (i + 1) * HOUR });
-    expect((await f.summary()).needsYou.signupsToApprove).toEqual(expected);
+    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ ...expected, eventId: first });
+  });
+
+  it("names the soonest event with a sign-up to approve, a repeating meeting included, and none when nobody waits", async () => {
+    const f = await fixture();
+    const student = await f.add.student(), seriesId = await f.add.series();
+    const signups = async () => (await f.summary()).needsYou.signupsToApprove;
+    // Made latest first, so the order comes from the start times.
+    const later = await f.add.event({ startsAt: NOW + 5 * DAY }), meeting = await f.add.event({ seriesId, startsAt: NOW + 2 * DAY });
+    const lateUnderWay = await f.add.event({ startsAt: NOW - HOUR }), earlyUnderWay = await f.add.event({ startsAt: NOW - 90 * MINUTE });
+    await f.add.signUp(await f.add.event({ seriesId, startsAt: NOW + DAY }), student); // sooner, but nobody waits
+    expect(await signups()).toEqual({ count: 0, capped: false, eventId: null });
+    for (const [count, eventId] of [[1, later], [2, meeting], [3, lateUnderWay], [4, earlyUnderWay]] as const) {
+      await f.add.signUp(eventId, student, { status: "pending" });
+      expect(await signups()).toEqual({ count, capped: false, eventId });
+    }
   });
 
   it("counts Team Calendar problems as the staff alert lists them, and none while Calendar writes are off", async () => {
@@ -336,11 +356,7 @@ describe("permission forms", () => {
 describe("Coming up", () => {
   it("lists the next four by start time, one per series, without canceled, archived, started or other-season events", async () => {
     const f = await fixture();
-    const seriesId = await f.t.run(ctx => ctx.db.insert("eventSeries", {
-      seasonId: f.season, createdBy: f.people.coach.user, createdAt: 1, name: "Daily build", status: "active", origin: "created",
-      template: { type: "Team", destination: "Synthetic lab", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false },
-      localStartTime: "16:00", durationMinutes: 120, weekdays: [1], intervalWeeks: 1, startDate: "2026-12-01", timeZone: "America/Chicago", templateRevision: 1,
-    }));
+    const seriesId = await f.add.series();
     // Made out of order. "Long trip" ends last but starts first.
     await f.add.event({ name: "Fifth", startsAt: NOW + 9 * DAY });
     await f.add.event({ name: "Series, second meeting", seriesId, startsAt: NOW + 3 * DAY });

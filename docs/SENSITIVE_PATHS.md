@@ -79,7 +79,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/lib/` money helpers: financeChanges, financeRow, financeRows, financeSummaries, financialAllocation, financialSources, financialWithdrawal, feeBulkMoney, feeDefinitions, chargeCorrection, chargeObligation, seasonFinance, seasonTransitionFinance | Money helpers | - |
 | `src/TeamMoney.tsx`, `PaymentAdministration.tsx`, `ChargeAdministration.tsx`, `FinanceExport.tsx`, `FeePaymentImport.tsx`, `FundraiserLinks.tsx`, `Fundraising.tsx`, `HistoricalFinancialCorrections.tsx`, `WithdrawnEventFee.tsx`, `CoachFinanceTable.tsx` (all under `src/`) | Money UIs | - |
 
-## 5 Personal data: minors, contact, health, emergency, parent links, exports (12)
+## 5 Personal data: minors, contact, health, emergency, parent links, exports (13)
 | Path | What it does | Evidence |
 |---|---|---|
 | `convex/schema.ts` | All PII tables (students, appUsers, consent profiles, permission drafts) | - |
@@ -87,6 +87,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/lib/healthRows.ts`, `convex/sheetData/health.ts`, `convex/sheetKinds/health.ts`, `convex/sheetData/eventTravelEmergency.ts`, `convex/sheetKinds/eventTravelEmergency.ts` | Health / travel-emergency rows for exports (gated by the `healthExport` flag on AppUser) | access.ts:36,46,105 |
 | `convex/sheetData/` studentRoster, adultRoster, drivers, shirtSizes, readiness, attendance, event, eventFees, money (+ matching `convex/sheetKinds/*`) | Roster/contact/driver exports to Google Sheets (directory: every file qualifies) | - |
 | `convex/coachRoster.ts`, `historicalRoster.ts`, `profileSetup.ts`, `adultProfile.ts`, `coachProfileEdit.ts`, `lib/profileCorrections.ts`, `lib/contactEntry.ts`, `lib/contactValidation.ts`, `shared/contact-format.ts` | Student/adult profile and contact data | - |
+| `convex/coachHome.ts` | Coach Home lookups, Coach only: `whoIsHere` returns at most five short names of students (minors) clocked in now; `summary` returns counts, event facts and volunteer totals | `requireCoachHome`, `shortName`, `summary`, `whoIsHere` |
 | `convex/seasonFamilyLinks.ts`, `convex/lib/seasonFamilyLinks.ts`, `convex/familyLinkSeasonMigration.ts` | Parent-student links per season | - |
 | `convex/travel.ts`, `convex/rooms.ts`, `convex/lib/transportation.ts` | Travel, rooming, drivers (minors' locations) | - |
 | `convex/setupWizard.ts`, `firstRegistration.ts`, `studentHome.ts`, `app.ts`, `workflowSummaries.ts`, `admin.ts` (under `convex/`) | Wizards and home queries returning PII | medical/emergency grep hits |

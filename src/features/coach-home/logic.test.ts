@@ -112,7 +112,7 @@ describe('Needs you rows', () => {
     ['signupsToApprove', '1 event sign-up waiting for approval', '/events'],
   ] as const)('is not caught up when only %s waits', (kind, text, to) => {
     const calm = coachHomeFixtures.calm.summary
-    const view = needsView({ ...calm, needsYou: { ...calm.needsYou, [kind]: { count: 1, capped: false } } }, teamMoney(), NOW)
+    const view = needsView({ ...calm, needsYou: { ...calm.needsYou, [kind]: { ...calm.needsYou[kind], count: 1, capped: false } } }, teamMoney(), NOW)
     expect(view).toMatchObject({ allClear: false, rows: [{ text, to }] })
   })
   it.each(['joinRequests', 'withdrawalRequests', 'connectionRequests', 'profileCorrections', 'signupsToApprove', 'assistantRequests', 'wholeTeamLeaveNotices', 'calendarSyncProblems'] as const)('is not caught up when %s could not all be checked', kind => {
@@ -122,6 +122,10 @@ describe('Needs you rows', () => {
     expect(view.allClear).toBe(false)
     expect(view.rows).toHaveLength(1)
     expect(view.rows[0].text).toMatch(/^Some .+ couldn’t be checked here$/)
+  })
+  it('opens the sign-ups section of the event where someone is waiting', () => {
+    const { rows } = needsView(coachHomeFixtures.twoBlocked.summary, teamMoney(), NOW)
+    expect(rows.find(row => row.key === 'signups')?.to).toBe('/events/fixture_event_Team Meeting#event-participants')
   })
   it('takes the money-accounts row from the team money failed state only', () => {
     const calm = coachHomeFixtures.calm.summary

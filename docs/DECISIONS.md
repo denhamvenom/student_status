@@ -381,6 +381,14 @@ The owner asked for an efficiency score to benchmark against, and an audit of Ve
 - **Nothing reloads by itself (lead).** Only the Refresh tap reloads, and only that tab.
 - **The service worker must not save or answer `/build.json` (lead).** A saved copy would hide every new version.
 
+## Coach Home (December 17, 2026)
+
+- **Front page (owner).** A Coach's first page is Home. The student roster has its own Team page.
+- **Needs you (owner).** It holds only things the app knows are waiting. There is no hand-typed to-do list.
+- **Devices and roles (owner).** Phone and laptop count equally. Travel Leads keep their Home.
+- **Forms while signing is paused (lead, December 24, 2026; awaiting the owner).** Needs you leaves permission forms out, because nobody can turn one in. The event rows still say the forms are not open yet.
+- Coaches see Volunteer needs on Home in place of the Home card in Parent volunteering D2; Travel Leads still see the card.
+
 ## Retention
 
 - Bulk adult invitation upload records (emails, including skipped people) are deleted automatically 30 days after creation (owner decision, November 30, 2026). Invitations are not affected and keep their own rules. This is separate from the five-year review below.
