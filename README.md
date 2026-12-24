@@ -27,7 +27,7 @@ The development-only `?review=student` fixture preview (also parent, coach, trav
 - `bun run check:media`: Venom Media lint, tests and build (`bun run build:media` builds it alone). It throws unless `VITE_CONVEX_URL` is set; with no `apps/media/.env.local`, run `VITE_CONVEX_URL=https://placeholder.convex.cloud bun run check:media` (the placeholder CI uses).
 - `bun run cloudflare:check`, `bun run cloudflare:timeclock` and `bun run cloudflare:media`: packaging dry-runs, not publication.
 
-Main is connected to automatic Cloudflare builds for both frontends according to repository release evidence (VERIFY). Do not push main or merge without release authorization. Convex backend synchronization is a separate operation; frontend build variables must target the intended deployment. See [deployment](docs/DEPLOYMENT.md).
+Main is connected to automatic Cloudflare builds for both frontends according to repository release evidence (VERIFY). Do not push to main. Merge only with release authorization or under the merge rule in [CLAUDE.md](CLAUDE.md#roles-and-standing-oks). Convex backend synchronization is a separate operation; frontend build variables must target the intended deployment. See [deployment](docs/DEPLOYMENT.md).
 
 ## Documentation
 
