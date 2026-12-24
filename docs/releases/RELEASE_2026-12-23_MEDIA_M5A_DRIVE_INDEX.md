@@ -1,8 +1,8 @@
 # Release 2026-12-23: Venom Media M5a Drive index and Media library
 
-**Status: not merged, not deployed.** [PR #172](https://github.com/denhamvenom/student_status/pull/172), branch `feat/media-m5a-drive-index`, based on main at `d0419a2`.
+**Status: merged and deployed to production on 2026-12-24 ([PR #172](https://github.com/denhamvenom/student_status/pull/172), merge commit `cf7b7fb608718336bf0607f4ef5f5646e35aac87`).** The owner approved the merge and the production Convex deploy of #172 only. Branch `feat/media-m5a-drive-index`, based on main at `d0419a2`. The deploy to `amicable-eel-413` ran from the clean release worktree on main at `cf7b7fb`, 17:25:27 to 17:26:09 UTC.
 
-Commits on the branch: `0d7543d`, `c41d551`, `16233b4`, `4c095f7`, `45f789c`, `7d86c45` (a small CSS fix) and `3b54927` (this note). Main (`6573bd7`) was merged in `7148d82`. `a2b53fa` added the live results to this note, and a last commit finishes it.
+Commits on the branch: `0d7543d`, `c41d551`, `16233b4`, `4c095f7`, `45f789c`, `7d86c45` (a small CSS fix) and `3b54927` (this note). Main (`6573bd7`) was merged in `7148d82`. `a2b53fa` added the live results to this note and `b76e09f` finished it. Main (`9ed7d47`) was merged in `8199166`, the final head.
 
 | Item | Value |
 | --- | --- |
@@ -59,7 +59,7 @@ Editors and above can look through and search the team Drive's photos and videos
   - `driveFiles`: indexes `by_driveFileId`, `by_removed_and_modifiedTime`, `by_removed_and_kind_and_modifiedTime`, `by_folderId_and_removed_and_modifiedTime`, `by_folderId_and_removed_and_kind_and_modifiedTime`, `by_removed_and_seenWalk`, `by_removed_and_thumbState_and_thumbAfter` and `by_removed_and_purgeAfter`; search index `search_text`.
   - `driveFolders`: indexes `by_folderId`, `by_seenWalk_and_state` and `by_path`.
   - `driveIndexState`: index `by_key`.
-- **Functions:** 28 more than before the deploy, none removed by M5a: 23 internal in `media/driveIndex` and 5 public in `media/library`. Measured on development on Dec 23: 806 functions before, the same as main then, and 834 after. Production had 802 on Dec 24 (read only), the same as main after PR #173, so it should have 830 after M5a.
+- **Functions:** 28 more than before the deploy, none removed by M5a: 23 internal in `media/driveIndex` and 5 public in `media/library`. Measured on development on Dec 23: 806 functions before, the same as main then, and 834 after. Production had 802 functions before the deploy and has 830 after it (checked Dec 24).
 - **Scheduled jobs:** 16 to 18: `update media drive index` (every 10 minutes) and `rebuild media drive index` (09:15 UTC).
 - **Env names:** none new.
 - **Drive has no settings in production before M11.** Both new jobs find nothing to do and write nothing, without errors (covered by tests). Production must not get the `MEDIA_DRIVE_*` values before M11.
@@ -78,7 +78,7 @@ Editors and above can look through and search the team Drive's photos and videos
 | After the merge of main (`7148d82`), run by the lead: backend tests | 1,606 tests in 14 files passed |
 | The same: access, upload and screen tests | 1,019 tests passed (939 in 26 files, and 80 upload tests) |
 | The same: type checks, lint and `git diff --check` | Passed |
-| **GitHub `check` on the final head** | The result is on the pull request |
+| **GitHub `check` on the final head (`8199166`)** | Green (6 min 1 s) |
 
 - Key rules were each broken on purpose once, and their tests failed as they should.
 
@@ -147,7 +147,7 @@ The single-file changes and the folder changes were each picked up by one update
 - After 10 minutes, confirm `update media drive index` has no failed runs. Check `rebuild media drive index` after its first 09:15 UTC run.
 - https://students.team8044.org and https://timeclock.team8044.org return 200.
 - Sign-in on both still opens Google.
-- **Receipt:**
+- **Receipt, 2026-12-24:** PR #172 was opened 2026-12-23 20:37 UTC and merged 2026-12-24 17:24:14 UTC as `cf7b7fb`, from head `8199166`. Before the merge main was `9ed7d47`. Production ran `da0aaaa` (PR #175, Convex 1.48.0, 802 functions), and `9ed7d47` only adds documents, so only M5a went out. On the clean `wt-release` at `cf7b7fb`, `bun install --frozen-lockfile` made no changes, with Convex 1.48.0. The dry run reported 13 new indexes on the three new tables (12 plus the search index), none deleted, no component change and the usual blank Node line. The deploy, 17:25:27 to 17:26:09 UTC, to `amicable-eel-413` exited 0. After it production had 830 functions, 28 added (23 in `media/driveIndex`, 5 in `media/library`) and none removed, the same function list as development. Production has 25 env names and none starts with `MEDIA`. `update media drive index` first ran at 17:26:09 UTC, succeeded in 118 ms and wrote nothing: `driveFiles`, `driveFolders` and `driveIndexState` are empty. The production log showed no failures after the deploy (looked until 17:36 UTC). The second run at 17:36:09 UTC also succeeded (222 ms), and the three tables were still empty afterwards. `rebuild media drive index` (09:15 UTC) has not run in production yet. https://students.team8044.org and https://timeclock.team8044.org returned 200, and their Cloudflare builds of `cf7b7fb` succeeded. GitHub `check` on merged main `cf7b7fb` was green (6 min 8 s). Venom Media's own site is not published before M11. Not checked after the deploy: a full sign-in, the Convex dashboard and the scheduled jobs in production (the code in `convex/crons.ts` has 18).
 
 ## Rollback
 Revert the merge commit on main and redeploy main from `wt-release`.
