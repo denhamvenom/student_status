@@ -99,3 +99,28 @@ Main differences from the projection:
 - **Overall range:** changing any one judgement call (five variants were tried) keeps the overall score between 81.1 and 82.0.
 
 Carried unmeasured: findings whose code did not change keep their baseline score without being re-judged (the Phase 2 and 3 items, most background jobs). `app.studentDashboard` was not measured (it has no caller now), so its estimated daily reads stay an estimate. The 450,000 documents a day figure is still a usage-model estimate, not production data (D-8 would replace it). Lighthouse was not re-run, so the loading score carries the baseline LCP. Measured documents per call used the same synthetic fixtures as the baseline, with the season start set to 2026-09-01 so Home's window sits in a real season.
+
+## Re-score, 2026-12-24 (after Phase 2a)
+
+Scored with rubric v1.1, unchanged, on origin/main `6573bd7` (Phase 2a, its removals #173 and the library update #174). The working files are kept by the lead and are not in Git.
+
+| | Venom Status | VenomTime | Overall |
+|---|---:|---:|---:|
+| Baseline (2026-12-18) | 71.6 | 86.6 | 79.1 |
+| Re-score (2026-12-19) | 74.8 | 88.5 | 81.7 |
+| Phase 2a projection | 80.6 | 92.0 | 86.3 |
+| **Re-score (2026-12-24)** | **82.3** | **92.5** | **87.4** |
+
+| Area | VS 2026-12-19 | VS projection | **VS now** | VT 2026-12-19 | VT projection | **VT now** |
+|---|---:|---:|---:|---:|---:|---:|
+| Database and backend | 87.3 | 98.3 | **94.8** | 91.1 | 95.3 | **95.5** |
+| Loading | 57.5 | 57.5 | **57.4** | 89.4 | 89.4 | **89.4** |
+| Client runtime | 58.7 | 71.7 | **71.7** | 84.4 | 100 | **84.4** |
+| Code health | 83.4 | 80.7 | **96.3** | 85.5 | 82.7 | **96.5** |
+
+- **2.5 of the 5.7 points come from the dependency check (C6), which went from 0 to 100** after the library update. The projection kept it at 0. With C6 still at 0 the overall is 84.9, which is 1.4 below the projection.
+- **Database:** the staff Events list reads 123 documents at both 150 and 250 events (synthetic data), and a VenomTime status refresh reads about 65 instead of 154. Home summaries and the spreadsheet update got cheaper but still count as at risk, so the Venom Status database score is below the projection.
+- **Client runtime:** VenomTime did not move because its roster still waits for the console status.
+- **Loading:** no Phase 3 work yet. Lighthouse was carried from the baseline.
+- **Range:** changing any one judgement call keeps the overall between 86.9 and 88.6. Venom Media is not scored.
+- **Next by score:** loading screens only when opened (P3-4). **Next by reads:** skipping unchanged spreadsheets (P2-4).
