@@ -57,7 +57,7 @@ Skills: project skills live in `.agents/skills/` (tracked); when this file names
 - `bun run cloudflare:check`, `bun run cloudflare:timeclock` and `bun run cloudflare:media` are packaging dry-runs, not publication.
 - `start.ps1 -Mode Dev` and `bun run dev:backend` (= `convex dev`) synchronize Convex; frontend-only work must not start a backend watcher. `start.ps1` modes: Review (default), Dev, Check, Build.
 - Each frontend needs the intended public `VITE_CONVEX_URL` in its ignored local environment file (use the blank `.env.example` files); frontend commands never deploy the backend. Never reseed an existing database to get a preview working. `?review=<role>` pages are a legacy fixture-only preview, not proof the live UI matches.
-- `bun run codegen` (= `convex codegen --typecheck disable`) regenerates the tracked `convex/_generated/`; commit generated types with source. Convex is pinned at 1.46.0. A helper that adds or changes a Convex function writes the code and asks the lead to run `bun run codegen` (a lead action under the standing OKs).
+- `bun run codegen` (= `convex codegen --typecheck disable`) regenerates the tracked `convex/_generated/`; commit generated types with source. Convex is pinned at 1.48.0. A helper that adds or changes a Convex function writes the code and asks the lead to run `bun run codegen` (a lead action under the standing OKs).
 
 ## Test and build split
 

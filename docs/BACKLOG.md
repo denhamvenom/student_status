@@ -116,7 +116,7 @@ Phase 2 removed consolidated notes and obsolete plans. The following KEEP conten
 (Update 2026-12-17: an agent-docs refactor is under way on branch `docs/agent-docs-refactor`; the items below are tracked there until it lands.)
 
 - .agents/skills/student-status-prototype-verification/SKILL.md: reconcile its old visual-matrix/log update rules with the short HANDOFF and conditional BACKLOG; remove assumed sibling access.
-- convex/_generated/ai/guidelines.md: review generator-managed version/header against pinned Convex 1.46.0; do not hand-edit generic APIs merely from memory.
+- convex/_generated/ai/guidelines.md: review generator-managed version/header against pinned Convex 1.48.0; do not hand-edit generic APIs merely from memory.
 - docs/ACTIONABLE_ERRORS.md; docs/ADULT_INVITATION_EMAIL.md: replace superseded development-only framing, trim repeated release narrative, retain failure/privacy contracts.
 - docs/ATTENDANCE_REPORT_IMPLEMENTATION.md; docs/EVENT_CALENDAR_SYNC.md: reconcile current query/worker/calendar contracts and historical verification/status statements.
 - docs/BULK_INVITE.md: retain Coach approval rules; remove obsolete local-only/no-sync/no-release statements.
