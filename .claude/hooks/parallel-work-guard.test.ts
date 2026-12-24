@@ -219,6 +219,7 @@ table('held before, held still', [
     'pnpm release',
     'yarn run release',
     'cmd /c bunx convex deploy',
+    'cmd //c bash -c "bunx convex deploy"',
     'powershell -Command "bunx convex deploy"',
     'npx --package convex convex deploy',
     'npx -p convex@1.48.0 convex deploy',
@@ -252,6 +253,7 @@ table('held before, held still', [
     '! git stash',
     'cd . && git stash',
     'git stash 2>&1 | tail',
+    'cmd //c powershell -Command "git stash"',
   ]),
 ]);
 

@@ -474,13 +474,16 @@ function analyze(command, cwd, depth, via, inherited = {}, forwarded = []) {
 
     // Nested shells: bash -c "...", pwsh -Command "...", cmd /c ...
     if (SHELLS.has(program)) {
-      // Git Bash writes cmd's `/c` as `//c`.
-      const flagIndex = run.findIndex((w, i) => i > 0 && (/^(-c|-lc|-command|\/c|\/k)$/i.test(w) || (program === 'cmd' && /^\/\/[ck]$/i.test(w))));
-      if (flagIndex > 0 && flagIndex + 1 < run.length) {
-        const inner = program === 'cmd' || program === 'pwsh' || program === 'powershell'
-          ? run.slice(flagIndex + 1).join(' ')
-          : run[flagIndex + 1];
-        nested(analyze(inner, runCwd, depth + 1, via, vars, forwarded), SHELLS.has(first) && !run[flagIndex].startsWith('//'));
+      // Git Bash writes cmd's `/c` as `//c`. It is looked for on its own, so that it does not hide a
+      // later `-c` or `-Command` of a shell that cmd starts.
+      const flagAt = (pattern) => run.findIndex((w, i) => i > 0 && pattern.test(w));
+      for (const flagIndex of [flagAt(/^(-c|-lc|-command|\/c|\/k)$/i), program === 'cmd' ? flagAt(/^\/\/[ck]$/i) : -1]) {
+        if (flagIndex > 0 && flagIndex + 1 < run.length) {
+          const inner = program === 'cmd' || program === 'pwsh' || program === 'powershell'
+            ? run.slice(flagIndex + 1).join(' ')
+            : run[flagIndex + 1];
+          nested(analyze(inner, runCwd, depth + 1, via, vars, forwarded), SHELLS.has(first) && !run[flagIndex].startsWith('//'));
+        }
       }
     }
 
