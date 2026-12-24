@@ -65,17 +65,26 @@ export async function signOutWithin({ signOut, clearKey, clearTokens, goHome, re
   return "forced";
 }
 
+/** Enough for the browser to have left. While a question of the browser's is open, the page's clock stands still. */
+const STILL_HERE_MS = 2000;
 let signingOut = false;
+let stillHere: ReturnType<typeof setTimeout> | undefined;
 /** True from the tap on Sign out until the start page is shown. The questions about unsaved changes stay silent meanwhile: on a shared device they must never hold up signing out. */
 export const isSigningOut = () => signingOut;
 
-/** `signOutWithin` with those questions off. After a forced sign-out they stay off, because the page is on its way out and loads again. */
-export async function signOutUnasked({ goHome, ...steps }: Omit<SignOutSteps, "goHome"> & { goHome: () => void | Promise<void> }): Promise<void> {
+/** `signOutWithin` with those questions off. A forced sign-out loads the page again; if the page is still there after that, the questions are back on. */
+export async function signOutUnasked({ goHome, restart, ...steps }: Omit<SignOutSteps, "goHome"> & { goHome: () => void | Promise<void> }): Promise<void> {
+  clearTimeout(stillHere);
   signingOut = true;
   const goHomeUnasked = async () => {
     try { await goHome(); } finally { signingOut = false; }
   };
-  await signOutWithin({ ...steps, goHome: () => { void goHomeUnasked(); } });
+  const restartUnasked = () => {
+    clearTimeout(stillHere);
+    stillHere = setTimeout(() => { signingOut = false; }, STILL_HERE_MS);
+    restart();
+  };
+  await signOutWithin({ ...steps, goHome: () => { void goHomeUnasked(); }, restart: restartUnasked });
 }
 
 /** Signs out, and forgets the tab's development key so the next person at this tab has to type it again. */

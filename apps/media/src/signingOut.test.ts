@@ -66,9 +66,27 @@ describe.each([["New post", newPost], ["the graphic editor", graphicEditor]])("s
     void signOutUnasked({ ...steps, signOut: never, restart: () => { heldAtRestart.push(guard.holdsPage()); } });
     await vi.advanceTimersByTimeAsync(SIGN_OUT_TIMEOUT_MS);
     expect(heldAtRestart).toEqual([false]);
-    // A page that is on its way out stays silent. The next clean sign-out is only here to put the flag back.
-    expect(guard.holdsPage()).toBe(false);
-    await signOutUnasked({ ...steps, signOut: async () => null, restart: vi.fn() });
-    await settled();
+    expect(guard.holdsPage()).toBe(false); // the browser may ask a moment after it is told to load
+    await vi.runAllTimersAsync();
+  });
+
+  it("asks again when the page is still there after a forced sign-out", async () => {
+    const { guard, router, at, steps } = open();
+    void signOutUnasked({ ...steps, signOut: never, restart: vi.fn() }); // as when someone presses Cancel in a question of the browser's
+    await vi.advanceTimersByTimeAsync(SIGN_OUT_TIMEOUT_MS + 2000);
+    await router.navigate("/mine");
+    expect([at(), guard.holdsPage()]).toEqual([guard.address, true]);
+  });
+
+  it("stays silent through a second try that starts right after a forced one", async () => {
+    const { guard, steps } = open();
+    const forced = { ...steps, signOut: never, restart: vi.fn() };
+    void signOutUnasked(forced);
+    await vi.advanceTimersByTimeAsync(SIGN_OUT_TIMEOUT_MS + 1000);
+    void signOutUnasked(forced);
+    await vi.advanceTimersByTimeAsync(SIGN_OUT_TIMEOUT_MS);
+    expect([forced.restart.mock.calls.length, guard.holdsPage()]).toEqual([2, false]);
+    await vi.runAllTimersAsync();
+    expect(guard.holdsPage()).toBe(true);
   });
 });
