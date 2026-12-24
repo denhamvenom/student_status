@@ -33,7 +33,8 @@ export function newPostFor(route: RouteInfo, role: StaffRole): NewPost {
 /** Paths from IMPLEMENTATION.md section 2 (Router). `POST /share` is not a route; only a service worker answers it. */
 export const ROUTES: readonly RouteInfo[] = [
   { id: "calendar", path: "calendar", title: pages.calendar.title, phoneTitle: pages.calendar.title, audience: EVERYONE, newPost: "show" },
-  { id: "mine", path: "mine", title: pages.mine.title, phoneTitle: pages.mine.title, audience: ["editor"], newPost: "show" },
+  // Every role writes posts and finds them again here. Only an Editor has it in the navigation (nav.ts).
+  { id: "mine", path: "mine", title: pages.mine.title, phoneTitle: pages.mine.title, audience: EVERYONE, newPost: "show" },
   { id: "compose", path: "compose", title: pages.compose.title, phoneTitle: pages.compose.title, audience: EVERYONE, newPost: "hide" },
   { id: "composeShared", path: "compose/shared", title: pages.compose.title, phoneTitle: pages.compose.title, audience: EVERYONE, newPost: "hide" },
   { id: "review", path: "review", title: pages.review.title, phoneTitle: pages.review.tab, audience: ["reviewer", "admin"], newPost: "show" },

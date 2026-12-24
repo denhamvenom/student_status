@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ROUTES, newPostFor } from "./routes";
+import { navFor } from "./nav";
 import { EVERYONE, type StaffRole } from "./access";
 
 const ROLES: readonly StaffRole[] = EVERYONE;
@@ -9,6 +10,13 @@ const route = (id: string) => {
   return found;
 };
 const stateFor = (id: string, role: StaffRole) => newPostFor(route(id), role);
+
+describe("My posts", () => {
+  it.each([["editor", true], ["reviewer", false], ["admin", false]] as const)("opens for a %s, and is in the navigation: %s", (role, listed) => {
+    expect(route("mine").audience).toContain(role);
+    expect(navFor(role).some(item => item.id === "mine")).toBe(listed);
+  });
+});
 
 describe("New post in the top bar", () => {
   it("is quiet on Templates for every role, because Use in post is its gold action", () => {

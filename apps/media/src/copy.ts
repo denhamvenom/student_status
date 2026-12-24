@@ -112,6 +112,36 @@ export const mediaLibrary = {
   updateFailedAdmin: "The last update didn’t finish, so new files may be missing. It tries again by itself; if this is still here tomorrow, ask the person who set up Venom Media.",
   stillReading: "Still reading the team Drive. More files are on the way.",
   loadFailed: "Media library could not load. Try again. If it keeps happening, contact a Coach.",
+  selected: (count: number) => `${count} selected`,
+  selectionLabel: "Selected files",
+  clear: "Clear",
+  useInPost: "Use in post",
+  openFile: (name: string) => `Open ${name} in Drive (opens in a new tab)`,
+  photosOnly: "Photos only",
+  videosOnly: "Videos only",
+  full: (max: number) => `Limit of ${max} reached`,
+} as const;
+
+/** What each post status is called, everywhere. Typed against the stored statuses where it is shown (postStatus.tsx). */
+export const postStatus = {
+  draft: "Draft",
+  changes: "Needs changes",
+  pending: "In review",
+  approved: "Approved",
+  scheduled: "Scheduled",
+  publishing: "Publishing",
+  published: "Published",
+  partial: "Partly published",
+  failed: "Failed",
+  cancelled: "Canceled",
+} as const;
+
+export const myPosts = {
+  listLabel: "Your posts",
+  edited: (when: string) => `Edited ${when}`,
+  showMore: "Show more posts",
+  sent: "Sent for review",
+  loadFailed: "My posts could not load. Try again. If it keeps happening, contact a Coach.",
 } as const;
 
 /** The one plain line under an empty screen that has somewhere to start, or that is not built yet. */
