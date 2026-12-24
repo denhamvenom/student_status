@@ -222,3 +222,56 @@ describe("R2 client against the strict fake", () => {
     await expect(r2.completeMultipartUpload("v/x", "u", [{ partNumber: 1, etag: '"a"' }])).rejects.toMatchObject({ code: "storage" });
   });
 });
+
+describe("R2 uploadPart (a part sent by the server)", () => {
+  let fake: FakeR2;
+  const client = () => createR2Client(loadR2Config(FAKE_R2_ENV), { fetchFn: fake.fetch });
+  beforeEach(() => { fake = new FakeR2(); });
+
+  it("sends the bytes signed with their hash, and its ETag completes the upload", async () => {
+    const r2 = client();
+    const key = newR2Key();
+    const uploadId = await r2.createMultipartUpload(key, "video/mp4");
+    // A view into a larger buffer: only its own bytes may be sent.
+    const whole = new Uint8Array(3000).fill(9);
+    const first = whole.subarray(1000, 2000).fill(1), second = new Uint8Array(300).fill(2);
+    const parts = [
+      { partNumber: 1, etag: await r2.uploadPart(key, uploadId, 1, first) },
+      { partNumber: 2, etag: await r2.uploadPart(key, uploadId, 2, second) },
+    ];
+    expect([...fake.uploads.get(uploadId)!.parts.get(1)!.bytes]).toEqual(new Array(1000).fill(1));
+    await r2.completeMultipartUpload(key, uploadId, parts);
+    expect(await r2.headObject(key)).toEqual({ size: 1300 });
+  });
+
+  it("is refused by R2 when the bytes are not the ones signed", async () => {
+    const tampered = createR2Client(loadR2Config(FAKE_R2_ENV), {
+      fetchFn: (input, init) => fake.fetch(input, init?.method === "PUT" ? { ...init, body: new Uint8Array(10).fill(7).buffer } : init),
+    });
+    const key = newR2Key();
+    const uploadId = await tampered.createMultipartUpload(key, "video/mp4");
+    await expect(tampered.uploadPart(key, uploadId, 1, new Uint8Array(10))).rejects.toMatchObject({ code: "storage" });
+    expect(fake.uploads.get(uploadId)?.parts.size).toBe(0);
+  });
+
+  it.each<[string, () => Response, string]>([
+    ["a gone upload", () => new Response("<Error><Code>NoSuchUpload</Code></Error>", { status: 404 }), "upload_expired"],
+    ["a refused request", () => new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 }), "storage"],
+    ["a busy R2", () => new Response("down", { status: 503 }), "network"],
+    ["a throttled R2", () => new Response("slow down", { status: 429 }), "network"],
+    ["an answer with no ETag", () => new Response(null, { status: 200 }), "unknown"],
+  ])("maps %s", async (_label, respond, code) => {
+    fake.inject(() => true, respond);
+    await expect(client().uploadPart("v/abc", "u", 1, new Uint8Array(1))).rejects.toMatchObject({ code });
+  });
+
+  it("maps a transport failure and a cancel to network, and sends nothing for an impossible part", async () => {
+    fake.inject(() => true, () => { throw new Error("socket closed"); });
+    await expect(client().uploadPart("v/abc", "u", 1, new Uint8Array(1), AbortSignal.abort())).rejects.toMatchObject({ code: "network" });
+    const before = fake.log.length;
+    for (const [number, length] of [[0, 1], [10_001, 1], [1.5, 1], [1, 0]]) {
+      await expect(client().uploadPart("v/abc", "u", number, new Uint8Array(length))).rejects.toMatchObject({ code: "unknown" });
+    }
+    expect(fake.log).toHaveLength(before);
+  });
+});

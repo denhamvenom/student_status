@@ -2,11 +2,11 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { ConvexError, v, type Infer } from "convex/values";
-import { activeSeason, requireRole, timeclockOperator, viewer, type AppUser } from "./lib/access";
-import { assertIdempotencyKey, assertNoOverlap, assertProfileId, chicagoDateKey, chicagoDayBounds, classifiedTime, HALF_HOUR_MS, MAX_EXTENSION_MS, MAX_GROUP_SIZE } from "./lib/timeclock";
+import { activeSeason, audit, requireRole, timeclockOperator, viewer, type AppUser } from "./lib/access";
+import { addDaysToDateKey, assertIdempotencyKey, assertNoOverlap, assertProfileId, chicagoDateKey, chicagoDayBounds, chicagoMonthBoundsAt, classifiedTime, HALF_HOUR_MS, HOUR_MS, MAX_ALL_DAY_SPAN_DAYS, MAX_CARRY_IN_MS, MAX_CLOCK_INS_PER_STUDENT, MAX_CORRECTIONS_PER_STUDENT, MAX_EVENT_MS, MAX_EXTENSION_MS, MAX_GROUP_SIZE, MAX_SESSIONS_FOR_UNSCHEDULED, MAX_UNSCHEDULED_PER_DAY } from "./lib/timeclock";
 import { verifyTimeclockPin } from "./lib/timeclockPin";
 import { requireTimeclockSeasonWritable, timeclockTransitionLocked } from "./lib/timeclockTransition";
-import { invalidateAttendanceSession } from "./lib/attendanceReports";
+import { invalidateAttendanceSession, invalidateAttendanceSessionAfterTap } from "./lib/attendanceReports";
 import { effectiveIntervals } from "./lib/effectiveIntervals";
 
 const occurrenceId = v.id("timeclockOccurrences");
@@ -56,10 +56,10 @@ async function dropConsoleUnlocks(ctx: MutationCtx, profileId: string) {
   for (const row of await ctx.db.query("timeclockGroupUnlocks").withIndex("by_profileId", q => q.eq("profileId", profileId)).take(MAX_GROUP_UNLOCKS_PER_SESSION)) await ctx.db.delete(row._id);
 }
 
+/** Whether a student can be clocked: active in the session's season with reviewed structured names (the roster rule). */
 async function reviewedStudent(ctx: MutationCtx, id: Id<"students">, seasonId: Id<"seasons">) {
   const student = await ctx.db.get(id);
-  if (!student || !student.active || student.seasonId !== seasonId || !student.structuredNameReviewed || !student.firstName?.trim() || !student.lastName?.trim()) throw new Error("Student is unavailable or needs reviewed name fields.");
-  return student;
+  return !!student && student.active && student.seasonId === seasonId && !!student.structuredNameReviewed && !!student.firstName?.trim() && !!student.lastName?.trim();
 }
 
 async function command(ctx: MutationCtx, actor: AppUser, key: string, fingerprint: string, run: () => Promise<Result>): Promise<Result> {
@@ -69,7 +69,7 @@ async function command(ctx: MutationCtx, actor: AppUser, key: string, fingerprin
     if (old.fingerprint !== fingerprint) return fail("KEY_REUSED");
     const result = JSON.parse(old.resultJson) as Result;
     const request = JSON.parse(fingerprint) as unknown[];
-    const sessionRef = result.sessionId ?? (["group", "extend", "outAll", "correct"].includes(String(request[0])) ? request[1] as Id<"timeclockSessions"> : undefined);
+    const sessionRef = result.sessionId ?? (["group", "extend", "outAll", "end", "correct"].includes(String(request[0])) ? request[1] as Id<"timeclockSessions"> : undefined);
     const occurrenceRef = result.occurrenceId ?? (request[0] === "open" ? request[1] as Id<"timeclockOccurrences"> : undefined);
     const record = sessionRef ? await ctx.db.get(sessionRef) : occurrenceRef ? await ctx.db.get(occurrenceRef) : null;
     if ((sessionRef || occurrenceRef) && (!record || record.seasonId !== (await activeSeason(ctx))._id)) return fail("FINISHED");
@@ -96,12 +96,20 @@ async function closeInterval(ctx: MutationCtx, interval: Doc<"timeclockIntervals
   await putLock(ctx, interval.studentId, undefined, undefined);
 }
 
-async function closeSession(ctx: MutationCtx, session: Doc<"timeclockSessions">, at: number, reason: string, cancelled = false) {
+/**
+ * Closes the session's open intervals at `at` in bounded batches. A session with more open intervals than one
+ * batch stays "open" (so liveSession keeps refusing clock-ins past its effective end) while continueClose runs the
+ * next batch with the same `at`; it is marked closed only in the batch that leaves no open interval. `actor` is
+ * recorded on the intervals closed here when a person closed the session; it covers the first batch only.
+ */
+async function closeSession(ctx: MutationCtx, session: Doc<"timeclockSessions">, at: number, reason: string, cancelled = false, actor?: Id<"appUsers">) {
   if (session.state !== "open") return;
-  // A bounded transaction is deliberate: exceeding it rejects instead of partially closing.
   const open = await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_outAt", q => q.eq("sessionId", session._id).eq("outAt", undefined)).take(MAX_GROUP_SIZE + 1);
-  if (open.length > MAX_GROUP_SIZE) throw new Error("Too many open intervals to close atomically; contact a Coach.");
-  for (const interval of open) await closeInterval(ctx, interval, at, reason);
+  for (const interval of open.slice(0, MAX_GROUP_SIZE)) await closeInterval(ctx, interval, at, reason, actor);
+  if (open.length > MAX_GROUP_SIZE) {
+    await ctx.scheduler.runAfter(0, internal.timeclock.continueClose, { sessionId: session._id, expectedRevision: session.revision, at, reason, cancelled });
+    return;
+  }
   await ctx.db.patch(session._id, { state: cancelled ? "cancelled" : "closed", closedAt: at, closeReason: reason, revision: session.revision + 1, needsReview: session.needsReview || reason === "calendar_end_moved_into_past" || cancelled });
   await dropSessionUnlocks(ctx, session._id);
   await invalidateAttendanceSession(ctx, session._id);
@@ -128,6 +136,16 @@ export const scheduledClose = internalMutation({
   handler: async (ctx, args) => {
     const session = await ctx.db.get(args.sessionId);
     if (session?.state === "open" && session.revision === args.expectedRevision && session.effectiveEnd === args.expectedEnd) await closeSession(ctx, session, session.effectiveEnd, "effective_end");
+    return null;
+  },
+});
+
+/** Next batch of a large close (see closeSession). Idempotent: does nothing once the session is closed or changed. */
+export const continueClose = internalMutation({
+  args: { sessionId, expectedRevision: v.number(), at: v.number(), reason: v.string(), cancelled: v.boolean() }, returns: v.null(),
+  handler: async (ctx, args) => {
+    const session = await ctx.db.get(args.sessionId);
+    if (session?.state === "open" && session.revision === args.expectedRevision && (args.reason !== "effective_end" || session.effectiveEnd === args.at)) await closeSession(ctx, session, args.at, args.reason, args.cancelled);
     return null;
   },
 });
@@ -184,15 +202,20 @@ export const applyCalendarOccurrence = internalMutation({
   },
 });
 
+const CALENDAR_RECONCILE_BATCH = 100;
 export const reconcileCalendarGeneration = internalMutation({
-  args: { generation: v.number(), cursor: v.union(v.string(), v.null()), windowStart: v.number() },
-  returns: v.object({ continueCursor: v.union(v.string(), v.null()), isDone: v.boolean() }),
+  // seasonId: the season the first batch reconciled; later batches pass it back and stop if the active season changed.
+  args: { generation: v.number(), cursor: v.union(v.string(), v.null()), windowStart: v.number(), seasonId: v.optional(v.id("seasons")) },
+  returns: v.object({ continueCursor: v.union(v.string(), v.null()), isDone: v.boolean(), seasonId: v.id("seasons") }),
   handler: async (ctx, args) => {
     const sync = await ctx.db.query("timeclockCalendarSync").withIndex("by_key", q => q.eq("key", "team")).unique();
     if (!sync || sync.generation !== args.generation) throw new Error("Calendar refresh was superseded.");
     const currentSeason = await activeSeason(ctx);
+    if (args.seasonId !== undefined && args.seasonId !== currentSeason._id) throw new Error("Calendar refresh was superseded.");
     await requireTimeclockSeasonWritable(ctx, currentSeason._id);
-    const page = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "calendar")).paginate({ cursor: args.cursor, numItems: 50 });
+    // Only the active season's not-yet-cancelled rows can be closed here, so older seasons are never read.
+    // Rows cancelled below leave this index range; the cursor still continues after the last row read.
+    const page = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_seasonId_and_cancelled", q => q.eq("source", "calendar").eq("seasonId", currentSeason._id).eq("cancelled", false)).paginate({ cursor: args.cursor, numItems: CALENDAR_RECONCILE_BATCH });
     const now = Date.now();
     const startDate = chicagoDateKey(args.windowStart);
     for (const occurrence of page.page) {
@@ -206,7 +229,7 @@ export const reconcileCalendarGeneration = internalMutation({
         else await closeSession(ctx, session, now, "calendar_missing_on_full_refresh", true);
       }
     }
-    return { continueCursor: page.continueCursor, isDone: page.isDone };
+    return { continueCursor: page.continueCursor, isDone: page.isDone, seasonId: currentSeason._id };
   },
 });
 
@@ -231,6 +254,7 @@ export const openOccurrence = mutation({
       const start = occurrence.allDay ? now : occurrence.scheduledStart;
       const end = occurrence.allDay ? args.allDayEnd : occurrence.scheduledEnd;
       if (start === undefined || end === undefined || !Number.isFinite(end) || end <= now || end <= start) return fail("INVALID_WINDOW");
+      if (occurrence.allDay && end - now > MAX_EVENT_MS) return fail("EVENT_TOO_LONG", { limit: MAX_EVENT_MS / HOUR_MS });
       // A Coach can mark the linked Event as Outreach; that sets the session's override.
       const claim = occurrence.source === "calendar" ? await ctx.db.query("eventCalendarClaims").withIndex("by_calendarEventId", q => q.eq("calendarEventId", occurrence.sourceKey)).unique() : null;
       const linkedEvent = claim ? await ctx.db.get(claim.eventId) : null;
@@ -242,6 +266,18 @@ export const openOccurrence = mutation({
   },
 });
 
+/** Why this operator cannot create another unscheduled event now, or null. One bounded read of the month serves both limits. */
+async function unscheduledLimit(ctx: MutationCtx, actor: AppUser, seasonId: Id<"seasons">, now: number): Promise<Result | null> {
+  const month = chicagoMonthBoundsAt(now);
+  const sessions = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", seasonId).gte("scheduledStart", month.start).lt("scheduledStart", month.end)).take(MAX_SESSIONS_FOR_UNSCHEDULED);
+  if (sessions.length >= MAX_SESSIONS_FOR_UNSCHEDULED) return fail("UNSCHEDULED_MONTH_LIMIT", { limit: MAX_SESSIONS_FOR_UNSCHEDULED });
+  // An unscheduled session's scheduledStart is the time it was created.
+  const day = chicagoDayBounds(now);
+  const mine = sessions.filter(session => session.openedBy === actor._id && session.scheduledStart >= day.start && session.scheduledStart < day.end);
+  const occurrences = await Promise.all(mine.map(session => ctx.db.get(session.occurrenceId)));
+  return occurrences.filter(occurrence => occurrence?.source === "manual").length >= MAX_UNSCHEDULED_PER_DAY ? fail("UNSCHEDULED_DAY_LIMIT", { limit: MAX_UNSCHEDULED_PER_DAY }) : null;
+}
+
 export const createUnscheduled = mutation({
   args: { title: v.string(), durationMs: v.number(), key: v.string() }, returns: commandResult,
   handler: async (ctx, args): Promise<Result> => {
@@ -249,8 +285,22 @@ export const createUnscheduled = mutation({
     if (await timeclockTransitionLocked(ctx, (await activeSeason(ctx))._id)) return fail("SEASON_TRANSITION");
     return await command(ctx, actor, args.key, JSON.stringify(["manual", args.title, args.durationMs]), async () => {
       const title = args.title.trim();
+      // Idempotent without its receipt (receipts are purged after 7 days): the event made with this key is returned, never a second one.
+      const priors = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "manual").eq("sourceKey", args.key)).take(2);
+      if (priors.length > 1) return fail("KEY_REUSED");
+      const prior = priors[0];
+      if (prior) {
+        const priorSession = await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", prior._id)).unique();
+        if (!priorSession || priorSession.openedBy !== actor._id || prior.title !== title || (prior.scheduledEnd ?? 0) - (prior.scheduledStart ?? 0) !== args.durationMs) return fail("KEY_REUSED");
+        if (prior.seasonId !== (await activeSeason(ctx))._id) return fail("FINISHED");
+        return good({ occurrenceId: prior._id, sessionId: priorSession._id });
+      }
       if (!title || title.length > 160 || !Number.isFinite(args.durationMs) || args.durationMs <= 0 || !Number.isSafeInteger(now + args.durationMs)) return fail("INVALID_WINDOW");
-      const season = await activeSeason(ctx); const end = now + args.durationMs;
+      if (args.durationMs > MAX_EVENT_MS) return fail("EVENT_TOO_LONG", { limit: MAX_EVENT_MS / HOUR_MS });
+      const season = await activeSeason(ctx);
+      const limited = await unscheduledLimit(ctx, actor, season._id, now);
+      if (limited) return limited;
+      const end = now + args.durationMs;
       const occurrence = await ctx.db.insert("timeclockOccurrences", { seasonId: season._id, source: "manual", sourceKey: args.key, title, allDay: false, scheduledStart: now, scheduledEnd: end, cancelled: false, observedAt: now, revision: 1, needsReview: false });
       const session = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence, seasonId: season._id, state: "open", scheduledStart: now, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false });
       await invalidateAttendanceSession(ctx, session);
@@ -290,15 +340,34 @@ export const selectConsole = mutation({
   },
 });
 
+const consoleStatusResult = v.object({ revision: v.number(), selectedSessionId: v.union(sessionId, v.null()), session: v.union(v.null(), v.object({ state: v.literal("open"), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), revision: v.number(), title: v.optional(v.string()) })), activityStatus: v.optional(v.literal(true)), canEndEvent: v.optional(v.literal(true)) });
+/**
+ * The console's selected open session. `session.title` (the occurrence title) was added so an active kiosk does not
+ * subscribe to todayEvents just for the heading; it is optional in the validator so the return stays a superset of
+ * the earlier shape.
+ *
+ * `activityStatus: true` must stay: VenomTime copies already open read it to choose `timeclockRoster.clockActivity`,
+ * and without it they would call a status function that no longer exists. Current VenomTime does not read it.
+ *
+ * `canEndEvent: true` tells the kiosk this backend has `timeclock.endEvent`: it is present only for a Coach with an
+ * open selected session, so the End event button never appears before the backend can answer it. The mutation checks
+ * the role itself.
+ */
 export const consoleStatus = query({
-  args: { profileId: v.string() }, returns: v.object({ revision: v.number(), selectedSessionId: v.union(sessionId, v.null()), session: v.union(v.null(), v.object({ state: v.literal("open"), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), revision: v.number() })) }),
-  handler: async (ctx, args) => {
-    await operator(ctx); assertProfileId(args.profileId);
+  args: { profileId: v.string() }, returns: consoleStatusResult,
+  handler: async (ctx, args): Promise<Infer<typeof consoleStatusResult>> => {
+    const actor = await operator(ctx); assertProfileId(args.profileId);
     const console = await ctx.db.query("timeclockConsoles").withIndex("by_profileId", q => q.eq("profileId", args.profileId)).unique();
     const session = console?.selectedSessionId ? await ctx.db.get(console.selectedSessionId) : null;
-    return { revision: console?.revision ?? 0, selectedSessionId: session?.state === "open" ? session._id : null, session: session?.state === "open" ? { state: session.state, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, effectiveEnd: session.effectiveEnd, revision: session.revision } : null };
+    if (session?.state !== "open") return { revision: console?.revision ?? 0, selectedSessionId: null, session: null, activityStatus: true as const };
+    const occurrence = await ctx.db.get(session.occurrenceId);
+    return { revision: console?.revision ?? 0, selectedSessionId: session._id, session: { state: session.state, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, effectiveEnd: session.effectiveEnd, revision: session.revision, ...(occurrence ? { title: occurrence.title } : {}) }, activityStatus: true as const, ...(actor.role === "coach" ? { canEndEvent: true as const } : {}) };
   },
 });
+
+/** Read caps for the today view: a cap logs a warning and the view shows what was read; it never throws. */
+const TODAY_READ_LIMIT = 500;
+const TODAY_OPEN_SESSION_LIMIT = 100;
 
 export const todayEvents = query({
   args: { asOf: v.number() }, returns: v.array(v.object({ occurrenceId, title: v.string(), allDay: v.boolean(), scheduledStart: v.union(v.number(), v.null()), scheduledEnd: v.union(v.number(), v.null()), effectiveEnd: v.union(v.number(), v.null()), sessionId: v.union(sessionId, v.null()), state: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled"), v.literal("unopened")), available: v.boolean(), revision: v.number(), needsReview: v.boolean() })),
@@ -306,15 +375,23 @@ export const todayEvents = query({
     await operator(ctx);
     const season = await activeSeason(ctx);
     const day = chicagoDayBounds(args.asOf);
-    const timed = await ctx.db.query("timeclockOccurrences").withIndex("by_seasonId_and_scheduledEnd", q => q.eq("seasonId", season._id).gt("scheduledEnd", day.start)).take(501);
     const dateKey = chicagoDateKey(args.asOf);
-    const allDay = await ctx.db.query("timeclockOccurrences").withIndex("by_seasonId_and_allDayStartDate", q => q.eq("seasonId", season._id).gt("allDayStartDate", "").lte("allDayStartDate", dateKey)).take(501);
-    const openSessions = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_state", q => q.eq("seasonId", season._id).eq("state", "open")).take(101);
-    if (timed.length > 500 || allDay.length > 500 || openSessions.length > 100) throw new ConvexError("Too many event records for the today view.");
+    // Every read is a bounded window around today, so the cost does not grow with the season. Index order puts a
+    // missing field before any number or string, so the lower bounds below also skip rows without that field.
+    // Timed events that start today.
+    const startingToday = await ctx.db.query("timeclockOccurrences").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id).gte("scheduledStart", day.start).lt("scheduledStart", day.end)).take(TODAY_READ_LIMIT + 1);
+    // Timed events that started earlier and run into today; newest first so a cap keeps the likeliest ones.
+    const carriedIn = await ctx.db.query("timeclockOccurrences").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id).gte("scheduledStart", day.start - MAX_CARRY_IN_MS).lt("scheduledStart", day.start)).order("desc").take(TODAY_READ_LIMIT + 1);
+    // All-day events that start today or within the all-day window before it; newest first.
+    const allDay = await ctx.db.query("timeclockOccurrences").withIndex("by_seasonId_and_allDayStartDate", q => q.eq("seasonId", season._id).gte("allDayStartDate", addDaysToDateKey(dateKey, -MAX_ALL_DAY_SPAN_DAYS)).lte("allDayStartDate", dateKey)).order("desc").take(TODAY_READ_LIMIT + 1);
+    const openSessions = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_state", q => q.eq("seasonId", season._id).eq("state", "open")).take(TODAY_OPEN_SESSION_LIMIT + 1);
+    if (startingToday.length > TODAY_READ_LIMIT || carriedIn.length > TODAY_READ_LIMIT || allDay.length > TODAY_READ_LIMIT || openSessions.length > TODAY_OPEN_SESSION_LIMIT) {
+      console.warn(`todayEvents read cap reached: startingToday=${startingToday.length} carriedIn=${carriedIn.length} allDay=${allDay.length} openSessions=${openSessions.length}`);
+    }
     const byId = new Map<Id<"timeclockOccurrences">, Doc<"timeclockOccurrences">>();
-    for (const occurrence of timed) if (!occurrence.allDay && (occurrence.scheduledStart ?? Number.POSITIVE_INFINITY) < day.end) byId.set(occurrence._id, occurrence);
-    for (const occurrence of allDay) if (occurrence.allDay && (occurrence.allDayEndDate ?? "") > dateKey) byId.set(occurrence._id, occurrence);
-    for (const session of openSessions) {
+    for (const occurrence of [...startingToday.slice(0, TODAY_READ_LIMIT), ...carriedIn.slice(0, TODAY_READ_LIMIT)]) if (!occurrence.allDay && (occurrence.scheduledEnd ?? Number.NEGATIVE_INFINITY) > day.start && (occurrence.scheduledStart ?? Number.POSITIVE_INFINITY) < day.end) byId.set(occurrence._id, occurrence);
+    for (const occurrence of allDay.slice(0, TODAY_READ_LIMIT)) if (occurrence.allDay && (occurrence.allDayEndDate ?? "") > dateKey) byId.set(occurrence._id, occurrence);
+    for (const session of openSessions.slice(0, TODAY_OPEN_SESSION_LIMIT)) {
       const occurrence = await ctx.db.get(session.occurrenceId);
       if (occurrence) byId.set(occurrence._id, occurrence);
     }
@@ -402,7 +479,9 @@ export const clockGroup = mutation({
       for (let i = 0; i < args.expected.length; i++) {
         const expectedInterval = args.expected[i].intervalId;
         if ((locks[i]?.intervalId ?? null) !== (expectedInterval ?? null) || args.expected[i].sessionId !== undefined && (locks[i]?.sessionId ?? null) !== args.expected[i].sessionId) return fail("STALE_STUDENT", { studentId: args.expected[i].studentId });
-        await reviewedStudent(ctx, args.expected[i].studentId, session.seasonId);
+        // A student removed from the roster (or whose name needs review) since the kiosk loaded it: a result, not a
+        // throw, so the kiosk can say so instead of offering a retry that can never succeed.
+        if (!await reviewedStudent(ctx, args.expected[i].studentId, session.seasonId)) return fail("STUDENT_UNAVAILABLE", { studentId: args.expected[i].studentId });
         if (args.mode === "in" && locks[i]?.intervalId) return fail(locks[i]?.sessionId === session._id ? "ALREADY_IN" : "TRANSFER_REQUIRED", { studentId: args.expected[i].studentId });
         if (args.mode === "out" && locks[i]?.sessionId !== session._id) return fail("NOT_IN_EVENT", { studentId: args.expected[i].studentId });
         if (args.mode === "transfer" && locks[i]?.sessionId === session._id) return fail("TRANSFER_CONFLICT", { studentId: args.expected[i].studentId });
@@ -421,6 +500,11 @@ export const clockGroup = mutation({
       if (args.mode !== "out") {
         const alreadyOpen = await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_outAt", q => q.eq("sessionId", session._id).eq("outAt", undefined)).take(MAX_GROUP_SIZE + 1);
         if (alreadyOpen.length + args.expected.length > MAX_GROUP_SIZE) return fail("EVENT_CAPACITY", { limit: MAX_GROUP_SIZE });
+        // Checked for the whole request before any write, so a refusal changes nobody and a transfer keeps its source open.
+        for (const { studentId: student } of args.expected) {
+          const clockIns = await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", student)).take(MAX_CLOCK_INS_PER_STUDENT);
+          if (clockIns.length >= MAX_CLOCK_INS_PER_STUDENT) return fail("CLOCK_IN_LIMIT", { studentId: student, limit: MAX_CLOCK_INS_PER_STUDENT });
+        }
       }
       const changedSessions = new Set<Id<"timeclockSessions">>();
       for (let i = 0; i < args.expected.length; i++) {
@@ -437,7 +521,8 @@ export const clockGroup = mutation({
           changedSessions.add(session._id);
         }
       }
-      for (const changedSession of changedSessions) await invalidateAttendanceSession(ctx, changedSession);
+      // D-6: taps on an open session leave its report state alone; closeSession invalidates it.
+      for (const changedSession of changedSessions) await invalidateAttendanceSessionAfterTap(ctx, changedSession);
       return good({ at: now, count: args.expected.length });
     });
   },
@@ -454,7 +539,7 @@ export const clockOutAll = mutation({
       const open = await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_outAt", q => q.eq("sessionId", args.sessionId).eq("outAt", undefined)).take(MAX_GROUP_SIZE + 1);
       if (open.length > MAX_GROUP_SIZE) return fail("GROUP_TOO_LARGE", { limit: MAX_GROUP_SIZE });
       for (const interval of open) await closeInterval(ctx, interval, now, "operator_all", actor._id);
-      if (open.length) await invalidateAttendanceSession(ctx, args.sessionId);
+      if (open.length) await invalidateAttendanceSessionAfterTap(ctx, args.sessionId);
       return good({ at: now, count: open.length });
     });
   },
@@ -484,6 +569,38 @@ export const extend = mutation({
   },
 });
 
+/**
+ * Coach only, with the operator PIN: ends the event now, for good. Everyone still clocked in is clocked out at the same
+ * moment. scheduledEnd and effectiveEnd stay as they were, so a Coach can still correct times up to the original end.
+ */
+export const endEvent = mutation({
+  args: { sessionId, expectedRevision: v.number(), pin: v.string(), key: v.string() }, returns: commandResult,
+  handler: async (ctx, args): Promise<Result> => {
+    const actor = await operator(ctx); const now = Date.now();
+    if (actor.role !== "coach") return fail("COACH_ONLY");
+    // No season-change check: like clocking out, ending an event stays available then, because the change can finish
+    // only once every event has closed.
+    return await command(ctx, actor, args.key, JSON.stringify(["end", args.sessionId, args.expectedRevision]), async () => {
+      const checked = await liveSession(ctx, args.sessionId, now);
+      if (!checked.session) return fail(checked.expired ? "EXPIRED" : "FINISHED");
+      const session = checked.session;
+      if (session.revision !== args.expectedRevision) return fail("STALE_SESSION", { revision: session.revision });
+      // A Team Calendar event can be opened before it starts. Ending is final, so it is available only from the start.
+      if (now < session.scheduledStart) return fail("NOT_STARTED");
+      const verified = await verifyTimeclockPin(ctx, actor, args.pin);
+      if (!verified.ok) return pinFailure(verified.reason);
+      // clockGroup keeps an event at or below MAX_GROUP_SIZE people clocked in, so this closes in one transaction and
+      // nobody can clock in partway. Above that size it is refused, as clockOutAll does, instead of ending in batches.
+      const open = await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_outAt", q => q.eq("sessionId", session._id).eq("outAt", undefined)).take(MAX_GROUP_SIZE + 1);
+      if (open.length > MAX_GROUP_SIZE) return fail("GROUP_TOO_LARGE", { limit: MAX_GROUP_SIZE });
+      await closeSession(ctx, session, now, "coach_ended", false, actor._id);
+      // Keeps who ended the event after the command receipt is deleted, also when nobody was clocked in.
+      await audit(ctx, actor, "timeclockSession", session._id, "eventEnded", { revision: session.revision, effectiveEnd: session.effectiveEnd }, { closedAt: now, clockedOut: open.length });
+      return good({ at: now, count: open.length, sessionId: session._id });
+    });
+  },
+});
+
 export const summary = query({
   args: { sessionId, studentId, asOf: v.number() }, returns: v.union(v.null(), v.object({ sessionId, studentId, state: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled")), totalMs: v.number(), earlyMs: v.number(), scheduledMs: v.number(), extendedMs: v.number(), longestScheduledMs: v.number(), qualifies: v.boolean(), intervalCount: v.number(), needsReview: v.boolean() })),
   handler: async (ctx, args) => {
@@ -504,9 +621,9 @@ export const correctionEvidence = query({
     const session = await ctx.db.get(args.sessionId);
     if (!session) throw new ConvexError("Event session not found.");
     const originals = await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", args.sessionId).eq("studentId", args.studentId)).take(501);
-    const audit = await ctx.db.query("timeclockCorrections").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", args.sessionId).eq("studentId", args.studentId)).take(501);
-    if (originals.length > 500 || audit.length > 500) throw new ConvexError("Attendance history exceeds the review limit.");
-    return { intervals: originals.map(x => ({ intervalId: x._id, inAt: x.inAt, outAt: x.outAt ?? null, openedBy: x.openedBy, closedBy: x.closedBy ?? null, closeReason: x.closeReason ?? null })), corrections: audit.map(x => ({ correctionId: x._id, originalIntervalId: x.originalIntervalId ?? null, targetCorrectionId: x.targetCorrectionId ?? null, kind: x.kind, inAt: x.inAt ?? null, outAt: x.outAt ?? null, reason: x.reason, actorId: x.actorId, at: x.at })) };
+    const corrections = await ctx.db.query("timeclockCorrections").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", args.sessionId).eq("studentId", args.studentId)).take(501);
+    if (originals.length > 500 || corrections.length > 500) throw new ConvexError("Attendance history exceeds the review limit.");
+    return { intervals: originals.map(x => ({ intervalId: x._id, inAt: x.inAt, outAt: x.outAt ?? null, openedBy: x.openedBy, closedBy: x.closedBy ?? null, closeReason: x.closeReason ?? null })), corrections: corrections.map(x => ({ correctionId: x._id, originalIntervalId: x.originalIntervalId ?? null, targetCorrectionId: x.targetCorrectionId ?? null, kind: x.kind, inAt: x.inAt ?? null, outAt: x.outAt ?? null, reason: x.reason, actorId: x.actorId, at: x.at })) };
   },
 });
 
@@ -517,7 +634,8 @@ export async function applyIntervalCorrection(ctx: MutationCtx, actor: AppUser, 
       if (!session || session.state === "open") return fail("SESSION_OPEN");
       const reason = args.reason.trim(); if (reason.length < 5 || reason.length > 1000) return fail("REASON_REQUIRED");
       if (args.kind === "add" && (args.originalIntervalId || args.targetCorrectionId) || args.kind !== "add" && Number(Boolean(args.originalIntervalId)) + Number(Boolean(args.targetCorrectionId)) !== 1) return fail("INVALID_CORRECTION");
-      if (args.kind !== "void" && (!Number.isFinite(args.inAt) || !Number.isFinite(args.outAt) || args.inAt! < 0 || args.outAt! > session.effectiveEnd || args.outAt! <= args.inAt!)) return fail("INVALID_TIME");
+      // A Coach can end an event early, so its effective end may still be ahead: a clock-out must also have happened already.
+      if (args.kind !== "void" && (!Number.isFinite(args.inAt) || !Number.isFinite(args.outAt) || args.inAt! < 0 || args.outAt! > Math.min(session.effectiveEnd, Date.now()) || args.outAt! <= args.inAt!)) return fail("INVALID_TIME");
       const student = await ctx.db.get(args.studentId);
       if (!student || student.seasonId !== session.seasonId) return fail("INVALID_STUDENT");
       if (args.originalIntervalId) {
@@ -534,6 +652,8 @@ export async function applyIntervalCorrection(ctx: MutationCtx, actor: AppUser, 
       const otherOriginals = await ctx.db.query("timeclockIntervals").withIndex("by_studentId_and_inAt", q => q.eq("studentId", args.studentId)).take(501);
       const otherCorrections = await ctx.db.query("timeclockCorrections").withIndex("by_studentId_and_at", q => q.eq("studentId", args.studentId)).take(501);
       if (otherOriginals.length > 500 || otherCorrections.length > 500) return fail("HISTORY_LIMIT");
+      // The scan above is complete here, so this counts every correction saved for this meeting.
+      if (otherCorrections.filter(x => x.sessionId === session._id).length >= MAX_CORRECTIONS_PER_STUDENT) return fail("HISTORY_LIMIT");
       const otherSessionIds = new Set<Id<"timeclockSessions">>([...otherOriginals.map(x => x.sessionId), ...otherCorrections.map(x => x.sessionId)]);
       otherSessionIds.delete(session._id);
       for (const otherSessionId of otherSessionIds) {
@@ -559,7 +679,50 @@ export const correctInterval = mutation({
     const currentSession = await ctx.db.get(args.sessionId);
     if (!currentSession || currentSession.seasonId !== season._id) return fail("INVALID_SESSION");
     return await command(ctx, actor, args.key, JSON.stringify(["correct", args.sessionId, args.studentId, args.originalIntervalId, args.targetCorrectionId, args.kind, args.inAt, args.outAt, args.reason]), async () => {
+      // Idempotent without its receipt (receipts are purged after 7 days): a correction saved with this key is returned, never saved twice.
+      const saved = (await ctx.db.query("timeclockCorrections").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", args.sessionId).eq("studentId", args.studentId)).take(501)).find(row => row.commandKey === args.key && row.actorId === actor._id);
+      if (saved) {
+        const same = saved.kind === args.kind && saved.originalIntervalId === args.originalIntervalId && saved.targetCorrectionId === args.targetCorrectionId && saved.inAt === args.inAt && saved.outAt === args.outAt && saved.reason === args.reason.trim();
+        return same ? good({ correctionId: saved._id }) : fail("KEY_REUSED");
+      }
       return applyIntervalCorrection(ctx, actor, args);
     });
+  },
+});
+
+/** D-10: command receipts are kept at least 7 days. */
+export const COMMAND_RECEIPT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+export const COMMAND_RECEIPT_PURGE_BATCH = 100;
+// Kinds whose retry is safe without a receipt: "open" finds the existing session, "manual" and "correct" find what their
+// key made, and "historicalAttendance" is refused by the session revision check.
+const RECEIPT_KINDS_SAFE_WITHOUT_RECEIPT = new Set(["open", "manual", "correct", "historicalAttendance"]);
+// Kinds that act on an open session: a retry against a closed (or missing) session is refused before any write.
+const RECEIPT_KINDS_NEEDING_OPEN_SESSION = new Set(["group", "outAll", "extend", "end"]);
+
+async function receiptCanBeDeleted(ctx: MutationCtx, receipt: Doc<"timeclockCommands">) {
+  let request: unknown;
+  try { request = JSON.parse(receipt.fingerprint); } catch { return false; }
+  if (!Array.isArray(request)) return false;
+  const kind = String(request[0]);
+  if (RECEIPT_KINDS_SAFE_WITHOUT_RECEIPT.has(kind)) return true;
+  if (!RECEIPT_KINDS_NEEDING_OPEN_SESSION.has(kind)) return false; // unknown kind: keep
+  const id = typeof request[1] === "string" ? ctx.db.normalizeId("timeclockSessions", request[1]) : null;
+  const session = id ? await ctx.db.get(id) : null;
+  return session?.state !== "open";
+}
+
+/**
+ * Daily (crons.ts): deletes receipts older than 7 days whose command can no longer apply twice (see the kind sets
+ * above); receipts of a session that is still open stay until it closes. Pages by creation time and continues
+ * itself; with nothing old it reads no receipt.
+ */
+export const purgeCommandReceipts = internalMutation({
+  args: { cutoff: v.optional(v.number()), cursor: v.optional(v.union(v.string(), v.null())) }, returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const cutoff = args.cutoff ?? Date.now() - COMMAND_RECEIPT_RETENTION_MS;
+    const page = await ctx.db.query("timeclockCommands").withIndex("by_at", q => q.lt("at", cutoff)).paginate({ numItems: COMMAND_RECEIPT_PURGE_BATCH, cursor: args.cursor ?? null });
+    for (const receipt of page.page) if (await receiptCanBeDeleted(ctx, receipt)) await ctx.db.delete(receipt._id);
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.timeclock.purgeCommandReceipts, { cutoff, cursor: page.continueCursor });
+    return null;
   },
 });

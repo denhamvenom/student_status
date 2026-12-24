@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from 'convex/react'
+import { useLocation } from 'react-router'
 import { toast } from 'sonner'
 import type { Id } from '../../../../convex/_generated/dataModel'
 import { api } from '../../../../convex/_generated/api'
@@ -18,6 +19,7 @@ export function EventVolunteers({ eventId }: { eventId: Id<'events'> }) {
   const addTimeSlot = useMutation(api.volunteerStaff.addJobTimeSlot)
   const slotActions = useSlotActions()
   const [now] = useState(() => Date.now())
+  const openOnLoad = useLocation().hash === '#event-volunteers'
   const jobActions = useMemo<JobActions>(() => ({
     addJob: async args => { await addJob({ eventId, ...args }) },
     updateJob: async (jobId, args) => { await updateJob({ jobId, ...args }) },
@@ -26,5 +28,5 @@ export function EventVolunteers({ eventId }: { eventId: Id<'events'> }) {
   }), [eventId, addJob, updateJob, removeJob, addTimeSlot])
   // Parents can't see a Mentors-only event, so there is nothing to staff.
   if (data && data.event.jobsBlockedReason === 'mentorsOnly') return null
-  return <EventVolunteersView data={data} now={now} slotActions={slotActions} jobActions={jobActions} onDone={message => { toast.success(message) }} />
+  return <EventVolunteersView data={data} now={now} slotActions={slotActions} jobActions={jobActions} openOnLoad={openOnLoad} onDone={message => { toast.success(message) }} />
 }

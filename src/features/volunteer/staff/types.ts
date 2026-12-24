@@ -15,3 +15,9 @@ export type SlotActions = {
   /** Omitted when the slot can't be removed on its own (the only one left, or a job that follows the event). */
   removeSlot?: (slotId: StaffSlot['slotId']) => Promise<void>
 }
+
+export type OpenSpotsResult = FunctionReturnType<typeof api.volunteerStaff.openSpots>
+export type OpenSpot = OpenSpotsResult['spots'][number]
+/** "twoWeeks" is Next 2 weeks (the default); "upcoming" is All upcoming. */
+export type OpenSpotsWindow = 'twoWeeks' | 'upcoming'
+export type EventCount = FunctionReturnType<typeof api.volunteerStaff.eventCounts>[number]

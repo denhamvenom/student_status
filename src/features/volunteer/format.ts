@@ -1,4 +1,4 @@
-import { TEAM_TIME_ZONE } from '../../../shared/chicago-time'
+import { chicagoDateString, chicagoMidnight, TEAM_TIME_ZONE } from '../../../shared/chicago-time'
 
 /** Words and shapes for volunteer slots and counts, all in America/Chicago (docs/LANGUAGE.md, "Volunteering"). */
 export type SlotLike = { kind: 'week' | 'day' | 'time' | 'event'; startsAt: number; endsAt: number; allDay: boolean }
@@ -42,5 +42,12 @@ export function formatCounts(counts: { filled: number; capacity: number }): stri
   return counts.filled >= counts.capacity ? 'Full' : `${counts.filled} of ${counts.capacity} filled`
 }
 
-/** "Sat, Jan 10 at 4:00 PM": the last moment a Parent can cancel their own spot. */
-export const formatCancelBy = (cancelBy: number) => `${formatDay(cancelBy)} at ${formatTime(cancelBy)}`
+/**
+ * The last moment a Parent can cancel their own spot, for "You can cancel until {when}.":
+ * - "Sat, Jan 10 at 4:00 PM" for most deadlines
+ * - "the end of Fri, Jan 8" when the deadline is exactly midnight Chicago time, because "Sat, Jan 9 at 12:00 AM" reads like the end of Saturday but means the start of it
+ */
+export function formatCancelBy(cancelBy: number): string {
+  if (chicagoMidnight(chicagoDateString(cancelBy)) === cancelBy) return `the end of ${formatDay(cancelBy - 1)}`
+  return `${formatDay(cancelBy)} at ${formatTime(cancelBy)}`
+}

@@ -3,15 +3,30 @@ import { query, type QueryCtx } from './_generated/server';
 import type { Id } from './_generated/dataModel';
 import { activeSeason, viewer, requireRole, isCoachOrTravelLead, type AppUser } from "./lib/access";
 
-export const waitingSignups = query({
-  args: { eventId: v.id('events') }, returns: v.object({ count: v.number(), more: v.boolean() }),
-  handler: async (ctx, { eventId }) => {
+/** At most this many events per `waitingSignupsForEvents` request (the same 100 as volunteerStaff.eventCounts). */
+const WAITING_SIGNUPS_MAX_EVENTS = 100;
+const WAITING_CAP = 100;
+
+/**
+ * Pending sign-ups for up to 100 events at once, for the staff Events list. Only a Coach or Travel Lead may ask, and the count
+ * stops at 100 with `more` true. Only events with someone waiting are returned; an event that is archived, missing or from
+ * another season is left out instead of failing the whole request.
+ */
+export const waitingSignupsForEvents = query({
+  args: { eventIds: v.array(v.id('events')) },
+  returns: v.array(v.object({ eventId: v.id('events'), count: v.number(), more: v.boolean() })),
+  handler: async (ctx, { eventIds }) => {
     const actor = await viewer(ctx); const season = await activeSeason(ctx);
     if (!isCoachOrTravelLead(actor)) throw new ConvexError('Only a Coach or Travel Lead can see this summary.');
-    const event = await ctx.db.get(eventId);
-    if (!event || event.archived || event.seasonId !== season._id) throw new ConvexError('This event is no longer active. Reload to see current events.');
-    const rows = await ctx.db.query('participants').withIndex('by_eventId_and_status', q => q.eq('eventId', eventId).eq('status', 'pending')).take(101);
-    return { count: Math.min(rows.length, 100), more: rows.length > 100 };
+    const unique = [...new Set(eventIds)];
+    if (unique.length > WAITING_SIGNUPS_MAX_EVENTS) throw new ConvexError(`Ask for at most ${WAITING_SIGNUPS_MAX_EVENTS} events at a time.`);
+    const rows = await Promise.all(unique.map(async eventId => {
+      const event = await ctx.db.get(eventId);
+      if (!event || event.archived || event.seasonId !== season._id) return null;
+      const pending = await ctx.db.query('participants').withIndex('by_eventId_and_status', q => q.eq('eventId', eventId).eq('status', 'pending')).take(WAITING_CAP + 1);
+      return pending.length ? { eventId, count: Math.min(pending.length, WAITING_CAP), more: pending.length > WAITING_CAP } : null;
+    }));
+    return rows.filter(row => row !== null);
   },
 });
 

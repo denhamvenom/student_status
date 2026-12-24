@@ -6,7 +6,7 @@ import { abortable, checkVideoStream, VideoCheckTimeout, type Hasher } from "./v
 export type CheckOutcome = { pass: { sha256: string; bytes: number; durationMs: number | null } } | { fail: MediaAssetErrorCode };
 
 /**
- * The whole check of one uploaded object: HEAD, then one streamed pass (bytes counted as they arrive, sha256, magic bytes, location atoms).
+ * The whole check of one uploaded object: HEAD, then one streamed pass (bytes counted as they arrive, sha256, magic bytes, box structure).
  * Returns the outcome and never throws: a timeout, a stream error or an R2 failure is a mapped `fail`, never a pass. The caller records it and
  * deletes the object on a fail. The hasher and clock are injected (the Node action supplies node:crypto; tests supply a fake clock).
  * The time budget is a timer that aborts the whole check, so a call or a read that never answers is given up on too. It maps to `unknown`

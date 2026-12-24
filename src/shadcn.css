@@ -1,6 +1,9 @@
-@import "tailwindcss";
+@import "tailwindcss" source("./");
+/* Only src/ (without its tests) is scanned for class names. Words in docs, the backend, the other apps or tests must not change the
+   built CSS: it is part of the build id behind "A new version is ready" (appBuild.ts). */
+@source not "./**/*.test.ts";
 @import "tw-animate-css";
-@import "shadcn/tailwind.css";
+@import "./shadcn-tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
 

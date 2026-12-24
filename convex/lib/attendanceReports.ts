@@ -4,6 +4,7 @@ import { internal } from "../_generated/api";
 import { assertNoOverlap, classifiedTime } from "./timeclock";
 import { requiredFromSchedule, verifiedKickoffAt } from "./requiredMeetingDay";
 import { updateSessionAggregate, updateStudentAttendanceAggregate, type AttendanceWeekday } from "./reportAggregates";
+import { updateStudentTotals } from "./attendanceTotals";
 
 export const outreachFromTitle = (title: string) => /outreach/i.test(title);
 export const outreachForSession = (session: Doc<"timeclockSessions">, title: string) => session.outreachOverride ?? outreachFromTitle(title);
@@ -62,6 +63,18 @@ export async function invalidateAttendanceSession(ctx: MutationCtx, sessionId: I
   if(session.state !== "open") await ctx.scheduler.runAfter(0,internal.attendanceReportMaintenance.continueSession,{sessionId,expectedGeneration:reportGeneration,expectedSessionRevision:session.revision,expectedPhase:"originals",expectedCursor:null});
 }
 
+/**
+ * For clock taps (D-6, owner 2026-12-18): an open session's report state holds no value a tap changes, and no
+ * report reads it until the session closes (open meetings are shown from their intervals), so a tap on an open
+ * session writes nothing here. Closing the session invalidates and re-projects it (closeSession). A tap that
+ * touches a session that is no longer open still invalidates it, as before.
+ */
+export async function invalidateAttendanceSessionAfterTap(ctx: MutationCtx, sessionId: Id<"timeclockSessions">) {
+  const session=await ctx.db.get(sessionId);
+  if(!session||session.state==="open")return;
+  await invalidateAttendanceSession(ctx,sessionId);
+}
+
 export async function discoverReportMember(ctx:MutationCtx,sessionId:Id<"timeclockSessions">,studentId:Id<"students">,reportGeneration:number) {
   const previous=await ctx.db.query("timeclockAttendanceReportMembers").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",sessionId).eq("studentId",studentId)).unique();
   if(previous?.reportGeneration===reportGeneration)return;
@@ -69,17 +82,25 @@ export async function discoverReportMember(ctx:MutationCtx,sessionId:Id<"timeclo
   else await ctx.db.insert("timeclockAttendanceReportMembers",{sessionId,studentId,reportGeneration});
 }
 
-export async function projectAttendanceMember(ctx:MutationCtx,session:Doc<"timeclockSessions">,studentId:Id<"students">,generation:number) {
+/** What every student's summary of one session shares, so a page of students reads the event and the season once. */
+export type SessionReportFacts = { required: boolean; buildDay: ReturnType<typeof buildDayFromTitle>; outreach: boolean; occurrenceTitle: string };
+export async function sessionReportFacts(ctx:QueryCtx|MutationCtx,session:Doc<"timeclockSessions">):Promise<SessionReportFacts> {
+  const occurrence=await ctx.db.get(session.occurrenceId);if(!occurrence)throw new Error("Attendance source event is unavailable.");
+  const outreach=outreachForSession(session,occurrence.title);
+  return {required:await requiredForSession(ctx,session,outreach),buildDay:buildDayFromTitle(occurrence.title,session.scheduledStart),outreach,occurrenceTitle:occurrence.title};
+}
+
+/** `facts` must come from the same transaction as `session`: a title or season read earlier could already be out of date. */
+export async function projectAttendanceMember(ctx:MutationCtx,session:Doc<"timeclockSessions">,facts:SessionReportFacts,studentId:Id<"students">,generation:number) {
   if(session.state === "open")throw new Error("Open attendance is provisional.");
   const evidence=await attendanceEvidence(ctx,session,studentId,Number.MAX_SAFE_INTEGER);
   const previous=await ctx.db.query("timeclockAttendanceSummaries").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",session._id).eq("studentId",studentId)).unique();
-  const occurrence=await ctx.db.get(session.occurrenceId);if(!occurrence)throw new Error("Attendance source event is unavailable.");
-  const outreach=outreachForSession(session,occurrence.title);
-  const fields={required:await requiredForSession(ctx,session,outreach),buildDay:buildDayFromTitle(occurrence.title,session.scheduledStart),outreach,occurrenceTitle:occurrence.title,sessionId:session._id,studentId,seasonId:session.seasonId,scheduledStart:session.scheduledStart,weekday:attendanceWeekday(session.scheduledStart),...evidence,sessionRevision:session.revision,reportGeneration:generation,sessionState:session.state,needsReview:session.needsReview,version:1 as const};
+  const fields={...facts,sessionId:session._id,studentId,seasonId:session.seasonId,scheduledStart:session.scheduledStart,weekday:attendanceWeekday(session.scheduledStart),...evidence,sessionRevision:session.revision,reportGeneration:generation,sessionState:session.state,needsReview:session.needsReview,version:1 as const};
   const id=previous?previous._id:await ctx.db.insert("timeclockAttendanceSummaries",fields);
   if(previous)await ctx.db.patch(id,fields);
   const next=await ctx.db.get(id);if(!next)throw new Error("Attendance projection unavailable.");
   await updateStudentAttendanceAggregate(ctx,previous,next);
+  await updateStudentTotals(ctx,previous,next);
 }
 
 /** A new draft season with no sessions has complete empty coverage at activation. */

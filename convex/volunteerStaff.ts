@@ -3,12 +3,13 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
-import { activeSeason, audit } from "./lib/access";
+import { activeSeason, audit, isCoachOrTravelLead, viewer } from "./lib/access";
 import {
   currentStudentsOfParent, deleteSignup, eventIsForParent, eventLoader, eventOpenForVolunteers, insertSignup, jobsBlockedReason, labelFor, liveSlots, removeSlotAndSignups, requireVolunteerStaff, slotTimes, staffSlotView,
   volunteerNow, type Job, type Slot,
 } from "./lib/volunteerData";
 import { noticeVolunteers } from "./lib/volunteerNotices";
+import { collectOpenSpots, EVENT_COUNTS_MAX_EVENTS, eventVolunteerCounts, OPEN_SPOTS_LIMIT, OPEN_SPOTS_SUMMARY_LIMIT, openPlaces } from "./lib/volunteerOverview";
 import {
   checkCapacity, checkTimeWindow, chosenDaySlots, cleanNote, cleanText, effectiveSeasonEndDate, MAX_JOBS_PER_EVENT, MAX_SLOTS_PER_JOB, todayKeyAt, weeklySlots, type GeneratedSlot,
 } from "./lib/volunteerSlots";
@@ -253,6 +254,62 @@ export const getList = query({
       list: { jobId: job._id, title: job.title, place: job.place ?? null, note: job.note ?? null, repeat: job.repeat ?? null, weekdays: job.weekdays ?? [], startDate: job.startDate ?? null, endDate: job.endDate ?? null, startTime: job.startTime ?? null, endTime: job.endTime ?? null, familiesPerSlot: job.capacity, createdByName: creator?.name?.trim() || "A staff member", createdAt: job.createdAt, seasonEndDate: effectiveSeasonEndDate(season.endsAt, todayKeyAt(Date.now())) },
       slots: views,
     };
+  },
+});
+
+// ---------- Open spots overview ----------
+
+const openSpot = v.object({
+  slotId: v.id("volunteerSlots"), jobId: v.id("volunteerJobs"), jobKind: v.union(v.literal("list"), v.literal("eventJob")), jobTitle: v.string(), place: v.union(v.string(), v.null()),
+  eventId: v.union(v.id("events"), v.null()), eventName: v.union(v.string(), v.null()), slotKind, startsAt: v.union(v.number(), v.null()), endsAt: v.union(v.number(), v.null()), allDay: v.boolean(),
+  filled: v.number(), capacity: v.number(),
+});
+
+/** The current season for a Coach or Travel Lead; null for anyone else, no season or no sign-in (for screens that just hide the piece). */
+async function staffSeasonOrNull(ctx: QueryCtx): Promise<{ user: Doc<"appUsers">; season: Doc<"seasons"> } | null> {
+  let user: Doc<"appUsers">;
+  try { user = await viewer(ctx); } catch (error) { if (error instanceof ConvexError) return null; throw error; }
+  if (!isCoachOrTravelLead(user)) return null;
+  const season = await ctx.db.query("seasons").withIndex("by_status", q => q.eq("status", "active")).unique();
+  return season ? { user, season } : null;
+}
+
+/**
+ * Every unfilled spot of this season across Volunteer lists and event jobs, soonest first: not started as of `asOf`, not removed,
+ * its event not canceled, archived, over or Mentors-only. `window` "twoWeeks" keeps spots starting within 14 days of `asOf`;
+ * "upcoming" has no end. At most 100 spots (`more` is true when others were left out); `openCount` is the open places in the
+ * spots returned. A spot that follows its event uses the event's times. Names only; no volunteers are listed.
+ */
+export const openSpots = query({
+  args: { asOf: v.number(), window: v.union(v.literal("twoWeeks"), v.literal("upcoming")) },
+  returns: v.object({ spots: v.array(openSpot), openCount: v.number(), more: v.boolean() }),
+  handler: async (ctx, args) => {
+    const user = await requireVolunteerStaff(ctx);
+    const season = await activeSeason(ctx);
+    const { spots, more } = await collectOpenSpots(ctx, season, volunteerNow(args.asOf, season, user), args.window, OPEN_SPOTS_LIMIT);
+    return { spots, openCount: openPlaces(spots), more };
+  },
+});
+
+/** The open places and spots starting in the next 14 days, for the Coach and Travel Lead Home card. null (not an error) for anyone else. */
+export const openSpotsSummary = query({
+  args: { asOf: v.number() }, returns: v.union(v.null(), v.object({ openCount: v.number(), spotCount: v.number() })),
+  handler: async (ctx, args) => {
+    const staff = await staffSeasonOrNull(ctx);
+    if (!staff) return null;
+    const { spots } = await collectOpenSpots(ctx, staff.season, volunteerNow(args.asOf, staff.season, staff.user), "twoWeeks", OPEN_SPOTS_SUMMARY_LIMIT);
+    return { openCount: openPlaces(spots), spotCount: spots.length };
+  },
+});
+
+/** Volunteers filled and needed (all live spots of the event's live jobs) for up to 100 events, only those with a job. [] for anyone but a Coach or Travel Lead. */
+export const eventCounts = query({
+  args: { eventIds: v.array(v.id("events")) }, returns: v.array(v.object({ eventId: v.id("events"), filled: v.number(), capacity: v.number() })),
+  handler: async (ctx, args) => {
+    const staff = await staffSeasonOrNull(ctx);
+    if (!staff) return [];
+    if (args.eventIds.length > EVENT_COUNTS_MAX_EVENTS) throw new ConvexError(`Ask for at most ${EVENT_COUNTS_MAX_EVENTS} events at a time.`);
+    return await eventVolunteerCounts(ctx, staff.season, args.eventIds);
   },
 });
 

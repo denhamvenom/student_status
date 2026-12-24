@@ -1,11 +1,12 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import rateLimiter from "@convex-dev/rate-limiter/test";
 import { createTest as convexTest } from "../testUtils";
 import { api } from "./_generated/api";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
+afterEach(() => { vi.useRealTimers(); });
 
 async function fixture() {
   const t = convexTest(schema, modules); rateLimiter.register(t);
@@ -39,21 +40,24 @@ describe("server boundaries", () => {
   it("shows role-appropriate setup and permission next steps only for confirmed events", async () => {
     const f = await fixture();
     await f.coach.mutation(api.permissions.setSigningPaused,{paused:false});
-    await f.t.run(ctx => ctx.db.patch(f.ids.event, {permissionRequired: true}));
-    const initialParent = await f.parent.query(api.app.studentDashboard, {studentId: f.ids.student});
-    expect(initialParent.todos.map(item => item.label)).toContain("Finish health information");
-    expect(initialParent.todos.some(item => item.eventId === f.ids.event)).toBe(false);
-    const initialStudent = await f.student.query(api.app.studentDashboard, {studentId: f.ids.student});
-    expect(initialStudent.todos).toEqual(expect.arrayContaining([expect.objectContaining({eventId: null, responsible: "student", href: "/setup", blocked: false}), expect.objectContaining({eventId: null, responsible: "parent", href: null, blocked: true}), expect.objectContaining({eventId: null, eventName: "FIRST registration and Consent & Release"})]));
+    // Home's "What's left" (studentHome) replaced the old studentDashboard to-dos. Pin the event to the day Home looks at.
+    const DAY = "2026-10-27", START = Date.parse("2026-11-07T14:00:00Z");
+    await f.t.run(ctx => ctx.db.patch(f.ids.event, {permissionRequired: true, startsAt: START, endsAt: START + 4 * 3_600_000}));
+    const parentLeft = async () => (await f.parent.query(api.studentHome.parentSummary, {studentId: f.ids.student, asOfDay: DAY, asOf: START - 1})).whatsLeft;
+    const studentLeft = async () => (await f.student.query(api.studentHome.summary, {asOfDay: DAY})).whatsLeft;
+    const initialParent = await parentLeft();
+    expect(initialParent.map(item => item.kind)).toContain("healthProfile");
+    expect(initialParent.some(item => item.eventId === f.ids.event)).toBe(false);
+    const initialStudent = await studentLeft();
+    expect(initialStudent).toEqual(expect.arrayContaining([expect.objectContaining({kind: "studentSetup", eventId: null, owner: "student", href: "/setup"}), expect.objectContaining({kind: "healthProfile", eventId: null, owner: "parent", href: null}), expect.objectContaining({kind: "firstRegistration", eventId: null})]));
     await f.t.run(ctx => ctx.db.patch(f.ids.student, {profileCompletedAt: 1, shirtSize: "M", consentProfileV2CompletedAt: 2, consentProfileV2ConfirmedBy: f.ids.parent, consentProfileV2: {grade:"11",dateOfBirth:"2010-01-01",guardian:{name:"Fictional Parent",relationship:"Parent",phone:"555-0100",email:"parent@example.org"},emergency:{name:"Fictional Emergency",relationship:"Family",phone:"555-0101"},allergies:{state:"none",entries:[]},prescriptions:{state:"none",entries:[]},insurance:{state:"unavailable",provider:null,policy:null},physician:{state:"unavailable",name:null,phone:null}} }));
     await f.coach.mutation(api.firstRegistration.verify, {studentId:f.ids.student,expectedRevision:0,teamAccepted:true,consentRelease:true});
-    expect((await f.parent.query(api.app.studentDashboard, {studentId: f.ids.student})).todos).toHaveLength(0);
+    expect(await parentLeft()).toHaveLength(0);
     await f.coach.mutation(api.participation.setParticipation, {eventId: f.ids.event, studentId: f.ids.student, status: "confirmed"});
-    const parent = await f.parent.query(api.app.studentDashboard, {studentId: f.ids.student});
-    const permission = parent.todos.find(item => item.eventId === f.ids.event && item.label.includes("Permission"));
-    expect(permission).toMatchObject({href: null, responsible: "coach", blocked: true});
-    const student = await f.student.query(api.app.studentDashboard, {studentId: f.ids.student});
-    expect(student.todos.find(item => item.eventId === f.ids.event && item.label.includes("parent or legal guardian"))).toMatchObject({href: null, responsible: "parent", blocked: true});
+    const permission = (await parentLeft()).find(item => item.eventId === f.ids.event && item.kind.startsWith("permission"));
+    expect(permission).toMatchObject({kind: "permissionForm", owner: "parent"});
+    const student = (await studentLeft()).find(item => item.eventId === f.ids.event && item.kind.startsWith("permission"));
+    expect(student).toMatchObject({kind: "permissionForm", owner: "parent", href: null});
     const readiness = await f.coach.query(api.app.eventReadiness, {eventId: f.ids.event});
     expect(readiness.students[0].permissionStatus).toBe("missing");
   });
@@ -144,6 +148,9 @@ describe("server boundaries", () => {
   });
 
   it("applies the shared per-account code limit to team join requests", async () => {
+    // Attempts are counted in windows that start at a random offset, so the clock must not move between them.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-19T12:00:00Z"));
     const f = await fixture();
     const authJoiner = await f.t.run(ctx => ctx.db.insert("users", { email: "limited@example.org", name: "Limited" }));
     const joiner = f.t.withIdentity({ subject: `${authJoiner}|sessionA` });
@@ -248,10 +255,44 @@ describe('Batch 4 workflow summaries and confirmation checks', () => {
       await ctx.db.insert('participants', {eventId:f.ids.event,studentId:f.ids.student,status:'pending',createdAt:1,updatedAt:1});
       await ctx.db.insert('participants', {eventId:f.ids.event,studentId:f.ids.other,status:'waitlist',createdAt:2,updatedAt:2});
     });
-    expect(await f.coach.query(api.workflowSummaries.waitingSignups,{eventId:f.ids.event})).toEqual({count:1,more:false});
-    await expect(f.student.query(api.workflowSummaries.waitingSignups,{eventId:f.ids.event})).rejects.toThrow("Coach or Travel Lead");
+    const ask = {eventIds:[f.ids.event]};
+    expect(await f.coach.query(api.workflowSummaries.waitingSignupsForEvents,ask)).toEqual([{eventId:f.ids.event,count:1,more:false}]);
+    await expect(f.student.query(api.workflowSummaries.waitingSignupsForEvents,ask)).rejects.toThrow("Coach or Travel Lead");
     await f.t.run(ctx=>ctx.db.patch(f.ids.event,{archived:true}));
-    await expect(f.coach.query(api.workflowSummaries.waitingSignups,{eventId:f.ids.event})).rejects.toThrow("no longer active");
+    expect(await f.coach.query(api.workflowSummaries.waitingSignupsForEvents,ask)).toEqual([]);
+  });
+  it('waitingSignupsForEvents answers for every event in one request', async () => {
+    const f = await fixture();
+    // Events with 0, 2 and 101 pending sign-ups (over the cap), plus one archived event and one from another season.
+    const made = await f.t.run(async ctx => {
+      const { _id, _creationTime, ...base } = (await ctx.db.get(f.ids.event))!;
+      const clone = (extra: object) => ctx.db.insert('events', { ...base, ...extra } as typeof base);
+      const none = f.ids.event, some = await clone({ name: 'Some' }), over = await clone({ name: 'Over' }), archived = await clone({ name: 'Archived', archived: true });
+      const otherSeason = await ctx.db.insert('seasons', { name: 'Old', year: 2025, status: 'archived', startsAt: 0, permissionVersion: 'DRAFT-1', createdBy: (await ctx.db.query('appUsers').first())!._id });
+      const elsewhere = await clone({ name: 'Elsewhere', seasonId: otherSeason });
+      const pend = async (eventId: typeof none, count: number) => { for (let i = 0; i < count; i++) await ctx.db.insert('participants', { eventId, studentId: f.ids.student, status: 'pending', createdAt: i, updatedAt: i }); };
+      await pend(some, 2); await pend(over, 101);
+      await ctx.db.insert('participants', { eventId: none, studentId: f.ids.other, status: 'waitlist', createdAt: 1, updatedAt: 1 });
+      await pend(archived, 1); await pend(elsewhere, 1);
+      return { none, some, over, archived, elsewhere };
+    });
+    const batch = await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.none, made.some, made.over, made.archived, made.elsewhere, made.some] });
+    // Only events with someone waiting come back, once each; archived and other-season events are left out instead of failing
+    // the request, a waitlisted sign-up is not waiting, and the count stops at 100.
+    expect(batch).toEqual([{ eventId: made.some, count: 2, more: false }, { eventId: made.over, count: 100, more: true }]);
+    // A Travel Lead gets the same rows as the Coach; a plain Mentor and families are refused.
+    const leadAuth = await f.t.run(async ctx => {
+      const authUserId = await ctx.db.insert('users', { email: 'lead@example.org', name: 'Lead' });
+      await ctx.db.insert('appUsers', { authUserId, email: 'lead@example.org', name: 'Lead', role: 'mentor', travelLead: true, financialEdit: false, active: true });
+      return authUserId;
+    });
+    const lead = f.t.withIdentity({ subject: `${leadAuth}|session1` });
+    const ask = [made.none, made.some, made.over];
+    expect(await lead.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: ask })).toEqual(await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: ask }));
+    await expect(f.mentor.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.some] })).rejects.toThrow('Coach or Travel Lead');
+    await expect(f.student.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.some] })).rejects.toThrow('Coach or Travel Lead');
+    await expect(f.parent.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.some] })).rejects.toThrow('Coach or Travel Lead');
+    expect(await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [] })).toEqual([]);
   });
   it('distinguishes unconfirmed health entries without exposing them to a student', async () => {
     const f = await fixture();

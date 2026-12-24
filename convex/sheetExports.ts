@@ -4,6 +4,7 @@ import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { env, internalMutation, internalQuery, query, mutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { audit, isCoachOrTravelLead, requireRole, viewer } from "./lib/access";
+import { ensureStudentTotals } from "./lib/attendanceTotals";
 import { EVENT_DAYS_AHEAD, MAX_FILES_PER_RUN, eventKindApplies, eventQualifies, eventRefreshable, eventWindowEnds } from "./lib/sheetEvents";
 import { folderVisible, sheetFileKind, sheetFolder, type SheetFileKind, type SheetFolder } from "./lib/sheetKinds";
 import { readySheetKinds, sheetKind } from "./lib/sheetRegistry";
@@ -48,11 +49,17 @@ const EVENT_SCAN_LIMIT = 500;
  * Events of the season that get per-event spreadsheets now (see eventQualifies), soonest start first. Both archived and not archived events
  * are read: the end-of-event sweep archives an event the minute it ends, and its files keep updating for 7 days after that.
  */
-export async function qualifyingEvents(ctx: QueryCtx, seasonId: Id<"seasons">, now: number): Promise<Doc<"events">[]> {
+export async function qualifyingEvents(ctx: QueryCtx, seasonId: Id<"seasons">, now: number): Promise<{ events: Doc<"events">[]; cut: boolean }> {
   const { from, to } = eventWindowEnds(now);
   const rows: Doc<"events">[] = [];
-  for (const archived of [false, true]) rows.push(...await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", seasonId).eq("archived", archived).gte("endsAt", from).lte("endsAt", to)).take(EVENT_SCAN_LIMIT));
-  return rows.filter(event => eventQualifies(event, now)).sort((a, b) => a.startsAt - b.startsAt);
+  let cut = false;
+  for (const archived of [false, true]) {
+    // One row past the limit tells whether anything was left unread; the extra row is dropped (the rows come back soonest-ending first).
+    const read = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", seasonId).eq("archived", archived).gte("endsAt", from).lte("endsAt", to)).take(EVENT_SCAN_LIMIT + 1);
+    if (read.length > EVENT_SCAN_LIMIT) cut = true;
+    rows.push(...read.slice(0, EVENT_SCAN_LIMIT));
+  }
+  return { events: rows.filter(event => eventQualifies(event, now)).sort((a, b) => a.startsAt - b.startsAt), cut };
 }
 
 /** Most events read by the one-time refresh of past events (a season holds far fewer; repeating meetings are read and dropped). */
@@ -102,13 +109,19 @@ export async function planRefresh(ctx: QueryCtx, seasonId: Id<"seasons">, now: n
 /**
  * Every file a run writes: ready team kinds, then each ready event kind that applies (the Travel emergency file only for events with travel,
  * an overnight stay or a permission form) for every qualifying event, soonest first. At most MAX_FILES_PER_RUN; the rest (the events
- * furthest away) are counted as skipped so the card can say so. Kinds with `ready: false` are never listed.
+ * furthest away) are counted as skipped so the card can say so. `eventsCut` is true when more events were in the window than one update
+ * reads (EVENT_SCAN_LIMIT per archived value), so some were not even counted; the card says so too. Kinds with `ready: false` are never listed.
  */
-export async function planRun(ctx: QueryCtx, seasonId: Id<"seasons">, now: number): Promise<{ pending: RunItem[]; skipped: number }> {
+export async function planRun(ctx: QueryCtx, seasonId: Id<"seasons">, now: number): Promise<{ pending: RunItem[]; skipped: number; eventsCut: boolean }> {
   const items: RunItem[] = readySheetKinds("team").map(definition => definition.kind);
   const eventKinds = readySheetKinds("event");
-  if (eventKinds.length) for (const event of await qualifyingEvents(ctx, seasonId, now)) for (const definition of eventKinds) if (eventKindApplies(definition.kind, event)) items.push({ kind: definition.kind, eventId: event._id });
-  return { pending: items.slice(0, MAX_FILES_PER_RUN), skipped: Math.max(0, items.length - MAX_FILES_PER_RUN) };
+  let eventsCut = false;
+  if (eventKinds.length) {
+    const found = await qualifyingEvents(ctx, seasonId, now);
+    eventsCut = found.cut;
+    for (const event of found.events) for (const definition of eventKinds) if (eventKindApplies(definition.kind, event)) items.push({ kind: definition.kind, eventId: event._id });
+  }
+  return { pending: items.slice(0, MAX_FILES_PER_RUN), skipped: Math.max(0, items.length - MAX_FILES_PER_RUN), eventsCut };
 }
 
 /** Starts a run unless one is in progress (its lease has not expired). An expired lease is taken over. */
@@ -123,13 +136,16 @@ async function beginRun(ctx: MutationCtx, trigger: "schedule" | "button" | "serv
     if (latest.leaseExpiresAt > now) return { status: "alreadyUpdating" };
     await ctx.db.patch(latest._id, { state: "partial", finishedAt: now });
   } else if (trigger === "schedule" && latest?.trigger === "schedule" && now - latest.startedAt < 50 * 60_000) return { status: "skipped" };
+  // The Attendance file's per-student hours fill themselves (and are re-checked weekly) from here. This update does not wait for them.
+  if (trigger === "schedule") await ensureStudentTotals(ctx);
   // A refresh of past events plans its own batch of event files; every other run plans the team files and the events in the window.
   const planned = refresh === undefined ? await planRun(ctx, season._id, now) : await planRefresh(ctx, season._id, now, refresh);
   const { pending } = planned;
   const skipped = "skipped" in planned ? planned.skipped : 0;
+  const eventsCut = "eventsCut" in planned && planned.eventsCut;
   const runId = await ctx.db.insert("sheetExportRuns", {
     seasonId: season._id, trigger, requestedBy, startedAt: now, leaseExpiresAt: now + LEASE_MS, pending, total: pending.length, done: 0, failed: 0,
-    ...(skipped ? { skipped } : {}), ...("nextOffset" in planned ? { pastEvents: { nextOffset: planned.nextOffset, ...(planned.make.length ? { makeFor: planned.make } : {}) } } : {}), state: pending.length ? "running" : "done", ...(pending.length ? {} : { finishedAt: now }),
+    ...(skipped ? { skipped } : {}), ...(eventsCut ? { eventsCut } : {}), ...("nextOffset" in planned ? { pastEvents: { nextOffset: planned.nextOffset, ...(planned.make.length ? { makeFor: planned.make } : {}) } } : {}), state: pending.length ? "running" : "done", ...(pending.length ? {} : { finishedAt: now }),
   });
   if (pending.length) await ctx.scheduler.runAfter(0, internal.sheetExportActions.runOne, { runId });
   return { status: "started", runId, ...("ignored" in planned ? { ignored: planned.ignored } : {}) };
@@ -432,8 +448,6 @@ type FileStatus = Infer<typeof fileStatus>;
 
 /** Most events the card lists (current events first, then the most recent frozen ones). */
 const EVENTS_LISTED = 60;
-/** Most stored files read per event kind for the card. */
-const EVENT_FILES_READ = 200;
 
 const recreatedNote = (file: Doc<"sheetExportFiles"> | null) => (file?.recreatedAt ? (file.recreatedWhy === "moved" ? "This spreadsheet was no longer in its folder, so Venom Status made a new one there. The old one is still in Google Drive." : "This spreadsheet was missing in Google Drive, so Venom Status made it again.") : null);
 
@@ -455,9 +469,9 @@ export const status = query({
     canUpdate: v.boolean(), canSetUp: v.boolean(), enabled: v.boolean(), connected: v.boolean(),
     serviceAccountEmail: v.union(v.string(), v.null()), credentialsReady: v.boolean(),
     folders: v.union(v.null(), v.object({ general: v.string(), money: v.string(), health: v.string(), events: v.union(v.string(), v.null()) })),
-    run: v.union(v.null(), v.object({ state: v.union(v.literal("running"), v.literal("done"), v.literal("partial"), v.literal("stopped")), total: v.number(), finished: v.number(), skipped: v.number(), leaseExpiresAt: v.number() })),
+    run: v.union(v.null(), v.object({ state: v.union(v.literal("running"), v.literal("done"), v.literal("partial"), v.literal("stopped")), total: v.number(), finished: v.number(), skipped: v.number(), eventsCut: v.boolean(), leaseExpiresAt: v.number() })),
     archive: v.union(v.null(), v.object({ label: v.string(), state: v.union(v.literal("done"), v.literal("partial"), v.literal("skipped")) })),
-    lastSuccessAt: v.union(v.number(), v.null()), lastTriedAt: v.union(v.number(), v.null()), files: v.array(fileStatus), events: v.array(eventStatus),
+    lastSuccessAt: v.union(v.number(), v.null()), lastTriedAt: v.union(v.number(), v.null()), files: v.array(fileStatus), events: v.array(eventStatus), eventsMore: v.boolean(),
   }),
   handler: async ctx => {
     const actor = await viewer(ctx);
@@ -476,6 +490,8 @@ export const status = query({
     });
     const files: FileStatus[] = [];
     const events: Infer<typeof eventStatus>[] = [];
+    // True when the events list leaves some events out (more than the card lists, or more than one update reads).
+    let eventsMore = false;
     if (season) {
       for (const definition of readySheetKinds("team").filter(item => folderVisible(item.folder, actor))) {
         const found = await ctx.db.query("sheetExportFiles").withIndex("by_seasonId_and_kind_and_eventId", q => q.eq("seasonId", season._id).eq("kind", definition.kind).eq("eventId", undefined)).first();
@@ -484,16 +500,38 @@ export const status = query({
       }
       const eventKinds = readySheetKinds("event").filter(item => folderVisible(item.folder, actor));
       if (eventKinds.length) {
-        const current = await qualifyingEvents(ctx, season._id, now);
+        const found = await qualifyingEvents(ctx, season._id, now);
+        // Current events come first and fill the card (soonest first), so only those shown need their files read.
+        const current = found.events.slice(0, EVENTS_LISTED);
+        eventsMore = found.cut || found.events.length > EVENTS_LISTED;
         const docs = new Map<Id<"events">, Doc<"events"> | null>(current.map(event => [event._id, event]));
         const stored = new Map<SheetFileKind, Map<Id<"events">, Doc<"sheetExportFiles">>>();
+        const room = EVENTS_LISTED - current.length;
+        const frozenIds = new Set<Id<"events">>();
+        // Every qualifying event counts as current, shown or not, so a later one is never mistaken for a finished event.
+        const currentIds = new Set(found.events.map(event => event._id));
         for (const definition of eventKinds) {
-          const rows = await ctx.db.query("sheetExportFiles").withIndex("by_seasonId_and_kind_and_eventId", q => q.eq("seasonId", season._id).eq("kind", definition.kind).gt("eventId", undefined)).take(EVENT_FILES_READ);
-          stored.set(definition.kind, new Map(rows.filter(file => file.eventId !== undefined && !file.archivedAt).map(file => [file.eventId!, file] as const)));
+          const byEvent = new Map<Id<"events">, Doc<"sheetExportFiles">>();
+          for (const event of current) {
+            const file = await ctx.db.query("sheetExportFiles").withIndex("by_seasonId_and_kind_and_eventId", q => q.eq("seasonId", season._id).eq("kind", definition.kind).eq("eventId", event._id)).first();
+            if (file && !file.archivedAt) byEvent.set(event._id, file);
+          }
+          // Finished events fill what is left, most recently updated first. The newest rows also hold the current events' files, so read past them; one extra row tells whether more exist.
+          // This read runs even when no room is left (60 or more current events), so finished events with files still set `eventsMore`.
+          const limit = Math.max(0, room) + currentIds.size;
+          const rows = await ctx.db.query("sheetExportFiles").withIndex("by_seasonId_and_kind_and_updatedAt", q => q.eq("seasonId", season._id).eq("kind", definition.kind)).order("desc").take(limit + 1);
+          // A full read may hide more finished events behind archived or other rows it cannot list, so say more may be left.
+          if (rows.length > limit) eventsMore = true;
+          for (const file of rows) if (file.eventId !== undefined && !file.archivedAt && !currentIds.has(file.eventId)) { byEvent.set(file.eventId, file); frozenIds.add(file.eventId); }
+          stored.set(definition.kind, byEvent);
         }
-        const ids = new Set<Id<"events">>([...current.map(event => event._id), ...[...stored.values()].flatMap(byEvent => [...byEvent.keys()])]);
+        // Keep the most recent finished events that fit; the others are not listed.
+        const frozen: { id: Id<"events">; startsAt: number }[] = [];
+        for (const eventId of frozenIds) { const event = await ctx.db.get(eventId); docs.set(eventId, event); frozen.push({ id: eventId, startsAt: event?.startsAt ?? 0 }); }
+        frozen.sort((a, b) => b.startsAt - a.startsAt || a.id.localeCompare(b.id));
+        if (frozen.length > room) eventsMore = true;
+        const ids = new Set<Id<"events">>([...current.map(event => event._id), ...frozen.slice(0, Math.max(0, room)).map(item => item.id)]);
         for (const eventId of ids) {
-          if (!docs.has(eventId)) docs.set(eventId, await ctx.db.get(eventId));
           const event = docs.get(eventId) ?? null;
           const isCurrent = !!event && eventQualifies(event, now);
           const eventFiles: FileStatus[] = [];
@@ -515,9 +553,9 @@ export const status = query({
       canUpdate: true, canSetUp, enabled: exportEnabled(), connected: !!settings,
       serviceAccountEmail: canSetUp ? env.GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL ?? null : null, credentialsReady: credentialsConfigured(),
       folders: canSetUp && settings ? { general: settings.generalFolderId, money: settings.moneyFolderId, health: settings.healthFolderId, events: settings.eventsFolderId ?? null } : null,
-      run: latest ? { state: latest.state, total: latest.total, finished: latest.done + latest.failed, skipped: latest.skipped ?? 0, leaseExpiresAt: latest.leaseExpiresAt } : null,
+      run: latest ? { state: latest.state, total: latest.total, finished: latest.done + latest.failed, skipped: latest.skipped ?? 0, eventsCut: latest.eventsCut ?? false, leaseExpiresAt: latest.leaseExpiresAt } : null,
       archive: archiveStatus(lastArchive, canSetUp),
-      lastSuccessAt: lastDone?.finishedAt ?? null, lastTriedAt: latest?.finishedAt ?? null, files, events: events.slice(0, EVENTS_LISTED),
+      lastSuccessAt: lastDone?.finishedAt ?? null, lastTriedAt: latest?.finishedAt ?? null, files, events: events.slice(0, EVENTS_LISTED), eventsMore,
     };
   },
 });

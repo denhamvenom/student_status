@@ -1,15 +1,16 @@
-// Streaming MP4/MOV check for phone-uploaded video (IMPLEMENTATION.md 6.3 rule 3, 6.6 Videos, A-Mc).
+// Streaming MP4/MOV check for video from a phone upload or a team Drive copy (IMPLEMENTATION.md 6.6 Videos).
 //
 // It reads an object as a stream, once, in order. Per chunk it counts the bytes, feeds the hash and walks the top-level boxes.
-// Only the boxes it has to read (ftyp, moov, uuid, meta, udta) are kept in memory, each under a fixed cap. Everything else (mdat) is skipped.
+// Only ftyp and moov are kept in memory, each under a fixed cap. Everything else (mdat, and metadata boxes such as uuid, meta and udta) is skipped.
 // It never buffers the file. The byte count is its own, not the declared size and not HEAD's, so it stops above the cap whatever
 // anyone declared. Pure: no I/O, no clock reads except through the injected `expired` check, and no runtime-specific hash.
+// Location data is not looked for and never refuses a file (owner decision, Dec 23, 2026).
 
 export type Hasher = { update(chunk: Uint8Array): void; digestHex(): string };
 
 export type VideoVerdict =
   | { ok: true; bytes: number; sha256: string; durationMs: number | null }
-  | { ok: false; code: "bad_header" | "location_found" | "too_large"; bytes: number };
+  | { ok: false; code: "bad_header" | "too_large"; bytes: number };
 
 export type VideoCheckOptions = {
   mimeType: "video/mp4" | "video/quicktime";
@@ -32,26 +33,12 @@ export class VideoCheckTimeout extends Error {
 // Fixed caps. A real phone video has a moov box of a few hundred KB; anything near these is not one.
 const MAX_FTYP = 4 * 1024;
 const MAX_MOOV = 32 * 1024 * 1024;
-const MAX_SMALL_BOX = 2 * 1024 * 1024; // top-level uuid, meta and udta (XMP packets, location atoms)
 const MAX_TOP_LEVEL_BOXES = 20_000;
 const MAX_WALK_DEPTH = 8;
-/** Boxes visited and bytes scanned over the whole file, not per box, so a crafted file cannot multiply the work (L3). */
+/** Boxes visited over the whole file, not per box, so many moov boxes cannot multiply the work (L3). */
 const MAX_WALK_BOXES = 100_000;
-const MAX_SCAN_BYTES = 96 * 1024 * 1024;
-
-const ascii = (text: string) => Uint8Array.from(text, ch => ch.charCodeAt(0) & 0xff);
-const utf16le = (text: string) => Uint8Array.from([...text].flatMap(ch => [ch.charCodeAt(0) & 0xff, 0]));
-const utf16be = (text: string) => Uint8Array.from([...text].flatMap(ch => [0, ch.charCodeAt(0) & 0xff]));
-/**
- * Text that means location, whatever the container. The QuickTime key prefix covers every `com.apple.quicktime.location.*` key. In XMP the exif
- * GPS fields are matched by their local names, so any prefix bound to the exif namespace is caught, and in UTF-16 as well as ASCII and UTF-8
- * (an XMP packet may be written in either UTF-16 byte order).
- */
-const LOCATION_TEXT = ["com.apple.quicktime.location.", "exif:GPS", "GPSLatitude", "GPSLongitude"];
-const MARKERS: Uint8Array[] = LOCATION_TEXT.flatMap(text => [ascii(text), utf16le(text), utf16be(text)]);
-const MARKER_FIRST_BYTES = new Map<number, Uint8Array[]>();
-for (const marker of MARKERS) MARKER_FIRST_BYTES.set(marker[0], [...(MARKER_FIRST_BYTES.get(marker[0]) ?? []), marker]);
-const CONTAINERS = new Set(["moov", "trak", "mdia", "minf", "udta", "meta", "ilst", "edts", "dinf"]);
+/** The boxes inside moov that make up the movie's structure. Metadata (udta, meta) and the sample tables are not read. */
+const CONTAINERS = new Set(["trak", "mdia", "minf", "edts", "dinf"]);
 
 const fourCC = (bytes: Uint8Array, at: number) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
 const u32 = (bytes: Uint8Array, at: number) => ((bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0;
@@ -59,20 +46,6 @@ const u32 = (bytes: Uint8Array, at: number) => ((bytes[at] << 24) | (bytes[at + 
 function u64(bytes: Uint8Array, at: number): number | null {
   const high = u32(bytes, at), low = u32(bytes, at + 4);
   return high > 0x1fffff ? null : high * 0x100000000 + low;
-}
-
-/** One pass over `bytes` for any of the location texts above. */
-function containsLocationText(bytes: Uint8Array): boolean {
-  for (let i = 0; i < bytes.length; i++) {
-    const candidates = MARKER_FIRST_BYTES.get(bytes[i]);
-    if (!candidates) continue;
-    outer: for (const marker of candidates) {
-      if (i + marker.length > bytes.length) continue;
-      for (let j = 1; j < marker.length; j++) if (bytes[i + j] !== marker[j]) continue outer;
-      return true;
-    }
-  }
-  return false;
 }
 
 type Header = { size: number; headerLength: number; type: string };
@@ -94,57 +67,32 @@ function readHeader(bytes: Uint8Array, at: number, end: number): Header | null {
   return { size, headerLength, type: fourCC(bytes, at + 4) };
 }
 
-type Findings = { location: boolean; malformed: boolean; durationMs: number | null };
-const freshFindings = (): Findings => ({ location: false, malformed: false, durationMs: null });
-/** Shared by every walk of one file: the visit budget, whether it ran out, and the regions already walked in the box being read. */
-type WalkContext = { budget: { left: number; exhausted: boolean }; seen: Set<string> };
+type Movie = { hasHeader: boolean; durationMs: number | null };
 
-/**
- * Looks for location atoms in one captured box payload. Bounded in depth and, over the whole file, in boxes visited. The location texts are
- * looked for once per captured box before the walk (containsLocationText), so the walk reads structure only and never rescans bytes.
- */
-function walk(bytes: Uint8Array, start: number, end: number, depth: number, found: Findings, ctx: WalkContext): void {
-  const region = `${start}:${end}`;
-  if (ctx.seen.has(region)) return; // the same bytes read the same way: nothing new to find
-  ctx.seen.add(region);
+/** Walks the structure of one moov payload for its header (mvhd) and the duration. False when a box is broken or the visit budget ran out. */
+function walk(bytes: Uint8Array, start: number, end: number, depth: number, movie: Movie, budget: { left: number }): boolean {
   let at = start;
-  while (at + 8 <= end && !found.location) {
-    if (--ctx.budget.left < 0) { ctx.budget.exhausted = true; found.malformed = true; return; }
+  while (at + 8 <= end) {
+    if (--budget.left < 0) return false;
     const header = readHeader(bytes, at, end);
-    if (!header) { found.malformed = true; return; }
+    if (!header) return false;
     const payload = at + header.headerLength, next = at + header.size;
-    switch (header.type) {
-      case "©xyz": // the ©xyz location atom
-      case "loci": // 3GPP location
-        found.location = true;
-        return;
-      case "mvhd": {
-        const version = bytes[payload];
-        if (version === 0 && payload + 20 <= next) {
-          const scale = u32(bytes, payload + 12), duration = u32(bytes, payload + 16);
-          if (scale > 0) found.durationMs = Math.round((duration / scale) * 1000);
-        } else if (version === 1 && payload + 32 <= next) {
-          const scale = u32(bytes, payload + 20), duration = u64(bytes, payload + 24);
-          if (scale > 0 && duration !== null) found.durationMs = Math.round((duration / scale) * 1000);
-        }
-        break;
+    if (header.type === "mvhd") {
+      movie.hasHeader = true;
+      const version = bytes[payload];
+      if (version === 0 && payload + 20 <= next) {
+        const scale = u32(bytes, payload + 12), duration = u32(bytes, payload + 16);
+        if (scale > 0) movie.durationMs = Math.round((duration / scale) * 1000);
+      } else if (version === 1 && payload + 32 <= next) {
+        const scale = u32(bytes, payload + 20), duration = u64(bytes, payload + 24);
+        if (scale > 0 && duration !== null) movie.durationMs = Math.round((duration / scale) * 1000);
       }
-      case "meta":
-        // ISO files put a 4-byte version and flags first, QuickTime files often do not. Walk both ways; a bad guess only makes one walk end early.
-        if (depth < MAX_WALK_DEPTH) {
-          for (const childStart of [payload + 4, payload]) {
-            const scratch = freshFindings();
-            walk(bytes, childStart, next, depth + 1, scratch, ctx);
-            if (scratch.location) { found.location = true; return; }
-          }
-        }
-        break;
-      default:
-        if (CONTAINERS.has(header.type) && depth < MAX_WALK_DEPTH) walk(bytes, payload, next, depth + 1, found, ctx);
-        break;
+    } else if (CONTAINERS.has(header.type) && depth < MAX_WALK_DEPTH && !walk(bytes, payload, next, depth + 1, movie, budget)) {
+      return false;
     }
     at = next;
   }
+  return true;
 }
 
 function join(parts: Uint8Array[], length: number): Uint8Array {
@@ -156,7 +104,7 @@ function join(parts: Uint8Array[], length: number): Uint8Array {
 
 /** Top-level box reader that survives chunk boundaries. */
 class BoxScanner {
-  failure: "bad_header" | "location_found" | null = null;
+  failure: "bad_header" | null = null;
   durationMs: number | null = null;
   private offset = 0; // bytes consumed so far
   private boxes = 0;
@@ -165,8 +113,7 @@ class BoxScanner {
   private sawFtyp = false;
   private sawMoov = false;
   private brand = "";
-  private readonly budget = { left: MAX_WALK_BOXES, exhausted: false };
-  private scanLeft = MAX_SCAN_BYTES;
+  private readonly budget = { left: MAX_WALK_BOXES };
 
   constructor(private readonly mimeType: VideoCheckOptions["mimeType"]) {}
 
@@ -211,7 +158,7 @@ class BoxScanner {
       this.header = [];
       if (++this.boxes > MAX_TOP_LEVEL_BOXES) { this.failure = "bad_header"; return at; }
       if (this.offset === headerLength && type !== "ftyp") { this.failure = "bad_header"; return at; } // magic: the file must start with ftyp
-      const limit = type === "ftyp" ? MAX_FTYP : type === "moov" ? MAX_MOOV : type === "uuid" || type === "meta" || type === "udta" ? MAX_SMALL_BOX : 0;
+      const limit = type === "ftyp" ? MAX_FTYP : type === "moov" ? MAX_MOOV : 0; // 0: skipped, not kept
       const payload = size - headerLength;
       if (limit > 0 && payload > limit) { this.failure = "bad_header"; return at; }
       this.current = { type, remaining: payload, capture: limit > 0 ? [] : null, captured: 0 };
@@ -221,61 +168,26 @@ class BoxScanner {
     return at;
   }
 
-  /** A captured box: its location texts are looked for once, then its children are walked (`childOffsets` says where they may start). */
-  private scanBox(bytes: Uint8Array, childOffsets: number[], depth: number): Findings | null {
-    this.scanLeft -= bytes.length;
-    if (this.scanLeft < 0) { this.failure = "bad_header"; return null; }
-    const found = freshFindings();
-    if (containsLocationText(bytes)) { found.location = true; return found; }
-    const ctx: WalkContext = { budget: this.budget, seen: new Set() };
-    for (const start of childOffsets) {
-      const attempt = freshFindings();
-      walk(bytes, start, bytes.length, depth, attempt, ctx);
-      if (attempt.location) { found.location = true; return found; }
-      if (childOffsets.length === 1) { found.malformed = attempt.malformed; found.durationMs = attempt.durationMs; }
-    }
-    if (this.budget.exhausted) { this.failure = "bad_header"; return null; } // ran out of budget: part of the file was never read
-    return found;
-  }
-
   private finishBox(): void {
     const box = this.current;
     this.current = null;
     if (!box || !box.capture) return;
     const bytes = join(box.capture, box.captured);
-    switch (box.type) {
-      case "ftyp":
-        this.sawFtyp = true;
-        this.brand = bytes.length >= 4 ? fourCC(bytes, 0) : "";
-        if (this.mimeType === "video/mp4" && this.brand === "qt  ") this.failure = "bad_header"; // a QuickTime file sent as MP4
-        break;
-      case "moov": {
-        this.sawMoov = true;
-        const found = this.scanBox(bytes, [0], 0);
-        if (!found) break;
-        if (found.location) this.failure = "location_found";
-        else if (found.malformed) this.failure = "bad_header";
-        else this.durationMs = found.durationMs;
-        break;
-      }
-      case "uuid": {
-        const found = this.scanBox(bytes, [], 1);
-        if (found?.location) this.failure = "location_found";
-        break;
-      }
-      case "udta": // a top-level user-data box holds child atoms (©xyz, loci) directly, like the one inside moov
-      case "meta": { // a top-level meta may or may not start with version and flags
-        const found = this.scanBox(bytes, box.type === "udta" ? [0] : [4, 0], 1);
-        if (found?.location) this.failure = "location_found";
-        break;
-      }
-      default:
-        break;
+    if (box.type === "ftyp") {
+      this.sawFtyp = true;
+      this.brand = bytes.length >= 4 ? fourCC(bytes, 0) : "";
+      if (this.mimeType === "video/mp4" && this.brand === "qt  ") this.failure = "bad_header"; // a QuickTime file sent as MP4
+    } else {
+      this.sawMoov = true;
+      const movie: Movie = { hasHeader: false, durationMs: null };
+      // Every playable MP4 and MOV has an mvhd, so a moov without one (empty, or zeros) is damaged.
+      if (walk(bytes, 0, bytes.length, 0, movie, this.budget) && movie.hasHeader) this.durationMs = movie.durationMs;
+      else this.failure = "bad_header";
     }
   }
 
   /** The verdict at the end of the stream. */
-  finish(): "bad_header" | "location_found" | null {
+  finish(): "bad_header" | null {
     if (this.failure) return this.failure;
     // Cut off in the middle of a box, or a few stray bytes at the end.
     if (this.header.length > 0) return "bad_header";

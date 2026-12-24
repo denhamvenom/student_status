@@ -2,12 +2,13 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx } from "./_generated/server";
-import { boundCalendar, calendarError, configured, eventUrl, googleDetails, MEDIA_MARKER, notifySeriesRepresentative, token, validCalendarEventId, writeEnabled } from "./eventCalendar";
+import { scheduleEventArchive } from "./eventArchive";
+import { boundCalendar, calendarError, configured, eventUrl, googleDetails, googleFetch, MEDIA_MARKER, notifySeriesRepresentative, token, validCalendarEventId, writeEnabled } from "./eventCalendar";
 import { chicagoDate, chicagoMidnight } from "./lib/calendarDates";
 import { toGoogleRecurrence } from "./lib/rrule";
 import { TEAM_TIME_ZONE, zonedWallTimeToUtc } from "../shared/chicago-time";
 import { addDays, firstOccurrence } from "./lib/seriesRecurrence";
-import { chicagoLocalDateTime, createOccurrence, GENERATE_BATCH, isOccurrence, masterIdForSeries, ruleOf, sameRecurrence, seriesAudienceStudentIds, todayKey, truncateRecurrence, windowEndKey } from "./lib/seriesGenerate";
+import { canMoveSeries, chicagoLocalDateTime, createOccurrence, GENERATE_BATCH, isOccurrence, masterIdForSeries, ruleOf, sameRecurrence, seriesAudienceStudentIds, todayKey, truncateRecurrence, windowEndKey } from "./lib/seriesGenerate";
 
 /**
  * Google Calendar side of recurring meetings: one app series = one Google recurring master (RRULE) whose instances are
@@ -43,7 +44,7 @@ export async function listInstances(auth: string, masterId: string, timeMin: num
   let pageToken: string | undefined;
   for (let page = 0; page < 4; page++) {
     if (pageToken) url.searchParams.set("pageToken", pageToken);
-    const response = await fetch(url, { headers: { authorization: auth } });
+    const response = await googleFetch(url, { headers: { authorization: auth } });
     if (!response.ok) return { error: calendarError(response.status) };
     const body: unknown = await response.json();
     if (!body || typeof body !== "object" || !("items" in body) || !Array.isArray(body.items)) return { error: "Team Calendar sent meetings that couldn't be read. Try again." };
@@ -88,7 +89,7 @@ export const markSeries = internalMutation({
     const series = await ctx.db.get(args.seriesId);
     if (!series) return null;
     // A Coach-visible review state is never silently overwritten back to active by a background job.
-    const status = args.status && !(series.status === "cancelled" || series.status === "ended") ? { status: args.status } : {};
+    const status = args.status && !(series.status === "cancelled" || series.status === "ended") && canMoveSeries(series.status, args.status) ? { status: args.status } : {};
     await ctx.db.patch(series._id, { ...status, ...(args.calendarSyncState ? { calendarSyncState: args.calendarSyncState } : {}), ...(args.error !== undefined ? { calendarError: args.error ?? undefined } : {}), ...(args.etag !== undefined ? { calendarEtag: args.etag } : {}), ...(args.recurrence ? { calendarRecurrence: args.recurrence } : {}), ...(args.providerUpdatedAt !== undefined ? { calendarProviderUpdatedAt: args.providerUpdatedAt } : {}) });
     return null;
   },
@@ -211,6 +212,7 @@ export const linkInstances = internalMutation({
         } else {
           // A Google exception already exists for this meeting: keep Google's copy and treat the row as an override.
           await ctx.db.patch(row._id, { ...fields, startsAt: item.startsAt, endsAt: item.endsAt, name: item.title, ...(row.onsite ? {} : { destination: item.location }), seriesDetached: true });
+          if (row.endsAt !== item.endsAt) await scheduleEventArchive(ctx, row._id);
         }
         continue;
       }
@@ -227,7 +229,7 @@ export const linkInstances = internalMutation({
         await ctx.db.patch(fresh._id, linkFields(fresh, series, item));
       }
     }
-    await ctx.db.patch(series._id, { ...(drift ? { status: "needsReview" as const, calendarError: drift } : {}), generatedThrough: Math.max(series.generatedThrough ?? 0, chicagoMidnight(args.toKey)) });
+    await ctx.db.patch(series._id, { ...(drift && canMoveSeries(series.status, "needsReview") ? { status: "needsReview" as const, calendarError: drift } : {}), generatedThrough: Math.max(series.generatedThrough ?? 0, chicagoMidnight(args.toKey)) });
     await seriesNotice(ctx, noticed);
     return { more: false };
   },
@@ -283,9 +285,9 @@ export async function createMasterNow(ctx: ActionCtx, seriesId: Id<"eventSeries"
     const auth = `Bearer ${await token(true)}`;
     const id = await masterIdForSeries(seriesId);
     let raw: unknown;
-    const response = await fetch(eventUrl(), { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify({ id, summary: snap.name, location: snap.destination, start: { dateTime: snap.firstStartLocal, timeZone: TEAM_TIME_ZONE }, end: { dateTime: snap.firstEndLocal, timeZone: TEAM_TIME_ZONE }, recurrence: snap.recurrence, extendedProperties: { private: { studentStatusSeriesId: seriesId } } }) });
+    const response = await googleFetch(eventUrl(), { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify({ id, summary: snap.name, location: snap.destination, start: { dateTime: snap.firstStartLocal, timeZone: TEAM_TIME_ZONE }, end: { dateTime: snap.firstEndLocal, timeZone: TEAM_TIME_ZONE }, recurrence: snap.recurrence, extendedProperties: { private: { studentStatusSeriesId: seriesId } } }) });
     if (response.status === 409) {
-      const existing = await fetch(eventUrl(id), { headers: { authorization: auth } });
+      const existing = await googleFetch(eventUrl(id), { headers: { authorization: auth } });
       if (!existing.ok) return await fail(calendarError(existing.status));
       raw = await existing.json();
       if (privateSeriesId(raw) !== seriesId) return await fail("This Calendar entry is connected to a different series. Contact a Coach.", true);
@@ -311,7 +313,7 @@ export async function truncateMasterNow(ctx: ActionCtx, seriesId: Id<"eventSerie
   if (!await boundCalendar(ctx)) return await fail(unboundMessage, true);
   try {
     const auth = `Bearer ${await token(true)}`;
-    const current = await fetch(eventUrl(snap.masterId), { headers: { authorization: auth } });
+    const current = await googleFetch(eventUrl(snap.masterId), { headers: { authorization: auth } });
     if (current.status === 404 || current.status === 410) { await ctx.runMutation(internal.eventSeriesCalendar.markSeries, { seriesId, calendarSyncState: "synced", error: null }); return true; }
     if (!current.ok) return await fail(calendarError(current.status));
     const raw: unknown = await current.json();
@@ -329,13 +331,13 @@ export async function truncateMasterNow(ctx: ActionCtx, seriesId: Id<"eventSerie
     // Never write without the master's etag: an empty if-match would overwrite a concurrent Calendar edit. Retryable.
     if (!detail.etag) return await fail("Team Calendar didn't return the latest copy of this series. Try again.");
     if (deleteMaster) {
-      const deleted = await fetch(eventUrl(snap.masterId), { method: "DELETE", headers: { authorization: auth, "if-match": detail.etag } });
+      const deleted = await googleFetch(eventUrl(snap.masterId), { method: "DELETE", headers: { authorization: auth, "if-match": detail.etag } });
       if (!deleted.ok && deleted.status !== 410) return await fail(calendarError(deleted.status), deleted.status === 412);
       await ctx.runMutation(internal.eventSeriesCalendar.markSeries, { seriesId, calendarSyncState: "synced", error: null });
       return true;
     }
     if (!recurrence) throw new Error("The series has no repeat rule to end.");
-    const patched = await fetch(eventUrl(snap.masterId), { method: "PATCH", headers: { authorization: auth, "content-type": "application/json", "if-match": detail.etag }, body: JSON.stringify({ recurrence }) });
+    const patched = await googleFetch(eventUrl(snap.masterId), { method: "PATCH", headers: { authorization: auth, "content-type": "application/json", "if-match": detail.etag }, body: JSON.stringify({ recurrence }) });
     if (!patched.ok) return await fail(calendarError(patched.status), patched.status === 412);
     const latest = googleDetails(await patched.json());
     await ctx.runMutation(internal.eventSeriesCalendar.markSeries, { seriesId, calendarSyncState: "synced", error: null, etag: latest.etag, recurrence, providerUpdatedAt: latest.updatedAt });
@@ -406,7 +408,7 @@ export const extendAndReconcile = internalAction({
     const review = (error: string) => ctx.runMutation(internal.eventSeriesCalendar.markSeries, { seriesId: args.seriesId, status: "needsReview", error });
     try {
       const auth = `Bearer ${await token(false)}`;
-      const response = await fetch(eventUrl(snap.masterId), { headers: { authorization: auth } });
+      const response = await googleFetch(eventUrl(snap.masterId), { headers: { authorization: auth } });
       if (response.status === 404 || response.status === 410) { await review("This series was deleted in Team Calendar. Review the series."); return null; }
       if (!response.ok) { await ctx.runMutation(internal.eventSeriesCalendar.markSeries, { seriesId: args.seriesId, error: calendarError(response.status) }); return null; }
       const raw: unknown = await response.json();

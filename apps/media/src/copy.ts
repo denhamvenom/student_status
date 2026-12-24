@@ -70,6 +70,50 @@ export const empty = {
   media: "No media",
 } as const;
 
+/** The Media library: the team Drive folder's photos and videos (convex/media/library.ts). Refusals of Check now are the server's own words. */
+export const mediaLibrary = {
+  drive: "Team Shared Drive",
+  openDrive: "Open Shared Drive",
+  newTab: " (opens in a new tab)",
+  justNow: "just now",
+  minutesAgo: (count: number) => `${count} min ago`,
+  hoursAgo: (count: number) => `${count} hr ago`,
+  daysAgo: (count: number) => (count === 1 ? "1 day ago" : `${count} days ago`),
+  checkNow: "Check now",
+  updating: "Updating the library…",
+  checkFailed: "The library couldn’t be updated. Check your connection and choose Check now again.",
+  searchLabel: "Search media",
+  searchPlaceholder: "Search…",
+  folders: "Folders",
+  allMedia: "All media",
+  topFolder: "Not in a folder",
+  listLabel: "Photos and videos",
+  video: "Video",
+  shown: (count: number) => (count === 1 ? "1 file shown" : `${count} files shown`),
+  showMore: "Show more media",
+  noMatches: "No matches",
+  noMatchesNote: "Try another word or folder.",
+  showAll: "Show all media",
+  emptyNote: "Photos and videos added to the team Shared Drive show up here by themselves, usually within 10 minutes.",
+  offTitle: "The team Drive isn’t connected",
+  offNote: "Photos and videos show up here once it’s connected. Ask a Coach if you need them now.",
+  offNoteAdmin: "Ask the person who set up Venom Media to connect it.",
+  notReadTitle: "The team Drive hasn’t been read yet",
+  notReadNote: "It happens by itself. Check back in 10 minutes.",
+  readingTitle: "Reading the team Drive…",
+  readingNote: "Files show up here as they’re found.",
+  readFailedTitle: "The team Drive couldn’t be read",
+  readFailedNote: "Venom Media tries again by itself. If this is still here in an hour, contact a Coach.",
+  readFailedNoteAdmin: "Choose Check now. If it fails again, ask the person who set up Venom Media.",
+  folderTitle: "The team Drive can’t be opened",
+  folderNote: "Venom Media can’t get into it right now. Contact a Coach.",
+  folderNoteAdmin: "Check that Venom Media can still view it in Google Drive, then choose Check now. If that doesn’t help, ask the person who set up Venom Media.",
+  updateFailed: "The last update didn’t finish, so new files may be missing. It tries again by itself; if this is still here tomorrow, contact a Coach.",
+  updateFailedAdmin: "The last update didn’t finish, so new files may be missing. It tries again by itself; if this is still here tomorrow, ask the person who set up Venom Media.",
+  stillReading: "Still reading the team Drive. More files are on the way.",
+  loadFailed: "Media library could not load. Try again. If it keeps happening, contact a Coach.",
+} as const;
+
 /** The one plain line under an empty screen that has somewhere to start, or that is not built yet. */
 export const emptyNote = {
   calendar: "Scheduled posts show here. Start with New post.",
@@ -81,6 +125,33 @@ export const settings = {
   name: "Name",
   level: "Level",
   signOut: "Sign out",
+} as const;
+
+const figure = (value: number) => value.toLocaleString("en-US");
+
+/** Settings, Admin only: how many pictures each person may save (convex/media/library.ts, `pictureLimits`). */
+export const pictureLimits = {
+  heading: "Saved picture limits",
+  intro: (perHour: number, megabytes: number) => `A saved picture is the finished picture someone makes for a post. Standard limits: ${figure(perHour)} pictures an hour and ${figure(megabytes)} MB a day.`,
+  coaches: "Coaches aren’t listed because they always have the standard limits.",
+  empty: "No one has been given Venom Media access yet.",
+  emptyNote: "A Coach gives access in Venom Status.",
+  loadFailed: "Saved picture limits could not load. Try again. If it keeps happening, contact a Coach.",
+  standard: "Standard",
+  own: (perHour: number, megabytes: number) => `${figure(perHour)} ${perHour === 1 ? "picture" : "pictures"} an hour, ${figure(megabytes)} MB a day`,
+  change: "Change",
+  changeFor: (name: string) => `Change limits for ${name}`,
+  dialogTitle: (name: string) => `Saved picture limits for ${name}`,
+  showMore: "Show more people",
+  perHour: "Pictures an hour",
+  perDay: "MB a day",
+  range: (min: number, max: number) => `From ${figure(min)} to ${figure(max)}`,
+  useStandard: "Use standard limits",
+  startsNow: "Saved changes start right away, and this person’s count starts over.",
+  missing: (min: number, max: number) => `Add a number from ${figure(min)} to ${figure(max)}.`,
+  invalid: (min: number, max: number) => `Use a whole number from ${figure(min)} to ${figure(max)}.`,
+  saved: (name: string) => `Limits saved for ${name}`,
+  saveFailed: "That didn’t save. Try again. If it keeps happening, contact a Coach.",
 } as const;
 
 export const backToReview = "Back to Review queue";

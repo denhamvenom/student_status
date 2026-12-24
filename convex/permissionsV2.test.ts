@@ -156,8 +156,8 @@ it("fails closed until real signing is explicitly bound to this non-development 
   vi.stubEnv("PERMISSION_REAL_SIGNING_CLOUD_URL", prod);
   const workspace = await f.parent.query(api.permissions.workspace, {studentId: f.ids.student});
   expect(workspace).toMatchObject({signingMode: "real", canSign: true});
-  const dashboard = await f.parent.query(api.app.studentDashboard, {studentId: f.ids.student});
-  expect(dashboard.todos).toEqual(expect.arrayContaining([expect.objectContaining({label: "Review and sign the permission form", href: "/forms"})]));
+  const home = await f.parent.query(api.studentHome.parentSummary, {studentId: f.ids.student, asOfDay: new Intl.DateTimeFormat("en-CA", {timeZone: "America/Chicago"}).format(new Date()), asOf: Date.now()});
+  expect(home.whatsLeft).toEqual(expect.arrayContaining([expect.objectContaining({kind: "permissionForm", owner: "parent", eventId: f.ids.event})]));
   const prepared = await f.parent.action(api.permissionsV2Pdf.prepare, {studentId: f.ids.student, eventIds: [f.ids.event]});
   expect(prepared.snapshot.synthetic).toBe(false);
   vi.stubEnv("PERMISSION_REAL_SIGNING_ENABLED", "false");

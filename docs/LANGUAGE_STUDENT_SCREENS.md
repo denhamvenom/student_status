@@ -27,7 +27,19 @@ Owner-approved October 26–27 for the redesigned Student Home. Strings live in 
 | Announcements page (Coach, Travel Lead) | Announcements; Pin up to five messages to Student Home. Students see the newest pin first.; New announcement; Edit announcement; Title (optional); Message; {n} of 500 characters; Show until (optional); Pin to Student Home; Pinned ({n} of 5); Not pinned ({n}); Pin; Unpin; Edit; Remove; Five announcements are already pinned. Unpin one first. | |
 | Season page (Coach) | Build hours target; Hours each Student aims to log at Build meetings from kickoff. Shown on Student Home.; No target set.; Current target: {n} hours.; Enter whole hours from 1 to 2000, or leave the box empty to clear the target. | |
 
-## Attendance page (October 27)
+## Events list and Home events window (December 18)
+
+Students and Parents (efficiency plan P1-5, owner decision D-11); Coaches and Travel Leads get the same paging and wording on their Events list (P2-10b); Mentors have no Events list. The Events list shows events starting in the next 60 days (and those under way) first, then more on request; Home reads the same 60 days plus every later one-off event (not repeating meetings). Strings live in `src/lib/live-copy.ts` (`events`) and `src/features/student-home/copy.ts` (`agenda.cut`).
+
+| Place | Words | Avoid |
+|---|---|---|
+| Events list, more events | Show more events (button); Loading more events… (status line) | Load more, Older events, Next page |
+| Events list, later events not loaded (above the button, every role; the empty-list line is not shown then) | Later events are not shown yet. | No events to show. (while later events are not loaded) |
+| Events list, more events failed | More events could not load. Reload the page and try again. | |
+| Events list, events missing (only when too many start at the same time, or a loaded page no longer fits its events after changes) | Some events could not be shown here. Reload the page, or ask a Coach for the full list. (Students and Parents) Staff: Some events could not be shown here. Reload the page. | Some events could not be shown because too many end at the same time (replaced December 18) |
+| Home, events missing (only when more than 200 events start in the next 60 days, or more than 100 one-off events come after that) | Home shows only some upcoming events. Open Events to see them all. | Home shows only some events in the next 60 days (replaced December 18) |
+
+
 
 Students and Parents. Strings live in `src/features/attendance/copy.ts`. The page has four tiles; each opens a list, newest first.
 

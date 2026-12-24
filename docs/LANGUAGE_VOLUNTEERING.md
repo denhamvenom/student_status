@@ -45,7 +45,7 @@ Generic text: the job's title, the day and the place only, never a person's name
 |---|---|---|
 | Help needed card | Help needed; The team needs a hand. Pick a job and the days that work for you.; Sign up to help; Sign up to help with {job title} (the button's accessible name); {n} spot open / {n} spots open; {n} week open / {n} weeks open; {n} day open / {n} days open; {n} time open / {n} times open (the count of what is open, by what the job offers); Show all {n} jobs; Show fewer | slot |
 | When it can't load | Help needed could not load. Try again. If it keeps happening, contact a Coach.; Try again (this card also shows, in place of the Help needed card, when the check of whether the account may volunteer fails) | |
-| Your volunteer spots | Your volunteer spots; Cancel my spot; You can cancel until {when}.; This event was canceled.; A Coach or Travel Lead added you.; Your volunteer spots could not load. Try again. If it keeps happening, contact a Coach. | My signups |
+| Your volunteer spots | Your volunteer spots; Cancel my spot; You can cancel until {when}. ({when} is "Sat, Jan 9 at 4:00 PM"; when the deadline is exactly midnight it says "the end of Fri, Jan 8", the day before, because "12:00 AM" reads like the end of a day but means its start. December 17.); This event was canceled.; A Coach or Travel Lead added you.; Your volunteer spots could not load. Try again. If it keeps happening, contact a Coach. | My signups |
 | Cancel dialog | Cancel {what}?; Keep my spot; Yes, cancel my spot; Canceling…; Canceled: {what}.; Your spot was not canceled. Try again. If it keeps happening, contact a Coach.; This spot is less than 48 hours away. To cancel, ask a Coach or Travel Lead. | |
 
 ### Parent sign-up steps

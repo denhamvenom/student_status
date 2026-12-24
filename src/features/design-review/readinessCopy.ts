@@ -16,6 +16,7 @@ export const readinessCopy = {
   transportation: 'Transportation',
   rooming: 'Rooming',
   noEvents: 'No upcoming events have anything to complete.',
+  moreNotListed: 'Not every event is listed here. This page shows up to 100 events: the soonest upcoming ones first, then the most recent past ones.',
   permissionFormsClosed: (count: number) => `Permission forms aren't open yet. ${count} ${count === 1 ? "student who still needs one isn't" : "students who still need one aren't"} marked ready, and the form isn't counted in the open items above.`,
   formsNotOpenSummary: 'Waiting for permission forms to open',
   noStudentsLabel: 'No students yet',

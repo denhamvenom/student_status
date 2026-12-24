@@ -31,6 +31,7 @@ Venom Status decides what the key may do. This program only passes requests alon
 | Student funds (`funds`) | `funds.balance`, `fundraisers.list` (with `search`), `fundraisers.get` (with `hideZero`), `fundraisers.teamLines` (team money lines and whether this connection added each) | `fundraisers.create`, `fundraisers.postTotals` (up to 100 students), `fundraisers.postTeamAmounts` (team money from sponsors, mentors or others: up to 20 lines, never a student's money), `fundraisers.removeTeamAmount` (takes back a team money line this same connection added, with a reason; follows the connection's own confirmation choice; a person's or another connection's line is refused) |
 | Health information (`health`) | `health.status`, `health.incomplete` (one call: name, studentId and "incomplete" only) | never |
 | Announcements (`announcements`) | `announcements.list` | `announcements.create`, `announcements.update` (title, message, audience, Show until; always asks first except under Approve in the assistant; there is no delete) |
+| Volunteering (`volunteering`) | `volunteering.openSpots` (spots still needing people, next 14 days by default, with `from` and `to`), `volunteering.signups` (one job by `jobId` or `search`: each spot with the Parents signed up and their students' names), `volunteering.family` (what one family signed up for, search by Parent or student name; names only, never phone numbers or emails) | none (see only) |
 | This connection's requests (no area needed) | `requests.list` (its own requests, waiting by default, newest first; never another key's) | none |
 
 **Times.** Every time in a result is Unix milliseconds, and also comes with a readable Central-time string beside it: `dueAt` and `dueAtLocal` ("Wed, Dec 9, 2026, 6:00 PM CST").
@@ -102,6 +103,8 @@ bun run typecheck
 ```
 
 This folder has its own `package.json`; it adds nothing to the app.
+
+After updating your copy of the repository, run `bun install` in `tools/assistant-mcp`, then restart the assistant.
 
 ## 3. Add it to Claude Code
 

@@ -3,7 +3,7 @@ import { gradeLabel, sortRoster } from './rosterSort'
 
 const row=(studentId:string,name:string,lastName:string,grade:string|null,subteam='Build')=>({studentId,name,lastName,grade,subteam})
 describe('whole-roster sorting',()=>{
-  it('brings a second-directory-page surname into the first visible page',()=>{
+  it('brings a surname from past the first 100 students into the first visible page',()=>{
     const first=Array.from({length:100},(_,index)=>row(`first-${index}`,`Student ${index} Zulu`,'Zulu','Senior'))
     const second=row('second','Zoe Alpha','Alpha','Freshman')
     expect(sortRoster([...first,second],'lastName','asc')[0].studentId).toBe('second')

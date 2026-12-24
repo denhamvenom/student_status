@@ -1,24 +1,32 @@
 # Handoff
 
-December 17, 2026 | main `bd8b3fd`
+December 24, 2026 | main (#175)
 
 ## Student Status
 
-- Since the November 11 usability audit ([#88 receipt](docs/releases/RELEASE_2026-11-10_USABILITY_AUDIT.md)) main gained: Team spreadsheets ([#92](docs/releases/RELEASE_2026-11-12_TEAM_SPREADSHEETS.md), [#93](docs/releases/RELEASE_2026-11-12_TEAM_SPREADSHEETS_ALL.md), event sheet [attendance](docs/releases/RELEASE_2026-11-29_EVENT_SHEET_ATTENDANCE.md) and [backfill](docs/releases/RELEASE_2026-11-29_EVENT_SHEET_BACKFILL.md)), [attendance report months](docs/releases/RELEASE_2026-11-19_ATTENDANCE_REPORT_MONTHS.md), [brand alignment](docs/releases/RELEASE_2026-11-30_BRAND_ALIGNMENT.md), [bulk adult invites](docs/releases/RELEASE_2026-12-01_BULK_ADULT_INVITES.md), event audience edit (#105) and the assistant agent, team money and Claude connector (#107-#109; no receipts, see DECISIONS.md), and the CI `check` workflow (#120).
-- Latest: Parent volunteer sign-ups, PR #123 (main `2d691bc`, deployed to production Convex amicable-eel-413 on 2026-12-16; 703 functions). [Receipt](docs/releases/RELEASE_2026-12-16_VOLUNTEER_SIGNUPS.md).
-- Receipts for #92, #93, #98, #100-#102 still say "prepared"; their code was on main for the December 15 production deploy (see the Media M1 and M4 receipts). Docs PRs #122 (team instructions, persona kit) and #124 merged December 17. Older releases: CHANGELOG.md and docs/releases/. Team Calendar meetings (PR #80, main `1e9768b`) has no receipt; its code reached production with the November 8, 2026 deploys from main. Behavior: docs/EVENT_CALENDAR_SYNC.md.
+- Latest: December 24, the Convex library (which the apps and their server are built on) updated from 1.46.0 to 1.48.0 (PR #175): no change in how the apps work; production Convex is deployed from main right after that merge and the result is recorded on PR #175.
+- December 23, library updates (#174, main `6474512`): build, publishing and code-checking tools and one backend helper library refreshed, the `shadcn` package removed; the three built apps did not change.
+- December 23, update message (#170, main `efdc892`; no Convex deploy needed): "A new version is ready" with Refresh after every release that changes the app. Checked on the live site; not tried on a real iPhone or Android phone. [Decisions](docs/DECISIONS.md#update-message-december-23-2026).
+- December 22, three small fixes (#165 to #167; production Convex deployed for #165 and #167; 789 functions): the Attendance spreadsheet keeps its last numbers when a meeting changes during a build, and the next update builds it; VenomTime and the attendance pages share limits of 100 clock-ins and 500 corrections per student and meeting; nine rate limit tests use a fixed date (test only).
+- Efficiency Phase 2a, PR #110, PRs #144 to #160, #162 and #163 (main `761c970`, deployed to production Convex amicable-eel-413 on December 20 and 22, 2026; 789 functions). [Receipt](docs/releases/RELEASE_2026-12-22_EFFICIENCY_PHASE2A.md).
+- Earlier: [state machine fixes](docs/releases/RELEASE_2026-12-19_STATE_MACHINES.md) (#95, #96) and [Efficiency Phase 1](docs/releases/RELEASE_2026-12-19_EFFICIENCY_PHASE1.md) (#130 to #138), both December 19; [volunteer sign-ups Phase 2](docs/releases/RELEASE_2026-12-17_VOLUNTEER_PHASE2.md) (#128), December 18; [volunteer sign-ups](docs/releases/RELEASE_2026-12-16_VOLUNTEER_SIGNUPS.md) (#123), December 16. Older releases, including team spreadsheets, brand alignment, bulk invites and the Claude connector: CHANGELOG.md and docs/releases/.
+- Receipts for #92, #93, #98, #100-#102 still say "prepared"; their code was on main for the December 15 production deploy (see the Media M1 and M4 receipts). #105 and #107-#109 have no receipts (see DECISIONS.md). Team Calendar meetings (PR #80, main `1e9768b`) has no receipt; its code reached production with the November 8, 2026 deploys from main. Behavior: docs/EVENT_CALENDAR_SYNC.md.
 
 ## Timeclock
 
+- December 23, VenomTime event limits and End event (#168, main `47ee8ab`; production Convex deployed the same day; 790 functions): at most 10 unscheduled events per person per Chicago day, no new ones once the month holds 100 VenomTime sessions, 18 hours at most for unscheduled and all-day events, and a Coach can end an open event early with the operator PIN. [Decisions](docs/DECISIONS.md#venomtime-event-limits-and-end-event-december-22-2026).
 - Clocking, PIN controls, automatic closing, fixed event roster and historical import are implemented; rollout reached 100% (shown as VenomTime since the brand alignment). Calendar checks run at 6 AM/3 PM Central plus manual refresh. Coaches, Mentors and Travel Leads sign in; Group clock-in asks for the PIN ([receipt](docs/releases/RELEASE_2026-11-08_TIMECLOCK_ACCESS_GROUP_PIN.md)). Group clock-in needs `TIMECLOCK_OPERATOR_PIN` on production (VERIFY; no receipt records it).
 
 ## Venom Media
 
-- M1-M4 merged and deployed December 15 (`apps/media`; [M4 receipt](docs/releases/RELEASE_2026-12-15_MEDIA_M4_DIRECTORY_TEMPLATES.md)). Plan, design and its own current HANDOFF are in the `venom-media` repo.
+- M1-M4 merged and deployed December 15 (`apps/media`; [M4 receipt](docs/releases/RELEASE_2026-12-15_MEDIA_M4_DIRECTORY_TEMPLATES.md)). M5, the Drive library, merged and deployed December 23 ([M5 receipt](docs/releases/RELEASE_2026-12-22_MEDIA_M5_DRIVE_LIBRARY.md)). Plan, design and its own current HANDOFF are in the `venom-media` repo.
 
 ## In progress
 
-- Active checkout: feature work happens in `wt-*` worktrees made from origin/main (docs/REPOSITORY.md); the shared `student-status-app` checkout is stale and is left alone. Open PRs: #95, #96 (state machines), #110 (Zeffy skip unlinked), #117 (Media M4a R2 storage). This docs refactor is PR #125 (branch `docs/agent-docs-refactor`; it supersedes #91 and #106, both closed).
+- Active checkout: feature work happens in `wt-*` worktrees made from origin/main (docs/REPOSITORY.md); the shared `student-status-app` checkout is stale and is left alone.
+- No feature PRs were open on December 23.
+- Two local worktrees hold unfinished work only as uncommitted files, nothing committed or pushed: `wt-coach-home` (branch `feat/coach-home`; a new Coach Home screen, last touched December 17) and `wt-roster-first` (branch `feat/roster-first-bulk`; verifying or sending back FIRST registration for several students at once, last touched November 13). Owner, December 23, 2026: keep both; finishing either needs the owner's go-ahead; do not remove the folders.
+- Score, baseline and decisions D-1 to D-11: [docs/EFFICIENCY.md](docs/EFFICIENCY.md), [docs/DECISIONS.md](docs/DECISIONS.md#efficiency-audit-and-phase-1-december-18-2026). Last score: 87.4% on December 24, after Phase 2a (baseline 79.1%).
 
 ## Owner decisions
 
@@ -32,9 +40,13 @@ December 17, 2026 | main `bd8b3fd`
 - Not confirmed (VERIFY): the first `eventSeries:tick` run and the Tuesday "Team Meeting" series import ([receipt](docs/releases/RELEASE_2026-11-04_EVENT_AUDIENCES.md)); Mentor Home indexes finished backfilling ([receipt](docs/releases/RELEASE_2026-11-07_MENTOR_HOME.md)).
 - App install and push have not been tried on a real iPhone or Android phone against production. [PWA receipt](docs/releases/RELEASE_2026-11-02_PWA_PUSH_NOTIFICATIONS.md)
 - Recalculate attendance (Coach-only) must run before kickoff (January 9, 2027) and after any kickoff change. [Backlog](docs/BACKLOG.md#product)
-- Real PDF signing stays deferred by the owner; backup/restore has not been proven; the history secret scan and dependency vulnerability inventory have not been done. [Backlog](docs/BACKLOG.md#securityrecovery)
+- Real PDF signing stays deferred by the owner; backup/restore has not been proven. [Backlog](docs/BACKLOG.md#securityrecovery)
 - Full-suite load timeouts (`feeBulk` and others) are an accepted known issue; never present targeted reruns as a clean suite. [Backlog](docs/BACKLOG.md#testing)
 
 ## Next
 
-- The owner picks the next work from docs/BACKLOG.md.
+- The owner checks the Zeffy review list (after #110 and #153).
+- PR #140 (Phase 1 removals) is merged and deployed. A copy of the app left open since before December 19 shows an error on Student Home, Readiness, attendance corrections or leave notices until it is reloaded.
+- Phase 2a removals (December 23, 2026, PR #173): the four deprecated functions are removed from the code. Production Convex is deployed from main right after this merge on December 23, 2026, and the result is recorded on PR #173. Reload any VenomTime screen open since December 20 or earlier. A Venom Status tab open since December 22 or earlier shows an error on Team roster (since December 20 or earlier, also on the staff Events list) until it is reloaded. Re-scored on December 24 with rubric v1.1: Venom Status 82.3, VenomTime 92.5, overall 87.4 ([score](docs/EFFICIENCY.md#re-score-2026-12-24-after-phase-2a)). [Receipt](docs/releases/RELEASE_2026-12-22_EFFICIENCY_PHASE2A.md#compatibility).
+- P2-4b (skip unchanged spreadsheets) is parked. Efficiency Phase 2b and Phases 3 to 5 are not approved.
+- The owner picks other work from docs/BACKLOG.md.

@@ -2,7 +2,7 @@ import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { audit, type AppUser } from "./access";
-import { newToken, tokenHash } from "./invitationIdentity";
+import { inviteTokenSecret, issueInviteToken, pendingTokenHash } from "./inviteToken";
 
 const RESEND_COOLDOWN_MS = 60 * 60_000;
 export const INVITATION_LIFETIME_MS = 7 * 86400000;
@@ -47,12 +47,15 @@ export type NewAdultInvitation = { email: string; name?: string; role: "coach" |
 /** Creates one invitation, replaces the open ones it supersedes, writes the audit entry and queues the email. Shared by the single form and the upload. */
 export async function createAdultInvitation(ctx: MutationCtx, actor: AppUser, input: NewAdultInvitation, prior: Doc<"adultInvitations">[], now: number, emailDelayMs = 0) {
   for (const row of prior) await ctx.db.patch(row._id, { status: "replaced" });
-  const token = newToken(); const hash = await tokenHash(token); const expiresAt = now + INVITATION_LIFETIME_MS;
+  const expiresAt = now + INVITATION_LIFETIME_MS;
   const grants = { role: input.role, travelLead: input.travelLead, financialEdit: input.financialEdit, healthExport: input.healthExport };
   const named = input.name ? { name: input.name } : {};
-  const invitationId = await ctx.db.insert("adultInvitations", { email: input.email, ...named, ...grants, tokenHash: hash, status: "pending", createdBy: actor._id, createdAt: now, expiresAt, emailStatus: "queued", emailQueuedAt: now, emailAttempt: 0 });
+  const invitationId = await ctx.db.insert("adultInvitations", { email: input.email, ...named, ...grants, tokenHash: pendingTokenHash(), status: "pending", createdBy: actor._id, createdAt: now, expiresAt, emailStatus: "queued", emailQueuedAt: now, emailAttempt: 0 });
+  // The derived link needs the row id, so the hash is written right after the insert (same transaction).
+  const { stored, job } = await issueInviteToken(inviteTokenSecret(), "adult", invitationId, now);
+  await ctx.db.patch(invitationId, stored);
   await audit(ctx, actor, "adultInvitations", invitationId, "create", null, { email: input.email, ...named, ...grants, expiresAt });
-  await ctx.scheduler.runAfter(emailDelayMs, internal.adultInviteEmail.send, { inviteId: invitationId, token, attempt: 1 });
-  await ctx.scheduler.runAfter(emailDelayMs + 20 * 60_000, internal.adultInviteEmail.markStalled, { inviteId: invitationId, hash });
+  await ctx.scheduler.runAfter(emailDelayMs, internal.adultInviteEmail.send, { inviteId: invitationId, ...job, attempt: 1 });
+  await ctx.scheduler.runAfter(emailDelayMs + 20 * 60_000, internal.adultInviteEmail.markStalled, { inviteId: invitationId, hash: stored.tokenHash });
   return { invitationId, expiresAt };
 }

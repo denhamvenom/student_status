@@ -135,7 +135,7 @@ export const addMentorInvites = mutation({
     const fresh = mentors.filter(id => !have.has(id));
     if (existing.length + fresh.length > MAX_MENTOR_INVITES) throw new ConvexError("An event can have up to 200 invited Mentors.");
     const createdAt = Date.now();
-    for (const mentorUserId of fresh) await ctx.db.insert("eventMentorInvites", { eventId: event._id, mentorUserId, source: "individual", status: "invited", invitedBy: user._id, createdAt });
+    for (const mentorUserId of fresh) await ctx.db.insert("eventMentorInvites", { eventId: event._id, mentorUserId, source: "individual", status: "invited", invitedBy: user._id, createdAt, eventEndsAt: event.endsAt });
     if (fresh.length) {
       await audit(ctx, user, "events", event._id, "addMentorInvites", null, { count: fresh.length });
       await notifyStaffInvited(ctx, { eventId: event._id, staffUserIds: fresh });

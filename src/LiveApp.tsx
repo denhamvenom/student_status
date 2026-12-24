@@ -12,6 +12,7 @@ import { StaffSetupGate } from './StaffSetupWizard'
 import { setupWizardCopy } from './lib/setup-wizard-copy'
 import { FirstInvitationSettings } from './FirstRegistration'
 import { PendingJoin } from './PendingJoin'
+import { AccountTurnedOff } from './AccountTurnedOff'
 import { BulkInvite } from './BulkInvite'
 import { WithdrawnEventFee } from './WithdrawnEventFee'
 import { eventDraftIssue } from './lib/new-event-validation'
@@ -122,11 +123,16 @@ import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import operationsStyles from './features/operations/Operations.module.css'
 import { EventOperations } from './features/operations/EventOperations'
 import { VolunteerListRoutes, isVolunteerListPath } from './features/volunteer/staff/VolunteerListPages'
+import { StaffWaitingSignups, waitingLine } from './features/events-list/waitingSignups'
+import { StaffEventCounts, VolunteerHomeCard } from './features/volunteer/staff/OpenSpotsViews'
+import { eventCountLine } from './features/volunteer/staff/openSpots'
 import { EventCalendarOperations } from './features/operations/EventCalendarOperations'
 import { CalendarSyncAlert } from './features/operations/CalendarSyncAlert'
 import { EventBadges, EventPageHeader } from './features/operations/EventPageHeader'
 import { costLabel, requiredMeaning } from './features/operations/event-page'
 import { EventListSections, EventTitleLink, MentorMeetingTag, viewEventLabel } from './features/events-list/EventListSections'
+import { useEventListRows } from './features/events-list/useEventListRows'
+import { EventsMore } from './features/events-list/EventsMore'
 import { RoomOperations } from './features/operations/RoomOperations'
 import { FinanceOperations } from './features/operations/FinanceOperations'
 import { DriversPage, EventTransport, IndependentTravel } from './Travel'
@@ -136,9 +142,8 @@ import { CoachParentAccess, ParentInvitationLanding, StudentParents } from './Pa
 type Student = { _id:string; secondarySubteam?:string|null; leadership?:boolean; fundraiserConnected?:boolean; profileRevision?:number; profileSetupRequired?:boolean; preferredName:string; legalName?:string; subteam:string; travelTeam?:boolean; active?:boolean; roomCategory?:string|null; email?:string; shirtSize?:string|null; allergies?:{state:string;text?:string}; medications?:{state:string;text?:string} }
 type Event = { _id:string; name:string; type:string; startsAt:number; endsAt:number; calendarAllDayStartDate?:string; calendarAllDayEndDate?:string; destination:string; onsite?:boolean; travel?:string; overnight?:boolean; roomingEnabled?:boolean; feeCents?:number; signupMode?:string; allowWithdrawal?:boolean; archived?:boolean; cancelled?:boolean; mediaSupportRequested?:boolean; enrollmentState?:"running"|"failed"|"complete"|"cancelled"; locationType?:string; seriesId?:string }
 type CalendarCandidate = { id:string; title:string; location:string; startsAt:number; endsAt:number; recurring:boolean; allDay:boolean }
-type Viewer = { availableRoles?:OperatingRole[]; operatingRole?:OperatingRole; roleSelectionRequired?:boolean; status:'signedOut'|'pending'|'active'; user:{id:string;name:string;email:string;role:'student'|'parent'|'coach'|'mentor';travelLead:boolean;financialEdit:boolean;theme:string}|null; students:Student[]; season:{_id?:string;name:string;year:number}|null }
+type Viewer = { availableRoles?:OperatingRole[]; operatingRole?:OperatingRole; roleSelectionRequired?:boolean; status:'signedOut'|'pending'|'inactive'|'active'; user:{id:string;name:string;email:string;role:'student'|'parent'|'coach'|'mentor';travelLead:boolean;financialEdit:boolean;theme:string}|null; students:Student[]; season:{_id?:string;name:string;year:number}|null }
 const qViewer=api.app.viewer
-const qDashboard=api.app.studentDashboard
 const qEvents=api.app.listEvents
 const qFinances=api.app.studentFinances
 const qProfile=api.app.studentProfile
@@ -167,9 +172,15 @@ function Box({title,children}:{title?:string;children:React.ReactNode}){return <
 function State({children}:{children:React.ReactNode}){return <div className="card"><p>{children}</p></div>}
 
 
-function Home({viewer,studentId}:{viewer:Viewer;studentId:string|null}){const r=role(viewer);if(r==='mentor')return <MentorHome name={viewer.user?.name??''} userId={viewer.user?.id??''} email={viewer.user?.email}/>;if(r==='coach'||r==='travelLead')return <>{r==='travelLead'&&viewer.user?.role!=='coach'&&<TravelLeadSchedule/>}{r==='coach'&&<AssistantRequestsNotice/>}<StaffHomeAnnouncements/><CalendarSyncAlert/><Roster viewer={viewer}/></>;if(!studentId)return <State>{liveCopy.states.noLinkedStudent}</State>;if(r==='student')return <><HomeInstallBanner role={r}/><StudentHome studentId={sid(studentId)} email={viewer.user?.email}/></>;const student=viewer.students.find(s=>s._id===studentId);return <><HomeInstallBanner role={r}/><p><Link className="button button-outline" to="/setup?edit=1">Edit profile</Link></p><ParentHome key={studentId} studentId={sid(studentId)} studentName={student?name(student):'Student'} email={viewer.user?.email}/></>}
+function Home({viewer,studentId}:{viewer:Viewer;studentId:string|null}){const r=role(viewer);if(r==='mentor')return <MentorHome name={viewer.user?.name??''} userId={viewer.user?.id??''} email={viewer.user?.email}/>;if(r==='coach'||r==='travelLead')return <>{r==='travelLead'&&viewer.user?.role!=='coach'&&<TravelLeadSchedule/>}{r==='coach'&&<AssistantRequestsNotice/>}<StaffHomeAnnouncements/><VolunteerHomeCard/><CalendarSyncAlert/><Roster viewer={viewer}/></>;if(!studentId)return <State>{liveCopy.states.noLinkedStudent}</State>;if(r==='student')return <><HomeInstallBanner role={r}/><StudentHome studentId={sid(studentId)} email={viewer.user?.email}/></>;const student=viewer.students.find(s=>s._id===studentId);return <><HomeInstallBanner role={r}/><p><Link className="button button-outline" to="/setup?edit=1">Edit profile</Link></p><ParentHome key={studentId} studentId={sid(studentId)} studentName={student?name(student):'Student'} email={viewer.user?.email}/></>}
 const eventSectionTitle:Record<EventType,string>={Competition:liveCopy.events.competitions,Outreach:liveCopy.events.outreach,Team:eventCopy.types.team,Fundraiser:liveCopy.events.fundraisers}
-function EventList({viewer,studentId}:{viewer:Viewer;studentId:string|null}){const location=useLocation();const restoredFocus=useRef(false);const listed=useQuery(qEvents,{});useEffect(()=>{if(listed&&location.pathname==='/events'&&location.state?.focusNewEvent&&!restoredFocus.current){document.getElementById('new-event-link')?.focus();restoredFocus.current=true}},[listed,location.pathname,location.state]);const dashboard=useQuery(qDashboard,studentId&&(viewer.user?.role==='student'||viewer.user?.role==='parent')?{studentId:sid(studentId)}:'skip');const rows=listed?.map(row=>({...row,participation:dashboard?.events.find(item=>item.event._id===row.event._id)?.participation??row.participation}));if(!rows||(studentId&&(viewer.user?.role==='student'||viewer.user?.role==='parent')&&dashboard===undefined))return <State>{liveCopy.states.loadingEvents}</State>;return <><Heading title={liveCopy.events.title} description={liveCopy.events.description}/>{(viewer.user?.role==='coach'||viewer.user?.travelLead)&&<p className="action-row"><Link id="new-event-link" className="button button-primary" to="/events/new">{liveCopy.events.newEvent}</Link><TeamMeetingButton isCoach={viewer.user?.role==='coach'} seasonYear={viewer.season?.year??null}/><Link className="button button-outline" to="/events/archive">Past events</Link>{viewer.user?.role==='coach'&&<EventsMoreMenu/>}</p>}<EventListSections rows={rows} types={eventTypeOrder} sectionTitle={type=>eventSectionTitle[type as EventType]} renderSeriesExtras={x=><><EventBadges event={x.event}/><MentorMeetingTag createdBy={'createdBy' in x?x.createdBy:null}/></>} renderCard={x=><Box key={x.event._id}><span className="eyebrow">{eventTypeLabel(x.event.type)}</span><h3><EventTitleLink eventId={x.event._id} name={x.event.name}/></h3><EventBadges event={x.event}/><MentorMeetingTag createdBy={'createdBy' in x?x.createdBy:null}/>{'cancelled' in x.event&&x.event.cancelled&&<span className="badge badge-open">Canceled</span>}<p>{eventSchedule(x.event)}</p><p className="muted">{eventLocation(x.event)}{'travel' in x.event && x.event.travel && hasTravel(x.event) ? <> · {transportationLabel(x.event.travel)}</> : null}</p>{(viewer.user?.role==='student'||viewer.user?.role==='parent')&&<p><span className="badge badge-pending">{participation(x.participation)}</span></p>}{(viewer.user?.role==='coach'||viewer.user?.travelLead)&&<WaitingSignups eventId={x.event._id}/>}<Link className="button button-outline" to={`/events/${x.event._id}`} aria-label={viewEventLabel(liveCopy.events.viewEvent,x.event.name)}>{liveCopy.events.viewEvent}</Link></Box>}/></>}
+/*
+ * Students and Parents read their list page by page (app.familyEventsPage: the next 60 days first, then "Show more events"), with
+ * each row's signup, so the list no longer loads app.studentDashboard. Coaches and Travel Leads read the same pages from
+ * app.staffEventsPage (Mentors have no Events list). If the first page fails (a backend from before the page queries), the list falls back to app.listEvents;
+ * Parents' rows then show no signup status.
+ */
+function EventList({viewer,studentId,staffCounts=true}:{viewer:Viewer;studentId:string|null;staffCounts?:boolean}){const location=useLocation();const restoredFocus=useRef(false);const family=viewer.user?.role==='student'||viewer.user?.role==='parent';const{pages,rows}=useEventListRows(viewer.user?.role,viewer.user?.role==='parent'&&studentId?sid(studentId):null);const loaded=rows!==undefined;useEffect(()=>{if(loaded&&location.pathname==='/events'&&location.state?.focusNewEvent&&!restoredFocus.current){document.getElementById('new-event-link')?.focus();restoredFocus.current=true}},[loaded,location.pathname,location.state]);const showSignup=family&&(pages.state==='ready'||viewer.user?.role==='student');if(!rows)return <State>{liveCopy.states.loadingEvents}</State>;return <><Heading title={liveCopy.events.title} description={liveCopy.events.description}/>{(viewer.user?.role==='coach'||viewer.user?.travelLead)&&<p className="action-row"><Link id="new-event-link" className="button button-primary" to="/events/new">{liveCopy.events.newEvent}</Link><TeamMeetingButton isCoach={viewer.user?.role==='coach'} seasonYear={viewer.season?.year??null}/><Link className="button button-outline" to="/events/archive">Past events</Link>{viewer.user?.role==='coach'&&<EventsMoreMenu/>}</p>}<StaffEventCounts enabled={staffCounts&&(viewer.user?.role==='coach'||!!viewer.user?.travelLead)} eventIds={rows.filter(row=>!('cancelled' in row.event&&row.event.cancelled)).map(row=>row.event._id)}>{counts=><StaffWaitingSignups enabled={staffCounts&&(viewer.user?.role==='coach'||!!viewer.user?.travelLead)} eventIds={rows.map(row=>row.event._id)}>{waiting=><EventListSections rows={rows} moreToLoad={pages.state==='ready'&&(pages.more||pages.moreFailed)} types={eventTypeOrder} sectionTitle={type=>eventSectionTitle[type as EventType]} renderSeriesExtras={x=><><EventBadges event={x.event}/><MentorMeetingTag createdBy={'createdBy' in x?x.createdBy:null}/></>} renderCard={x=><Box key={x.event._id}><span className="eyebrow">{eventTypeLabel(x.event.type)}</span><h3><EventTitleLink eventId={x.event._id} name={x.event.name}/></h3><EventBadges event={x.event}/><MentorMeetingTag createdBy={'createdBy' in x?x.createdBy:null}/>{'cancelled' in x.event&&x.event.cancelled&&<span className="badge badge-open">Canceled</span>}<p>{eventSchedule(x.event)}</p><p className="muted">{eventLocation(x.event)}{'travel' in x.event && x.event.travel && hasTravel(x.event) ? <> · {transportationLabel(x.event.travel)}</> : null}</p>{showSignup&&<p><span className="badge badge-pending">{participation(x.participation)}</span></p>}{waitingLine(waiting.get(x.event._id))&&<p>{waitingLine(waiting.get(x.event._id))}</p>}{(viewer.user?.role==='coach'||viewer.user?.travelLead)&&eventCountLine(counts,x.event._id)&&<p>{eventCountLine(counts,x.event._id)}</p>}<Link className="button button-outline" to={`/events/${x.event._id}`} aria-label={viewEventLabel(liveCopy.events.viewEvent,x.event.name)}>{liveCopy.events.viewEvent}</Link></Box>}/>}</StaffWaitingSignups>}</StaffEventCounts>{pages.state==='ready'&&<EventsMore pages={pages} staff={!family}/>}</>}
 function EventPage({eventId,viewer,studentId}:{eventId:string;viewer:Viewer;studentId:string|null}){
   const args={eventId:eid(eventId),...(studentId?{studentId:sid(studentId)}:{})};const detail=useQuery(qEventDetail,args)
   if(detail===undefined)return <State>{liveCopy.states.loadingEvent}</State>
@@ -322,7 +333,6 @@ function AdminFinance({viewer}:{viewer:Viewer}) {
   </>
 }
 function MoneyTools({viewer}:{viewer:Viewer}) {const canEdit=viewer.user?.role==='coach'||!!viewer.user?.financialEdit;return <><Heading title="Money tools" description="Manage fees and their due dates, match earlier fees, import payments and review exports and changes."/><Link to="/finances">← Money</Link>{!canEdit&&<p className="muted">{liveCopy.financeAdmin.viewOnlyNotice}</p>}{viewer.user?.role==='coach'&&<><FundraiserLinkSettings/><ZeffySync/></>}<FeeAdministration isCoach={viewer.user?.role==='coach'} canSetDueDates={viewer.user?.role==='coach'||(!!viewer.user?.travelLead&&!!viewer.user?.financialEdit)}/>{canEdit&&<PaymentAdministration mode="bulk"/>}<FinanceExport/><CoachFinanceChanges/></>}
-function WaitingSignups({eventId}:{eventId:Id<'events'>}) {const data=useQuery(api.workflowSummaries.waitingSignups,{eventId});return data&&data.count>0?<p>{data.count}{data.more?'+':''} waiting</p>:null}
 function CorrectionNotice(){const data=useQuery(api.workflowSummaries.profileCorrections,{});return data&&data.count>0?<p><Link to="/adults">{data.count}{data.more?'+':''} profile corrections waiting</Link></p>:null}
 function ProfileEditor({studentId,student}:{studentId:string;student:Student}){
   const update=useMutation(mUpdateProfile)
@@ -466,7 +476,7 @@ const allReviewRows:ReviewRow[]=[
 ];
 const reviewRows=mentor?allReviewRows.filter(row=>mentorReviewKeys.has(row.key)).map(row=>row.key==='type'?{...row,value:mentorHomeCopy.wizard.typeNote}:row.key==='calendar'?{...row,value:mentorOnCalendar?mentorHomeCopy.wizard.onCalendar:mentorHomeCopy.wizard.offCalendar}:row):allReviewRows;
 const leave=()=>mentor?(location.key!=='default'?navigate(-1):navigate('/')):navigate('/events',{state:{focusNewEvent:true}}),requestCancel=()=>{if(busy)return;if(dirty)setConfirmDiscard(true);else leave()};
-return <>{mentor?<MentorHome name={viewer.user?.name??''} userId={viewer.user?.id??''} email={viewer.user?.email}/>:<EventList viewer={viewer} studentId={studentId}/>}<Dialog open disablePointerDismissal onOpenChange={(open,details)=>{/* Only Escape or Cancel closes the wizard. A stray focus-out when /events/new is opened directly must not send the Coach to the events list. */if(!open&&(details.reason==='escape-key'||details.reason==='close-press'))requestCancel()}}><DialogPortal><DialogOverlay className={newEventStyles.overlay}/><DialogPrimitive.Popup className={newEventStyles.panel}>
+return <>{mentor?<MentorHome name={viewer.user?.name??''} userId={viewer.user?.id??''} email={viewer.user?.email}/>:<EventList viewer={viewer} studentId={studentId} staffCounts={false}/>}<Dialog open disablePointerDismissal onOpenChange={(open,details)=>{/* Only Escape or Cancel closes the wizard. A stray focus-out when /events/new is opened directly must not send the Coach to the events list. */if(!open&&(details.reason==='escape-key'||details.reason==='close-press'))requestCancel()}}><DialogPortal><DialogOverlay className={newEventStyles.overlay}/><DialogPrimitive.Popup className={newEventStyles.panel}>
     <div className={newEventStyles.stepHeader}>
       <span className={newEventStyles.stepCount}>{optionalExtras?newEventWizardCopy.optionalStep(stepTotal):eventCopy.stepCount(countPosition + 1, stepTotal)}</span>
       <DialogTitle id="new-event-step">{labels[step]}</DialogTitle>
@@ -517,10 +527,13 @@ export default function LiveApp(){
   const location=useLocation()
   const {setTheme}=useTheme()
   useEffect(()=>{if(viewer?.user?.theme)setTheme(viewer.user.theme)},[viewer?.user?.theme,setTheme])
-  if(location.pathname==='/invite-adult')return <AdultInvitationLanding viewer={viewer}/>
-  if(location.pathname==='/invite-parent')return <ParentInvitationLanding viewer={viewer}/>
+  // The invitation pages only know signed-out, pending and active; a turned-off account is treated as pending there, as before.
+  const landingViewer=viewer?{...viewer,status:viewer.status==='inactive'?'pending' as const:viewer.status}:viewer
+  if(location.pathname==='/invite-adult')return <AdultInvitationLanding viewer={landingViewer}/>
+  if(location.pathname==='/invite-parent')return <ParentInvitationLanding viewer={landingViewer}/>
   if(!viewer)return <div className="signin-content"><State>{liveCopy.states.connecting}</State></div>
   if(viewer.status==='signedOut')return <SignIn/>
+  if(viewer.status==='inactive')return <AccountTurnedOff/>
   if(viewer.status==='pending')return <PendingJoin/>
   return <RoleSession key={viewer.user?.id} viewer={viewer}/>
 }

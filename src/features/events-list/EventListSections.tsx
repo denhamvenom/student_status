@@ -38,9 +38,11 @@ export function CanceledBadge() {
  * The Events list by date: "This week", "Coming up" (the next four weeks) and "Later", soonest first, canceled events
  * behind a toggle, and each repeating series as one card ("Every Tuesday · next: …") that expands to its meetings.
  * Staff can narrow it by type. `renderCard` draws a single event's card.
+ *
+ * `moreToLoad`: later events are not loaded, so staff keep every type chip and the list does not say there are no events.
  */
-export function EventListSections<R extends Row>({ rows, types, sectionTitle, renderCard, renderSeriesExtras }: {
-  rows: readonly R[]; types: readonly string[]; sectionTitle: (type: string) => string
+export function EventListSections<R extends Row>({ rows, types, sectionTitle, renderCard, renderSeriesExtras, moreToLoad = false }: {
+  rows: readonly R[]; types: readonly string[]; sectionTitle: (type: string) => string; moreToLoad?: boolean
   renderCard: (row: R) => ReactNode; renderSeriesExtras: (next: R) => ReactNode
 }) {
   const viewer = useQuery(api.app.viewer, {}) as { user?: { role?: string } | null } | undefined
@@ -50,7 +52,8 @@ export function EventListSections<R extends Row>({ rows, types, sectionTitle, re
   const [showCanceled, setShowCanceled] = useState(false)
   const [typeFilter, setTypeFilter] = useState<string | null>(null)
   const [now] = useState(Date.now)
-  const present = types.filter(type => rows.some(row => row.event.type === type))
+  // The chosen chip stays, so it can always be unchosen.
+  const chips = types.filter(type => moreToLoad || type === typeFilter || rows.some(row => row.event.type === type))
   const filtered = rows.filter(row => types.includes(row.event.type) && (!staff || typeFilter === null || row.event.type === typeFilter))
   const canceled = canceledCount(filtered)
   const sections = eventListSections(eventListItems(filtered, { showCanceled, now }), now)
@@ -75,11 +78,11 @@ export function EventListSections<R extends Row>({ rows, types, sectionTitle, re
   }
 
   return <>
-    {staff && present.length > 1 && <div className={styles.chips} role="group" aria-label={copy.filterLabel}>
-      {typeFilterOptions(present, sectionTitle).map(option => <Button key={option.value ?? 'all'} type="button" variant="outline" size="sm" aria-pressed={typeFilter === option.value} onClick={() => setTypeFilter(option.value)}>{option.label}</Button>)}
+    {staff && (chips.length > 1 || typeFilter !== null) && <div className={styles.chips} role="group" aria-label={copy.filterLabel}>
+      {typeFilterOptions(chips, sectionTitle).map(option => <Button key={option.value ?? 'all'} type="button" variant="outline" size="sm" aria-pressed={typeFilter === option.value} onClick={() => setTypeFilter(option.value)}>{option.label}</Button>)}
     </div>}
     {(canceled > 0 || showCanceled) && <div className={styles.toolbar}><Button type="button" variant="outline" aria-pressed={showCanceled} onClick={() => setShowCanceled(value => !value)}>{showCanceled ? copy.hideCanceled : copy.showCanceled(canceled)}</Button></div>}
-    {!sections.length && <p className="muted">{copy.empty}</p>}
+    {!sections.length && !moreToLoad && <p className="muted">{copy.empty}</p>}
     {sections.map(section => <section key={section.bucket} aria-labelledby={`events-${section.bucket}`}>
       <div className={styles.sectionHead}><h2 id={`events-${section.bucket}`}>{copy.buckets[section.bucket]}</h2><span className="muted">{section.items.length}</span></div>
       <div className="event-grid">

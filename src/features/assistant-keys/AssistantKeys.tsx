@@ -11,12 +11,16 @@ import { assistantKeysCopy as copy } from './copy'
 import { KeyWizard } from './KeyWizard'
 import { previewLinesToShow, renewChoices, scopeSummaryLines } from './logic'
 import { assistantKeyRefs } from './refs'
-import { formatDate, formatDateTime, useCoarseNow } from './time'
+import { chicagoDayStart, formatDate, formatDateTime, useCoarseNow } from './time'
 
-/** How many requests wait for this Coach. Used for the menu badge and the Home notice. */
-export function usePendingAssistantCount(enabled = true): number {
+/**
+ * The requests waiting for this Coach; undefined while loading. The menu badge, the Home notice and the requests page share
+ * one live query: its argument changes once a day, and requests that expired since are hidden here by the
+ * coarse clock, less than 10 minutes after they expire (see useCoarseNow).
+ */
+export function usePendingRequests(): AssistantPendingRequestSummary[] | undefined {
   const now = useCoarseNow()
-  return useQuery(assistantKeyRefs.listPendingRequests, enabled ? { now } : 'skip')?.length ?? 0
+  return useQuery(assistantKeyRefs.listPendingRequests, { now: chicagoDayStart(now) })?.filter(item => item.expiresAt > now)
 }
 
 /** A count next to the Assistant keys menu link. Renders nothing when nothing is waiting, or if the backend does not have assistant keys yet. */
@@ -24,7 +28,7 @@ export function AssistantNavBadge() {
   return <NotificationsBoundary><NavBadge /></NotificationsBoundary>
 }
 function NavBadge() {
-  const count = usePendingAssistantCount()
+  const count = usePendingRequests()?.length ?? 0
   if (count === 0) return null
   return <span className="badge badge-open ml-1.5"><span className="sr-only"> {copy.waiting.count(count)}</span><span aria-hidden="true">{count}</span></span>
 }
@@ -198,8 +202,7 @@ type Outcome = { id: string; tone: 'ready' | 'open'; text: string; keyName: stri
 
 /** Requests from this Coach's keys that wait for a yes or no. Approving makes exactly the change shown, as the Coach. */
 export function PendingRequests({ onHome = false }: { onHome?: boolean }) {
-  const now = useCoarseNow()
-  const pending = useQuery(assistantKeyRefs.listPendingRequests, { now })
+  const pending = usePendingRequests()
   const [params] = useSearchParams()
   const highlight = params.get('request')
   const [outcomes, setOutcomes] = useState<Outcome[]>([])

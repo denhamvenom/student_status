@@ -73,7 +73,8 @@ export function ReadinessReview() {
   const viewer = useQuery(api.app.viewer, {}) as Viewer | undefined
   const [asOf, setAsOf] = useState(hourNow)
   useEffect(() => { const timer = window.setInterval(() => setAsOf(hourNow()), 60_000); return () => window.clearInterval(timer) }, [])
-  const listed = useQuery(api.app.readinessEvents, { asOf }) as ListedEvent[] | undefined
+  const listedResult = useQuery(api.app.readinessEventsList, { asOf }) as { events: ListedEvent[]; more: boolean } | undefined
+  const listed = listedResult?.events
   const [params, setParams] = useSearchParams()
   const selected = params.get('event')
   const [changing, setChanging] = useState(false)
@@ -119,6 +120,7 @@ export function ReadinessReview() {
   const isOpen = (row: StudentRow, column: Column) => row.cells.find(item => item.key === column.key)?.state === 'open'
   return <AppShell viewer={viewer} role={isCoach ? 'coach' : 'travelLead'}><div className={styles.content}>
     <h1>{copy.title}</h1>
+    {listedResult?.more && <p role="status">{copy.moreNotListed}</p>}
     {listed.length === 0 ? <section className={styles.panel}><p role="status">{copy.noEvents}</p></section> : <>
       {picked && event && !changing
         ? <section className={styles.chosenEvent} aria-label={copy.selectedEvent}><span><strong>{event.name}</strong> · {fmtDate(event.startsAt)}</span><Button type="button" variant="outline" onClick={() => setChanging(true)}>{copy.changeEvent}</Button></section>

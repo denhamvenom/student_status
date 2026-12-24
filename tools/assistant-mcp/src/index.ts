@@ -59,11 +59,13 @@ const INSTRUCTIONS = "Venom Status is Team 8044's team-management app. Start wit
 const server = new McpServer({ name: "venom-status", version: "0.1.0" }, { instructions: INSTRUCTIONS });
 
 /**
- * Registers one tool. The SDK still validates input against `inputSchema` at run time; this wrapper only stops TypeScript
- * from inferring the handler's argument type from the schema, which fails with this SDK and zod version (TS2589).
+ * Registers one tool. The SDK still validates input against `inputSchema` at run time; the handler's argument type is
+ * the one given here, not inferred from the schema.
  */
 function tool<Input>(name: string, config: { title: string; description: string; inputSchema: z.ZodRawShape }, handler: (input: Input) => Promise<ToolResult>) {
-  (server.registerTool as unknown as (name: string, config: unknown, handler: (input: Input) => Promise<ToolResult>) => void).call(server, name, config, handler);
+  // The listed schema says no other arguments are expected. A call that sends one anyway still works; the extra is dropped.
+  const inputSchema = Object.keys(config.inputSchema).length ? z.object(config.inputSchema).meta({ additionalProperties: false }) : config.inputSchema;
+  (server.registerTool as unknown as (name: string, config: unknown, handler: (input: Input) => Promise<ToolResult>) => void).call(server, name, { ...config, inputSchema }, handler);
 }
 
 tool("whoami", {
@@ -75,7 +77,7 @@ tool("whoami", {
 tool<{ category?: string }>("list_operations", {
   title: "List operations",
   description: "Lists what this key may do in Venom Status: each operation's name, what it does, the arguments it takes, and whether changes need the Coach's approval. Only operations the key is allowed to use are listed. Call this before run_operation.",
-  inputSchema: { category: z.string().optional().describe("Only show this area: roster, first, events, attendance, permissions, rooms, fees, funds, health or announcements.") },
+  inputSchema: { category: z.string().optional().describe("Only show this area: roster, first, events, attendance, permissions, rooms, fees, funds, health, announcements or volunteering.") },
 }, ({ category }) => guarded(config => callApi(config, "GET", "/operations"), value => {
   if (!category || !value || typeof value !== "object") return value;
   const operations = (value as { operations?: { category?: string }[] }).operations ?? [];
@@ -87,7 +89,7 @@ tool<{ operation: string; args?: Record<string, unknown>; dry_run?: boolean }>("
   description: "Runs one Venom Status operation from list_operations. Reading returns the data. For a change, use dry_run: true first to preview it; nothing is changed by a preview, and a change Venom Status would refuse is refused right away with its reason. Depending on the key, a real change either happens right away or waits for the Coach to approve it (you get a requestId; use check_request). Under \"Approve in the assistant\" (whoami shows confirmationMode: assistant) a real change happens IMMEDIATELY, including money and roster changes, and Venom Status does not ask again. So before you run it for real, show the user exactly what it will do (use dry_run: true) and get a clear yes in the chat. Never run it without that yes. Ids come from earlier results. Money is in cents, and every time is Unix milliseconds with a readable Central-time string beside it (dueAt and dueAtLocal). Lists are paged: keep paging until nextCursor is null; pages can be short or empty while it is set. Only roster.list and fundraisers.list take search. fees.whoOwes, permissions.missing and health.incomplete answer team-wide in one call. You can only remove team money lines this connection added; for any other line, tell the user the Coach can remove it on Money → Fundraisers. Some arguments are lists (for example one row per student); each list has a most-items limit, so split bigger lists into several requests. Changes that move money take a requestKey you make up: sending the same change again with the same requestKey returns the first answer (marked repeat: true if it was already done) and never makes the change twice.",
   inputSchema: {
     operation: z.string().describe("The operation name, for example roster.list."),
-    args: z.record(z.unknown()).optional().describe("The operation's arguments, as listed by list_operations."),
+    args: z.record(z.string(), z.unknown()).optional().describe("The operation's arguments, as listed by list_operations."),
     dry_run: z.boolean().optional().describe("true: preview a change without making it."),
   },
 }, ({ operation, args, dry_run }) => guarded(

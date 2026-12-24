@@ -64,11 +64,10 @@ describe("shared setup and season FIRST registration", () => {
     expect(first).toMatchObject({adultEligible:false,canAccessInvitation:false,canReport:false});
     await expect(f.student.mutation(api.firstRegistration.report,{studentId:f.ids.student,expectedRevision:0})).rejects.toThrow("A parent must report");
     expect((await f.student.query(api.setupWizard.get,{studentId:f.ids.student})).medical).toBeNull();
-    const minorTodo=(await f.student.query(api.app.studentDashboard,{studentId:f.ids.student,asOf:Date.parse("2026-10-15T05:00:00Z")})).todos.find(item=>item.eventName==="FIRST registration and Consent & Release");
-    expect(minorTodo).toMatchObject({label:"Your parent completes FIRST registration.",href:null,responsible:"parent",blocked:true});
+    const firstItem=async()=>(await f.student.query(api.studentHome.summary,{asOfDay:"2026-10-15"})).whatsLeft.find(item=>item.kind==="firstRegistration");
+    expect(await firstItem()).toMatchObject({owner:"parent",href:null});
     await f.student.mutation(api.setupWizard.saveStudentAbout,{studentId:f.ids.student,expectedRevision:1,preferredName:"Synthetic",grade:"11",dateOfBirth:"2008-10-15"});
-    const adultTodo=(await f.student.query(api.app.studentDashboard,{studentId:f.ids.student,asOf:Date.parse("2026-10-15T05:00:00Z")})).todos.find(item=>item.eventName==="FIRST registration and Consent & Release");
-    expect(adultTodo).toMatchObject({href:"/setup",responsible:"student",blocked:false});
+    expect(await firstItem()).toMatchObject({owner:"student",href:"/setup"});
   });
 
   it("lets an adult student read the invitation and report completion for Coach review", async () => {

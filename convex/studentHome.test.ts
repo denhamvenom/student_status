@@ -55,6 +55,21 @@ describe("Parent Home access", () => {
     await f.coach.mutation(api.permissions.setSigningPaused,{paused:false});
     expect((await f.parent.query(api.studentHome.parentSummary,args)).whatsLeft.some(item=>item.kind==='permissionForm')).toBe(true);
   });
+  it.each([
+    { name: "form not submitted: a Parent task", paused: false, coverage: null, expected: { kind: "permissionForm", owner: "parent" } },
+    { name: "submitted and waiting for review: a Coach task", paused: false, coverage: "pending", expected: { kind: "permissionReview", owner: "coach" } },
+    { name: "signing paused: no permission item", paused: true, coverage: null, expected: null },
+    { name: "signing paused, submitted: no permission item", paused: true, coverage: "pending", expected: null },
+  ] as const)("permission item for a confirmed event that needs a form, $name", async ({ paused, coverage, expected }) => {
+    const f = await fixture();
+    const eventId = await f.event({ permissionRequired: true });
+    await f.join(eventId, f.ids.riley, "confirmed");
+    await f.t.run(ctx => ctx.db.patch(f.ids.season, { permissionSigningPaused: paused }));
+    if (coverage) await f.t.run(ctx => ctx.db.insert("permissionCoverage", { seasonId: f.ids.season, studentId: f.ids.riley, eventId, state: coverage, revision: 1, updatedAt: 1, updatedBy: f.ids.parent }));
+    const items = (await f.parent.query(api.studentHome.parentSummary, { studentId: f.ids.riley, asOfDay: DAY, asOf: START - 1 })).whatsLeft.filter(item => item.eventId === eventId && item.kind.startsWith("permission"));
+    if (expected) expect(items).toEqual([expect.objectContaining({ ...expected, eventId })]);
+    else expect(items).toEqual([]);
+  });
   it("does not let a Parent's stored Travel Lead flag bypass family links", async () => {
     const f = await fixture();
     await f.t.run(ctx => ctx.db.patch(f.ids.parent, { travelLead: true }));
@@ -432,9 +447,10 @@ describe("Student Home summary", () => {
     });
     expect(sample.result.roomChoices).toHaveLength(3);
     expect(sample.result.roomChoices.map(room => room.invitations.length)).toEqual([0, 1, 1]);
-    // Measured at 108 documents and 71 queries, including one inviting-group read per pending invitation.
+    // Measured at 113 documents and 109 queries, including one inviting-group read per pending invitation and one participation
+    // lookup per shown event (40 here), which replaced one read of the Student's whole participation history.
     expect(sample.documentsRead).toBeLessThanOrEqual(160);
-    expect(sample.databaseQueries).toBeLessThanOrEqual(100);
+    expect(sample.databaseQueries).toBeLessThanOrEqual(120);
   });
 });
 
@@ -508,5 +524,128 @@ describe("event readiness for one student", () => {
     await f.t.run(ctx => ctx.db.patch(shiftIds[0], { archived: true }));
     await f.t.run(ctx => ctx.db.insert("eventShifts", { eventId: shiftEvent, startsAt: START + HOUR, endsAt: START + 2 * HOUR }));
     expect(await readiness(shiftEvent)).toMatchObject({ state: "open", open: ["Shifts"] });
+  });
+});
+
+// Efficiency plan P2-1: Parent Home's next event comes from the events Home already read, and the answer says when it can change.
+describe("Parent Home next event and next change", () => {
+  const ASOF = START - 1;
+  /** Midnight starting Nov 8, 2026 in Chicago (CST, UTC-6, after daylight time ended on Nov 1). */
+  const MIDNIGHT_NOV_8 = Date.parse("2026-11-08T06:00:00Z");
+  const DAY_MS = 24 * HOUR;
+
+  async function season(f: Fixture) {
+    // Home's window must sit inside a real season (docs/EFFICIENCY.md, re-score notes).
+    await f.t.run(ctx => ctx.db.patch(f.ids.season, { startsAt: Date.parse("2026-09-01T05:00:00Z") }));
+  }
+  const next = (f: Fixture, asOf: number) => f.parent.query(api.studentHome.parentSummary, { studentId: f.ids.riley, asOfDay: DAY, asOf });
+
+  type Setup = { at: number; status?: Status | null; cancelled?: boolean; archived?: boolean; series?: boolean };
+  const cases: { name: string; events: Setup[]; filler?: number; asOf?: number; expected: { index: number; status: Status } | null; changeAt: number }[] = [
+    { name: "on the first upcoming event", events: [{ at: START, status: "confirmed" }, { at: START + 2 * HOUR, status: "confirmed" }], expected: { index: 0, status: "confirmed" }, changeAt: START + 1 },
+    { name: "only on a later event", events: [{ at: START }, { at: START + 2 * HOUR, status: "waitlist" }], expected: { index: 1, status: "waitlist" }, changeAt: START + 2 * HOUR + 1 },
+    { name: "withdrawn from the first", events: [{ at: START, status: "withdrawn" }, { at: START + 2 * HOUR, status: "pending" }], expected: { index: 1, status: "pending" }, changeAt: START + 2 * HOUR + 1 },
+    { name: "first one cancelled", events: [{ at: START, status: "confirmed", cancelled: true }, { at: START + 2 * HOUR, status: "confirmed" }], expected: { index: 1, status: "confirmed" }, changeAt: START + 2 * HOUR + 1 },
+    { name: "first one archived", events: [{ at: START, status: "confirmed", archived: true }, { at: START + 2 * HOUR, status: "confirmed" }], expected: { index: 1, status: "confirmed" }, changeAt: START + 2 * HOUR + 1 },
+    { name: "an event that already started is not next", events: [{ at: START, status: "confirmed" }, { at: START + 5 * HOUR, status: "confirmed" }], asOf: START + 1, expected: { index: 1, status: "confirmed" }, changeAt: START + 5 * HOUR + 1 },
+    { name: "no upcoming events: the Chicago day decides", events: [{ at: START - 5 * DAY_MS, status: "confirmed" }], expected: null, changeAt: MIDNIGHT_NOV_8 },
+    { name: "next event later than the 60-day window", events: [{ at: START + 90 * DAY_MS, status: "confirmed" }], expected: { index: 0, status: "confirmed" }, changeAt: MIDNIGHT_NOV_8 },
+    { name: "the Chicago day ends before the next event starts", events: [{ at: START + 3 * DAY_MS, status: "confirmed" }], expected: { index: 0, status: "confirmed" }, changeAt: MIDNIGHT_NOV_8 },
+    // 205 other events in the window cut Home's read at 200: the repeating meeting after them is not read, the later one-off event is.
+    { name: "window cut: an unread repeating meeting is earlier than a read one-off event", filler: 205, events: [{ at: START + 203 * 5 * HOUR + HOUR, status: "confirmed", series: true }, { at: START + 90 * DAY_MS, status: "confirmed" }], expected: { index: 0, status: "confirmed" }, changeAt: MIDNIGHT_NOV_8 },
+    // The next Chicago midnight across daylight time: summer (CDT), the day clocks go forward (Mar 8) and back (Nov 1).
+    ...[
+      ["summer (CDT)", "2026-07-15T15:00:00Z", "2026-07-16T05:00:00Z"],
+      ["the evening before clocks go forward", "2026-03-08T02:00:00Z", "2026-03-08T06:00:00Z"],
+      ["the day clocks go forward (23 hours long)", "2026-03-08T12:00:00Z", "2026-03-09T05:00:00Z"],
+      ["the evening before clocks go back", "2026-11-01T01:00:00Z", "2026-11-01T05:00:00Z"],
+      ["the day clocks go back (25 hours long)", "2026-11-01T10:00:00Z", "2026-11-02T06:00:00Z"],
+    ].map(([name, from, midnight]) => ({ name: `no event: Chicago midnight in ${name}`, events: [] as Setup[], asOf: Date.parse(from), expected: null, changeAt: Date.parse(midnight) })),
+    { name: "daylight time day with an event before midnight: the event start decides", events: [{ at: Date.parse("2026-03-08T18:00:00Z"), status: "confirmed" }], asOf: Date.parse("2026-03-08T12:00:00Z"), expected: { index: 0, status: "confirmed" }, changeAt: Date.parse("2026-03-08T18:00:00Z") + 1 },
+  ];
+
+  it.each(cases)("$name", async ({ events, filler, asOf, expected, changeAt }) => {
+    const f = await fixture();
+    await season(f);
+    if (filler) await f.t.run(async ctx => { for (let i = 0; i < filler; i++) await ctx.db.insert("events", { seasonId: f.ids.season, name: `Other ${i}`, type: "Team", startsAt: START + i * 5 * HOUR, endsAt: START + i * 5 * HOUR + HOUR, destination: "Synthetic venue", travel: "Bus", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false }); });
+    const seriesId = events.some(setup => setup.series) ? await f.t.run(ctx => ctx.db.insert("eventSeries", {
+      seasonId: f.ids.season, createdBy: f.ids.coach, createdAt: 1, name: "Synthetic meetings", status: "active", origin: "created",
+      template: { type: "Team", destination: "Synthetic venue", travel: "Bus", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, audienceKind: "everyone", mandatory: false },
+      localStartTime: "18:00", durationMinutes: 60, weekdays: [2], intervalWeeks: 1, startDate: "2026-11-01", timeZone: "America/Chicago", templateRevision: 1,
+    })) : undefined;
+    const ids: Id<"events">[] = [];
+    for (const setup of events) {
+      const id = await f.event({ startsAt: setup.at, endsAt: setup.at + HOUR, ...(setup.cancelled ? { cancelled: true } : {}), ...(setup.archived ? { archived: true } : {}), ...(setup.series && seriesId ? { seriesId } : {}) });
+      ids.push(id);
+      if (setup.status) await f.join(id, f.ids.riley, setup.status);
+    }
+    const home = await next(f, asOf ?? ASOF);
+    expect(home.nextEvent?.eventId ?? null).toBe(expected ? ids[expected.index] : null);
+    expect(home.nextEvent?.status).toBe(expected?.status);
+    expect(home.nextChangeAt).toBe(changeAt);
+  });
+
+  it("rolls over to the following event when the boundary it gave passes", async () => {
+    const f = await fixture();
+    await season(f);
+    const first = await f.event({ startsAt: START, endsAt: START + HOUR });
+    const second = await f.event({ startsAt: START + 2 * HOUR, endsAt: START + 3 * HOUR });
+    await f.join(first, f.ids.riley, "confirmed");
+    await f.join(second, f.ids.riley, "confirmed");
+    const before = await next(f, ASOF);
+    expect(before.nextEvent?.eventId).toBe(first);
+    // The browser passes the boundary the server gave it: the event that started is no longer next.
+    const after = await next(f, before.nextChangeAt!);
+    expect(after.nextEvent?.eventId).toBe(second);
+  });
+
+  it("finds the next event beyond Home's cut reads with a bounded lookup", async () => {
+    const f = await fixture();
+    await season(f);
+    // 200 events inside the window (so it is complete) and 150 one-off events after it: Home reads 100 of those and says it is cut.
+    const target = await f.t.run(async ctx => {
+      const base = { seasonId: f.ids.season, type: "Team" as const, destination: "Synthetic venue", travel: "Bus", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open" as const, allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false };
+      for (let i = 0; i < 200; i++) await ctx.db.insert("events", { ...base, name: `Window ${i}`, startsAt: START + i * 5 * HOUR, endsAt: START + i * 5 * HOUR + HOUR });
+      let chosen: Id<"events"> | null = null;
+      for (let i = 0; i < 150; i++) {
+        const startsAt = START + 90 * DAY_MS + i * DAY_MS;
+        const id = await ctx.db.insert("events", { ...base, name: `Later ${i}`, startsAt, endsAt: startsAt + HOUR });
+        if (i === 130) { chosen = id; await ctx.db.insert("participants", { eventId: id, studentId: f.ids.riley, status: "confirmed", createdAt: 1, updatedAt: 1 }); }
+      }
+      return chosen!;
+    });
+    const home = await next(f, ASOF);
+    expect(home.eventsCut).toBe(true);
+    expect(home.nextEvent?.eventId).toBe(target);
+  });
+
+  // The old query walked every future event until it found one the student is on; reads must not grow with that walk.
+  // Up to 200 events in the window nothing is cut, so where the next event is changes no read. Above it Home's reads are cut and the
+  // bounded lookup for unread events adds at most its 50 events plus a participation row for each (never a walk of every event).
+  it.each([[150, 0], [250, 100]])("reads no more documents for the next event than a bounded lookup, with %i future events (extra at most %i)", async (count, extra) => {
+    const f = await fixture();
+    await season(f);
+    const last = await f.t.run(async ctx => {
+      let chosen: Id<"events"> | null = null;
+      for (let i = 0; i < count; i++) {
+        const startsAt = START + i * HOUR;
+        const id = await ctx.db.insert("events", { seasonId: f.ids.season, name: `Future ${i}`, type: "Team", startsAt, endsAt: startsAt + HOUR, destination: "Synthetic venue", travel: "Bus", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false });
+        chosen = id;
+      }
+      await ctx.db.insert("participants", { eventId: chosen!, studentId: f.ids.riley, status: "confirmed", createdAt: 1, updatedAt: 1 });
+      return chosen!;
+    });
+    const measure = (asOf: number) => f.parent.run(async ctx => {
+      const result = await ctx.runQuery(api.studentHome.parentSummary, { studentId: f.ids.riley, asOfDay: DAY, asOf });
+      return { result, documentsRead: (await ctx.meta.getTransactionMetrics()).documentsRead.used };
+    });
+    // The student is on the last event only, so the old walk read every event; the same events are read when none is next.
+    const found = await measure(ASOF);
+    const none = await measure(START + count * HOUR + DAY_MS);
+    expect(found.result.nextEvent?.eventId).toBe(last);
+    expect(none.result.nextEvent).toBeNull();
+    expect(found.documentsRead - none.documentsRead).toBeLessThanOrEqual(extra);
+    expect(found.documentsRead).toBeGreaterThanOrEqual(none.documentsRead);
+    expect(found.documentsRead).toBeLessThanOrEqual(count + 40 + extra);
   });
 });

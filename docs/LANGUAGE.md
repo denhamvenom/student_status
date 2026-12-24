@@ -16,7 +16,7 @@ This file holds the global rules, Roles, Terms and the wordmark. Screen-by-scree
 | Team spreadsheets card, Connecting Google Drive, Drive states, file names and contents (were listed under "Attendance page"); Team spreadsheets — sheet names and headers | [LANGUAGE_SPREADSHEETS.md](LANGUAGE_SPREADSHEETS.md) |
 | Edit students on an event (November 30); Bulk adult invitations (November 30); Venom Media access (December 15) | [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md) |
 | Volunteering (December 16): intro, Spot and slot, Words used everywhere (Parent side), Notices, Parent Home: Help needed and Your volunteer spots, Parent sign-up steps | [LANGUAGE_VOLUNTEERING.md](LANGUAGE_VOLUNTEERING.md) |
-| Volunteering (December 16), staff side: Words used everywhere (staff), Volunteer lists page and wizard, list detail, the Volunteers section of an event, the New event step, Refusals from the server | [LANGUAGE_VOLUNTEER_STAFF.md](LANGUAGE_VOLUNTEER_STAFF.md) |
+| Volunteering (December 16), staff side: Words used everywhere (staff), Volunteer lists page and wizard, list detail, the Volunteers section of an event, the New event step, Refusals from the server; Open spots, Home card and Events list counts (December 17) | [LANGUAGE_VOLUNTEER_STAFF.md](LANGUAGE_VOLUNTEER_STAFF.md) |
 | Error standard (see Writing rules, the two lines on errors) and the mechanism behind it | [ACTIONABLE_ERRORS.md](ACTIONABLE_ERRORS.md) |
 | Phone and email input formats | [CONTACT_INPUT_FORMATS.md](CONTACT_INPUT_FORMATS.md) |
 
@@ -91,6 +91,7 @@ This file holds the global rules, Roles, Terms and the wordmark. Screen-by-scree
 | Roster bulk actions (November 9) | (not shown) | Copy reminder (text only, nothing sent); Export list | Send reminder |
 | Open-only filter (November 9) | Show only open | Show only open | Hide closed |
 | Mentor subteam scope (November 9) | (not shown) | Showing: {subteam} · Show all subteams | |
+| Mentor Team report too large to load (December 18; from the server, replaces the whole report) | (not shown) | This report has too many events and students to show at once. Ask a Coach for the full list. | Use Show only my subteams (the toggle is not on screen, and fewer subteams may not help) |
 | Calendar progress (November 9) | (not shown) | Adding to Team Calendar… | |
 | Wrong Google account (November 9) | Use a different Google account | Same | Use another account (for the generic sign-in switch only) |
 | View-only money screens (November 9) | (not shown) | "A Coach or a Travel Lead with Money editing access can record and edit payments." | grant, capability |

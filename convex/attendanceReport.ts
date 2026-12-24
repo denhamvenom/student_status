@@ -6,14 +6,12 @@ import { resolveAudience } from "./lib/eventAudienceRules";
 import { eventVisibleFor, onEventFor, parentLinkedStudentsOrNull } from "./lib/eventVisibility";
 import { buildDayFromTitle, correctedIntervals, outreachForSession, outreachFromTitle, requiredForSession, requiredFromSchedule } from "./lib/attendanceReports";
 import { kickoffBoundaryForCompetitionYear } from "./lib/seasonCalendar";
-import { chicagoDayBounds, classifiedTime } from "./lib/timeclock";
+import { chicagoMonthBounds, classifiedTime, MAX_CLOCK_INS_PER_STUDENT, MAX_CORRECTIONS_PER_STUDENT, MAX_SESSIONS_PER_MONTH } from "./lib/timeclock";
 import { teamReportAttendanceGate } from "./lib/teamReportAttendance";
-import { eventKind, eventStatus, intervalMinutes, nextMonth, validMonth, type ReportInterval } from "./lib/attendanceReportView";
+import { eventKind, eventStatus, intervalMinutes, validMonth, type ReportInterval } from "./lib/attendanceReportView";
 
-/** One month never holds more Timeclock sessions or calendar events than this; more is refused rather than cut short. */
-const MAX_SESSIONS = 150;
+/** One month never holds more calendar events than this (MAX_SESSIONS_PER_MONTH for Timeclock sessions); more is refused rather than cut short. */
 const MAX_OCCURRENCES = 250;
-const MAX_INTERVALS = 50;
 
 const statusValidator = v.union(v.literal("neutral"), v.literal("missed"), v.literal("late"), v.literal("early"), v.literal("present"));
 const neutralReasonValidator = v.union(v.literal("notStarted"), v.literal("inProgress"), v.literal("cancelled"), v.literal("underReview"), v.literal("optional"), v.null());
@@ -67,11 +65,6 @@ const monthValidator = v.object({
 export type AttendanceMonth = Infer<typeof monthValidator>;
 type ReportEvent = Infer<typeof eventValidator>;
 
-/** Chicago midnight at the start of a calendar month (noon UTC on the 1st is always the 1st in Chicago). */
-export function chicagoMonthStart(year: number, month: number) {
-  return chicagoDayBounds(Date.UTC(year, month - 1, 1, 12)).start;
-}
-
 /**
  * "My attendance" for one Chicago calendar month: every timed Timeclock session and calendar event in the
  * Student's season, with clock times after Coach corrections and a status per event, plus month totals.
@@ -93,16 +86,14 @@ export async function attendanceMonthFor(ctx: QueryCtx, user: AppUser, args: { s
     const season = await ctx.db.get(student.seasonId);
     if (!season) throw new ConvexError("This student's season could not be found. Reload the page, or contact a Coach if it keeps happening.");
 
-    const startsAt = chicagoMonthStart(args.year, args.month);
-    const following = nextMonth(args.year, args.month);
-    const endsAt = chicagoMonthStart(following.year, following.month);
+    const { start: startsAt, end: endsAt } = chicagoMonthBounds(args.year, args.month);
     const kickoff = kickoffBoundaryForCompetitionYear(season.year);
     const kickoffAt = kickoff.state === "verified" ? kickoff.kickoffAt : null;
     const gate = await teamReportAttendanceGate(ctx, season._id, season.year);
 
-    const sessions = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id).gte("scheduledStart", startsAt).lt("scheduledStart", endsAt)).take(MAX_SESSIONS + 1);
+    const sessions = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id).gte("scheduledStart", startsAt).lt("scheduledStart", endsAt)).take(MAX_SESSIONS_PER_MONTH + 1);
     const occurrences = await ctx.db.query("timeclockOccurrences").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id).gte("scheduledStart", startsAt).lt("scheduledStart", endsAt)).take(MAX_OCCURRENCES + 1);
-    if (sessions.length > MAX_SESSIONS || occurrences.length > MAX_OCCURRENCES) throw new ConvexError("This month has too many events to show at once. Contact a Coach to review this attendance.");
+    if (sessions.length > MAX_SESSIONS_PER_MONTH || occurrences.length > MAX_OCCURRENCES) throw new ConvexError("This month has too many events to show at once. Contact a Coach to review this attendance.");
 
     const firstSession = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id)).first();
 
@@ -175,10 +166,10 @@ async function sessionEvent(ctx: QueryCtx, session: Doc<"timeclockSessions">, st
   const build = buildDayFromTitle(title, session.scheduledStart) !== null;
   const required = await requiredForSession(ctx, session, outreach);
   const [originals, corrections] = await Promise.all([
-    ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", studentId)).take(MAX_INTERVALS + 1),
-    ctx.db.query("timeclockCorrections").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", studentId)).take(MAX_INTERVALS + 1),
+    ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", studentId)).take(MAX_CLOCK_INS_PER_STUDENT + 1),
+    ctx.db.query("timeclockCorrections").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", studentId)).take(MAX_CORRECTIONS_PER_STUDENT + 1),
   ]);
-  if (originals.length > MAX_INTERVALS || corrections.length > MAX_INTERVALS) throw new ConvexError("One event has too many clock times to show. Contact a Coach to review this attendance.");
+  if (originals.length > MAX_CLOCK_INS_PER_STUDENT || corrections.length > MAX_CORRECTIONS_PER_STUDENT) throw new ConvexError("One event has too many clock times to show. Contact a Coach to review this attendance.");
   // An open session is still running; its times appear once it closes, the same moment Home counts it.
   // Clock times a Coach must fix (overlapping or incomplete corrections) gray out this one event instead of failing the month.
   let intervals: ReportInterval[] = [];
@@ -194,7 +185,10 @@ async function sessionEvent(ctx: QueryCtx, session: Doc<"timeclockSessions">, st
     }
   }
   const needsReview = session.needsReview || unreadable;
-  const result = eventStatus({ sessionState: session.state, needsReview, required, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, intervals });
+  // When a Coach ended the meeting before its scheduled end, leaving early is judged against the moment it ended.
+  // The scheduled end that is returned below stays as it was.
+  const judgedEnd = session.closeReason === "coach_ended" && session.closedAt !== undefined ? Math.min(session.scheduledEnd, session.closedAt) : session.scheduledEnd;
+  const result = eventStatus({ sessionState: session.state, needsReview, required, scheduledStart: session.scheduledStart, scheduledEnd: judgedEnd, intervals });
   return {
     key: session._id,
     title,
