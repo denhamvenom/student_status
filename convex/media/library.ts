@@ -1,14 +1,14 @@
 import { RateLimiter } from "@convex-dev/rate-limiter";
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { action, env, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { audit } from "../lib/access";
 import { canUseAsset, mediaRoleOf, mediaRolesForList, requireMediaRole } from "../lib/mediaAccess";
 import {
-  assetMessage, checkPictureShape, COPY_LIMIT_PER_HOUR, COPY_STALE_MS, DAILY_COPY_BYTES, isImageTarget, libraryError,
-  pictureAllowance, pictureError, pictureLimitError, pictureLimitProblem, type ImageTarget,
+  assetMessage, checkPictureShape, COPY_LIMIT_PER_HOUR, COPY_STALE_MS, DAILY_COPY_BYTES, driveSearchTerms, INDEX_REFRESHES_PER_HOUR, isImageTarget, MAX_INDEX_FOLDERS, isSourceType, libraryError,
+  pictureAllowance, pictureError, pictureLimitError, pictureLimitProblem, sourceKind, type ImageTarget,
 } from "../lib/mediaLibrary";
 import { CANVAS_JPEG_MAX_BYTES, checkCanvasJpeg, IMAGE_SOURCE_MAX_BYTES } from "../lib/mediaSpec";
 import { CHECK_STALE_MS, cleanAssetName, DAY_MS, HOUR_MS, isVideoType, MAX_VIDEO_BYTES } from "../lib/mediaUpload";
@@ -16,28 +16,28 @@ import { mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaMimeTypeVa
 import { usableParentName } from "../lib/parentDisplayName";
 import { sha256Hex } from "../lib/r2";
 import { r2EnvConfigured } from "../lib/r2Env";
-import { driveConfigured, DriveFailure, driveFromEnv, type DriveFile } from "./drive";
+import { driveConfigured, DriveFailure, driveFromEnv, libraryTopId, type DriveFile } from "./drive";
+import { startSync } from "./driveIndex";
 
 // The team Drive library (IMPLEMENTATION.md 6.2, 3.5). `snapshot` takes a checked copy of a Drive file: the live file is looked up, one row is
 // made, and the copy runs in the background (libraryNode.ts). `uploadVariant` takes the browser's re-encoded picture as bytes: no public function
 // accepts a storage id, so a client can never name a stored file to be read, kept or deleted.
 // Every public function needs Editor or higher; an action checks that through a guarded internal function before anything else. A Media Admin
 // reads and sets each person's saved-picture limits (`pictureLimits`, `setPictureLimits`).
-// Nothing here returns `r2Key`, `r2UploadId`, a storage id, a checksum or a Drive id, and nothing logs. The Drive file id is kept only on the
-// row and in the audit row.
+// `browseIndex`, `searchIndex`, `folders` and `indexStatus` read the index of the Drive folder that driveIndex.ts keeps, and never ask Drive. What
+// they return may be some minutes old, so `snapshot` never trusts it.
+// Nothing here returns `r2Key`, `r2UploadId`, a storage id, a checksum or the Shared Drive's id, and nothing logs. An Editor sees a Drive file's
+// id only in the index, to hand to `snapshot`.
 
 const limiter = new RateLimiter(components.rateLimiter, {
   mediaDriveCopies: { kind: "fixed window", rate: COPY_LIMIT_PER_HOUR, period: HOUR_MS },
   mediaDriveBytes: { kind: "fixed window", rate: DAILY_COPY_BYTES, period: DAY_MS },
+  mediaIndexRefresh: { kind: "fixed window", rate: INDEX_REFRESHES_PER_HOUR, period: HOUR_MS },
   // `mediaPictureUploads` and `mediaPictureBytes` are not listed: their rate differs by person, so `variantGate` passes it with each call.
 });
 
 /** How many rows of one Drive file version are looked at for reuse, newest first. A ready copy stops new rows, so it is among the newest. */
 const REUSE_SCAN = 50;
-
-const sourceTypes = { "image/jpeg": "image", "image/png": "image", "video/mp4": "video", "video/quicktime": "video" } as const;
-type SourceType = keyof typeof sourceTypes;
-const isSourceType = (value: string): value is SourceType => Object.hasOwn(sourceTypes, value);
 
 type CopyState = "snapshotting" | "checking" | "ready";
 type SnapshotResult = { assetId: Id<"mediaAssets">; state: CopyState; reused: boolean };
@@ -141,6 +141,134 @@ export const myAssets = query({
         previewUrl: asset.state === "ready" && asset.kind === "image" && asset.storageId ? await ctx.storage.getUrl(asset.storageId) : null,
       }))),
     };
+  },
+});
+
+// ---------- The index of the team Drive folder ----------
+
+const MAX_INDEX_PAGE = 50;
+/** What a client calls the library's own top folder. Its real id can be the Shared Drive's. */
+const TOP_FOLDER = "top";
+/** Drive is switched off here: nothing of the index is shown, also before the next timer has hidden it. */
+const nothing = { page: [], isDone: true, continueCursor: "" };
+const indexKind = v.union(v.literal("image"), v.literal("video"));
+const indexFile = v.object({
+  driveFileId: v.string(), name: v.string(), folder: v.string(), folderId: v.string(), kind: indexKind, bytes: v.number(),
+  width: v.union(v.number(), v.null()), height: v.union(v.number(), v.null()), durationMs: v.union(v.number(), v.null()), modifiedTime: v.number(),
+  thumbnail: v.union(v.object({ url: v.string(), width: v.number(), height: v.number() }), v.null()),
+});
+
+/** What an Editor sees of an indexed file. The preview's address is made here and nowhere else, so only for a caller who passed the role check. */
+async function viewIndexFile(ctx: QueryCtx, row: Doc<"driveFiles">): Promise<Infer<typeof indexFile>> {
+  const { thumbStorageId, thumbWidth, thumbHeight } = row;
+  const url = thumbStorageId ? await ctx.storage.getUrl(thumbStorageId) : null;
+  return {
+    driveFileId: row.driveFileId, name: row.name, folder: row.folderPath, folderId: row.folderPath === "" ? TOP_FOLDER : row.folderId, kind: row.kind, bytes: row.bytes,
+    width: row.width ?? null, height: row.height ?? null, durationMs: row.durationMs ?? null, modifiedTime: row.modifiedTime,
+    thumbnail: url && thumbWidth && thumbHeight ? { url, width: thumbWidth, height: thumbHeight } : null,
+  };
+}
+function requireIndexPage({ numItems }: { numItems: number }) {
+  if (!Number.isInteger(numItems) || numItems < 1 || numItems > MAX_INDEX_PAGE) throw new ConvexError("The Media library could not load. Reload the page and try again.");
+}
+
+/** The photos and videos in the team Drive folder, newest first. `folderId` is one of `folders`: what is directly in that folder. */
+export const browseIndex = query({
+  args: { paginationOpts: paginationOptsValidator, kind: v.optional(indexKind), folderId: v.optional(v.string()) },
+  returns: paginationResultValidator(indexFile),
+  handler: async (ctx, args) => {
+    await requireMediaRole(ctx, "editor");
+    requireIndexPage(args.paginationOpts);
+    const topId = libraryTopId(env);
+    if (topId === null) return nothing;
+    const { kind } = args;
+    const folderId = args.folderId === TOP_FOLDER ? topId : args.folderId;
+    const files = ctx.db.query("driveFiles");
+    const shown = folderId !== undefined
+      ? kind ? files.withIndex("by_folderId_and_removed_and_kind_and_modifiedTime", q => q.eq("folderId", folderId).eq("removed", false).eq("kind", kind))
+        : files.withIndex("by_folderId_and_removed_and_modifiedTime", q => q.eq("folderId", folderId).eq("removed", false))
+      : kind ? files.withIndex("by_removed_and_kind_and_modifiedTime", q => q.eq("removed", false).eq("kind", kind))
+        : files.withIndex("by_removed_and_modifiedTime", q => q.eq("removed", false));
+    const result = await shown.order("desc").paginate(args.paginationOpts);
+    return { ...result, page: await Promise.all(result.page.map(row => viewIndexFile(ctx, row))) };
+  },
+});
+
+/** The same files, found by words of their name or folders, best match first. No usable words finds nothing. */
+export const searchIndex = query({
+  args: { paginationOpts: paginationOptsValidator, text: v.string(), kind: v.optional(indexKind), folderId: v.optional(v.string()) },
+  returns: paginationResultValidator(indexFile),
+  handler: async (ctx, args) => {
+    await requireMediaRole(ctx, "editor");
+    requireIndexPage(args.paginationOpts);
+    const topId = libraryTopId(env);
+    const terms = driveSearchTerms(args.text);
+    if (topId === null || !terms) return nothing;
+    const { kind } = args;
+    const folderId = args.folderId === TOP_FOLDER ? topId : args.folderId;
+    const result = await ctx.db.query("driveFiles").withSearchIndex("search_text", q => {
+      const found = q.search("searchText", terms).eq("removed", false);
+      const ofKind = kind ? found.eq("kind", kind) : found;
+      return folderId !== undefined ? ofKind.eq("folderId", folderId) : ofKind;
+    }).paginate(args.paginationOpts);
+    return { ...result, page: await Promise.all(result.page.map(row => viewIndexFile(ctx, row))) };
+  },
+});
+
+/** The folders that hold at least one photo or video themselves, by path. The library's own top folder is "top", with an empty name and path. */
+export const folders = query({
+  args: {},
+  returns: v.array(v.object({ folderId: v.string(), name: v.string(), path: v.string() })),
+  handler: async ctx => {
+    await requireMediaRole(ctx, "editor");
+    if (!driveConfigured(env)) return [];
+    const rows = await ctx.db.query("driveFolders").withIndex("by_path").take(MAX_INDEX_FOLDERS);
+    const holds = await Promise.all(rows.map(row => ctx.db.query("driveFiles").withIndex("by_folderId_and_removed_and_modifiedTime", q => q.eq("folderId", row.folderId).eq("removed", false)).first()));
+    return rows.filter((_, index) => holds[index] !== null).map(({ folderId, name, path }) => ({ folderId: path === "" ? TOP_FOLDER : folderId, name, path }));
+  },
+});
+
+const indexHealth = {
+  /** An update is under way. */
+  updating: v.boolean(),
+  /** The last update did not take in everything. The next one tries again by itself. */
+  failed: v.boolean(),
+  /** The library cannot be opened: its own folder was moved, deleted or is no longer shared, or Google has refused the sign-in or every request for a day. Nothing is shown until it can be. */
+  folderUnavailable: v.boolean(),
+};
+const indexStatusResult = v.union(
+  v.object({ state: v.literal("off") }),
+  v.object({ state: v.literal("notIndexed"), ...indexHealth }),
+  v.object({ state: v.literal("ready"), updatedAt: v.number(), ...indexHealth }),
+);
+
+/** How the index stands: Drive is not set up here, nothing was read yet, or when it was last brought up to date. */
+export const indexStatus = query({
+  args: {},
+  returns: indexStatusResult,
+  handler: async (ctx): Promise<Infer<typeof indexStatusResult>> => {
+    await requireMediaRole(ctx, "editor");
+    if (!driveConfigured(env)) return { state: "off" };
+    const state = await ctx.db.query("driveIndexState").withIndex("by_key", q => q.eq("key", "media")).unique();
+    if (!state) return { state: "notIndexed", updating: false, failed: false, folderUnavailable: false };
+    const health = { updating: state.leaseId !== undefined, failed: state.lastErrorCode !== undefined, folderUnavailable: state.rootRefused };
+    const updatedAt = Math.max(state.lastFullSyncAt ?? 0, state.lastChangesAt ?? 0);
+    return updatedAt > 0 ? { state: "ready", updatedAt, ...health } : { state: "notIndexed", ...health };
+  },
+});
+
+/** "Refresh library": reads the whole folder again now. The limit is for the whole team, because one update serves everyone. */
+export const refreshIndex = mutation({
+  args: {},
+  returns: v.null(),
+  handler: async ctx => {
+    await requireMediaRole(ctx, "admin");
+    // A refusal throws, which also undoes what was started or owed.
+    const started = await startSync(ctx, true);
+    if (started !== "started") throw libraryError(started === "off" ? "index_off" : "index_busy");
+    const allowance = await limiter.limit(ctx, "mediaIndexRefresh", { key: "team" });
+    if (!allowance.ok) throw libraryError("index_limit");
+    return null;
   },
 });
 
@@ -254,7 +382,7 @@ export const startCopy = internalMutation({
     const allowance = await limiter.limit(ctx, "mediaDriveBytes", { key: user._id, count: args.bytes });
     if (!allowance.ok) throw libraryError("daily_copy_limit");
     const now = Date.now();
-    const kind = sourceTypes[args.mimeType];
+    const kind = sourceKind(args.mimeType);
     const assetId = await ctx.db.insert("mediaAssets", {
       source: "drive", driveFileId: args.driveFileId, driveMd5: args.driveMd5, name: args.name, mimeType: args.mimeType, kind, bytes: args.bytes,
       backend: kind === "image" ? "convex" : "r2", state: "snapshotting", createdBy: user._id, createdAt: now, deleteAfter: now + COPY_STALE_MS,

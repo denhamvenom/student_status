@@ -7,7 +7,7 @@ import { consentProfileV2Validator } from "./consentProfileV2Schema";
 import { adminContactTopicValidator } from "./lib/adminContact";
 import { answerValue, questionKind } from "./lib/eventSignupExtras";
 import { sheetFileKind, sheetFolder } from "./lib/sheetKinds";
-import { directoryCategoryValidator, mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaVariantTargetValidator, mediaMimeTypeValidator, mediaRoleValidator, uploadSessionStateValidator } from "./lib/mediaValidators";
+import { directoryCategoryValidator, driveIndexErrorCodeValidator, mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaVariantTargetValidator, mediaMimeTypeValidator, mediaRoleValidator, uploadSessionStateValidator } from "./lib/mediaValidators";
 import { assistantApprovalValidator, assistantJobFields, assistantRequestStatusValidator, assistantScopesValidator, assistantStoredModeValidator } from "./lib/assistantKeyValidators";
 
 const role = v.union(v.literal("coach"), v.literal("mentor"), v.literal("parent"), v.literal("student"));
@@ -575,6 +575,50 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     parts: v.array(v.object({ partNumber: v.number(), etag: v.string() })),
     state: uploadSessionStateValidator, expiresAt: v.number(), sweepAt: v.number(), createdAt: v.number(), sweepFailures: v.optional(v.number()),
   }).index("by_userId_and_state", ["userId", "state"]).index("by_state_and_sweepAt", ["state", "sweepAt"]),
+  /**
+   * The Drive index (IMPLEMENTATION.md 6.5): one row per photo or video in the team Drive library, for browsing and searching only. It is never
+   * a publish source; `library.snapshot` always asks Drive. Written only by `media/driveIndex.ts`. `folderPath` is the folder names from the top,
+   * empty at the top. `md5` is the file version: a new one gets a new preview. `thumbState` "none" is waiting for a preview, next tried at
+   * `thumbAfter` (0: at once), and "failed" has used all its tries. `seenWalk` is the last full walk that met the file.
+   * A file that left the library is `removed`: hidden, its preview deleted, and the row deleted after `purgeAfter` unless a copy still uses it.
+   */
+  driveFiles: defineTable({
+    driveFileId: v.string(), driveId: v.string(), name: v.string(), folderId: v.string(), folderPath: v.string(),
+    mimeType: mediaMimeTypeValidator, kind: v.union(v.literal("image"), v.literal("video")), bytes: v.number(), md5: v.string(),
+    width: v.optional(v.number()), height: v.optional(v.number()), durationMs: v.optional(v.number()), modifiedTime: v.number(),
+    thumbStorageId: v.optional(v.id("_storage")), thumbWidth: v.optional(v.number()), thumbHeight: v.optional(v.number()),
+    thumbState: v.union(v.literal("none"), v.literal("ready"), v.literal("failed")), thumbTries: v.number(), thumbAfter: v.number(),
+    removed: v.boolean(), purgeAfter: v.optional(v.number()), seenWalk: v.number(), searchText: v.string(), indexedAt: v.number(),
+  }).index("by_driveFileId", ["driveFileId"])
+    .index("by_removed_and_modifiedTime", ["removed", "modifiedTime"]).index("by_removed_and_kind_and_modifiedTime", ["removed", "kind", "modifiedTime"])
+    .index("by_folderId_and_removed_and_modifiedTime", ["folderId", "removed", "modifiedTime"]).index("by_folderId_and_removed_and_kind_and_modifiedTime", ["folderId", "removed", "kind", "modifiedTime"])
+    .index("by_removed_and_seenWalk", ["removed", "seenWalk"]).index("by_removed_and_thumbState_and_thumbAfter", ["removed", "thumbState", "thumbAfter"]).index("by_removed_and_purgeAfter", ["removed", "purgeAfter"])
+    .searchIndex("search_text", { searchField: "searchText", filterFields: ["removed", "kind", "folderId"] }),
+  /**
+   * The folders of the Drive library: the list for the folder filter, and the queue of the full walk. In the walk numbered `seenWalk` a folder is
+   * "queued" (to be listed, from `pageToken` on), "listed" to the end, or "failed" (that walk is then not complete). The top folder has an empty name and path.
+   */
+  driveFolders: defineTable({
+    folderId: v.string(), name: v.string(), path: v.string(), depth: v.number(), seenWalk: v.number(),
+    state: v.union(v.literal("queued"), v.literal("listed"), v.literal("failed")), pageToken: v.optional(v.string()), pages: v.number(), failures: v.number(),
+  }).index("by_folderId", ["folderId"]).index("by_seenWalk_and_state", ["seenWalk", "state"]).index("by_path", ["path"]),
+  /**
+   * Where the Drive index stands, one row. `pageToken` is the changes cursor. A full walk is owed while `walkDueAt` is set (from that time on) or
+   * `walk` is under way; `walk.token` is the cursor taken before it began, and becomes `pageToken` when it ends. `walk.problem` means it could not
+   * take in everything and is done again. The cursor and the debt are always written together, so no change is ever passed over (media/driveIndex.ts). `libraryKey` names the
+   * drive and folder the rows belong to; without it there is nothing to show. `walk.looks` counts the files looked up one by one, and `walk.looksOff`
+   * ends that when the connection fails. `feedFailures`, `cursorRefusals` and `cursorRefusedAt` keep a changes feed that does not work from causing a
+   * walk each time. `signInRefusedAt` is when Google first refused the sign-in, or anything else the top folder
+   * needs, since that folder was last opened. `leaseId` and `leaseUntil` let one sync run at a time (A-L6). Server-only, every field.
+   */
+  driveIndexState: defineTable({
+    key: v.literal("media"), libraryKey: v.optional(v.string()), pageToken: v.optional(v.string()),
+    walkNumber: v.number(), walkDueAt: v.optional(v.number()), walkFailures: v.number(), walkProblem: v.optional(driveIndexErrorCodeValidator),
+    walk: v.optional(v.object({ token: v.string(), folders: v.number(), problem: v.optional(driveIndexErrorCodeValidator), looks: v.optional(v.number()), looksOff: v.optional(v.boolean()) })),
+    feedFailures: v.optional(v.number()), cursorRefusals: v.optional(v.number()), cursorRefusedAt: v.optional(v.number()), signInRefusedAt: v.optional(v.number()),
+    rootRefused: v.boolean(), lastFullSyncAt: v.optional(v.number()), lastChangesAt: v.optional(v.number()),
+    leaseId: v.optional(v.string()), leaseUntil: v.optional(v.number()), lastErrorCode: v.optional(driveIndexErrorCodeValidator),
+  }).index("by_key", ["key"]),
   /** Venom Media caption templates (IMPLEMENTATION.md 4). Plain text. body is the Instagram text and the Facebook text unless `facebook` is set. hashtags are stored without the #. nameKey is the name lowercased with spaces collapsed (unique among live templates). */
   captionTemplates: defineTable({ name: v.string(), nameKey: v.string(), body: v.string(), facebook: v.optional(v.string()), hashtags: v.array(v.string()), archived: v.boolean(), revision: v.number(), updatedBy: v.id("appUsers"), updatedAt: v.number() })
     .index("by_archived_and_nameKey", ["archived", "nameKey"]),
