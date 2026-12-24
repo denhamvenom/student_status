@@ -32,7 +32,6 @@ export const assistantKeysCopy = {
     failedNoReason: 'The change was not made. Nothing was changed. Ask the assistant to try again, or make the change yourself.',
     decideFailed: 'That answer was not saved. Reload the page to see what is still waiting, then try again.',
     notFound: 'That request expired or was already answered. Nothing was changed. If it’s still needed, ask the assistant to send it again.',
-    homeLink: 'Open Assistant keys',
     context: (operation: string) => `: ${operation}`,
     dismiss: 'Dismiss',
     keyPaused: 'This key is paused, so this request can’t be approved yet. Resume the key on this page to approve it. You can still deny it.',
