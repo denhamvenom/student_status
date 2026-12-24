@@ -2,7 +2,7 @@
 
 Changes to these paths take a Tier 3 review: an Opus correctness review plus an Opus Reviewer security review, plus the Sonnet wording/UX pass when screens change (see CLAUDE.md "Delivery, design and review"). Read [SECURITY.md](SECURITY.md) first. Env var values are never listed here, only names.
 
-Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files excluded). Later merges on main were docs only (PR #122, #124). Re-check a row before relying on a line number. Convex code reads env only through the typed `env` import from `./_generated/server`; `convex/convex.config.ts` declares every name.
+Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files excluded). Later merges on main were docs only (PR #122, #124). The three Venom Media M6 rows (sections 2 and 6) were added on 2026-12-24 from main at 2ee4f23. Re-check a row before relying on a line number. Convex code reads env only through the typed `env` import from `./_generated/server`; `convex/convex.config.ts` declares every name.
 
 ## 1 Sign-in and auth (19)
 | Path | What it does | Evidence |
@@ -27,7 +27,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `apps/timeclock/src/main.tsx`, `convex/lib/timeclockPin.ts`, `convex/timeclockPinControl.ts` | Timeclock kiosk operator PIN check | `TIMECLOCK_OPERATOR_PIN` timeclockPin.ts:23; `authorizeSignOutControl` :7 |
 | `scripts/setup-dev-auth.mjs` | Sets dev Convex Auth keys (JWT_PRIVATE_KEY etc.) | :12 |
 
-## 2 Roles, permissions and backend access rules (13)
+## 2 Roles, permissions and backend access rules (15)
 | Path | What it does | Evidence |
 |---|---|---|
 | `convex/lib/access.ts` | Core role/identity/per-record access | Importers: `viewer` 87 files, `audit` 74, `activeSeason` 70, `requireRole` 40, `isCoachOrTravelLead` 32, `AppUser` 29, `studentAccess` 17, `ownStudent` 10, `timeclockOperator` 4, `privateStudent` 4, `requireSeasonProfileWritable` 4, `publicStudent` 3, `identity` 2, `linkedStudents` 2; 1 each: `maybeViewer`, `operatingRole`, `grantedBackgroundActor`, `mentorStudent`, `mentorEvent`, `studentGroups`, `availableRoles`, `maybeTimeclockOperator`; `requireCoachOrTravelLead` 0 |
@@ -43,6 +43,8 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/lib/subteamEnrollment.ts`, `convex/studentSubteams.ts` | Subteam membership used by audience rules | - |
 | `convex/lib/publicErrors.ts` | Error text returned to clients (leak surface) | - |
 | `apps/media/src/access.ts`, `apps/media/src/accessRefusal.ts`, `apps/media/src/NoAccess.tsx` | Media client-side role routing (UI only, backend enforces) | - |
+| `convex/media/posts.ts`, `events.ts`, `graphicTemplates.ts`, `convex/lib/mediaPost.ts`, `mediaFill.ts`, `graphicLayers.ts` | Media posts and graphic templates: only the author changes a post, Reviewers may read others'; Students never get Mentors-only events; only Reviewers and up save templates; a post keeps a Student author's subteam | `ownPost` posts.ts:129, read rule :314, `teamLabel` :144; `canSeeEvent` events.ts:17; `save` graphicTemplates.ts:91; `sendCheck` mediaPost.ts:105 |
+| `apps/media/src/compose/`, `apps/media/src/graphicEditor/` | Media New post and graphic editor screens: send post content, ask for video preview addresses, upload finished graphics (backend enforces) | compose/Editor.tsx:91, graphicEditor/server.ts:32 |
 
 ## 3 Secrets and env, names only (20)
 | Path | What it does | Evidence |
@@ -96,7 +98,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/media/directory.ts` | Media contact directory (`list`, `search`, `upsert`, `archive`, `verify`) | :59-287 |
 | `src/lib/field-trip-pdf.ts`, `src/ConsentProfileV2Form.tsx`, `src/CoachStudentRecord.tsx`, `src/lib/adult-invite-csv.ts`, `shared/adult-invite-rows.ts` | Client PII rendering, consent PDF, CSV import | - |
 
-## 6 Uploads and file storage (7)
+## 6 Uploads and file storage (8)
 | Path | What it does | Evidence |
 |---|---|---|
 | `convex/permissionsV2Pdf.ts` | Stores/reads consent PDFs in Convex storage with SHA-256 | `ctx.storage.store` :24, `.get` :50,65,77 |
@@ -106,6 +108,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/adultBulkInvites.ts` | CSV upload batch records (purged daily) | crons.ts:12 |
 | `convex/lib/r2.ts`, `r2Env.ts`, `mediaUpload.ts`, `videoCheck.ts`, `videoObjectCheck.ts`, `convex/media/uploads.ts`, `uploadCheck.ts`, `apps/media/src/upload/multipart.ts` | Private R2 video upload; env `MEDIA_R2_ACCOUNT_ID`, `MEDIA_R2_BUCKET`, `MEDIA_R2_ACCESS_KEY_ID`, `MEDIA_R2_SECRET_ACCESS_KEY` (secret), `MEDIA_R2_CLOUD_URL` | convex.config.ts `MEDIA_R2_*` |
 | `convex/media/drive.ts`, `driveIndex.ts`, `library.ts`, `libraryNode.ts`, `uploads.ts`, `uploadCheck.ts`, `convex/lib/mediaSpec.ts`, `mediaLibrary.ts`, `driveThumbnail.ts` | Team Drive copies and the index of the Drive folder with its previews (read-only service account, folder scope) and picture checks; env `MEDIA_DRIVE_ID`, `MEDIA_DRIVE_SA_EMAIL`, `MEDIA_DRIVE_SA_KEY` (secret), `MEDIA_DRIVE_TEST_FOLDER_ID`, `MEDIA_DRIVE_SCOPE`, `MEDIA_DRIVE_TEAM_CLOUD_URL` | `loadDriveConfig`, `openFile` and `openEntry` scope check; `library.snapshot`, `uploadVariant`; `driveIndex.run` |
+| `convex/media/library.ts` (finished graphics, video preview), `apps/media/src/graphics/` | Finished graphics come in as bytes under the saved-picture limits, after the browser takes metadata out; strict JPEG check; short-lived signed video preview address | `uploadGraphic` library.ts:148, `requireGraphic` :708, `videoPreview` :209; `stripMetadata` graphics/strip.ts:9, called engine.ts:96 |
 
 ## 7 External publishing and outbound (7)
 | Path | What it does | Evidence |
