@@ -56,7 +56,7 @@ function textProblem(text: string): string | null {
 /** Why these layers can't be a graphic, in words for the person, or null when they can. Whether a picture may be used is the server's to say. */
 export function layersProblem(layers: readonly GraphicLayer[]): string | null {
   if (layers.length < 1) return "Add at least one layer, then save again.";
-  if (layers.length > MAX_LAYERS) return `A graphic can have up to ${MAX_LAYERS} layers. Remove some, then save again.`;
+  if (layers.length > MAX_LAYERS) return `A graphic can have up to ${MAX_LAYERS} layers. Delete some, then save again.`;
   const ids = new Set<number>();
   for (const layer of layers) {
     // The app makes the ids, so a bad one is nothing the person did.

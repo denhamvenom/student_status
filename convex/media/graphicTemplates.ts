@@ -14,8 +14,7 @@ import { graphicAspectValidator, graphicLayerValidator, type GraphicLayer } from
 // Reviewers and Admins save, archive and restore them, audited. A save adds a version row and never changes an old one, so a graphic made
 // from a version can always be traced to it. The starter templates ship in the app and are not here.
 
-const staleMessage = "This template changed since you opened it. Close it and open it again, then redo your change.";
-const notFoundMessage = "This template is no longer available. Close this to see the current list.";
+const justChangedMessage = "This template changed a moment ago. Try again.";
 /** At most this many active templates, so the list is one bounded read. */
 const MAX_TEMPLATES = 60;
 /** Old versions are never deleted, so the number of saves is what limits their growth. */
@@ -70,7 +69,7 @@ const versionSummary = (row: Doc<"graphicTemplateVersions">) => ({ version: row.
 async function requireFreeName(ctx: MutationCtx, name: string, selfId: Id<"graphicTemplates"> | undefined) {
   const key = nameKey(name);
   const same = await ctx.db.query("graphicTemplates").withIndex("by_archived_and_nameKey", q => q.eq("archived", false).eq("nameKey", key)).take(2);
-  if (same.some(template => template._id !== selfId)) throw new ConvexError(`A template named “${name}” already exists.`);
+  if (same.some(template => template._id !== selfId)) throw new ConvexError(`A template named “${name}” already exists. Use another name.`);
 }
 
 async function requireRoom(ctx: MutationCtx) {
@@ -83,7 +82,7 @@ async function requireSharedPictures(ctx: MutationCtx, layers: readonly GraphicL
   for (const layer of layers) {
     if ((layer.kind !== "photo" && layer.kind !== "cutout") || layer.assetId === undefined) continue;
     const asset = await ctx.db.get(layer.assetId);
-    if (!asset || asset.source !== "drive" || asset.kind !== "image" || asset.state !== "ready") throw new ConvexError(`The picture on the layer “${layer.name}” can’t be saved in a template. Choose one from the team Drive.`);
+    if (!asset || asset.source !== "drive" || asset.kind !== "image" || asset.state !== "ready") throw new ConvexError(`The photo on the layer “${layer.name}” can’t be saved in a template. Choose one from the team Drive.`);
     if (layer.kind === "cutout" && asset.mimeType !== "image/png") throw new ConvexError("Use a PNG with a transparent background for a cut-out.");
   }
 }
@@ -103,8 +102,8 @@ export const save = mutation({
     if (problem) throw new ConvexError(problem);
     const existing = args.templateId ? await ctx.db.get(args.templateId) : null;
     if (args.templateId) {
-      if (!existing || existing.archived) throw new ConvexError(notFoundMessage);
-      if (args.expectedRevision !== existing.revision) throw new ConvexError(staleMessage);
+      if (!existing || existing.archived) throw new ConvexError("This template was archived. Use Save as new template to keep your changes.");
+      if (args.expectedRevision !== existing.revision) throw new ConvexError("This template changed since you opened it. Use Save as new template to keep your changes.");
     }
     await requireFreeName(ctx, name, existing?._id);
     await requireSharedPictures(ctx, args.layers);
@@ -130,8 +129,8 @@ export const archive = mutation({
   handler: async (ctx, args) => {
     const { user } = await requireMediaRole(ctx, "reviewer");
     const template = await ctx.db.get(args.templateId);
-    if (!template || template.archived) throw new ConvexError(notFoundMessage);
-    if (template.revision !== args.expectedRevision) throw new ConvexError(staleMessage);
+    if (!template || template.archived) throw new ConvexError("That template was already archived.");
+    if (template.revision !== args.expectedRevision) throw new ConvexError(justChangedMessage);
     const revision = template.revision + 1;
     const version = versionSummary(await currentVersion(ctx, template));
     await ctx.db.patch(template._id, { archived: true, revision, updatedBy: user._id, updatedAt: Date.now() });
@@ -147,9 +146,9 @@ export const restore = mutation({
   handler: async (ctx, args) => {
     const { user } = await requireMediaRole(ctx, "reviewer");
     const template = await ctx.db.get(args.templateId);
-    if (!template) throw new ConvexError(notFoundMessage);
+    if (!template) throw new ConvexError("That template is no longer available.");
     if (!template.archived) throw new ConvexError("This template is already in the list.");
-    if (template.revision !== args.expectedRevision) throw new ConvexError(staleMessage);
+    if (template.revision !== args.expectedRevision) throw new ConvexError(justChangedMessage);
     await requireFreeName(ctx, template.name, template._id);
     await requireRoom(ctx);
     const revision = template.revision + 1;

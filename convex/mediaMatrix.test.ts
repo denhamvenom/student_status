@@ -84,7 +84,7 @@ const MATRIX: Record<string, Entry> = {
   // Posts, events and graphics (M6). The posts are the Editor persona's; "own post only" for every persona above it is in the describe below.
   "media/library:asset": { min: "editor", args: ids => ({ assetId: ids.photo }) },
   "media/library:videoPreview": { min: "editor", args: ids => ({ assetId: ids.video }) },
-  "media/library:uploadGraphic": { min: "editor", args: ids => ({ versionId: null, name: "Matrix graphic", target: "ig_feed", madeFrom: [ids.photo], image: Uint8Array.from(canvasJpeg(1080, 1350)).buffer }) },
+  "media/library:uploadGraphic": { min: "editor", args: ids => ({ versionId: null, name: "Matrix graphic", target: "ig_feed", madeFrom: [ids.photo], countsFrom: null, image: Uint8Array.from(canvasJpeg(1080, 1350)).buffer }) },
   "media/events:forMedia": { min: "editor", args: () => ({ now: 0 }) },
   "media/posts:create": { min: "editor", args: ids => ({ content: reel(ids.video, "Matrix check") }) },
   "media/posts:updateDraft": { min: "editor", args: ids => ({ postId: ids.draft, expectedRevision: 1, content: reel(ids.video, "Matrix check") }) },

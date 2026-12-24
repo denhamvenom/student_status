@@ -32,6 +32,10 @@ describe("the numbers on a layer", () => {
   });
 });
 
+it("says how to get back under the limit", () => {
+  expect(layersProblem(Array.from({ length: 31 }, (_, id) => ({ ...layers.text, id })))).toBe("A graphic can have up to 30 layers. Delete some, then save again.");
+});
+
 describe("a set of layers", () => {
   const many = (count: number) => Array.from({ length: count }, (_, id) => ({ ...layers.text, id }));
   it.each<[string, GraphicLayer[], boolean]>([

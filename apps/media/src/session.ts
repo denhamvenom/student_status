@@ -65,11 +65,24 @@ export async function signOutWithin({ signOut, clearKey, clearTokens, goHome, re
   return "forced";
 }
 
+let signingOut = false;
+/** True from the tap on Sign out until the start page is shown. The questions about unsaved changes stay silent meanwhile: on a shared device they must never hold up signing out. */
+export const isSigningOut = () => signingOut;
+
+/** `signOutWithin` with those questions off. After a forced sign-out they stay off, because the page is on its way out and loads again. */
+export async function signOutUnasked({ goHome, ...steps }: Omit<SignOutSteps, "goHome"> & { goHome: () => void | Promise<void> }): Promise<void> {
+  signingOut = true;
+  const goHomeUnasked = async () => {
+    try { await goHome(); } finally { signingOut = false; }
+  };
+  await signOutWithin({ ...steps, goHome: () => { void goHomeUnasked(); } });
+}
+
 /** Signs out, and forgets the tab's development key so the next person at this tab has to type it again. */
 export function useSignOut(): () => void {
   const { signOut } = useAuthActions();
   const navigate = useNavigate();
   return useCallback(() => {
-    void signOutWithin({ signOut, clearKey: removeDevKey, clearTokens: clearAuthKeys, goHome: () => { void navigate("/", { replace: true }); }, restart: () => window.location.replace("/") });
+    void signOutUnasked({ signOut, clearKey: removeDevKey, clearTokens: clearAuthKeys, goHome: () => navigate("/", { replace: true }), restart: () => window.location.replace("/") });
   }, [signOut, navigate]);
 }

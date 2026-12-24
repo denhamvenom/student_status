@@ -4,6 +4,7 @@ import { MAX_LAYERS } from "../../../../convex/lib/graphicLayers";
 import type { GraphicLayer } from "../../../../convex/lib/mediaValidators";
 import { graphics as copy, type AddedKind } from "./copy";
 import { inOneLine } from "./fill";
+import { mayHide } from "./model";
 
 export const LAYER_ICONS: Record<GraphicLayer["kind"], LucideIcon> = { photo: ImageIcon, cutout: ScanFace, bigText: Type, text: Type, shape: Slash, logo: Shield, texture: Sparkles };
 const ADDED: readonly AddedKind[] = ["bigText", "text", "shape", "cutout", "logo"];
@@ -47,6 +48,8 @@ type Props = {
   designs: boolean;
   /** What each visible layer still misses, by id. */
   missing: ReadonlyMap<number, string>;
+  /** The visible layers when the graphic was opened. */
+  shownAtFirst: ReadonlySet<number>;
   pictureName: (assetId: string) => string | null;
   onSelect: (id: number) => void;
   onHide: (layer: GraphicLayer) => void;
@@ -57,7 +60,7 @@ type Props = {
 };
 
 /** The layers, the top one first. */
-export function Layers({ layers, selected, designs, missing, pictureName, onSelect, onHide, onLock, onAdd, onMove, onRemove }: Props) {
+export function Layers({ layers, selected, designs, missing, shownAtFirst, pictureName, onSelect, onHide, onLock, onAdd, onMove, onRemove }: Props) {
   const list = useRef<HTMLOListElement>(null);
   const place = selected ? layers.indexOf(selected) : -1;
   return (
@@ -72,7 +75,7 @@ export function Layers({ layers, selected, designs, missing, pictureName, onSele
                 <span className="gt-icon"><Icon aria-hidden="true" strokeWidth={1.75} /></span>
                 <span className="gt-layer-words"><strong>{layer.name}</strong><small className={gap ? "gt-missing" : undefined}>{layer.hidden ? copy.hidden : gap ?? contentOf(layer, pictureName)}</small></span>
               </button>
-              {layer.locked ? null : (
+              {!mayHide(layer, gap !== undefined, shownAtFirst.has(layer.id)) ? null : (
                 <button type="button" className="gt-tool" aria-label={layer.hidden ? copy.show(layer.name) : copy.hide(layer.name)} title={layer.hidden ? copy.show(layer.name) : copy.hide(layer.name)} onClick={() => onHide(layer)}>
                   {layer.hidden ? <EyeOff aria-hidden="true" strokeWidth={1.75} /> : <Eye aria-hidden="true" strokeWidth={1.75} />}
                 </button>

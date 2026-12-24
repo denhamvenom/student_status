@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useConvex, useMutation } from "convex/react";
-import { Archive } from "lucide-react";
+import { Archive, ArrowLeft } from "lucide-react";
 import { Link } from "react-router";
 import { useStore } from "zustand";
 import { api } from "../../../../convex/_generated/api";
@@ -12,7 +12,7 @@ import { messageFor } from "../errors";
 import { drawPreview, STARTER_GRAPHICS } from "../graphics";
 import type { useToasts } from "../Toasts";
 import { graphics as copy } from "./copy";
-import type { ForPost } from "./Editor";
+import type { ForPost } from "./forPost";
 import { CARD_VALUES, cardLayers, fittingFirst } from "./fill";
 import type { TeamTemplate } from "./GraphicTab";
 import { mayDesign, pictureUses } from "./model";
@@ -90,13 +90,13 @@ export function Picker({ templates, post, role, addressOf, show }: Props) {
 
   async function undo(templateId: TeamTemplate["_id"], expectedRevision: number) {
     // No message when it works: the card is back, which is the confirmation.
-    try { await restore({ templateId, expectedRevision }); } catch (error) { show(messageFor(error, copy.saveFailed), "error"); }
+    try { await restore({ templateId, expectedRevision }); } catch (error) { show(messageFor(error, copy.restoreFailed), "error"); }
   }
   async function remove({ _id: templateId, name, revision }: TeamTemplate) {
     try {
       const now = await archive({ templateId, expectedRevision: revision });
       show(copy.archived(name), "ok", { label: dialogs.undo, run: () => { void undo(templateId, now); } });
-    } catch (error) { show(messageFor(error, copy.saveFailed), "error"); }
+    } catch (error) { show(messageFor(error, copy.archiveFailed), "error"); }
   }
 
   let team;
@@ -111,6 +111,7 @@ export function Picker({ templates, post, role, addressOf, show }: Props) {
   }
   return (
     <div className="gt-picker">
+      {post ? <Link className="np-link gt-back" to={`/compose?post=${post.postId}`}><ArrowLeft aria-hidden="true" strokeWidth={1.75} />{copy.backToPost}</Link> : null}
       <h2 id="gt-starters" className="np-head">{copy.starters}</h2>
       <ul className="gt-cards" aria-labelledby="gt-starters">
         {fittingFirst(STARTER_GRAPHICS, post).map(({ id, name, aspect, layers }) => <Card key={id} to={addressOf(id)} name={name} aspect={aspect} layers={layers} />)}

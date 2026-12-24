@@ -2,17 +2,20 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 import { ArrowLeft, ArrowRight, Film, GripVertical, Image as ImageIcon, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router";
 import { useStore } from "zustand";
+import { chicagoMidnight } from "../../../../shared/chicago-time";
 import { pictureTargetFor } from "../../../../convex/lib/mediaPost";
 import type { PostType } from "../../../../convex/lib/mediaValidators";
 import { dialogs } from "../copy";
 import { Dialog } from "../Dialog";
 import type { DriveChoice } from "../library/choosing";
 import { LibraryBrowser } from "../library/LibraryBrowser";
+import { centralWords } from "../myPosts";
 import { lengthInWords } from "../mediaLibrary";
 import { ScreenBoundary } from "../ScreenBoundary";
+import { useNow } from "../useNow";
 import { compose as copy } from "./copy";
-import { coverOf, coverTimes, stageOf, wasCropped, type PostFile } from "./files";
-import { maxFiles } from "./post";
+import { coverOf, coverTimes, dayCountOf, stageOf, wasCropped, type PostFile } from "./files";
+import { maxFiles, plannedOf, type Words } from "./post";
 import type { Session } from "./session";
 import { useVideo, type VideoAddresses } from "./video";
 
@@ -75,6 +78,15 @@ function TilePicture({ file, type }: { file: PostFile; type: PostType }) {
   );
 }
 
+/** The day a graphic counts its days from. On another day than the post goes out, its count is wrong: that is said, but it holds nothing up. */
+function DayCount({ file, words }: { file: PostFile; words: Words }) {
+  const now = useNow();
+  const count = dayCountOf(file.asset?.countsFrom ?? null, plannedOf(words), words.date);
+  if (!count) return null;
+  const day = centralWords(chicagoMidnight(count.day), now).date;
+  return <span className={count.off ? "np-tile-why" : "np-tile-state"} role="status">{count.off ? copy.file.dayCountOff(day) : copy.file.dayCount(day)}</span>;
+}
+
 type Drag = { key: string; over: number };
 
 function Strip({ files, type, session, onRemove }: { files: readonly PostFile[]; type: PostType; session: Session; onRemove: (file: PostFile) => void }) {
@@ -84,6 +96,7 @@ function Strip({ files, type, session, onRemove }: { files: readonly PostFile[];
   /** The handle to give the focus back to: moving a tile takes it away. */
   const refocus = useRef<string | null>(null);
   const many = files.length > 1;
+  const words = useStore(session.store, state => state.words);
 
   useEffect(() => {
     if (!refocus.current) return;
@@ -148,6 +161,7 @@ function Strip({ files, type, session, onRemove }: { files: readonly PostFile[];
                   : <button type="button" className="np-tile-remove" aria-label={copy.file.removeNamed(name)} title={copy.file.removeNamed(name)} onClick={() => onRemove(file)}><Trash2 aria-hidden="true" strokeWidth={1.75} /></button>}
               </div>
               <span className="np-tile-name">{name}</span>
+              <DayCount file={file} words={words} />
               {stage.at === "failed" ? (
                 <>
                   <span className="np-tile-why">{stage.message}</span>
@@ -237,7 +251,7 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
       {files.length > 0 ? <Strip files={files} type={type} session={session} onRemove={file => { session.removeFile(file.key); addButton.current?.focus({ preventScroll: true }); }} /> : null}
       <div className="row">
         {room > 0 ? <button ref={addButton} type="button" className="btn" data-fix aria-label={single && files.length > 0 ? undefined : copy.addTitle} onClick={() => setAdding(true)}><Plus aria-hidden="true" strokeWidth={1.75} />{single && files.length > 0 ? copy.replace : copy.add}</button> : null}
-        {type !== "reel" ? <button type="button" className="btn" onClick={() => { void makeGraphic(); }}>{copy.makeGraphic}</button> : null}
+        {type !== "reel" && room > 0 ? <button type="button" className="btn" onClick={() => { void makeGraphic(); }}>{copy.makeGraphic}</button> : null}
       </div>
       {reel?.kind === "video" && reel.assetId && stageOf(reel, type).at === "ready" ? <CoverPicker key={reel.key} file={reel} videos={videos} onPick={at => session.setCover(reel.key, at)} /> : null}
       {adding ? <AddDialog type={type} room={room} onAdd={add} onClose={() => setAdding(false)} /> : null}

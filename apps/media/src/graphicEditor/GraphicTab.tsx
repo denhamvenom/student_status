@@ -5,13 +5,14 @@ import { useNavigate, useOutletContext, useSearchParams } from "react-router";
 import { api } from "../../../../convex/_generated/api";
 import type { Member } from "../accessRefusal";
 import { EmptyState } from "../components";
-import { editingFor, looksLikeId, wordsOf, type ServerPost } from "../compose/post";
+import { looksLikeId, type ServerPost } from "../compose/post";
 import { STARTER_GRAPHICS } from "../graphics";
 import { RowsSkeleton } from "../Skeleton";
 import { useToasts } from "../Toasts";
 import { graphics as copy } from "./copy";
-import { Editor, type ForPost } from "./Editor";
-import { opened, type Work } from "./model";
+import { Editor } from "./Editor";
+import { forPost, type ForPost } from "./forPost";
+import { opened, unlockedToFill, type Work } from "./model";
 import { Picker } from "./Picker";
 import type { Source } from "./session";
 
@@ -20,25 +21,19 @@ import type { Source } from "./session";
 export type TeamTemplate = FunctionReturnType<typeof api.media.graphicTemplates.list>[number];
 type Answer<T> = T | Error | undefined;
 
-/** The post is used only by its author, and only while it can be edited. Any other means a new post. */
-function forPost(post: ServerPost | null | Error): ForPost | null {
-  if (!post || post instanceof Error || !post.mine || editingFor(post.status) === "closed") return null;
-  const { event, sponsor, date } = wordsOf(post);
-  return { postId: post.id, type: post.type, files: post.items.length, event, sponsor, date };
-}
-
-type Found = { source: Source; work: Work };
+/** `unlocked`: the layers that lost the template's lock when it was opened. */
+type Found = { source: Source; work: Work; unlocked: ReadonlySet<number> };
 
 function find(id: string, templates: Answer<TeamTemplate[]>): Found | null | undefined {
   const starter = STARTER_GRAPHICS.find(graphic => graphic.id === id);
-  if (starter) return { source: { name: starter.name, team: null }, work: opened(starter.aspect, starter.layers) };
+  if (starter) return { source: { name: starter.name, team: null }, work: opened(starter.aspect, starter.layers), unlocked: unlockedToFill(starter.layers) };
   if (!templates) return undefined;
   if (templates instanceof Error) throw templates;
   const row = templates.find(template => template._id === id);
-  return row ? { source: { name: row.name, team: { templateId: row._id, versionId: row.versionId, revision: row.revision } }, work: opened(row.aspect, row.layers) } : null;
+  return row ? { source: { name: row.name, team: { templateId: row._id, versionId: row.versionId, revision: row.revision } }, work: opened(row.aspect, row.layers), unlocked: unlockedToFill(row.layers) } : null;
 }
 
-type OpenProps = { id: string; templates: Answer<TeamTemplate[]>; post: ForPost | null; all: string; show: ReturnType<typeof useToasts>["show"]; onMade: (id: string) => void };
+type OpenProps = { id: string; templates: Answer<TeamTemplate[]>; post: ForPost | null | undefined; all: string; show: ReturnType<typeof useToasts>["show"]; onMade: (id: string) => void };
 
 /** Opens one graphic and keeps it open: a template that others change or archive meanwhile stays as it is on this screen. */
 function Open({ id, templates, post, all, show, onMade }: OpenProps) {
@@ -75,11 +70,12 @@ export function GraphicTab() {
   if (open.graphic !== chosen) setOpen({ graphic: chosen, turn: chosen !== null && chosen === made ? open.turn : open.turn + 1 });
 
   if (postId && answers.post === undefined) return <RowsSkeleton />;
-  const post = forPost(answers.post ?? null);
+  // Undefined while the post can't be read: the editor goes on with what it knew.
+  const post = answers.post instanceof Error ? undefined : forPost(answers.post ?? null);
   return (
     <>
       {chosen === null
-        ? <Picker templates={answers.templates} post={post} role={role} addressOf={address} show={show} />
+        ? <Picker templates={answers.templates} post={post ?? null} role={role} addressOf={address} show={show} />
         : <Open key={open.turn} id={chosen} templates={answers.templates} post={post} all={address(null)} show={show} onMade={id => { setMade(id); void navigate(address(id), { replace: true }); }} />}
       {region}
     </>

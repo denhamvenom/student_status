@@ -11,7 +11,7 @@ import { graphics as copy } from "./copy";
 import { takePicture, wordsFor, type PictureWork } from "./pictures";
 
 /** Chooses one picture from the team library for a layer. It closes when the picture is ready to use. */
-export function PicturePicker({ use, work, onTaken, onClose }: { use: PictureUse; work: PictureWork; onTaken: (assetId: Id<"mediaAssets">) => void; onClose: () => void }) {
+export function PicturePicker({ use, work, onTaken, onHide, onClose }: { use: PictureUse; work: PictureWork; onTaken: (assetId: Id<"mediaAssets">) => void; onHide: () => void; onClose: () => void }) {
   const [chosen, setChosen] = useState<DriveChoice[]>([]);
   const [state, setState] = useState<{ status: "idle" } | { status: "adding" } | { status: "failed"; message: string }>({ status: "idle" });
   const running = useRef<AbortController | null>(null);
@@ -37,7 +37,7 @@ export function PicturePicker({ use, work, onTaken, onClose }: { use: PictureUse
     <Dialog title={use === "photo" ? copy.pickPhoto : copy.pickCutout} onClose={onClose}>
       {({ close }) => (
         <div className="np-pick">
-          {use === "cutout" ? <p className="muted gt-pick-note">{copy.pngOnly}</p> : null}
+          {use === "cutout" ? <p className="muted gt-pick-note">{copy.pngOnly} {copy.noCutout} <button type="button" className="np-link" onClick={() => { onHide(); close(); }}>{copy.hideInstead}</button></p> : null}
           <div inert={adding}>
             <ScreenBoundary message={compose.libraryFailed}>
               <LibraryBrowser admin={false} accept={use === "photo" ? "photos" : "cutouts"} max={1} chosen={chosen} onChange={files => { setChosen(files); setState({ status: "idle" }); }} />

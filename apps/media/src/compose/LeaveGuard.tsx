@@ -44,12 +44,12 @@ export function LeaveGuard({ session, leaving, onAddress }: { session: Session; 
 
   // Closing the page can only be asked about in the browser's own words. Switching to another app on a phone may end the page without asking.
   useEffect(() => {
-    const beforeLeaving = (event: BeforeUnloadEvent) => { if (session.unsettled()) event.preventDefault(); };
+    const beforeLeaving = (event: BeforeUnloadEvent) => { if (leaving.holdsPage()) event.preventDefault(); };
     const hidden = () => { if (document.visibilityState === "hidden") void session.flush(); };
     window.addEventListener("beforeunload", beforeLeaving);
     document.addEventListener("visibilitychange", hidden);
     return () => { window.removeEventListener("beforeunload", beforeLeaving); document.removeEventListener("visibilitychange", hidden); };
-  }, [session]);
+  }, [leaving, session]);
 
   if (!asking) return null;
   const words = state.sending ? { title: copy.leave.sendingTitle, note: copy.leave.sendingNote } : sent ? { title: copy.leave.sentTitle, note: copy.leave.sentNote } : { title: copy.leave.title, note: copy.leave.note };

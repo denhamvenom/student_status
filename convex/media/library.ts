@@ -17,6 +17,7 @@ import { MAX_LAYERS } from "../lib/graphicLayers";
 import { usableParentName } from "../lib/parentDisplayName";
 import { sha256Hex } from "../lib/r2";
 import { r2EnvConfigured, r2FromEnv } from "../lib/r2Env";
+import { isDateKey } from "../lib/volunteerSlots";
 import { driveConfigured, DriveFailure, driveFromEnv, libraryTopId, type DriveFile } from "./drive";
 import { startSync } from "./driveIndex";
 
@@ -142,19 +143,20 @@ type GraphicIds = { assetId: Id<"mediaAssets">; variantId: Id<"mediaVariants"> }
 /**
  * Saves a finished graphic (flattened in the browser) as a new asset of the caller's with its one version. `versionId` is the saved template it was
  * made from, null for a starter one. `madeFrom` is what the browser says is in it: kept for the "removed from Drive" note, never used for access.
+ * `countsFrom` is the Central day its day count is right for, null when it shows none.
  */
 export const uploadGraphic = action({
-  args: { versionId: v.union(v.id("graphicTemplateVersions"), v.null()), name: v.string(), target: mediaVariantTargetValidator, madeFrom: v.array(v.id("mediaAssets")), image: v.bytes() },
+  args: { versionId: v.union(v.id("graphicTemplateVersions"), v.null()), name: v.string(), target: mediaVariantTargetValidator, madeFrom: v.array(v.id("mediaAssets")), countsFrom: v.union(v.string(), v.null()), image: v.bytes() },
   returns: v.object({ assetId: v.id("mediaAssets"), variantId: v.id("mediaVariants"), width: v.number(), height: v.number() }),
   handler: async (ctx, args): Promise<GraphicIds & { width: number; height: number }> => {
-    const { versionId, target, madeFrom } = args;
+    const { versionId, target, madeFrom, countsFrom } = args;
     try {
       const bytes = args.image.byteLength;
-      const userId: Id<"appUsers"> = await ctx.runMutation(internal.media.library.graphicGate, { versionId, target, madeFrom, bytes });
+      const userId: Id<"appUsers"> = await ctx.runMutation(internal.media.library.graphicGate, { versionId, target, madeFrom, countsFrom, bytes });
       if (!isImageTarget(target)) throw libraryError("bad_target"); // already refused by the gate; this narrows the type
       const { picture, result } = await keepPicture<GraphicIds>(ctx, args.image, target, {
         refused: code => ctx.runMutation(internal.media.library.auditRejectedGraphic, { userId, target, code, bytes }),
-        save: saved => ctx.runMutation(internal.media.library.saveGraphic, { versionId, name: args.name, target, madeFrom, ...saved }),
+        save: saved => ctx.runMutation(internal.media.library.saveGraphic, { versionId, name: args.name, target, madeFrom, countsFrom, ...saved }),
         unsaved: storageId => ctx.runMutation(internal.media.library.settleGraphic, { storageId, userId, target, bytes }),
       });
       return { assetId: result.assetId, variantId: result.variantId, width: picture.width, height: picture.height };
@@ -169,6 +171,7 @@ export const assetView = v.object({
   id: v.id("mediaAssets"), source: v.union(v.literal("drive"), v.literal("canvas"), v.literal("upload")), name: v.string(), kind: v.union(v.literal("image"), v.literal("video")),
   mimeType: mediaMimeTypeValidator, state: mediaAssetStateValidator, message: v.union(v.string(), v.null()), bytes: v.number(),
   width: v.union(v.number(), v.null()), height: v.union(v.number(), v.null()), durationMs: v.union(v.number(), v.null()), createdAt: v.number(), previewUrl: v.union(v.string(), v.null()),
+  countsFrom: v.union(v.string(), v.null()),
 });
 
 /** Only for a caller who may use the asset: the preview's address opens the file for anyone who has it. */
@@ -178,6 +181,7 @@ export async function viewAsset(ctx: QueryCtx, asset: Doc<"mediaAssets">): Promi
     message: asset.state === "failed" ? assetMessage(asset.source, asset.errorCode ?? "unknown") : null,
     bytes: asset.bytes, width: asset.width ?? null, height: asset.height ?? null, durationMs: asset.durationMs ?? null, createdAt: asset.createdAt,
     previewUrl: asset.state === "ready" && asset.kind === "image" && asset.storageId ? await ctx.storage.getUrl(asset.storageId) : null,
+    countsFrom: asset.countsFrom ?? null,
   };
 }
 
@@ -701,9 +705,11 @@ export const dropUnclaimedFile = internalMutation({
 // ---------- `uploadGraphic`'s side ----------
 
 /** The caller may save this graphic. Asked before the bytes are looked at, and again in the transaction that writes it. */
-async function requireGraphic(ctx: QueryCtx, { versionId, madeFrom }: { versionId: Id<"graphicTemplateVersions"> | null; madeFrom: Id<"mediaAssets">[] }) {
+async function requireGraphic(ctx: QueryCtx, { versionId, madeFrom, countsFrom }: { versionId: Id<"graphicTemplateVersions"> | null; madeFrom: Id<"mediaAssets">[]; countsFrom: string | null }) {
   const { user, role } = await requireMediaRole(ctx, "editor");
   if (versionId && !await ctx.db.get(versionId)) throw pictureError("unknown");
+  // `isDateKey` throws for a month or day that no calendar has, such as 2027-13-40.
+  if (countsFrom !== null && (Number.isNaN(Date.parse(countsFrom)) || !isDateKey(countsFrom))) throw new ConvexError("That posting date doesn’t work. Choose another date, then try again.");
   // A graphic has one picture a layer at most. Only pictures the caller may use are noted, so the note can't be used to ask about anyone else's.
   if (madeFrom.length > MAX_LAYERS) throw pictureError("unknown");
   for (const id of new Set(madeFrom)) {
@@ -713,7 +719,7 @@ async function requireGraphic(ctx: QueryCtx, { versionId, madeFrom }: { versionI
   return { user };
 }
 
-const graphicSource = { versionId: v.union(v.id("graphicTemplateVersions"), v.null()), madeFrom: v.array(v.id("mediaAssets")), target: mediaVariantTargetValidator, bytes: v.number() };
+const graphicSource = { versionId: v.union(v.id("graphicTemplateVersions"), v.null()), madeFrom: v.array(v.id("mediaAssets")), countsFrom: v.union(v.string(), v.null()), target: mediaVariantTargetValidator, bytes: v.number() };
 const graphicIds = v.object({ assetId: v.id("mediaAssets"), variantId: v.id("mediaVariants") });
 
 /** Who may save this graphic, and their limits: the same ones as for any saved picture. */
@@ -737,7 +743,7 @@ export const saveGraphic = internalMutation({
     const file = { storageId: args.storageId, mimeType: "image/jpeg" as const, width: args.width, height: args.height, bytes: args.bytes, sha256: args.sha256, createdBy: user._id, createdAt: now };
     const madeFrom = [...new Set(args.madeFrom)];
     const assetId = await ctx.db.insert("mediaAssets", {
-      ...file, source: "canvas", name: cleanGraphicName(args.name), kind: "image", backend: "convex", state: "ready", madeFrom, ...(args.versionId ? { graphicTemplateVersionId: args.versionId } : {}),
+      ...file, source: "canvas", name: cleanGraphicName(args.name), kind: "image", backend: "convex", state: "ready", madeFrom, ...(args.versionId ? { graphicTemplateVersionId: args.versionId } : {}), ...(args.countsFrom ? { countsFrom: args.countsFrom } : {}),
     });
     const variantId = await ctx.db.insert("mediaVariants", { ...file, assetId, target: args.target, origin: "canvas", issues: args.issues });
     await audit(ctx, user, "mediaAssets", assetId, "graphicUploaded", null, { variantId, versionId: args.versionId, madeFrom, target: args.target, bytes: args.bytes, sha256: args.sha256 });

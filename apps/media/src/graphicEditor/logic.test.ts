@@ -20,7 +20,7 @@ const ids = ({ layers }: { layers: readonly GraphicLayer[] }) => layers.map(laye
 
 /** Friday, January 1, 2027, noon Central. */
 const NOW = Date.UTC(2027, 0, 1, 18);
-const nothing: Details = { event: null, sponsor: null, date: "2027-01-01" };
+const nothing: Details = { event: null, sponsor: null, date: "2027-01-01", plannedAt: null };
 const here = () => false;
 
 describe("moving a layer", () => {
@@ -101,7 +101,7 @@ describe("undo", () => {
   });
   it("keeps what was changed while saving as unsaved", () => {
     const session = open(), sent = at(30);
-    session.change(sent); session.change(at(40)); session.saved({ name: "T", team: null }, sent);
+    session.change(sent); session.change(at(40)); session.saved({ name: "T", team: null }, sent, {});
     expect(session.unsaved()).toBe(true);
   });
 });
@@ -115,7 +115,7 @@ describe("filling", () => {
     ["event words without an event", text(1, "{{event.name}}"), nothing, "Choose event"],
     ["a sponsor's name without a sponsor", text(1, "{{sponsor.name}}"), nothing, "Choose sponsor"],
     ["words about a student", text(1, "{{student.name}}"), nothing, "Missing: student name"],
-    ["a start time the event does not have", text(1, "{{event.time}}"), { ...nothing, event: { ...kickoff, allDay: true } }, "Missing: start time"],
+    ["a start time the event does not have", text(1, "{{event.time}}"), { ...nothing, event: { ...kickoff, allDay: true } }, "This event has no start time. Choose another event or type over it."],
     ["a filled text", text(1, "{{event.name}} 42"), { ...nothing, event: kickoff }, null],
     ["a chosen photo", photo(1, "p"), nothing, null],
     ["a shape, which has nothing to fill", grain(1), nothing, null],
@@ -149,9 +149,9 @@ describe("filling", () => {
 
 describe("the post it is for", () => {
   it.each([
-    ["9:16", null, null], ["9:16", { type: "story", files: 1 }, null], ["4:5", { type: "story", files: 0 }, "This Story needs a 9:16 graphic"],
-    ["1:1", { type: "post", files: 9 }, null], ["9:16", { type: "post", files: 0 }, "This Post needs a 4:5 or 1:1 graphic"], ["4:5", { type: "post", files: 10 }, "This Post already has 10 files"],
-    ["4:5", { type: "reel", files: 0 }, "A Reel takes a video, not a graphic"],
+    ["9:16", null, null], ["9:16", { type: "story", files: 1 }, null], ["4:5", { type: "story", files: 0 }, "This Story needs a 9:16 graphic. Change it under Details."],
+    ["1:1", { type: "post", files: 9 }, null], ["9:16", { type: "post", files: 0 }, "This Post needs a 4:5 or 1:1 graphic. Change it under Details."], ["4:5", { type: "post", files: 10 }, "This Post already has 10 files. Remove one in New post."],
+    ["4:5", { type: "reel", files: 0 }, "A Reel takes a video. Use this graphic in a Post or Story."],
   ] as const)("a %s graphic for %j", (aspect, into, words) => { expect(fitProblem(aspect, into)).toBe(words); });
   it("puts the graphics that fit first", () => {
     const order = (into: Parameters<typeof fittingFirst>[1]) => fittingFirst(STARTER_GRAPHICS, into).map(({ id }) => id);

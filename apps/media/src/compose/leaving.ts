@@ -1,4 +1,5 @@
 import type { Location } from "react-router";
+import { isSigningOut } from "../session";
 import type { Session } from "./session";
 
 // Leaving New post, and the address it has. A new draft gets its own address once it is made, which is not leaving. While the person is on the way to
@@ -17,8 +18,10 @@ export function createLeaving(session: Pick<Session, "store" | "unsettled" | "ed
     asks(here: Place, there: Place): boolean {
       const { postId } = session.store.getState();
       going = there.pathname !== here.pathname || ![postIn(here), postId].includes(postIn(there));
-      return going && session.unsettled();
+      return going && !isSigningOut() && session.unsettled();
     },
+    /** Whether closing the page has to be asked about, in the browser's own words. */
+    holdsPage: () => !isSigningOut() && session.unsettled(),
     going: () => going,
     /** The person chose to stay. */
     stay() { going = false; },

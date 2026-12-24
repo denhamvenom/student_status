@@ -64,6 +64,15 @@ export const mayChange = (layer: GraphicLayer, gone: (assetId: string) => boolea
 /** Who may add, delete, order, rename and lock layers and change their style. Only what the screen offers: nothing on the server depends on it. */
 export const mayDesign = (role: "editor" | "reviewer" | "admin") => role !== "editor";
 
+/** Only a layer with a place of its own can be dragged: a background and the grain fill the graphic, so there a finger scrolls the page. */
+export const mayMove = (layer: GraphicLayer | null): layer is Placed => layer !== null && isPlaced(layer) && !layer.locked;
+/**
+ * A locked layer can be hidden while something is missing on it, or an Editor could never finish the graphic, and shown again.
+ * One that the template itself hides stays hidden: `shownAtFirst` is false for it.
+ */
+export const mayHide = (layer: GraphicLayer, misses: boolean, shownAtFirst: boolean) => !layer.locked || (layer.hidden ? shownAtFirst : misses);
+export const hasVisible = (layers: readonly GraphicLayer[]) => layers.some(layer => !layer.hidden);
+
 /** Without its picture a layer has to be filled again, so it can't stay locked. */
 export function withoutPicture(layer: PictureLayer): GraphicLayer {
   const { assetId: _gone, ...rest } = layer;
@@ -71,6 +80,10 @@ export function withoutPicture(layer: PictureLayer): GraphicLayer {
 }
 
 const mustBeFilled = (layer: GraphicLayer) => (isPicture(layer) ? !layer.assetId : isText(layer) && (!layer.text.trim() || layer.text.includes("{{student.")));
+/** The locked layers that are opened without their lock, because only the person can fill them. */
+export const unlockedToFill = (layers: readonly GraphicLayer[]): ReadonlySet<number> => new Set(layers.filter(layer => layer.locked && mustBeFilled(layer)).map(layer => layer.id));
+/** For saving as a template: the lock goes back on a layer that is still empty. */
+export const relocked = (layers: readonly GraphicLayer[], unlocked: ReadonlySet<number>): GraphicLayer[] => layers.map(layer => (unlocked.has(layer.id) && !layer.locked && mustBeFilled(layer) ? { ...layer, locked: true } : layer));
 /** A graphic as it is opened. A layer that only the person can fill is never locked, whatever the template says. */
 export const opened = (aspect: GraphicAspect, layers: readonly GraphicLayer[]): Work => ({ aspect, layers: layers.map(layer => (layer.locked && mustBeFilled(layer) ? { ...layer, locked: false } : layer)) });
 

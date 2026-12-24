@@ -37,12 +37,12 @@ export function DetailsPanel({ details, now, aspect, asksDate, open, onOpen, onC
         <div className="field gt-date">
           <label htmlFor="gt-date">{copy.postingDate}</label>
           <input id="gt-date" className="inp" type="date" min={chicagoDateString(now)} value={details.date} aria-describedby="gt-right-on" onChange={event => onChange({ date: event.target.value })} />
-          <p id="gt-right-on" className="np-quiet" role="status">{copy.rightOn(centralWords(chicagoMidnight(postingDay(details.date, now)), now).date)}</p>
+          <p id="gt-right-on" className="np-quiet" role="status">{compose.file.dayCount(centralWords(chicagoMidnight(postingDay(details.date, now)), now).date)}</p>
         </div>
       ) : null}
       <div className="gt-group">
         <span className="lbl">{copy.canvas}</span>
-        <div className="seg" role="group" aria-label={copy.canvas}>
+        <div className="seg gt-shapes" role="group" aria-label={copy.canvas}>
           {ASPECTS.map(id => <button key={id} type="button" aria-pressed={id === aspect} aria-label={copy.shapes[id]} title={copy.shapes[id]} onClick={() => onAspect(id)}>{id}</button>)}
         </div>
       </div>

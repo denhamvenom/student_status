@@ -558,6 +558,8 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     state: mediaAssetStateValidator, errorCode: v.optional(mediaAssetErrorCodeValidator),
     createdBy: v.id("appUsers"), createdAt: v.number(), deleteAfter: v.optional(v.number()), sweepFailures: v.optional(v.number()),
     graphicTemplateVersionId: v.optional(v.id("graphicTemplateVersions")), madeFrom: v.optional(v.array(v.id("mediaAssets"))),
+    /** Canvas rows only: the Central day (YYYY-MM-DD) on which the "Days to go" or "Time until" drawn into the graphic is right. A note for people; nothing checks it. */
+    countsFrom: v.optional(v.string()),
   }).index("by_createdBy_and_createdAt", ["createdBy", "createdAt"]).index("by_driveFileId_and_driveMd5", ["driveFileId", "driveMd5"]).index("by_state_and_deleteAfter", ["state", "deleteAfter"]).index("by_storageId", ["storageId"]),
   /**
    * One publishable version of an asset (IMPLEMENTATION.md 4). Image variants are canvas re-encodes kept in Convex storage (`storageId`);

@@ -25,9 +25,9 @@ export const STARTER_GRAPHICS: readonly StarterGraphic[] = [
       { kind: "shape", name: names.goldSlash, shape: "slash", color: "gold", x: 81, y: 23, width: 150, height: 560, scale: 100, locked: true },
       { kind: "bigText", name: names.bigLetter, text: words.w, font: "display", outline: false, upper: false, size: 1120, color: "purple", x: 50, y: 45 },
       // Behind the cut-out, so the light words and logo below can be read with and without one.
-      { kind: "shape", name: names.darkStrip, shape: "bar", color: "gray", x: 50, y: 87, width: 1080, height: 351, scale: 100, locked: true },
+      { kind: "shape", name: names.darkStrip, shape: "bar", color: "gray", x: 50, y: 85.3, width: 1080, height: 397, scale: 100, locked: true },
       { kind: "cutout", name: names.cutout, x: 50, y: 100, scale: 100 },
-      { kind: "text", name: names.opponent, text: "", weight: 700, upper: true, track: 6, anchor: "middle", size: 28, color: "gray", x: 50, y: 6.5 },
+      { kind: "text", name: names.opponent, text: "", weight: 700, upper: true, track: 6, anchor: "middle", size: 28, color: "white", x: 50, y: 73.4 },
       { kind: "bigText", name: names.score, text: "", font: "display", outline: false, upper: false, size: 170, color: "gold", x: 50, y: 80.5 },
       { kind: "text", name: names.eventName, text: field("event.name"), weight: 700, upper: false, track: 1, anchor: "middle", size: 32, color: "white", x: 50, y: 87.5 },
       { kind: "logo", name: names.logo, version: "white", size: 120, x: 50, y: 94.6, locked: true },
@@ -38,10 +38,13 @@ export const STARTER_GRAPHICS: readonly StarterGraphic[] = [
     id: "match-day", name: titles.matchDay, aspect: "4:5",
     layers: layers([
       { kind: "photo", name: names.photo, tint: "purple", tintAmount: 20 },
+      // The dark strips keep the words readable on a bright photo. They let some of it through.
+      { kind: "shape", name: names.darkStripTop, shape: "bar", color: "gray", x: 50, y: 27.5, width: 1080, height: 743, scale: 100, opacity: 65, locked: true },
       { kind: "bigText", name: names.outlineWord, text: words.match, font: "display", outline: true, upper: false, size: 330, color: "white", x: 50, y: 21, opacity: 85 },
       { kind: "bigText", name: names.bigWord, text: words.day, font: "display", outline: false, upper: false, size: 420, color: "gold", x: 50, y: 42 },
       { kind: "shape", name: names.goldStrip, shape: "bar", color: "gold", x: 50, y: 96.4, width: 1080, height: 98, scale: 100, locked: true },
       { kind: "cutout", name: names.cutout, x: 64, y: 93.2, scale: 72 },
+      { kind: "shape", name: names.darkStrip, shape: "bar", color: "gray", x: 25, y: 77.5, width: 540, height: 170, scale: 100, opacity: 75, locked: true },
       { kind: "text", name: names.startTime, text: field("event.time"), weight: 900, upper: true, track: 0, anchor: "start", size: 84, color: "white", x: 6.5, y: 76 },
       { kind: "text", name: names.date, text: field("event.date"), weight: 700, upper: true, track: 3, anchor: "start", size: 28, color: "white", x: 6.5, y: 81.5 },
       { kind: "text", name: names.eventName, text: field("event.name"), weight: 900, upper: true, track: 4, anchor: "middle", size: 32, color: "gray", x: 50, y: 96.4 },
@@ -53,6 +56,9 @@ export const STARTER_GRAPHICS: readonly StarterGraphic[] = [
     id: "countdown", name: titles.countdown, aspect: "9:16",
     layers: layers([
       { kind: "photo", name: names.photo, tint: "purple", tintAmount: 45 },
+      // The dark strips keep the words readable on a bright photo. They let some of it through.
+      { kind: "shape", name: names.darkStripTop, shape: "bar", color: "purple", x: 50, y: 25, width: 1080, height: 960, scale: 100, opacity: 65, locked: true },
+      { kind: "shape", name: names.darkStrip, shape: "bar", color: "purple", x: 50, y: 88.75, width: 1080, height: 432, scale: 100, opacity: 80, locked: true },
       { kind: "shape", name: names.goldSlash, shape: "slash", color: "gold", x: 88, y: 5, width: 96, height: 300, scale: 100, locked: true },
       { kind: "text", name: names.label, text: words.daysUntil, weight: 900, upper: false, track: 14, anchor: "middle", size: 42, color: "white", x: 50, y: 12 },
       { kind: "bigText", name: names.daysToGo, text: field("event.days"), font: "display", outline: false, upper: false, size: 800, color: "gold", x: 50, y: 32 },
@@ -71,7 +77,7 @@ export const STARTER_GRAPHICS: readonly StarterGraphic[] = [
       { kind: "text", name: names.label, text: words.thankYouTo, weight: 700, upper: false, track: 10, anchor: "middle", size: 28, color: "white", x: 50, y: 56 },
       { kind: "text", name: names.sponsorName, text: field("sponsor.name"), weight: 900, upper: true, track: 0, anchor: "middle", size: 64, color: "white", x: 50, y: 63 },
       { kind: "shape", name: names.goldBar, shape: "bar", color: "gold", x: 50, y: 69.5, width: 140, height: 8, scale: 100, locked: true },
-      { kind: "text", name: names.thankYouLine, text: words.forSupporting(field("team.number")), weight: 500, upper: false, track: 0, anchor: "middle", size: 34, color: "white", x: 50, y: 76.5, opacity: 90 },
+      { kind: "text", name: names.thankYouLine, text: words.forSupporting(field("team.number")), weight: 500, upper: false, track: 0, anchor: "middle", size: 34, color: "white", x: 50, y: 76.5 },
       { kind: "logo", name: names.logo, version: "white", size: 130, x: 50, y: 88.5, locked: true },
       { kind: "texture", name: names.grain, amount: 30 },
     ]),

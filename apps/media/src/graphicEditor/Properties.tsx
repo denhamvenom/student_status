@@ -57,9 +57,16 @@ function Words({ layer, onChange, onSettle }: { layer: TextLayer; onChange: Chan
   );
 }
 
-function PictureOf({ layer, view, onReplace, onRemove, onTryAgain }: { layer: PictureLayer; view: PictureView | undefined; onReplace: () => void; onRemove: () => void; onTryAgain: (assetId: string) => void }) {
+function PictureOf({ layer, view, onReplace, onRemove, onHide, onTryAgain }: { layer: PictureLayer; view: PictureView | undefined; onReplace: () => void; onHide: () => void; onRemove: () => void; onTryAgain: (assetId: string) => void }) {
   const { assetId } = layer;
-  if (!assetId) return <div className="gt-group"><button type="button" className="btn" onClick={onReplace}>{layer.kind === "photo" ? copy.addPhoto : copy.addCutout}</button></div>;
+  if (!assetId) {
+    return (
+      <div className="row">
+        <button type="button" className="btn gt-add" onClick={onReplace}>{layer.kind === "photo" ? copy.addPhoto : copy.addCutout}</button>
+        <button type="button" className="np-link" onClick={onHide}>{layer.hidden ? copy.showThis : copy.hideThis}</button>
+      </div>
+    );
+  }
   return (
     <div className="gt-group">
       <span className="lbl">{copy.photo}</span>
@@ -69,6 +76,21 @@ function PictureOf({ layer, view, onReplace, onRemove, onTryAgain }: { layer: Pi
         <button type="button" className="btn sm" onClick={onReplace}>{copy.replace}</button>
         <button type="button" className="btn sm" onClick={onRemove}>{copy.removePicture}</button>
       </div>
+    </div>
+  );
+}
+
+/** What a field on this layer misses, and the ways to put it right. */
+function GapNote({ gap, missing, locked, onChoose }: { gap: Gap; missing: string | null; locked: boolean; onChoose: Props["onChoose"] }) {
+  /** Nothing was chosen yet, so the button says it all. */
+  const open = gap.words === compose.missing.chooseEvent || gap.words === compose.missing.chooseSponsor;
+  return (
+    <div className="gt-gap">
+      <p>{open ? missing : gap.words}</p>
+      {gap.fix === "sponsor" ? <button type="button" className="btn sm" onClick={() => onChoose("sponsor")}>{compose.missing.chooseSponsor}</button> : null}
+      {gap.fix === "date" ? <button type="button" className="btn sm" onClick={() => onChoose("date")}>{copy.changeDate}</button> : null}
+      {gap.fix === "event" || gap.fix === "date" ? <button type="button" className="btn sm" onClick={() => onChoose("event")}>{open ? compose.missing.chooseEvent : copy.otherEvent}</button> : null}
+      {!open && !locked ? <p>{copy.typeOver}</p> : null}
     </div>
   );
 }
@@ -134,29 +156,23 @@ type Props = {
   onChange: Change;
   onSettle: () => void;
   onReplace: () => void;
+  onHide: () => void;
   onTryAgain: (assetId: string) => void;
-  onChoose: (row: "event" | "sponsor") => void;
+  onChoose: (row: "event" | "sponsor" | "date") => void;
 };
 
 /** Everything about the chosen layer that this person may change. */
-export function Properties({ layer, designs, gap, missing, views, onChange, onSettle, onReplace, onTryAgain, onChoose }: Props) {
+export function Properties({ layer, designs, gap, missing, views, onChange, onSettle, onReplace, onHide, onTryAgain, onChoose }: Props) {
   if (!layer) return <p className="gt-none">{copy.chooseLayer}</p>;
   const Icon = LAYER_ICONS[layer.kind];
   const view = isPicture(layer) && layer.assetId ? views.get(layer.assetId) : undefined;
-  const picture = isPicture(layer) ? <PictureOf layer={layer} view={view} onReplace={onReplace} onRemove={() => onChange(withoutPicture(layer))} onTryAgain={onTryAgain} /> : null;
+  const picture = isPicture(layer) ? <PictureOf layer={layer} view={view} onReplace={onReplace} onRemove={() => onChange(withoutPicture(layer))} onHide={onHide} onTryAgain={onTryAgain} /> : null;
   const size = sizeOf(layer);
   return (
     <>
       <div className="gt-head"><span className="gt-icon"><Icon aria-hidden="true" strokeWidth={1.75} /></span><h3>{layer.name}</h3></div>
       {layer.locked ? <p className="np-quiet">{designs ? copy.lockedNote : copy.lockedByTemplate}</p> : null}
-      {missing ? (
-        <div className="gt-gap">
-          <p>{missing}</p>
-          {gap?.fix === "event" ? <button type="button" className="btn sm" onClick={() => onChoose("event")}>{compose.missing.chooseEvent}</button> : null}
-          {gap?.fix === "sponsor" ? <button type="button" className="btn sm" onClick={() => onChoose("sponsor")}>{compose.missing.chooseSponsor}</button> : null}
-          {gap?.fix === "words" && !layer.locked ? <p>{copy.typeOver}</p> : null}
-        </div>
-      ) : null}
+      {gap && gap.fix !== "rule" && gap.fix !== "picture" && (missing !== null || gap.fix === "event") ? <GapNote gap={gap} missing={missing} locked={layer.locked} onChoose={onChoose} /> : null}
       {gap?.fix === "rule" ? <p className="form-error" role="alert">{gap.words}</p> : null}
       {layer.locked ? (mayChange(layer, assetId => views.get(assetId)?.status === "gone") ? picture : null) : (
         <>

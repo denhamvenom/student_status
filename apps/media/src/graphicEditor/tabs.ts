@@ -9,3 +9,9 @@ export function tabAfter<Tab>(key: string, tabs: readonly Tab[], current: Tab): 
     default: return null;
   }
 }
+
+/** The address of a tab of this screen. The post it was opened for stays; the graphic that was picked does not. */
+export function tabAddress(tab: "caption" | "graphic", now: URLSearchParams): URLSearchParams {
+  const post = now.get("post");
+  return new URLSearchParams({ ...(tab === "graphic" ? { tab } : {}), ...(post ? { post } : {}) });
+}

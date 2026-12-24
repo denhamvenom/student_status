@@ -14,8 +14,9 @@ const save = (f: MediaFixture, args: { name?: string; layers?: GraphicLayer[]; t
   f.mutation<Saved>("reviewer", "media/graphicTemplates:save", { name: "Match day", aspect: "4:5", layers: [text("GO")], ...args });
 const names = async (f: MediaFixture) => (await f.query<Array<{ name: string }>>("editor", "media/graphicTemplates:list")).map(row => row.name);
 
-const STALE = "This template changed since you opened it. Close it and open it again, then redo your change.";
-const GONE = "This template is no longer available. Close this to see the current list.";
+const STALE = "This template changed since you opened it. Use Save as new template to keep your changes.";
+const GONE = "This template was archived. Use Save as new template to keep your changes.";
+const JUST_CHANGED = "This template changed a moment ago. Try again.";
 
 it("adds a version with each save and never changes an old one", async () => {
   const f = await mediaFixture(modules);
@@ -38,10 +39,10 @@ describe("pictures in a template", () => {
     ["a Drive photo", photo, {}, null],
     ["a Drive PNG cut-out", cutout, png, null],
     ["a JPEG cut-out", cutout, {}, "Use a PNG with a transparent background for a cut-out."],
-    ["a phone upload", photo, { source: "upload" }, "The picture on the layer “Picture” can’t be saved in a template. Choose one from the team Drive."],
-    ["the Reviewer’s own graphic", photo, { source: "canvas" }, "The picture on the layer “Picture” can’t be saved in a template. Choose one from the team Drive."],
-    ["a photo still being copied", photo, { state: "snapshotting" }, "The picture on the layer “Picture” can’t be saved in a template. Choose one from the team Drive."],
-    ["a video", photo, { kind: "video", mimeType: "video/mp4" }, "The picture on the layer “Picture” can’t be saved in a template. Choose one from the team Drive."],
+    ["a phone upload", photo, { source: "upload" }, "The photo on the layer “Picture” can’t be saved in a template. Choose one from the team Drive."],
+    ["the Reviewer’s own graphic", photo, { source: "canvas" }, "The photo on the layer “Picture” can’t be saved in a template. Choose one from the team Drive."],
+    ["a photo still being copied", photo, { state: "snapshotting" }, "The photo on the layer “Picture” can’t be saved in a template. Choose one from the team Drive."],
+    ["a video", photo, { kind: "video", mimeType: "video/mp4" }, "The photo on the layer “Picture” can’t be saved in a template. Choose one from the team Drive."],
   ])("%s", async (_name, layer, extra, message) => {
     const f = await mediaFixture(modules);
     const saved = save(f, { layers: [layer(await f.asset(f.ids.reviewer, extra))] });
@@ -56,12 +57,14 @@ it("refuses bad layers, a used name, an old version and a template that is gone"
   const f = await mediaFixture(modules);
   const { templateId } = await save(f);
   expect(await refusalOf(save(f, { name: "Other", layers: [text("{{match.score}}")] }))).toBe("Use Insert field to add event details.");
-  expect(await refusalOf(save(f, { name: " match  DAY " }))).toBe("A template named “match DAY” already exists.");
+  expect(await refusalOf(save(f, { name: " match  DAY " }))).toBe("A template named “match DAY” already exists. Use another name.");
   await save(f, { templateId, expectedRevision: 1 });
   expect(await refusalOf(save(f, { templateId, expectedRevision: 1 }))).toBe(STALE);
-  expect(await refusalOf(f.mutation("reviewer", "media/graphicTemplates:archive", { templateId, expectedRevision: 1 }))).toBe(STALE);
+  expect(await refusalOf(f.mutation("reviewer", "media/graphicTemplates:archive", { templateId, expectedRevision: 1 }))).toBe(JUST_CHANGED);
   await f.mutation("reviewer", "media/graphicTemplates:archive", { templateId, expectedRevision: 2 });
   expect(await refusalOf(save(f, { templateId, expectedRevision: 3 }))).toBe(GONE);
+  expect(await refusalOf(f.mutation("reviewer", "media/graphicTemplates:archive", { templateId, expectedRevision: 3 }))).toBe("That template was already archived.");
+  expect(await refusalOf(f.mutation("reviewer", "media/graphicTemplates:restore", { templateId, expectedRevision: 2 }))).toBe(JUST_CHANGED);
   expect(await f.rows("graphicTemplateVersions")).toHaveLength(2);
 });
 
@@ -72,7 +75,7 @@ it("brings an archived template back while its name is free", async () => {
   await f.mutation("reviewer", "media/graphicTemplates:archive", { templateId, expectedRevision: 1 });
   expect(await names(f)).toEqual([]);
   const { templateId: taker } = await save(f);
-  expect(await refusalOf(restore(2))).toBe("A template named “Match day” already exists.");
+  expect(await refusalOf(restore(2))).toBe("A template named “Match day” already exists. Use another name.");
   await f.patch(taker, { archived: true });
   await restore(2);
   expect(await names(f)).toEqual(["Match day"]);

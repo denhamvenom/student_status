@@ -5,7 +5,8 @@ import { pictureTargetFor } from "../../../../convex/lib/mediaPost";
 import type { PostType } from "../../../../convex/lib/mediaValidators";
 import type { PhotoTarget } from "../graphics/jobs";
 import type { DriveChoice } from "../library/choosing";
-import type { ServerPost } from "./post";
+import { chicagoDateString } from "../../../../shared/chicago-time";
+import type { Planned, ServerPost } from "./post";
 import { canRetry, copyCanRetry } from "./retrying";
 
 // The photos and videos of the post being written. Each goes its own way: copied from Drive, watched until the copy is ready, and for a photo made
@@ -60,6 +61,13 @@ export function wasCropped(asset: Pick<Asset, "width" | "height"> | null, pictur
   if (!asset?.width || !asset.height || !picture) return false;
   const saved = picture.width / picture.height, source = asset.width / asset.height;
   return [source, 1 / source].every(shape => Math.abs(shape / saved - 1) > 0.02);
+}
+
+/** The Central day a graphic counts its days from, and whether the post goes out on another one. A date without a time is a day already. */
+export function dayCountOf(countsFrom: string | null, planned: Planned, date: string): { day: string; off: boolean } | null {
+  if (countsFrom === null) return null;
+  const posted = planned.status === "set" ? chicagoDateString(planned.at) : planned.status === "unfinished" && planned.missing === "time" ? date : null;
+  return { day: countsFrom, off: posted !== null && posted !== countsFrom };
 }
 
 /** Which shape a picture was saved in. A Story's is 9:16, a Post's never narrower than 4:5. */

@@ -264,8 +264,9 @@ async function drivePreview(ctx: QueryCtx, asset: Doc<"mediaAssets"> | null): Pr
 }
 
 const postSummary = { id: v.id("posts"), type: postTypeValidator, title: v.string(), status: postStatusValidator, platforms: v.array(postPlatformValidator), plannedAt: v.union(v.number(), v.null()), submittedAt: v.union(v.number(), v.null()), updatedAt: v.number(), revision: v.number() };
-const summaryOf = (post: Doc<"posts">) => ({
-  id: post._id, type: post.type, title: post.title, status: post.status, platforms: post.platforms, plannedAt: post.plannedAt ?? null, submittedAt: post.submittedAt ?? null, updatedAt: post.updatedAt, revision: post.revision,
+/** The stored title may be made of the event's name, date or place, so for someone who may not see the event it is worked out again without them. */
+const summaryOf = (post: Doc<"posts">, eventHidden: boolean) => ({
+  id: post._id, type: post.type, title: eventHidden ? postTitle({ ...contentOf(post), values: {} }) : post.title, status: post.status, platforms: post.platforms, plannedAt: post.plannedAt ?? null, submittedAt: post.submittedAt ?? null, updatedAt: post.updatedAt, revision: post.revision,
 });
 
 /** The caller's own posts, last changed first. The picture is the library's small preview of the first photo or video, else the photo as it will be posted. */
@@ -282,8 +283,9 @@ export const listMine = query({
       page: await Promise.all(result.page.map(async post => {
         const first = post.items.at(0);
         const event = post.eventId ? await ctx.db.get(post.eventId) : null;
+        const eventHidden = event !== null && !canSeeEvent(user, event);
         return {
-          ...summaryOf(post), itemCount: post.items.length, eventName: event && canSeeEvent(user, event) ? event.name : null,
+          ...summaryOf(post, eventHidden), itemCount: post.items.length, eventName: event && !eventHidden ? event.name : null,
           picture: first ? await drivePreview(ctx, await ctx.db.get(first.assetId)) ?? await savedPicture(ctx, first) : null,
         };
       })),
@@ -315,9 +317,7 @@ export const get = query({
     const sponsor = post.sponsorOrgId ? await ctx.db.get(post.sponsorOrgId) : null;
     const tags = await Promise.all(post.tags.map(async tag => ({ tag, org: await ctx.db.get(tag.orgId) })));
     return {
-      ...summaryOf(post),
-      // The stored title may be made of the event's name, date or place.
-      ...(eventHidden ? { title: postTitle({ ...contentOf(post), values: {} }) } : {}),
+      ...summaryOf(post, eventHidden),
       mine: post.authorId === user._id, authorTeamLabel: post.authorTeamLabel ?? null, caption: post.caption, facebookCaption: post.facebookCaption ?? null, captionTemplateId: post.captionTemplateId ?? null,
       event: event && !eventHidden ? { eventId: event._id, ...eventDetails(event), available: await eventForPost(ctx, user, event._id) !== null } : null,
       sponsor: sponsor ? { orgId: sponsor._id, name: sponsor.name, available: !sponsor.archived && sponsor.category === "sponsors" } : null,

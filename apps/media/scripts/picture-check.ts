@@ -64,6 +64,15 @@ function isLocalAddress(address: string | undefined): boolean {
   return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
+/**
+ * Whether the page was asked for by this computer's own address. A web page elsewhere can point its own name at this computer; the browser then sends that
+ * name as the Host. Asked each time, because the address can change while the check runs.
+ */
+function isOwnHost(host: string | undefined): boolean {
+  const own = Object.values(networkInterfaces()).flatMap(list => list ?? []).filter(entry => entry.family === "IPv4").map(entry => entry.address);
+  return ["127.0.0.1", "localhost", ...own].some(name => host?.toLowerCase() === `${name}:${port}`);
+}
+
 function reply(response: ServerResponse, status: number, type: string, body: Buffer | string): void {
   response.writeHead(status, { ...baseHeaders, "Content-Type": type });
   response.end(body);
@@ -90,6 +99,7 @@ function takeResult(request: IncomingMessage, response: ServerResponse, name: st
 
 const server = createServer((request, response) => {
   if (!isLocalAddress(request.socket.remoteAddress)) return say(response, 403, "Local network only.");
+  if (!isOwnHost(request.headers.host)) return say(response, 403, "Open the address this computer shows.");
   const path = (request.url ?? "/").split("?")[0];
   if (request.method === "POST") {
     const name = RESULT_NAMES.find(known => path === `/results/${known}`);

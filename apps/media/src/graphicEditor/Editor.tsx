@@ -5,10 +5,10 @@ import { ArrowLeft, Undo2 } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 import { useStore } from "zustand";
 import { api } from "../../../../convex/_generated/api";
-import type { Id } from "../../../../convex/_generated/dataModel";
 import type { FieldValues } from "../../../../convex/lib/mediaFill";
 import { chicagoDateString } from "../../../../shared/chicago-time";
 import type { StaffRole } from "../access";
+import { compose } from "../compose/copy";
 import { openCompose } from "../compose/incoming";
 import { messageFor } from "../errors";
 import { useWide } from "../library/LibraryBrowser";
@@ -17,10 +17,11 @@ import { useNow } from "../useNow";
 import { Artwork } from "./Artwork";
 import { graphics as copy } from "./copy";
 import { DetailsPanel } from "./DetailsPanel";
-import { drawsNothing, fitProblem, gapOf, missingOn, nextEvent, usesEvent, usesPostingDate, valuesFor, type Details, type Into } from "./fill";
+import { countsFrom, drawsNothing, eventGone, fitProblem, fixedInPost, gapOf, guessEvent, missingOn, usesPostingDate, valuesFor, type Details } from "./fill";
+import type { ForPost } from "./forPost";
 import { Layers } from "./Layers";
 import { LeaveQuestion } from "./LeaveQuestion";
-import { addLayer, changeLayer, isPicture, mayDesign, moveLayer, pictureUses, removeLayer, type Work } from "./model";
+import { addLayer, changeLayer, hasVisible, isPicture, mayDesign, mayMove, moveLayer, pictureUses, relocked, removeLayer, type Work } from "./model";
 import { createPictures } from "./pictures";
 import { PicturePicker } from "./PicturePicker";
 import { Properties } from "./Properties";
@@ -29,35 +30,38 @@ import { makeFailedWords, makeGraphic, pictureWork } from "./server";
 import { createSession, type Source } from "./session";
 import { tabAfter } from "./tabs";
 
-/** The post the graphic goes back to, and what it already says about the event, the sponsor and the day. */
-export type ForPost = Into & Details & { postId: Id<"posts"> };
-
 type Panel = "layers" | "edit" | "details";
 const PANELS: readonly Panel[] = ["layers", "edit", "details"];
 
-type Props = { source: Source; work: Work; role: StaffRole; post: ForPost | null; all: string; show: ReturnType<typeof useToasts>["show"]; onMade: (id: string) => void };
+/** `post` is the post as it is now: null for none, or one that can't take a graphic anymore; undefined while that can't be read. */
+type Props = { source: Source; work: Work; unlocked: ReadonlySet<number>; role: StaffRole; post: ForPost | null | undefined; all: string; show: ReturnType<typeof useToasts>["show"]; onMade: (id: string) => void };
 
-export function Editor({ source: from, work: start, role, post: postNow, all, show, onMade }: Props) {
+export function Editor({ source: from, work: start, unlocked: unlockedAtFirst, role, post: postNow, all, show, onMade }: Props) {
   const convex = useConvex();
   const navigate = useNavigate();
   const save = useMutation(api.media.graphicTemplates.save);
   const now = useNow();
   const wide = useWide();
-  const reasonId = useId();
+  const reasonId = useId(), unchangedId = useId();
   const designs = mayDesign(role);
-  // As it was when the graphic was opened: a change to the post elsewhere does not move what is on the screen.
-  const [post] = useState(postNow);
+  // The event, sponsor and day as they were when the graphic was opened: a change to the post elsewhere does not move what is on the screen.
+  const [post] = useState(postNow ?? null);
+  /** What the post can take is always what it can take now. */
+  const into = postNow === undefined ? post : postNow;
   const [{ session, work: server, pictures }] = useState(() => {
     const work = pictureWork(convex);
-    return { session: createSession(from, start), work, pictures: createPictures(work) };
+    return { session: createSession(from, start, post ? { event: post.event, sponsor: post.sponsor, ...(post.date ? { date: post.date } : {}) } : {}), work, pictures: createPictures(work) };
   });
-  const { source, work, past, selected: selectedId } = useStore(session.store);
+  const { source, work, picked, past, selected: selectedId } = useStore(session.store);
   const { views } = useStore(pictures.store);
   const { layers, aspect } = work;
   const selected = layers.find(layer => layer.id === selectedId) ?? null;
 
   const [openedAt] = useState(() => Date.now());
-  const [picked, setPicked] = useState<Partial<Details>>(() => (post ? { event: post.event, sponsor: post.sponsor, ...(post.date ? { date: post.date } : {}) } : {}));
+  const [shownAtFirst] = useState(() => new Set(start.layers.filter(layer => !layer.hidden).map(layer => layer.id)));
+  /** Layers without the template's lock, only because they are empty. */
+  const unlocked = useRef(new Set(unlockedAtFirst));
+  const here = useRef(false);
   const [chooser, setChooser] = useState<"event" | "sponsor" | null>(null);
   const [sheet, setSheet] = useState<{ panel: Panel; open: boolean }>({ panel: "layers", open: false });
   const [dialog, setDialog] = useState<"picture" | "save" | null>(null);
@@ -69,28 +73,32 @@ export function Editor({ source: from, work: start, role, post: postNow, all, sh
 
   useEffect(() => { pictures.start(); return () => pictures.stop(); }, [pictures]);
   useEffect(() => { pictures.want(pictureUses(layers)); }, [pictures, layers]);
-  useEffect(() => { window.scrollTo(0, 0); return () => running.current?.abort(); }, []);
+  useEffect(() => { window.scrollTo(0, 0); here.current = true; return () => { here.current = false; running.current?.abort(); }; }, []);
 
-  // Without a post, the next event is the likely one, until the person says otherwise.
-  const guesses = !post && picked.event === undefined && usesEvent(layers);
-  const query = useMemo((): RequestForQueries => (guesses ? { events: { query: api.media.events.forMedia, args: { now: openedAt } } } : {}), [guesses, openedAt]);
-  const { events } = useQueries(query) as { events?: FunctionReturnType<typeof api.media.events.forMedia> | Error };
-  const guess = events && !(events instanceof Error) ? nextEvent(events, now) : null;
-  const details: Details = {
-    event: picked.event !== undefined ? picked.event : guess && { eventId: guess._id, name: guess.name, startsAt: guess.startsAt, destination: guess.destination, locationType: guess.locationType, allDay: guess.allDay },
-    sponsor: picked.sponsor ?? null, date: picked.date ?? chicagoDateString(openedAt),
-  };
+  // For a guess, and to see when the event in use is canceled.
+  const guesses = !post && guessEvent(layers, picked, [], openedAt) !== undefined;
+  const asksEvents = guesses || Boolean(picked.event);
+  const query = useMemo((): RequestForQueries => (asksEvents ? { events: { query: api.media.events.forMedia, args: { now: openedAt } } } : {}), [asksEvents, openedAt]);
+  const answer = (useQueries(query) as { events?: FunctionReturnType<typeof api.media.events.forMedia> | Error }).events;
+  const events = answer instanceof Error ? undefined : answer;
+  useEffect(() => {
+    if (!guesses || !events) return;
+    const guess = guessEvent(layers, picked, events, Date.now());
+    if (guess !== undefined) session.guess(guess);
+  }, [guesses, events, layers, picked, session]);
+  const details: Details = { event: picked.event ?? null, sponsor: picked.sponsor ?? null, date: picked.date ?? chicagoDateString(openedAt), plannedAt: post?.plannedAt ?? null };
+  const away = details.event !== null && eventGone(details.event, events, openedAt);
   // The clock moves all the time, the words hardly ever: the same words are the same object, so nothing is drawn again.
   const valuesNow = JSON.stringify(valuesFor(details, now));
   const values = useMemo(() => JSON.parse(valuesNow) as FieldValues, [valuesNow]);
   const graphic = useMemo(() => ({ aspect, layers, values }), [aspect, layers, values]);
 
   const gone = (assetId: string) => views.get(assetId)?.status === "gone";
-  const gaps = layers.flatMap(layer => { const gap = layer.hidden ? null : gapOf(layer, values, details, gone); return gap ? [{ layer, gap }] : []; });
+  const gaps = layers.flatMap(layer => { const gap = layer.hidden ? null : gapOf(layer, values, details, gone, away); return gap ? [{ layer, gap }] : []; });
   // Asked for in the order of the list, the top layer first.
   const first = gaps.at(-1);
-  const fit = fitProblem(aspect, post);
-  const reason = fit ?? first?.gap.words ?? null;
+  const fit = fitProblem(aspect, into);
+  const reason = fit ?? first?.gap.words ?? (hasVisible(layers) ? null : copy.noneVisible);
   const missing = new Map(gaps.map(({ layer, gap }) => [layer.id, missingOn(layer, values) ?? gap.words]));
   const empty = new Map(gaps.flatMap(({ layer }) => (drawsNothing(layer, values) ? [[layer.id, missingOn(layer, values) ?? layer.name] as const] : [])));
 
@@ -109,21 +117,22 @@ export function Editor({ source: from, work: start, role, post: postNow, all, sh
   useEffect(() => { if (!wide && sheet.open) stage.current?.scrollIntoView({ block: "start" }); }, [wide, sheet.open]);
 
   function openPanel(panel: Panel) { setSheet({ panel, open: true }); }
-  function choose(row: "event" | "sponsor") {
+  function choose(row: "event" | "sponsor" | "date") {
     openPanel("details");
-    setChooser(row);
+    if (row !== "date") setChooser(row);
     // After the panel is there.
-    window.setTimeout(() => { const button = document.getElementById(`np-${row}`); button?.focus({ preventScroll: true }); button?.scrollIntoView({ block: "nearest" }); }, 0);
+    window.setTimeout(() => { const button = document.getElementById(row === "date" ? "gt-date" : `np-${row}`); button?.focus({ preventScroll: true }); button?.scrollIntoView({ block: "nearest" }); }, 0);
   }
   /** Goes to where the first thing is put right. */
   function fix() {
-    if (fit) { openPanel("details"); return; }
-    if (!first) return;
+    if (fit && into && fixedInPost(into)) { void navigate(`/compose?post=${into.postId}`); return; }
+    if (fit) { openPanel("details"); window.setTimeout(() => { const shape = document.querySelector<HTMLElement>(".gt-shapes button"); shape?.focus({ preventScroll: true }); shape?.scrollIntoView({ block: "nearest" }); }, 0); return; }
+    if (!first) { openPanel("layers"); return; }
     session.select(first.layer.id);
-    if (first.gap.fix === "event" || first.gap.fix === "sponsor") choose(first.gap.fix);
+    if (first.gap.fix === "event" || first.gap.fix === "sponsor" || first.gap.fix === "date") choose(first.gap.fix);
     else {
       openPanel("edit");
-      window.setTimeout(() => (document.getElementById("gt-words") ?? document.querySelector<HTMLElement>("#gt-panel-edit .gt-group .btn"))?.focus(), 0);
+      window.setTimeout(() => (document.getElementById("gt-words") ?? document.querySelector<HTMLElement>("#gt-panel-edit .gt-add, #gt-panel-edit .gt-group .btn"))?.focus(), 0);
     }
   }
 
@@ -133,11 +142,12 @@ export function Editor({ source: from, work: start, role, post: postNow, all, sh
     const stop = running.current = new AbortController();
     setMaking({ status: "making" });
     try {
-      const made = await makeGraphic(convex, server, graphic, source, stop.signal);
+      const made = await makeGraphic(convex, server, graphic, source, countsFrom(layers, details.date, now), stop.signal);
       if (stop.signal.aborted) return;
       // Handed over: leaving for New post is not leaving without saving.
-      session.saved(source, session.store.getState().work);
-      openCompose(navigate, { graphic: made }, post?.postId);
+      const last = session.store.getState();
+      session.saved(source, last.work, last.picked);
+      openCompose(navigate, { graphic: made }, into?.postId);
     } catch (error) {
       if (stop.signal.aborted) return;
       running.current = null;
@@ -146,9 +156,9 @@ export function Editor({ source: from, work: start, role, post: postNow, all, sh
   }
 
   async function saveTemplate(name: string, team: Source["team"]) {
-    const sent = session.store.getState().work;
-    const { templateId, versionId, revision } = await save({ ...(team ? { templateId: team.templateId, expectedRevision: team.revision } : {}), name, aspect: sent.aspect, layers: [...sent.layers] });
-    session.saved({ name: name.trim().replace(/\s+/g, " "), team: { templateId, versionId, revision } }, sent);
+    const { work: sent, picked: sentPicked } = session.store.getState();
+    const { templateId, versionId, revision } = await save({ ...(team ? { templateId: team.templateId, expectedRevision: team.revision } : {}), name, aspect: sent.aspect, layers: relocked(sent.layers, unlocked.current) });
+    session.saved({ name: name.trim().replace(/\s+/g, " "), team: { templateId, versionId, revision } }, sent, sentPicked);
     show(copy.saved);
     return templateId;
   }
@@ -162,25 +172,27 @@ export function Editor({ source: from, work: start, role, post: postNow, all, sh
   const templateButtons = designs ? (
     <div className="gt-saves">
       <div className="row">
-        {source.team ? <button type="button" className="btn" aria-disabled={saving.busy || !changed} title={changed ? undefined : copy.noChanges} onClick={() => { void saveOver(); }}>{saving.busy ? copy.saving : copy.save}</button> : null}
+        {source.team ? <button type="button" className="btn" aria-disabled={saving.busy || !changed} aria-describedby={changed ? undefined : unchangedId} onClick={() => { void saveOver(); }}>{saving.busy ? copy.saving : copy.save}</button> : null}
         <button type="button" className="btn" onClick={() => setDialog("save")}>{copy.saveNew}</button>
       </div>
+      {source.team && !changed ? <p id={unchangedId} className="np-quiet">{copy.noChanges}</p> : null}
       {saving.message ? <p className="form-error" role="alert">{saving.message}</p> : null}
     </div>
   ) : null;
 
   const failed = making.status === "failed" ? making.message : null;
   const useButton = <button type="button" className="btn primary" aria-disabled={busy || reason !== null} aria-describedby={reason && !busy ? reasonId : undefined} onClick={() => { void use(); }}>{busy ? copy.preparing : copy.use}</button>;
-  const why = busy ? null : failed && !reason ? <p id={reasonId} className="form-error gt-why" role="alert">{failed}</p> : reason ? <p id={reasonId} className="gt-why">{reason}</p> : null;
+  const why = busy ? null : failed && !reason ? <p id={reasonId} className="form-error gt-why" role="alert">{failed}</p> : reason ? <button type="button" id={reasonId} className="gt-why" onClick={fix}>{reason}</button> : into?.type === "story" && into.holds ? <p className="gt-why">{compose.replacesStory[into.holds]}</p> : null;
 
   const change = (next: Work, movement?: string) => session.change(next, movement);
+  const hide = ({ id }: { id: number }) => change(changeLayer(work, id, layer => ({ ...layer, hidden: !layer.hidden })));
   const panels: Record<Panel, React.ReactNode> = {
     layers: (
       <Layers
-        layers={layers} selected={selected} designs={designs} missing={missing} pictureName={assetId => views.get(assetId)?.name ?? null}
+        layers={layers} selected={selected} designs={designs} missing={missing} shownAtFirst={shownAtFirst} pictureName={assetId => views.get(assetId)?.name ?? null}
         onSelect={id => { session.select(id); if (!wide) openPanel("edit"); }}
-        onHide={layer => change(changeLayer(work, layer.id, now => ({ ...now, hidden: !now.hidden })))}
-        onLock={layer => change(changeLayer(work, layer.id, now => ({ ...now, locked: !now.locked })))}
+        onHide={hide}
+        onLock={layer => { unlocked.current.delete(layer.id); change(changeLayer(work, layer.id, now => ({ ...now, locked: !now.locked }))); }}
         onAdd={kind => { const added = addLayer(work, kind, selectedId); change(added.work); session.select(added.id); if (!wide) openPanel("edit"); }}
         onMove={(layer, by) => change(moveLayer(work, layer.id, by))}
         onRemove={layer => { change(removeLayer(work, layer.id)); session.select(null); }}
@@ -189,14 +201,15 @@ export function Editor({ source: from, work: start, role, post: postNow, all, sh
     edit: (
       <Properties
         layer={selected} designs={designs} gap={gaps.find(({ layer }) => layer === selected)?.gap ?? null} missing={selected && !selected.hidden ? missingOn(selected, values) : null} views={views}
-        onChange={(next, movement) => change(changeLayer(work, next.id, () => next), movement)} onSettle={session.settle}
+        onChange={(next, movement) => { if (selected?.locked && !next.locked) unlocked.current.add(next.id); change(changeLayer(work, next.id, () => next), movement); }} onSettle={session.settle}
+        onHide={() => { if (selected) hide(selected); }}
         onReplace={() => setDialog("picture")} onTryAgain={pictures.retry} onChoose={choose}
       />
     ),
     details: (
       <DetailsPanel
         details={details} now={now} aspect={aspect} asksDate={usesPostingDate(layers)} open={chooser} onOpen={setChooser}
-        onChange={next => setPicked(current => ({ ...current, ...next }))} onAspect={next => { if (next !== aspect) change({ ...work, aspect: next }); }}
+        onChange={session.pick} onAspect={next => { if (next !== aspect) change({ ...work, aspect: next }); }}
       >{wide ? null : templateButtons}</DetailsPanel>
     ),
   };
@@ -214,14 +227,14 @@ export function Editor({ source: from, work: start, role, post: postNow, all, sh
       <div className="gt-bar">
         <Link className="btn iconbtn" to={all} aria-label={copy.all} title={copy.all}><ArrowLeft aria-hidden="true" strokeWidth={1.75} /></Link>
         <h2>{source.name}</h2>
-        <button type="button" className="btn" aria-disabled={past.length === 0 || busy} onClick={() => { if (!busy) session.undo(); }}><Undo2 aria-hidden="true" strokeWidth={1.75} />{copy.undo}</button>
+        <button type="button" className="btn" aria-disabled={past.length === 0 || busy} onClick={() => { if (!busy) session.undo(); }}><Undo2 aria-hidden="true" strokeWidth={1.75} /><span>{copy.undo}</span></button>
         {wide ? <>{templateButtons}<div className="gt-use">{why}{useButton}</div></> : null}
       </div>
       <div className="gt-work">
         <div ref={stage} className="gt-stage" inert={busy}>
           <Artwork
-            name={source.name} graphic={graphic} pictures={pictures.open} picturesNow={views} selected={selected} movable={selected !== null && !selected.locked} empty={empty}
-            onSelect={session.select} onMove={(next, movement) => change(changeLayer(work, next.id, () => next), movement)} onSettle={session.settle}
+            name={source.name} graphic={graphic} pictures={pictures.open} picturesNow={views} selected={selected} movable={mayMove(selected)} empty={empty}
+            onSelect={session.select} onTap={() => { if (!wide) openPanel("edit"); }} onMove={(next, movement) => change(changeLayer(work, next.id, () => next), movement)} onSettle={session.settle}
           />
         </div>
         {wide ? (
@@ -245,9 +258,9 @@ export function Editor({ source: from, work: start, role, post: postNow, all, sh
         )}
       </div>
       {dialog === "picture" && selected && isPicture(selected) ? (
-        <PicturePicker use={selected.kind} work={server} onClose={() => setDialog(null)} onTaken={assetId => session.change(changeLayer(session.store.getState().work, selected.id, layer => (isPicture(layer) ? { ...layer, assetId } : layer)))} />
+        <PicturePicker use={selected.kind} work={server} onClose={() => setDialog(null)} onHide={() => hide(selected)} onTaken={assetId => session.change(changeLayer(session.store.getState().work, selected.id, layer => (isPicture(layer) ? { ...layer, assetId } : layer)))} />
       ) : null}
-      {dialog === "save" ? <SaveNew suggestion={source.team ? "" : source.name} onClose={() => setDialog(null)} onSave={async name => { onMade(await saveTemplate(name, null)); }} /> : null}
+      {dialog === "save" ? <SaveNew suggestion={source.team ? "" : source.name} onClose={() => setDialog(null)} onSave={async name => { const made = await saveTemplate(name, null); if (here.current) onMade(made); }} /> : null}
       <LeaveQuestion session={session} />
     </div>
   );

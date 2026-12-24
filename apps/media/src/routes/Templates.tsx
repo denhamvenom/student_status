@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useSearchParams } from "react-router";
 import { templates as copy } from "../copy";
 import { graphics } from "../graphicEditor/copy";
-import { tabAfter } from "../graphicEditor/tabs";
+import { tabAddress, tabAfter } from "../graphicEditor/tabs";
 import { ScreenBoundary } from "../ScreenBoundary";
 import { RowsSkeleton } from "../Skeleton";
 import { CaptionTemplates } from "./CaptionTemplates";
@@ -29,7 +29,7 @@ export function Component() {
   const [params, setParams] = useSearchParams();
   const tab: Tab = params.get("tab") === "graphic" ? "graphic" : "caption";
   const buttons = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
-  const open = (next: Tab) => { if (next !== tab) setParams(next === "graphic" ? { tab: "graphic" } : {}); };
+  const open = (next: Tab) => { if (next !== tab) setParams(tabAddress(next, params)); };
   return (
     <>
       <div className="tabs" role="tablist" aria-label={copy.tabs.label}>

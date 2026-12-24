@@ -11,6 +11,7 @@ export const starterTitles = {
 export const layerNames = {
   lightBackdrop: "Light backdrop",
   darkStrip: "Dark strip",
+  darkStripTop: "Dark strip at the top",
   photo: "Background photo",
   goldSlash: "Gold slash",
   bigLetter: "Big letter (W or L)",

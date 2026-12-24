@@ -37,7 +37,8 @@ export async function loadPhoto(url: string, signal: AbortSignal): Promise<Blob>
   const timer = setTimeout(cancel, LOAD_LIMIT_MS);
   signal.addEventListener("abort", cancel, { once: true });
   try {
-    const response = await fetch(url, { signal: stop.signal });
+    // An original can hold the place where it was taken, so it must not stay in the cache of a shared phone.
+    const response = await fetch(url, { signal: stop.signal, cache: "no-store" });
     if (!response.ok) throw new NotLoadedError(`HTTP ${response.status}`);
     return await response.blob();
   } catch (error) {

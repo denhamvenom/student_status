@@ -21,9 +21,9 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); 
 const NOT_SAVED = "That picture couldn’t be saved. Reload the page and try again. If it keeps happening, contact a Coach.";
 const NO_PHOTO = "We can’t find that photo. Go back to the Media library and choose it again.";
 type Saved = { assetId: Id<"mediaAssets">; variantId: Id<"mediaVariants">; width: number; height: number };
-type Args = { versionId?: Id<"graphicTemplateVersions"> | null; name?: string; target?: Doc<"mediaVariants">["target"]; madeFrom?: Id<"mediaAssets">[]; bytes?: Uint8Array };
+type Args = { versionId?: Id<"graphicTemplateVersions"> | null; name?: string; target?: Doc<"mediaVariants">["target"]; madeFrom?: Id<"mediaAssets">[]; countsFrom?: string | null; bytes?: Uint8Array };
 const upload = (f: MediaFixture, { bytes = canvasJpeg(1080, 1350), ...args }: Args = {}, who: Who = "editor") =>
-  f.action<Saved>(who, "media/library:uploadGraphic", { versionId: null, name: "Match day", target: "ig_feed", madeFrom: [], ...args, image: Uint8Array.from(bytes).buffer });
+  f.action<Saved>(who, "media/library:uploadGraphic", { versionId: null, name: "Match day", target: "ig_feed", madeFrom: [], countsFrom: null, ...args, image: Uint8Array.from(bytes).buffer });
 const trail = async (f: MediaFixture) => (await f.rows("audit")).map(row => row.action);
 async function nothingSaved(f: MediaFixture) {
   expect(await f.files()).toEqual([]);
@@ -38,7 +38,7 @@ const failing = (when: "before" | "after", mutation: string) => ({
   "/convex/media/library.ts": async () => {
     const real = await import("./library");
     const uploadGraphic = action({
-      args: { versionId: v.any(), name: v.string(), target: v.any(), madeFrom: v.any(), image: v.bytes() },
+      args: { versionId: v.any(), name: v.string(), target: v.any(), madeFrom: v.any(), countsFrom: v.any(), image: v.bytes() },
       handler: (ctx, args) => (real.uploadGraphic as unknown as Handled)._handler({
         ...ctx,
         runMutation: (async (ref: FunctionReference<"mutation", "internal">, given: Record<string, unknown>) => {
@@ -85,12 +85,27 @@ describe("uploadGraphic", () => {
     ["no bytes", async () => ({ bytes: new Uint8Array(0) }), NOT_SAVED],
     ["a video target", async () => ({ target: "ig_reel" }), NOT_SAVED],
     ["someone else's phone upload as its source", async f => ({ madeFrom: [await f.asset(f.ids.other, { source: "upload" })] }), NO_PHOTO],
+    ...["2027-02-30", "2027-13-40", "2027-1-2", "1999-12-31", "", "today", "2027-01-02T00:00:00Z"].map((countsFrom): [string, () => Promise<Args>, string] => [`the day “${countsFrom}”`, async () => ({ countsFrom }), "That posting date doesn’t work. Choose another date, then try again."]),
     ["31 sources", async f => ({ madeFrom: await Promise.all(Array.from({ length: 31 }, () => f.asset(f.ids.editor))) }), NOT_SAVED],
   ])("refuses %s before it looks at the picture", async (_name, make, message) => {
     const f = await mediaFixture(modules);
     expect(await refusalOf(upload(f, await make(f)))).toBe(message);
     expect(await f.files()).toEqual([]);
     expect(await trail(f)).toEqual([]);
+  });
+
+  it("keeps the day its count is for, and shows it wherever the graphic is shown", async () => {
+    const f = await mediaFixture(modules);
+    const page = { paginationOpts: { numItems: 5, cursor: null } };
+    const { assetId, variantId } = await upload(f, { countsFrom: "2028-02-29" });
+    const plain = await upload(f);
+    const content = { type: "post", caption: "", facebookCaption: null, items: [{ assetId, variantIds: [variantId] }], tags: [], platforms: [], eventId: null, sponsorOrgId: null, plannedAt: null, captionTemplateId: null };
+    const { postId } = await f.mutation<{ postId: string }>("editor", "media/posts:create", { content });
+    const shown = { id: assetId, countsFrom: "2028-02-29" };
+    expect(await f.query("editor", "media/library:asset", { assetId })).toMatchObject(shown);
+    expect(await f.query("reviewer", "media/posts:get", { postId })).toMatchObject({ items: [{ asset: shown }] });
+    expect(await f.query("editor", "media/library:myAssets", page)).toMatchObject({ page: [{ id: plain.assetId, countsFrom: null }, shown] });
+    expect(await f.query("editor", "media/library:asset", { assetId: await f.asset(f.ids.other) })).toMatchObject({ source: "drive", countsFrom: null });
   });
 
   it("shares one hourly limit with uploadVariant", async () => {

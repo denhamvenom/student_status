@@ -3,14 +3,15 @@ import { CANVAS_HEIGHTS, CANVAS_WIDTH } from "../../../../convex/lib/graphicLaye
 import type { GraphicLayer } from "../../../../convex/lib/mediaValidators";
 import { drawPreview, type Graphic, type LayerBoxes } from "../graphics";
 import { graphics as copy } from "./copy";
-import { dragBy, isPlaced, layerAt, nudge, type Placed } from "./model";
+import { inSight, placeLabels } from "./labels";
+import { dragBy, isPlaced, isText, layerAt, nudge, type Placed } from "./model";
 import { createPainter } from "./painter";
 
 // The drawing, and choosing and moving layers on it. Only the chosen layer catches a finger, so the page still scrolls from anywhere else.
 
 type Drawing = { graphic: Graphic; pictures: ReadonlyMap<string, ImageBitmap>; width: number };
 /** What a press began with. `layer` is there when the press can move it. */
-type Press = { x: number; y: number; at: { x: number; y: number }; layer: Placed | null; reselect: boolean; moved: boolean };
+type Press = { x: number; y: number; at: { x: number; y: number }; layer: Placed | null; moved: boolean };
 
 const DRAG_FROM = 3, TAP_WITHIN = 10;
 
@@ -26,14 +27,17 @@ type Props = {
   /** Layers that draw nothing yet, with what they miss. */
   empty: ReadonlyMap<number, string>;
   onSelect: (id: number | null) => void;
+  /** A press on a layer that did not move it. */
+  onTap: () => void;
   onMove: (layer: Placed, movement: string) => void;
   onSettle: () => void;
 };
 
-export function Artwork({ name, graphic, pictures, picturesNow, selected, movable, empty, onSelect, onMove, onSettle }: Props) {
+export function Artwork({ name, graphic, pictures, picturesNow, selected, movable, empty, onSelect, onTap, onMove, onSettle }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [width, setWidth] = useState(0);
+  /** In CSS pixels. */
+  const [shownWidth, setShownWidth] = useState(0);
   const [boxes, setBoxes] = useState<LayerBoxes>(() => new Map());
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -58,10 +62,11 @@ export function Artwork({ name, graphic, pictures, picturesNow, selected, movabl
   useEffect(() => { painter.start(); return () => painter.stop(); }, [painter]);
   useEffect(() => {
     if (!frame.current) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(Math.min(CANVAS_WIDTH, Math.round(entry.contentRect.width * (window.devicePixelRatio || 1)))));
+    const observer = new ResizeObserver(([entry]) => setShownWidth(entry.contentRect.width));
     observer.observe(frame.current);
     return () => observer.disconnect();
   }, []);
+  const width = Math.min(CANVAS_WIDTH, Math.round(shownWidth * (window.devicePixelRatio || 1)));
   useEffect(() => { if (width > 0) painter.ask({ graphic, pictures, width }); }, [painter, graphic, pictures, picturesNow, width, attempt]);
 
   const height = CANVAS_HEIGHTS[graphic.aspect];
@@ -82,7 +87,7 @@ export function Artwork({ name, graphic, pictures, picturesNow, selected, movabl
     }
     if (layer) frame.current?.setPointerCapture(event.pointerId);
     presses.current++;
-    press.current = { x: event.clientX, y: event.clientY, at, layer, reselect: onChosen || event.pointerType !== "mouse", moved: false };
+    press.current = { x: event.clientX, y: event.clientY, at, layer, moved: false };
   }
   function onPointerMove(event: PointerEvent) {
     const now = press.current;
@@ -100,7 +105,11 @@ export function Artwork({ name, graphic, pictures, picturesNow, selected, movabl
     setDragging(false);
     if (!now) return;
     if (now.moved) onSettle();
-    else if (now.reselect && Math.hypot(event.clientX - now.x, event.clientY - now.y) < TAP_WITHIN) onSelect(layerAt(graphic.layers, boxes, now.at.x, now.at.y));
+    else if (Math.hypot(event.clientX - now.x, event.clientY - now.y) < TAP_WITHIN) {
+      const id = layerAt(graphic.layers, boxes, now.at.x, now.at.y);
+      onSelect(id);
+      if (id !== null) onTap();
+    }
   }
   /** The browser took the touch, to scroll. */
   function onPointerCancel() {
@@ -118,11 +127,16 @@ export function Artwork({ name, graphic, pictures, picturesNow, selected, movabl
     setSaid(copy.position(next.name, next.x, next.y));
   }
 
-  const placeOf = (id: number) => {
-    const box = boxes.get(id);
-    return box && { left: `${(box.x / CANVAS_WIDTH) * 100}%`, top: `${(box.y / height) * 100}%`, width: `${(box.width / CANVAS_WIDTH) * 100}%`, height: `${(box.height / height) * 100}%` };
-  };
-  const chosenAt = selected && !selected.hidden ? placeOf(selected.id) : undefined;
+  const share = (box: { x: number; y: number; width: number; height: number }) => ({ left: `${(box.x / CANVAS_WIDTH) * 100}%`, top: `${(box.y / height) * 100}%`, width: `${(box.width / CANVAS_WIDTH) * 100}%`, height: `${(box.height / height) * 100}%` });
+  const marks = [...empty].flatMap(([id, words]) => { const box = boxes.get(id); return box ? [{ id, words, box }] : []; });
+  const taken = graphic.layers.flatMap((layer, at) => {
+    const box = !layer.hidden && !empty.has(layer.id) && (isText(layer) || layer.kind === "logo") ? boxes.get(layer.id) : undefined;
+    const strips = graphic.layers.slice(at + 1).flatMap(above => (above.kind === "shape" && above.shape === "bar" && !above.hidden && above.opacity === 100 ? boxes.get(above.id) ?? [] : []));
+    const seen = box ? inSight(box, strips) : null;
+    return seen ? [seen] : [];
+  });
+  const labels = placeLabels(marks, taken, CANVAS_WIDTH, height, shownWidth);
+  const chosenBox = selected && !selected.hidden ? boxes.get(selected.id) : undefined;
   return (
     <>
       <div
@@ -130,9 +144,10 @@ export function Artwork({ name, graphic, pictures, picturesNow, selected, movabl
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onKeyDown={onKeyDown} onKeyUp={onSettle}
       >
         <canvas ref={canvas} role="img" aria-label={name} />
-        {[...empty].map(([id, words]) => { const at = placeOf(id); return at ? <span key={id} className="gt-empty" style={at} aria-hidden="true"><span>{words}</span></span> : null; })}
+        {marks.map(({ id, box }) => <span key={id} className="gt-empty" style={share(box)} aria-hidden="true" />)}
+        {marks.map(({ id, words }, at) => { const label = labels[at]; return label ? <span key={id} className={id === selected?.id ? "gt-label gt-label-on" : "gt-label"} style={share(label)} aria-hidden="true">{words}</span> : null; })}
         {dragging && selected && isPlaced(selected) && selected.x === 50 ? <span className="gt-center" aria-hidden="true" /> : null}
-        {chosenAt ? <span className={movable ? "gt-chosen gt-movable" : "gt-chosen"} style={chosenAt} aria-hidden="true" /> : null}
+        {chosenBox ? <span className={movable ? "gt-chosen gt-movable" : "gt-chosen"} style={share(chosenBox)} aria-hidden="true" /> : null}
       </div>
       <p id="gt-help" className="sr">{copy.help}</p>
       <p className="sr" role="status">{said}</p>

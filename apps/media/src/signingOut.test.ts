@@ -1,0 +1,74 @@
+import { createMemoryRouter, type BlockerFunction } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createLeaving } from "./compose/leaving";
+import { createSession as createPost } from "./compose/session";
+import { settled, words } from "./compose/testing";
+import { leavingGraphic } from "./graphicEditor/LeaveQuestion";
+import type { Work } from "./graphicEditor/model";
+import { createSession as createGraphic } from "./graphicEditor/session";
+import { SIGN_OUT_TIMEOUT_MS, signOutUnasked } from "./session";
+
+// Signing out with something unsaved, on both screens that ask. The router, the guards and the sessions are the real ones.
+
+const never = () => new Promise<never>(() => {});
+function newPost() {
+  const session = createPost({
+    stored: null, saved: null, words: words(), files: [], online: true, onDuplicate() {},
+    server: { create: never, update: never, submit: never, resubmit: never, remove: async () => null, read: async () => null, explain: () => "failed" },
+    work: { copy: never, watch: () => () => {}, prepare: never, save: never, explain: () => "failed", gone: "gone" },
+  });
+  session.update({ caption: "Hello" });
+  const leaving = createLeaving(session);
+  const blocks: BlockerFunction = ({ currentLocation, nextLocation }) => leaving.asks(currentLocation, nextLocation);
+  return { address: "/compose?post=made", blocks, holdsPage: () => leaving.holdsPage() };
+}
+function graphicEditor() {
+  const session = createGraphic({ name: "Match day", team: null }, {} as Work);
+  session.change({} as Work);
+  return { address: "/templates?tab=graphic", ...leavingGraphic(session) };
+}
+
+describe.each([["New post", newPost], ["the graphic editor", graphicEditor]])("signing out of %s with unsaved changes", (_name, screen) => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  function open() {
+    const guard = screen();
+    const router = createMemoryRouter([{ path: "/" }, { path: "/mine" }, { path: "/compose" }, { path: "/templates" }], { initialEntries: [guard.address] });
+    router.getBlocker("leave", guard.blocks);
+    router.initialize();
+    const at = () => router.state.location.pathname + router.state.location.search;
+    const steps = { clearKey: vi.fn(), clearTokens: vi.fn(), goHome: () => router.navigate("/", { replace: true }) };
+    return { guard, router, at, steps };
+  }
+
+  it("asks before leaving, as always", async () => {
+    const { guard, router, at } = open();
+    await router.navigate("/mine");
+    expect([at(), guard.holdsPage()]).toEqual([guard.address, true]);
+  });
+
+  it("ends at the start page without a question, and asks again afterwards", async () => {
+    const { guard, router, at, steps } = open();
+    const restart = vi.fn();
+    const done = signOutUnasked({ ...steps, signOut: async () => null, restart });
+    expect(guard.holdsPage()).toBe(false); // from the tap on
+    await done;
+    await settled();
+    expect([at(), restart.mock.calls.length]).toEqual(["/", 0]);
+    expect(guard.holdsPage()).toBe(true);
+    router.dispose();
+  });
+
+  it("loads the app again without the browser’s question when the server never answers", async () => {
+    const { guard, steps } = open();
+    const heldAtRestart: boolean[] = [];
+    void signOutUnasked({ ...steps, signOut: never, restart: () => { heldAtRestart.push(guard.holdsPage()); } });
+    await vi.advanceTimersByTimeAsync(SIGN_OUT_TIMEOUT_MS);
+    expect(heldAtRestart).toEqual([false]);
+    // A page that is on its way out stays silent. The next clean sign-out is only here to put the flag back.
+    expect(guard.holdsPage()).toBe(false);
+    await signOutUnasked({ ...steps, signOut: async () => null, restart: vi.fn() });
+    await settled();
+  });
+});

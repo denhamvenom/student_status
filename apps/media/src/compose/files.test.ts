@@ -4,7 +4,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { assetMessage, type LibraryErrorCode } from "../../../../convex/lib/mediaLibrary";
 import type { MediaAssetErrorCode, PostType } from "../../../../convex/lib/mediaValidators";
 import { GraphicsError, type GraphicsErrorCode, type PhotoTarget } from "../graphics/jobs";
-import { createFiles, filesOf, stageOf, wasCropped, type Asset, type PostFile, type SavedPicture } from "./files";
+import { createFiles, dayCountOf, filesOf, stageOf, wasCropped, type Asset, type PostFile, type SavedPicture } from "./files";
 import { filesThatFit } from "./post";
 import { asset, calls, file, id, readyPhoto, readyVideo, settled, videoAsset } from "./testing";
 
@@ -263,4 +263,16 @@ it.each<[string, [number, number], [number, number], boolean]>([
   ["a tall photo", [3000, 4000], [1080, 1350], true],
 ])("says %s is cropped: %s to %s", (_name, [width, height], [savedWidth, savedHeight], cropped) => {
   expect(wasCropped({ width, height }, { width: savedWidth, height: savedHeight })).toBe(cropped);
+});
+
+describe("the day a graphic counts from", () => {
+  const evening = Date.UTC(2027, 0, 3, 5, 30); // Saturday, January 2, 11:30 pm Central
+  it.each([
+    ["a post on the same day, late in the evening", "2027-01-02", { status: "set", at: evening }, "", false],
+    ["a post on another day", "2027-01-02", { status: "set", at: Date.UTC(2027, 0, 3, 18) }, "", true],
+    ["a post with only another date so far", "2027-01-02", { status: "unfinished", missing: "time" }, "2027-01-05", true],
+    ["a date that is still being typed", "2027-01-02", { status: "unfinished", missing: "date" }, "0202-01-05", false],
+    ["a post without a date", "2027-01-02", { status: "none" }, "", false],
+  ] as const)("for %s", (_name, day, planned, date, off) => { expect(dayCountOf(day, planned, date)).toEqual({ day, off }); });
+  it("is nothing for a file that counts no days", () => { expect(dayCountOf(null, { status: "none" }, "")).toBeNull(); });
 });

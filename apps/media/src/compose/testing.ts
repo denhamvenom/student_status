@@ -7,7 +7,7 @@ import { emptyWords, type PostContent, type PostEvent, type Words } from "./post
 export const id = <Table extends "posts" | "mediaAssets" | "mediaVariants" | "directoryOrgs" | "events" | "captionTemplates">(text: string) => text as Id<Table>;
 
 export const asset = (name: string, extra: Partial<Asset> = {}): Asset => ({
-  id: id("a-" + name), source: "drive", name, kind: "image", mimeType: "image/jpeg", state: "ready", message: null, bytes: 1000, width: 1000, height: 1000, durationMs: null, createdAt: 0, previewUrl: "u-" + name, ...extra,
+  id: id("a-" + name), source: "drive", name, kind: "image", mimeType: "image/jpeg", state: "ready", message: null, bytes: 1000, width: 1000, height: 1000, durationMs: null, createdAt: 0, previewUrl: "u-" + name, countsFrom: null, ...extra,
 });
 export const videoAsset = (name: string, extra: Partial<Asset> = {}) => asset(name, { kind: "video", mimeType: "video/mp4", durationMs: 30_000, previewUrl: null, ...extra });
 

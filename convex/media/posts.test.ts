@@ -492,6 +492,18 @@ describe("reading posts", () => {
     }
   });
 
+  it("lists the author's own post without the words of an event they may no longer see", async () => {
+    const f = await mediaFixture(modules);
+    const eventId = await f.event({ name: "Mentor dinner" });
+    await create(f, { platforms: ["instagram"], caption: "{{event.name}}", eventId }, "kid");
+    const list = () => f.query("kid", "media/posts:listMine", { paginationOpts: { numItems: 5, cursor: null } });
+    expect(await list()).toMatchObject({ page: [{ title: "Mentor dinner", eventName: "Mentor dinner" }] });
+    await f.patch(eventId, { audienceKind: "mentorsOnly" });
+    const after = await list();
+    expect(after).toMatchObject({ page: [{ title: "Untitled post", eventName: null }] });
+    expect(JSON.stringify(after)).not.toContain("Mentor dinner");
+  });
+
   it("fills an all-day event without a start time, and says it is all day", async () => {
     const f = await mediaFixture(modules);
     const { content, eventId } = await ready(f);
