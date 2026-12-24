@@ -1,0 +1,115 @@
+import type { LayerColor } from "../graphics";
+import type { Work } from "./model";
+
+type Kind = Work["layers"][number]["kind"];
+/** The kinds that can be added. A graphic has its photo and its grain from the start. */
+export type AddedKind = Exclude<Kind, "photo" | "texture">;
+
+/** "Score" inside a sentence is "score"; "MVP" and "W" stay as they are. */
+const inSentence = (name: string) => (/^\p{Lu}\p{Ll}/u.test(name) ? name[0].toLowerCase() + name.slice(1) : name);
+
+// Every string of the Graphic templates tab (DESIGN.md section 9, docs/LANGUAGE.md). src/copy.test.ts scans this file.
+
+export const graphics = {
+  loadFailed: "Graphic templates could not load. Try again. If it keeps happening, contact a Coach.",
+  gone: "That graphic isn’t available anymore",
+  goneNote: "It may have been archived. Choose another one.",
+  all: "All graphics",
+  starters: "Starters",
+  team: "Team templates",
+  shapes: { "4:5": "Portrait 4:5", "1:1": "Square 1:1", "9:16": "Story 9:16" } satisfies Record<Work["aspect"], string>,
+  archive: "Archive",
+  archiveNamed: (name: string) => `Archive ${name}`,
+  archived: (name: string) => `Archived “${name}”`,
+
+  undo: "Undo",
+  save: "Save template",
+  saveNew: "Save as new template",
+  saving: "Saving…",
+  saved: "Template saved",
+  noChanges: "No changes to save",
+  saveFailed: "That didn’t save. Try again. If it keeps happening, contact a Coach.",
+  templateName: "Name",
+  nameMissing: "Give the template a name.",
+
+  help: "Tap a layer to choose it, then drag it to move it. With a keyboard, use the arrow keys, and hold Shift for bigger steps.",
+  position: (name: string, across: number, down: number) => `${name}: ${across} across, ${down} down`,
+  drawFailed: "The graphic couldn’t be drawn. Check your connection and try again.",
+  tryAgain: "Try again",
+
+  panels: { label: "Graphic settings", layers: "Layers", edit: "Edit", details: "Details" },
+  add: "Add",
+  addLayer: "Add a layer",
+  tooMany: (max: number) => `A graphic can have up to ${max} layers.`,
+  kinds: { bigText: "Big text", text: "Text", shape: "Shape", cutout: "Cut-out photo", logo: "Team logo" } satisfies Record<AddedKind, string>,
+  show: (name: string) => `Show ${name}`,
+  hide: (name: string) => `Hide ${name}`,
+  lock: (name: string) => `Lock ${name}`,
+  locked: "Locked",
+  lockedByTemplate: "Locked by the template",
+  lockedNote: "Turn off the lock to change this layer.",
+  hidden: "Hidden",
+  moveUp: "Move up",
+  moveDown: "Move down",
+  remove: "Delete layer",
+  chooseLayer: "Choose a layer to edit it.",
+
+  layerName: "Layer name",
+  words: "Text",
+  wordsHint: "Type here…",
+  photo: "Photo",
+  noPhoto: "No photo",
+  noWords: "No text",
+  addPhoto: "Add a photo",
+  addCutout: "Add a cut-out photo",
+  addWords: (name: string) => `Add the ${inSentence(name)}`,
+  replace: "Replace",
+  removePicture: "Remove picture",
+  pictureGone: "This picture isn’t available anymore.",
+  replaceGone: "Replace the missing picture",
+  typeOver: "Type the words in its place.",
+  loadingPicture: "Loading the picture…",
+  pickPhoto: "Choose a photo",
+  pickCutout: "Choose a cut-out photo",
+  pngOnly: "Choose a PNG with a transparent background.",
+  usePicture: "Add",
+  adding: "Adding…",
+
+  across: "Across",
+  down: "Down",
+  size: "Size",
+  opacity: "Opacity",
+  strength: "Strength",
+  color: "Color",
+  tint: "Tint",
+  tintAmount: "Tint strength",
+  font: "Font",
+  fonts: { display: "Tall", inter: "Wide" },
+  weight: "Weight",
+  weights: { 500: "Medium", 700: "Bold", 900: "Heavy" },
+  align: "Align",
+  aligns: { start: "Left", middle: "Center" },
+  spacing: "Letter spacing",
+  style: "Style",
+  outline: "Outline",
+  capitals: "Capitals",
+  shape: "Shape",
+  shapeKinds: { slash: "Slash", bar: "Bar" },
+  logo: "Logo",
+  logos: { white: "White text", black: "Black text" },
+  colors: { gold: "Gold", purple: "Purple", gray: "Dark gray", white: "White", black: "Black" } satisfies Record<LayerColor, string>,
+
+  canvas: "Size",
+  postingDate: "Posting date",
+  rightOn: (day: string) => `Right on ${day}`,
+
+  use: "Use in post",
+  preparing: "Preparing…",
+  makeFailed: "This graphic couldn’t be saved. Check your connection and try again.",
+  fit: {
+    story: "This Story needs a 9:16 graphic",
+    post: "This Post needs a 4:5 or 1:1 graphic",
+    reel: "A Reel takes a video, not a graphic",
+    full: (max: number) => `This Post already has ${max} files`,
+  },
+} as const;

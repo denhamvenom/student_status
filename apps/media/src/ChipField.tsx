@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type Ref } from "react";
 import { Plus } from "lucide-react";
-import { CAPTION_FIELDS, fieldToken, isCaptionField, splitCaption, type CaptionField } from "../../../convex/lib/mediaFields";
+import { CAPTION_FIELDS, isCaptionField, isGraphicField, splitCaption, splitGraphicText, type GraphicField } from "../../../convex/lib/mediaFields";
 import { fieldNames, templates } from "./copy";
 
 // A text box whose fields show as chips with plain names ("Event name"), never as raw placeholder text (DESIGN.md section 5, "Chip field").
@@ -8,7 +8,7 @@ import { fieldNames, templates } from "./copy";
 // The box is built with DOM calls, never from HTML text: eslint bans innerHTML for Venom Media.
 
 export type ChipFieldHandle = {
-  insert: (field: CaptionField) => void;
+  insert: (field: GraphicField) => void;
   /** Puts `text` in the place of the "@…" that is being typed. */
   finishMention: (text: string) => void;
 };
@@ -22,7 +22,7 @@ function typedMention(box: HTMLElement | null): { node: Node; start: number; end
   return found ? { node, start: selection.anchorOffset - found[1].length - 1, end: selection.anchorOffset, query: found[1] } : null;
 }
 
-function chipElement(field: CaptionField): HTMLSpanElement {
+function chipElement(field: GraphicField): HTMLSpanElement {
   const chip = document.createElement("span");
   chip.className = "tokchip";
   chip.contentEditable = "false";
@@ -31,8 +31,8 @@ function chipElement(field: CaptionField): HTMLSpanElement {
   return chip;
 }
 
-function fill(box: HTMLElement, value: string) {
-  const nodes = splitCaption(value).flatMap((part): Node[] => {
+function fill(box: HTMLElement, value: string, graphic: boolean) {
+  const nodes = (graphic ? splitGraphicText(value) : splitCaption(value)).flatMap((part): Node[] => {
     if (part.kind === "field") return [chipElement(part.field)];
     return part.text.split("\n").flatMap((line, index) => (index === 0 ? [document.createTextNode(line)] : [document.createElement("br"), document.createTextNode(line)]));
   });
@@ -40,15 +40,15 @@ function fill(box: HTMLElement, value: string) {
 }
 
 /** Reads the box back into stored text: chips become fields, line breaks become new lines. */
-function readValue(node: Node): string {
+function readValue(node: Node, graphic: boolean): string {
   let text = "";
   node.childNodes.forEach((child, index) => {
     if (child.nodeType === Node.TEXT_NODE) text += (child.nodeValue ?? "").replace(/\u00a0/g, " ");
     else if (child instanceof HTMLElement) {
       const field = child.dataset.field;
-      if (field && isCaptionField(field)) text += fieldToken(field);
-      else if (child.nodeName === "BR") text += "\n";
-      else text += (index > 0 && /^(DIV|P)$/.test(child.nodeName) ? "\n" : "") + readValue(child);
+      if (field && (graphic ? isGraphicField(field) : isCaptionField(field))) text += `{{${field}}}`;
+      else if (child.nodeName === "BR") text += graphic ? "" : "\n";
+      else text += (index > 0 && /^(DIV|P)$/.test(child.nodeName) ? (graphic ? " " : "\n") : "") + readValue(child, graphic);
     }
   });
   return text;
@@ -60,12 +60,14 @@ type Props = {
   value?: string;
   /** What is typed after an "@", or null when the caret is not in one. */
   onMention?: (query: string | null) => void;
+  /** A text on a graphic: one line, and it can hold the days to go. */
+  graphic?: boolean;
   /** Sees each key first; true means it was used. */
   onKey?: (event: ReactKeyboardEvent) => boolean;
 };
 
 /** Starts from `initial` and then belongs to the person typing: it is not re-rendered from props, so the caret stays where it is. */
-export function ChipField({ id, labelId, initial, placeholder, onChange, ref, value, onMention, onKey }: Props) {
+export function ChipField({ id, labelId, initial, placeholder, onChange, ref, value, graphic = false, onMention, onKey }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const caret = useRef<Range | null>(null);
   /** The text as this box last had it, from either side. */
@@ -78,14 +80,14 @@ export function ChipField({ id, labelId, initial, placeholder, onChange, ref, va
   });
 
   // Filled once, when the box appears. Typing must never rebuild it, or the caret would jump back to the start.
-  const start = useRef(initial);
-  useLayoutEffect(() => { if (box.current) fill(box.current, start.current); }, []);
+  const start = useRef({ initial, graphic });
+  useLayoutEffect(() => { if (box.current) fill(box.current, start.current.initial, start.current.graphic); }, []);
 
   useLayoutEffect(() => {
     if (value === undefined || value === known.current || !box.current) return;
     known.current = value;
-    fill(box.current, value);
-  }, [value]);
+    fill(box.current, value, graphic);
+  }, [value, graphic]);
 
   // Remember the caret while it is inside the box, so Insert field can drop a chip where the person was typing.
   useEffect(() => {
@@ -116,7 +118,7 @@ export function ChipField({ id, labelId, initial, placeholder, onChange, ref, va
       const selection = window.getSelection();
       selection?.removeAllRanges();
       selection?.addRange(after);
-      report.current(readValue(element));
+      report.current(readValue(element, graphic));
     },
     finishMention(text) {
       const element = box.current, at = typedMention(element);
@@ -129,23 +131,23 @@ export function ChipField({ id, labelId, initial, placeholder, onChange, ref, va
       range.insertNode(words);
       const selection = window.getSelection();
       selection?.collapse(words, words.length);
-      report.current(readValue(element));
+      report.current(readValue(element, graphic));
     },
-  }), []);
+  }), [graphic]);
 
   return (
     <div
-      ref={box} id={id} className="inp tokfield" role="textbox" aria-multiline="true" aria-labelledby={labelId} contentEditable suppressContentEditableWarning tabIndex={0} data-placeholder={placeholder}
-      onInput={event => report.current(readValue(event.currentTarget))}
-      onKeyDown={event => { if (onKey?.(event)) { event.preventDefault(); return; } if (event.key === "Enter") { event.preventDefault(); document.execCommand("insertLineBreak"); } }}
-      onPaste={event => { event.preventDefault(); document.execCommand("insertText", false, event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n")); }}
+      ref={box} id={id} className="inp tokfield" role="textbox" aria-multiline={!graphic} aria-labelledby={labelId} contentEditable suppressContentEditableWarning tabIndex={0} data-placeholder={placeholder}
+      onInput={event => report.current(readValue(event.currentTarget, graphic))}
+      onKeyDown={event => { if (onKey?.(event)) { event.preventDefault(); return; } if (event.key === "Enter") { event.preventDefault(); if (!graphic) document.execCommand("insertLineBreak"); } }}
+      onPaste={event => { event.preventDefault(); document.execCommand("insertText", false, event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n").replace(/\n+/g, graphic ? " " : "$&")); }}
     />
   );
 }
 
 /** The Insert field menu: a button that opens the list of fields. Picking one adds its chip to the box. */
 /** `target` is the name of the text box it adds to, so each menu has its own name for a screen reader. */
-export function InsertField({ target, onPick, fields = CAPTION_FIELDS }: { target: string; onPick: (field: CaptionField) => void; fields?: readonly CaptionField[] }) {
+export function InsertField({ target, onPick, fields = CAPTION_FIELDS }: { target: string; onPick: (field: GraphicField) => void; fields?: readonly GraphicField[] }) {
   const menu = useRef<HTMLDetailsElement>(null);
   // Close on a click outside or Escape, as a menu should.
   useEffect(() => {

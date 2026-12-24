@@ -29,7 +29,7 @@ export function postServer(convex: ConvexReactClient): PostServer {
 /** The photo itself did not arrive: not a fault of the photo. */
 class NotLoadedError extends Error {}
 
-async function loadPhoto(url: string, signal: AbortSignal): Promise<Blob> {
+export async function loadPhoto(url: string, signal: AbortSignal): Promise<Blob> {
   const stop = new AbortController();
   const cancel = () => stop.abort();
   const timer = setTimeout(cancel, LOAD_LIMIT_MS);

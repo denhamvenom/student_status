@@ -9,6 +9,9 @@ describe("which files may be chosen", () => {
   it.each([
     ["a video where only photos fit", video("v"), [], "photos", 10, "photosOnly"],
     ["a photo where only videos fit", photo("p"), [], "videos", 1, "videosOnly"],
+    ["a JPG where a cut-out is needed", photo("p"), [], "cutouts", 1, "pngOnly"],
+    ["a PNG where a cut-out is needed", { ...photo("p"), name: "p.png" }, [], "cutouts", 1, null],
+    ["a photo with no ending where a cut-out is needed, which is checked later", { ...photo("p"), name: "robot" }, [], "cutouts", 1, null],
     ["a photo where both fit", photo("p"), [], "both", 10, null],
     ["one more than the limit", photo("c"), [photo("a"), photo("b")], "both", 2, "full"],
     ["any file when no room is left", photo("c"), [], "both", 0, "full"],

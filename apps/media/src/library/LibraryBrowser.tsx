@@ -33,12 +33,15 @@ function watchWidth(onChange: () => void) {
   query.addEventListener("change", onChange);
   return () => query.removeEventListener("change", onChange);
 }
+/** Whether the screen has its wide layout, at the same width as the styles. */
+export const useWide = () => useSyncExternalStore(watchWidth, () => window.matchMedia(WIDE).matches);
 const columnsNow = () => (window.matchMedia(WIDE).matches ? 4 : 2);
 
 const blockedWords = (blocked: Blocked, max: number) => {
   switch (blocked) {
     case "photosOnly": return copy.photosOnly;
     case "videosOnly": return copy.videosOnly;
+    case "pngOnly": return copy.pngOnly;
     case "full": return copy.full(max);
     default: return assertNever(blocked);
   }

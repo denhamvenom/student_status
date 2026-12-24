@@ -118,6 +118,7 @@ export const mediaLibrary = {
   openFile: (name: string) => `Open ${name} in Drive (opens in a new tab)`,
   photosOnly: "Photos only",
   videosOnly: "Videos only",
+  pngOnly: "PNG only",
   full: (max: number) => `Limit of ${max} reached`,
 } as const;
 
@@ -193,7 +194,7 @@ export const upload = {
   failed: "The upload failed. Try again. If it keeps happening, contact a Coach.",
 } as const;
 
-/** What each placeholder in a caption template is called on screen. The stored text is never shown (DESIGN.md section 5, "Chip field"). Indexing it by CaptionField fails to compile when a field has no name. */
+/** What each placeholder in a caption template is called on screen. The stored text is never shown (DESIGN.md section 5, "Chip field"). Indexing it by GraphicField fails to compile when a field has no name. */
 export const fieldNames = {
   "event.name": "Event name",
   "event.date": "Event date",
@@ -204,6 +205,7 @@ export const fieldNames = {
   "sponsor.name": "Sponsor name",
   "student.name": "Student name",
   "student.subteam": "Subteam",
+  "event.days": "Days to go",
 } as const;
 
 /** Shared by the dialogs on the Directory and Templates screens. */
@@ -277,6 +279,7 @@ export const directory = {
 } as const;
 
 export const templates = {
+  tabs: { label: "Templates", caption: "Caption templates", graphic: "Graphic templates" },
   listLabel: "Caption templates",
   newTemplate: "New template",
   empty: "No templates",
