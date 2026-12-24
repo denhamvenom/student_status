@@ -58,7 +58,7 @@ describe('the red budget', () => {
   it('opens Event readiness on the event, the soonest one when two are combined, and names it on the button', () => {
     expect(needsView(summary(), teamMoney(), NOW).urgent).toMatchObject({ to: `/readiness?event=${openHouse.eventId}`, action: 'See who is missing' })
     const view = needsView(coachHomeFixtures.twoBlocked.summary, teamMoney(), NOW)
-    expect(view.urgent).toMatchObject({ to: `/readiness?event=${openHouse.eventId}`, action: 'See who is missing for Robotics Open House' })
+    expect(view.urgent).toMatchObject({ to: `/readiness?event=${openHouse.eventId}`, action: 'See missing forms for Robotics Open House' })
     expect(view.rows[0].to).toBe('/readiness?event=fixture_event_Build Season Prep')
   })
   it('asks for nothing about forms while signing is paused, at any distance', () => {
@@ -109,8 +109,8 @@ describe('Needs you rows', () => {
   })
   it.each([
     ['profileCorrections', '1 profile correction to review', '/adults#profile-corrections'],
-    ['firstRegistrations', '1 FIRST registration to check', '/team'],
-    ['signupsToApprove', '1 event sign-up waiting for approval', '/events'],
+    ['firstRegistrations', '1 FIRST registration waiting for approval', '/team'],
+    ['signupsToApprove', '1 event signup waiting for approval', '/events'],
   ] as const)('is not caught up when only %s waits', (kind, text, to) => {
     const calm = coachHomeFixtures.calm.summary
     const view = needsView({ ...calm, needsYou: { ...calm.needsYou, [kind]: { ...calm.needsYou[kind], count: 1, capped: false } } }, teamMoney(), NOW)
@@ -122,15 +122,16 @@ describe('Needs you rows', () => {
     const view = needsView({ ...calm, needsYou: { ...calm.needsYou, [kind]: unread } }, teamMoney(), NOW)
     expect(view.allClear).toBe(false)
     expect(view.rows).toHaveLength(1)
-    expect(view.rows[0].text).toMatch(/^Some .+ couldn’t be checked here\. Open .+ to see them\.$/)
+    expect(view.rows[0].text).toMatch(/^Some .+ couldn’t be checked here\. Open .+ to check\.$/)
   })
   it.each([
-    [3, 'Robotics Night', '3 event sign-ups waiting for approval. Start with Robotics Night.'],
-    [1, 'Robotics Night', '1 event sign-up waiting for approval for Robotics Night'],
-    [3, null, '3 event sign-ups waiting for approval'],
-  ])('names the event the sign-ups row opens when it is known: %s waiting, %s', (count, eventName, text) => {
+    [3, false, 'Robotics Night', '3 event signups waiting for approval. Start with Robotics Night.'],
+    [1, false, 'Robotics Night', '1 event signup waiting for approval for Robotics Night'],
+    [1, true, 'Robotics Night', '1+ event signups waiting for approval. Start with Robotics Night.'],
+    [3, false, null, '3 event signups waiting for approval'],
+  ])('names the event the sign-ups row opens when it is known: %s waiting, capped %s, %s', (count, capped, eventName, text) => {
     const calm = coachHomeFixtures.calm.summary
-    const signupsToApprove = { ...calm.needsYou.signupsToApprove, count, eventName }
+    const signupsToApprove = { ...calm.needsYou.signupsToApprove, count, capped, eventName }
     expect(needsView({ ...calm, needsYou: { ...calm.needsYou, signupsToApprove } }, teamMoney(), NOW).rows.map(row => row.text)).toEqual([text])
   })
 

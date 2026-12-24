@@ -285,10 +285,10 @@ export type SummaryCell = { key: 'here' | 'money' | 'spots'; value: string; spok
 export function summaryCells(here: Loadable<WhoIsHereData>, money: Loadable<TeamMoneyData>, summary: Loadable<CoachSummary>): SummaryCell[] {
   const s = copy.summary
   const shown = <T,>(data: Loadable<T>, read: (loaded: T) => { n: number; capped: boolean }) => {
-    if (data === undefined) return { value: s.loadingValue, n: 0 }
-    if (data instanceof Error) return { value: s.unavailable, n: 0 }
+    if (data === undefined) return { value: s.loadingValue, n: 0, capped: false }
+    if (data instanceof Error) return { value: s.unavailable, n: 0, capped: false }
     const { n, capped } = read(data)
-    return { value: cappedLabel(n, capped), n }
+    return { value: cappedLabel(n, capped), n, capped }
   }
   const students = shown(here, data => ({ n: data.count, capped: data.truncated }))
   const spots = shown(summary, data => ({ n: data.volunteerNeeds.openSpots, capped: data.volunteerNeeds.more }))
@@ -298,9 +298,9 @@ export function summaryCells(here: Loadable<WhoIsHereData>, money: Loadable<Team
     key, value, label, to, spoken: value === s.loadingValue ? s.loadingLabel : value === s.unavailable ? s.unavailableLabel : null,
   })
   return [
-    cell('here', students.value, s.clockedIn(students.n), links.attendance),
+    cell('here', students.value, s.clockedIn(students.n, students.capped), links.attendance),
     cell('money', moneyValue, s.balanceDue, links.money),
-    cell('spots', spots.value, s.spotsOpen(spots.n), links.openSpots),
+    cell('spots', spots.value, s.spotsOpen(spots.n, spots.capped), links.openSpots),
   ]
 }
 

@@ -12,10 +12,13 @@ import { assistantKeysCopy } from '@/features/assistant-keys/copy'
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 /** A count that stops at the read cap: "100+". */
 export const cappedLabel = (count: number, capped: boolean) => `${count}${capped ? '+' : ''}`
+/** The noun after a count. A count with "+" stands for more than it says, so it is always plural: "1+ join requests". */
+const noun = (count: number, capped: boolean, one: string, many: string) => plural(capped ? 2 : count, one, many)
+const counted = (count: number, capped: boolean, one: string, many: string) => `${cappedLabel(count, capped)} ${noun(count, capped, one, many)}`
 
 const nav = readinessCopy.navigation
 /** A count that couldn't be read says so, then names the page its row opens. */
-const seeOn = (what: string, page: string) => `Some ${what} couldn’t be checked here. Open ${page} to see them.`
+const seeOn = (what: string, page: string) => `Some ${what} couldn’t be checked here. Open ${page} to check.`
 
 export const coachHomeCopy = {
   /** "Thu, Dec 17 · Good afternoon, Coach Rivera". */
@@ -28,7 +31,7 @@ export const coachHomeCopy = {
     tryAgain: 'Try again',
     /** The button's spoken name: "Try again: Coming up". */
     tryAgainFor: (heading: string) => `Try again: ${heading}`,
-    needs: { loading: 'Checking what needs you…', failed: 'What needs you didn’t load. Try again, or reload the page.' },
+    needs: { loading: 'Checking what needs you…', failed: 'This list didn’t load. Try again, or reload the page.' },
     comingUp: { loading: 'Loading events…', failed: 'Events didn’t load. Try again, or reload the page.' },
     volunteers: { loading: 'Loading volunteer needs…', failed: 'Volunteer needs didn’t load. Try again, or reload the page.' },
     summary: { loading: 'Loading team numbers…', failed: 'Team numbers didn’t load. Try again, or reload the page.' },
@@ -42,7 +45,7 @@ export const coachHomeCopy = {
     allClear: 'All caught up. Nothing is waiting on you.',
     seeMissing: 'See who is missing',
     /** The combined card opens one event, so its button says which. */
-    seeMissingFor: (event: string) => `See who is missing for ${event}`,
+    seeMissingFor: (event: string) => `See missing forms for ${event}`,
     /** "In 2 days", "Today", "Tomorrow": the badge on an event with forms missing. */
     dayBadge: (days: number) => (days <= 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`),
     formsMissing: (count: number, where: string) => `${count} permission ${plural(count, 'form', 'forms')} missing for ${where}`,
@@ -53,27 +56,27 @@ export const coachHomeCopy = {
     turnedIn: (turnedIn: number, total: number) => `${turnedIn} of ${total} permission ${plural(total, 'form is', 'forms are')} turned in.`,
     /** The whole red card is one link; this is its spoken name. */
     urgentLabel: (title: string, badge: string, fact: string | null, action: string) => [title, badge, fact, action].flatMap(part => (part ? [part.replace(/\.+$/, '')] : [])).join('. ') + '.',
-    join: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'join request', 'join requests')} to review`,
-    withdrawals: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'withdrawal request', 'withdrawal requests')} to review`,
-    connections: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'account connection request', 'account connection requests')} to review`,
+    join: (count: number, capped: boolean) => `${counted(count, capped, 'join request', 'join requests')} to review`,
+    withdrawals: (count: number, capped: boolean) => `${counted(count, capped, 'withdrawal request', 'withdrawal requests')} to review`,
+    connections: (count: number, capped: boolean) => `${counted(count, capped, 'account connection request', 'account connection requests')} to review`,
     /** The row opens one event's page, so it names it: "for" a lone sign-up, "Start with" when there are more, which may all be there. */
     signups: (count: number, capped: boolean, event: string | null) => {
-      const waiting = `${cappedLabel(count, capped)} ${plural(count, 'event sign-up', 'event sign-ups')} waiting for approval`
+      const waiting = `${counted(count, capped, 'event signup', 'event signups')} waiting for approval`
       if (event === null) return waiting
       return count === 1 && !capped ? `${waiting} for ${event}` : `${waiting}. Start with ${event}.`
     },
-    firstRegistrations: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'FIRST registration', 'FIRST registrations')} to check`,
-    corrections: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'profile correction', 'profile corrections')} to review`,
-    assistant: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'assistant request', 'assistant requests')} waiting for approval`,
-    leaveNotices: (count: number, capped: boolean) => `${cappedLabel(count, capped)} Whole Team ${plural(count, 'leave notice', 'leave notices')} to read`,
-    calendar: (count: number, more: boolean) => `Team Calendar didn’t update for ${cappedLabel(count, more)} ${plural(count, 'event', 'events')}`,
+    firstRegistrations: (count: number, capped: boolean) => `${counted(count, capped, 'FIRST registration', 'FIRST registrations')} waiting for approval`,
+    corrections: (count: number, capped: boolean) => `${counted(count, capped, 'profile correction', 'profile corrections')} to review`,
+    assistant: (count: number, capped: boolean) => `${counted(count, capped, 'assistant request', 'assistant requests')} waiting for approval`,
+    leaveNotices: (count: number, capped: boolean) => `${counted(count, capped, 'Whole Team leave notice', 'Whole Team leave notices')} to read`,
+    calendar: (count: number, more: boolean) => `Team Calendar didn’t update for ${counted(count, more, 'event', 'events')}`,
     /** Only the VenomTime app can refresh its calendar, so the row says where it goes. */
     venomTimeCalendar: 'VenomTime calendar stopped updating. Open VenomTime to refresh it.',
     moneyAccounts: 'Some student money accounts need review',
     moreForms: 'More events may have permission forms missing',
     /** Nothing found, but the server could not read everything, so the page can't call it caught up. */
     unchecked: {
-      signups: seeOn('event sign-ups', nav.events),
+      signups: seeOn('event signups', nav.events),
       join: seeOn('join requests', nav.joinRequests),
       withdrawals: seeOn('withdrawal requests', nav.withdrawals),
       connections: seeOn('account connection requests', nav.joinRequests),
@@ -86,9 +89,9 @@ export const coachHomeCopy = {
   },
   summary: {
     region: 'Team summary',
-    clockedIn: (count: number) => plural(count, 'student clocked in', 'students clocked in'),
+    clockedIn: (count: number, capped: boolean) => noun(count, capped, 'student clocked in', 'students clocked in'),
     balanceDue: 'balance due',
-    spotsOpen: (count: number) => plural(count, 'volunteer spot open', 'volunteer spots open'),
+    spotsOpen: (count: number, capped: boolean) => noun(count, capped, 'volunteer spot open', 'volunteer spots open'),
     updating: 'Updating…',
     unavailable: '—',
     loadingValue: '…',
@@ -112,7 +115,7 @@ export const coachHomeCopy = {
     transportNotReady: 'Transport not ready',
     roomsNotFinal: 'Rooms not final',
     volunteerSpots: (filled: number, capacity: number) => `${filled} of ${capacity} volunteer ${plural(capacity, 'spot', 'spots')} filled`,
-    truncated: 'Some of these numbers may be incomplete. Open the event to check.',
+    truncated: 'Some of these numbers may be incomplete. Open an event to check.',
   },
   /** The words the Volunteers page already uses, so both screens say the same thing. */
   volunteers: {
@@ -135,7 +138,7 @@ export const coachHomeCopy = {
     more: (count: number, truncated: boolean) => `+${cappedLabel(count, truncated)} more`,
     /** "14 students clocked in: Avery P., Jordan K. and 12 more". */
     label: (count: number, truncated: boolean, names: readonly string[], more: number) => {
-      const total = `${cappedLabel(count, truncated)} ${plural(count, 'student', 'students')} clocked in`
+      const total = `${counted(count, truncated, 'student', 'students')} clocked in`
       if (names.length === 0) return total
       const list = more > 0 || names.length === 1 ? names.join(', ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
       return `${total}: ${list}${more > 0 ? ` and ${more} more` : ''}`
