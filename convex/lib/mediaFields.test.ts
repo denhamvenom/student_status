@@ -125,13 +125,23 @@ describe("invisible characters that spell or pad something nobody sees", () => {
     expect(visibleText("Go\u00ad Venom")).toBe("Go Venom");
     expect(hasVisibleText("\u00ad")).toBe(false);
   });
-  it.each([["England", flag("gbeng")], ["Scotland", flag("gbsct")], ["Wales", flag("gbwls")], ["a red heart", "\u2764\ufe0f"], ["a keycap", "8\ufe0f\u20e3"], ["the woman technologist", "\u{1F469}\u200D\u{1F4BB}"]])("keeps %s", (_name, emoji) => {
+  it.each([["England", flag("gbeng")], ["Scotland", flag("gbsct")], ["Wales", flag("gbwls")], ["a red heart", "\u2764\ufe0f"], ["a keycap", "8\ufe0f\u20e3"], ["the woman technologist", "\u{1F469}\u200D\u{1F4BB}"],
+    ["the rainbow flag", "\u{1F3F3}\ufe0f\u200d\u{1F308}"], ["a heart as text", "\u2764\ufe0e"], ["two hearts in a row", "\u2764\ufe0f\u2764\ufe0f"], ["a waving hand with a skin tone", "\u{1F44B}\u{1F3FD}"],
+    ["a detective with a skin tone", "\u{1F575}\u{1F3FD}\u200d\u2640\ufe0f"]])("keeps %s", (_name, emoji) => {
     expect(captionProblem(`Go ${emoji}`, { allowEmpty: false })).toBeNull();
     expect(captionProblem(emoji, { allowEmpty: false })).toBeNull();
     expect(visibleText(`Go ${emoji}`)).toBe(`Go ${emoji}`);
   });
   it.each([["a flag of no place, spelling something", flag("secret")], ["a flag with more after it", `${flag("gbeng")}${tags("x")}`], ["a flag without its end", `\u{1F3F4}${tags("gbeng")}`], ["the letters without the flag", `${tags("gbeng")}\u{E007F}`]])("refuses %s", (_name, text) => {
     expect(captionProblem(`Go ${text}`, { allowEmpty: false })).toBe("hiddenCharacters");
+  });
+  // A variation selector shows nothing, and there are 256 of them: a run of them after a word can hold a message.
+  it.each([
+    ["a run of selectors", "\ufe00\ufe05\u{E0101}\u{E01EF}"], ["the emoji selector twice", "\ufe0f\ufe0f"], ["a run of the two allowed selectors", "\ufe0e\ufe0f\ufe0f\ufe0e"],
+    ["one supplementary selector", "\u{E0100}"], ["one selector that emoji do not use", "\ufe00"], ["a Mongolian selector", "\u180b"], ["selectors with something hidden between them", "\ufe0f\u200b\ufe0f"],
+  ])("refuses %s after a word, and takes it out of a name", (_name, selectors) => {
+    expect(captionProblem(`Go Venom${selectors}`, { allowEmpty: false })).toBe("hiddenCharacters");
+    expect(visibleText(`Go Venom${selectors}!`)).toBe("Go Venom!");
   });
 });
 

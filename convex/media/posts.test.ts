@@ -119,6 +119,16 @@ describe("what a draft may point at", () => {
     expect(await f.rows("posts")).toEqual([expect.objectContaining({ _id: draft.postId, revision: 1, items: [] })]);
   });
 
+  it.each<Who>(["reviewer", "admin"])("is not someone else’s graphic, for %s too, who still sees it in its own post", async who => {
+    const f = await mediaFixture(modules);
+    const assetId = await f.asset(f.ids.editor, { source: "canvas" });
+    const content = item(assetId, await f.variant(assetId, f.ids.editor));
+    expect(await refusalOf(create(f, content, who))).toBe(ASSET);
+    expect(await f.rows("posts")).toEqual([]);
+    const { postId } = await create(f, content);
+    expect(await f.query(who, "media/posts:get", { postId })).toMatchObject({ mine: false, items: [{ asset: { id: assetId, source: "canvas" } }] });
+  });
+
   it("may be unfinished: no media, a long caption, a file still being copied or one that failed", async () => {
     const f = await mediaFixture(modules);
     const copying = await f.asset(f.ids.editor, { state: "snapshotting" }), failed = await f.asset(f.ids.editor, { state: "failed" });
@@ -447,8 +457,18 @@ describe("reading posts", () => {
     const access = (await f.rows("mediaAccess")).find(row => row.userId === f.ids.kid)!;
     await f.patch(access._id, { role: "reviewer" });
     expect([studentRow.seasonId, access.studentId]).toEqual([seasonId, studentRow._id]);
-    const eventId = await f.event({ name: "Mentor dinner", audienceKind: "mentorsOnly" });
+    const eventId = await f.event({ name: "Mentor dinner", destination: "Secret place", audienceKind: "mentorsOnly" });
     const { postId } = await create(f, { eventId });
+    // The title is made of the event's words here, so it is worked out again without them.
+    const story = await create(f, { type: "story", platforms: ["instagram"], eventId });
+    const fields = await create(f, { platforms: ["instagram"], caption: "{{event.name}} {{event.date}} {{event.time}} {{event.location}}", eventId });
+    for (const [post, theirs, hidden] of [[story, "Mentor dinner", "New Story"], [fields, "Mentor dinner Sun, Jan 10 12:00 pm Secret place", "New post"]] as const) {
+      expect(await f.query("editor", "media/posts:get", { postId: post.postId })).toMatchObject({ title: theirs });
+      const read = await f.query("kid", "media/posts:get", { postId: post.postId });
+      expect(read).toMatchObject({ event: null, title: hidden });
+      expect(JSON.stringify(read)).not.toMatch(/Mentor dinner|Jan 10|12:00|Secret place/);
+    }
+    expect(await f.query("kid", "media/posts:listMine", { paginationOpts: { numItems: 5, cursor: null } })).toMatchObject({ page: [] });
     expect(await f.query("kid", "media/posts:get", { postId })).toMatchObject({ id: postId, event: null });
     expect(await f.query("reviewer", "media/posts:get", { postId })).toMatchObject({ event: { name: "Mentor dinner", available: true, allDay: false } });
     for (const gone of [{ cancelled: true }, { cancelled: false, archived: true }, { archived: false, seasonId: f.lastSeasonId }]) {

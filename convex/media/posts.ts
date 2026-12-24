@@ -8,11 +8,11 @@ import { authorTeamLabel, canUseAsset, requireMediaRole } from "../lib/mediaAcce
 import { hasVisibleText } from "../lib/mediaFields";
 import { fieldValues, type FieldValues } from "../lib/mediaFill";
 import { MAX_DRAFT_TEXT, MAX_POST_ITEMS, MAX_POST_TAGS, postTitle, sendCheck } from "../lib/mediaPost";
-import { postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, type MediaRole } from "../lib/mediaValidators";
+import { postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator } from "../lib/mediaValidators";
 import { HOUR_MS } from "../lib/mediaUpload";
 import { libraryTopId } from "./drive";
 import { canSeeEvent, eventForPost, isAllDay } from "./events";
-import { assetView, viewAsset } from "./library";
+import { assetView, ownOrDrive, viewAsset } from "./library";
 
 // Posts (IMPLEMENTATION.md 3.5, 4, 7). A post is changed, sent and deleted only by its author, whatever anyone else's role: a Reviewer who wants
 // something different asks for it. Someone else's post, photo or saved picture gets the same answer as one that does not exist.
@@ -42,7 +42,6 @@ const contentValidator = v.object({
 });
 type Content = Infer<typeof contentValidator>;
 type Snapshot = Infer<typeof postSnapshotValidator>;
-type Author = { user: Doc<"appUsers">; role: MediaRole };
 
 // ---------- Reading and checking content ----------
 
@@ -71,10 +70,10 @@ function tidyContent(content: Content): Content {
 type Loaded = { items: Array<{ asset: Doc<"mediaAssets">; picture: Doc<"mediaVariants"> | null }>; tags: Doc<"directoryOrgs">[]; event: Doc<"events"> | null; sponsor: Doc<"directoryOrgs"> | null };
 
 /** Everything the content points at, checked on every write: it exists, is current, and is the author's to use. */
-async function loadContent(ctx: QueryCtx, { user, role }: Author, content: Content): Promise<Loaded> {
+async function loadContent(ctx: QueryCtx, user: Doc<"appUsers">, content: Content): Promise<Loaded> {
   const items = await Promise.all(content.items.map(async ({ assetId, variantIds, coverMs }) => {
     const asset = await ctx.db.get(assetId);
-    if (!asset || !canUseAsset(user._id, role, asset)) throw new ConvexError("We can’t find one of the photos or videos in this post. Remove it, then add it again from the Media library.");
+    if (!asset || !ownOrDrive(user, asset)) throw new ConvexError("We can’t find one of the photos or videos in this post. Remove it, then add it again from the Media library.");
     // One saved picture for a photo, none for a video.
     const pictureMessage = "We can’t find the saved picture for one of the photos. Remove the photo, then add it again.";
     if (variantIds.length > (asset.kind === "image" ? 1 : 0)) throw new ConvexError(pictureMessage);
@@ -154,10 +153,9 @@ export const create = mutation({
   args: { content: contentValidator },
   returns: v.object({ postId: v.id("posts"), revision: v.number() }),
   handler: async (ctx, args) => {
-    const author = await requireMediaRole(ctx, "editor");
-    const { user } = author;
+    const { user } = await requireMediaRole(ctx, "editor");
     const content = tidyContent(args.content);
-    const loaded = await loadContent(ctx, author, content);
+    const loaded = await loadContent(ctx, user, content);
     const drafts = await ctx.db.query("posts").withIndex("by_authorId_and_status", q => q.eq("authorId", user._id).eq("status", "draft")).take(MAX_OPEN_DRAFTS);
     if (drafts.length >= MAX_OPEN_DRAFTS) throw new ConvexError(`You already have ${MAX_OPEN_DRAFTS} drafts. Delete one or send it for review before starting another.`);
     if (!(await limiter.limit(ctx, "mediaPosts", { key: user._id })).ok) throw new ConvexError("You’ve reached your hourly limit for new posts. Try again in an hour.");
@@ -171,10 +169,10 @@ export const updateDraft = mutation({
   args: { postId: v.id("posts"), expectedRevision: v.number(), content: contentValidator },
   returns: revisionResult,
   handler: async (ctx, args) => {
-    const author = await requireMediaRole(ctx, "editor");
-    const post = await ownPost(ctx, author.user, args, ["draft", "changes"], "This post was already sent, so it can’t be saved as a draft. Close it and open it again to edit it.");
+    const { user } = await requireMediaRole(ctx, "editor");
+    const post = await ownPost(ctx, user, args, ["draft", "changes"], "This post was already sent, so it can’t be saved as a draft. Close it and open it again to edit it.");
     const content = tidyContent(args.content);
-    const loaded = await loadContent(ctx, author, content);
+    const loaded = await loadContent(ctx, user, content);
     const now = Date.now();
     const revision = post.revision + 1;
     await ctx.db.patch(post._id, { ...contentFields(content, loaded, now), revision, updatedAt: now });
@@ -187,12 +185,12 @@ export const submit = mutation({
   args: { postId: v.id("posts"), expectedRevision: v.number() },
   returns: revisionResult,
   handler: async (ctx, args) => {
-    const author = await requireMediaRole(ctx, "editor");
-    const post = await ownPost(ctx, author.user, args, ["draft", "changes"], "This post was already sent. Close it and open it again to see where it is.");
-    const inReview = await ctx.db.query("posts").withIndex("by_authorId_and_status", q => q.eq("authorId", author.user._id).eq("status", "pending")).take(MAX_IN_REVIEW);
+    const { user } = await requireMediaRole(ctx, "editor");
+    const post = await ownPost(ctx, user, args, ["draft", "changes"], "This post was already sent. Close it and open it again to see where it is.");
+    const inReview = await ctx.db.query("posts").withIndex("by_authorId_and_status", q => q.eq("authorId", user._id).eq("status", "pending")).take(MAX_IN_REVIEW);
     if (inReview.length >= MAX_IN_REVIEW) throw new ConvexError(`You already have ${MAX_IN_REVIEW} posts in review. Wait until some of them have been reviewed, then send this one.`);
     const content = contentOf(post);
-    return await send(ctx, author, post, content, await loadContent(ctx, author, content));
+    return await send(ctx, user, post, content, await loadContent(ctx, user, content));
   },
 });
 
@@ -204,14 +202,14 @@ export const resubmit = mutation({
   args: { postId: v.id("posts"), expectedRevision: v.number(), content: contentValidator },
   returns: revisionResult,
   handler: async (ctx, args) => {
-    const author = await requireMediaRole(ctx, "editor");
-    const post = await ownPost(ctx, author.user, args, ["pending", "approved", "scheduled"], "This post can’t be edited now. Close it and open it again to see where it is.");
+    const { user } = await requireMediaRole(ctx, "editor");
+    const post = await ownPost(ctx, user, args, ["pending", "approved", "scheduled"], "This post can’t be edited now. Close it and open it again to see where it is.");
     const content = tidyContent(args.content);
-    return await send(ctx, author, post, content, await loadContent(ctx, author, content));
+    return await send(ctx, user, post, content, await loadContent(ctx, user, content));
   },
 });
 
-async function send(ctx: MutationCtx, { user }: Author, post: Doc<"posts">, content: Content, loaded: Loaded): Promise<{ revision: number }> {
+async function send(ctx: MutationCtx, user: Doc<"appUsers">, post: Doc<"posts">, content: Content, loaded: Loaded): Promise<{ revision: number }> {
   const now = Date.now();
   const snapshot = freeze(content, loaded, now);
   if (post.status !== "draft" && post.status !== "changes" && same(content, contentOf(post)) && same(snapshot, (await latestSend(ctx, post._id))?.snapshot)) return { revision: post.revision };
@@ -311,11 +309,15 @@ export const get = query({
     const post = await ctx.db.get(args.postId);
     if (!post || (post.authorId !== user._id && role === "editor")) return null;
     const event = post.eventId ? await ctx.db.get(post.eventId) : null;
+    const eventHidden = event !== null && !canSeeEvent(user, event);
     const sponsor = post.sponsorOrgId ? await ctx.db.get(post.sponsorOrgId) : null;
     const tags = await Promise.all(post.tags.map(async tag => ({ tag, org: await ctx.db.get(tag.orgId) })));
     return {
-      ...summaryOf(post), mine: post.authorId === user._id, authorTeamLabel: post.authorTeamLabel ?? null, caption: post.caption, facebookCaption: post.facebookCaption ?? null, captionTemplateId: post.captionTemplateId ?? null,
-      event: event && canSeeEvent(user, event) ? { eventId: event._id, ...eventDetails(event), available: await eventForPost(ctx, user, event._id) !== null } : null,
+      ...summaryOf(post),
+      // The stored title may be made of the event's name, date or place.
+      ...(eventHidden ? { title: postTitle({ ...contentOf(post), values: {} }) } : {}),
+      mine: post.authorId === user._id, authorTeamLabel: post.authorTeamLabel ?? null, caption: post.caption, facebookCaption: post.facebookCaption ?? null, captionTemplateId: post.captionTemplateId ?? null,
+      event: event && !eventHidden ? { eventId: event._id, ...eventDetails(event), available: await eventForPost(ctx, user, event._id) !== null } : null,
       sponsor: sponsor ? { orgId: sponsor._id, name: sponsor.name, available: !sponsor.archived && sponsor.category === "sponsors" } : null,
       tags: tags.flatMap(({ tag, org }) => (org ? [{ orgId: org._id, name: org.name, available: !org.archived, inPhoto: tag.inPhoto ?? false }] : [])),
       items: await Promise.all(post.items.map(async item => {

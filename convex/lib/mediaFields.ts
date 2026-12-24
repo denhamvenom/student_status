@@ -63,15 +63,17 @@ const HIDDEN_IN_NAME = /[\p{Default_Ignorable_Code_Point}\u0080-\u009f\u2028\u20
 
 /**
  * Longer texts (captions, words on a graphic, names from elsewhere) refuse the same characters, except the ones real writing and emoji are built
- * with: the zero-width non-joiner and joiner, variation selectors, and the tag characters of the three flags that have them. Any other run of
- * tag characters could spell words nobody sees.
+ * with: the zero-width non-joiner and joiner, the text and emoji selectors U+FE0E and U+FE0F one at a time, and the tag characters of the three
+ * flags that have them. Other tag characters or variation selectors, or a run of selectors, could spell words nobody sees.
  */
 const TAG_FLAGS = ["gbeng", "gbsct", "gbwls"].map(region => `\u{1F3F4}${Array.from(region, letter => String.fromCodePoint(0xe0000 + letter.charCodeAt(0))).join("")}\u{E007F}`);
-const KEPT_OR_HIDDEN = new RegExp(`(${TAG_FLAGS.join("|")}|[\\u200c\\u200d\\p{Variation_Selector}])|${HIDDEN_IN_NAME.source}`, "gu");
+const KEPT_OR_HIDDEN = new RegExp(`(${TAG_FLAGS.join("|")}|[\\u200c\\u200d\\ufe0e\\ufe0f])|${HIDDEN_IN_NAME.source}`, "gu");
+const SELECTOR_RUN = /[\ufe0e\ufe0f]{2,}/g;
 
 /** The text without hidden characters. For names nobody typed here (events, files and folders), which are cleaned, not refused. Emoji stay whole. */
 export function withoutHiddenCharacters(text: string): string {
-  return text.replace(KEPT_OR_HIDDEN, (_match, kept: string | undefined) => kept ?? "");
+  // Runs go last: taking out what stood between two selectors can make one.
+  return text.replace(KEPT_OR_HIDDEN, (_match, kept: string | undefined) => kept ?? "").replace(SELECTOR_RUN, "");
 }
 
 /** True when the text has something a person can see: not only spaces and characters that show nothing. */
