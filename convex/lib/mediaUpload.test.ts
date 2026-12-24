@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { uploadMessage, type UploadErrorCode } from "./mediaUpload";
+import { cleanAssetName, cutText, uploadMessage, type UploadErrorCode } from "./mediaUpload";
 
 // The words a person sees (docs/LANGUAGE.md, docs/ACTIONABLE_ERRORS.md): plain, with contractions and curly apostrophes.
 describe("upload messages", () => {
@@ -25,5 +25,18 @@ describe("upload messages", () => {
   it.each(Object.entries(expected))("%s", (code, text) => { expect(uploadMessage(code as UploadErrorCode)).toBe(text); });
   it("never uses a straight apostrophe", () => {
     for (const code of Object.keys(expected)) expect(uploadMessage(code as UploadErrorCode)).not.toContain("'");
+  });
+});
+
+describe("cleanAssetName", () => {
+  it.each([
+    ["IMG_1.jpg", "IMG_1.jpg"], ["C:\\photos\\a.jpg", "a.jpg"], ["a/b/c.mp4", "c.mp4"], ["", "Video"], ["\u200e\u0085", "Video"], ["  two   words ", "two words"],
+    ["left\u061c\u202e\u009fright.jpg", "leftright.jpg"], ["half\ud83d.jpg", "half.jpg"], ["\ude00half", "half"], ["🤖 robot", "🤖 robot"], ["\ud83d\u200e\ude00", "Video"],
+  ])("turns %j into %j", (raw, name) => { expect(cleanAssetName(raw)).toBe(name); });
+
+  it("cuts by whole characters, at 120", () => {
+    expect(cleanAssetName(`${"a".repeat(119)}🤖🤖`)).toBe(`${"a".repeat(119)}🤖`);
+    expect(cutText("🤖🤖", 1)).toBe("🤖");
+    expect(cutText("ab", 5)).toBe("ab");
   });
 });

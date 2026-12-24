@@ -59,6 +59,12 @@ const MATRIX: Record<string, Entry> = {
   // Each person's saved-picture limits. `limited` has working access; who is listed and refused as a target is in convex/media/pictureLimits.test.ts.
   "media/library:pictureLimits": { min: "admin", args: () => page },
   "media/library:setPictureLimits": { min: "admin", args: ids => ({ userId: ids.limited, picturesPerHour: 5, megabytesPerDay: null, expectedRevision: 0 }) },
+  // The index of the Drive folder (M5a). What they return and refuse beyond the role is in convex/media/driveLibrary.test.ts.
+  "media/library:browseIndex": { min: "editor", args: () => page },
+  "media/library:searchIndex": { min: "editor", args: () => ({ ...page, text: "matrix" }) },
+  "media/library:folders": { min: "editor", args: () => ({}) },
+  "media/library:indexStatus": { min: "editor", args: () => ({}) },
+  "media/library:refreshIndex": { min: "admin", args: () => ({}) },
   "media/directory:list": { min: "editor", args: () => page },
   "media/directory:favorites": { min: "editor", args: () => ({}) },
   "media/directory:search": { min: "editor", args: () => ({ text: "matrix" }) },

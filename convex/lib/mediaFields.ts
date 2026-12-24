@@ -63,6 +63,12 @@ export function hasHiddenCaptionCharacters(text: string): boolean {
   return HIDDEN_IN_CAPTION.test(text);
 }
 
+const ALL_HIDDEN_IN_CAPTION = new RegExp(HIDDEN_IN_CAPTION, "g");
+/** The text without the characters a caption refuses. For names nobody typed here (files and folders), which are cleaned, not refused. Emoji stay whole. */
+export function withoutHiddenCharacters(text: string): string {
+  return text.replace(ALL_HIDDEN_IN_CAPTION, "");
+}
+
 export function hasHiddenNameCharacters(text: string): boolean {
   return HIDDEN_IN_NAME.test(text);
 }
