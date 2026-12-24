@@ -73,21 +73,21 @@ What fills the fields in a caption or on a graphic:
 
 | Check | Result |
 | --- | --- |
-| App tests, run by the lead on `28a9a8a` | 764 passed |
+| App tests | 764 passed, run by the lead on `28a9a8a`. With the iPhone pictures added: 774 passed |
 | Server and access tests, run by the lead on `7706482` (nothing in `convex/` changed after it) | 2,617 passed |
 | Lint, the type checks and the Media build, run by the lead on `28a9a8a` | Passed |
 | GitHub `check` on `7706482` (December 24, 2026, 4:46 PM Central). The result for the final head is on the pull request | Green |
 | Finished pictures, Chrome 159 | 20 of 20 passed |
 | Finished pictures, Firefox 162 | 20 of 20 passed |
+| Finished pictures, iPhone Safari 27.2 (the owner's iPhone, December 24, 2026) | 20 of 20 passed |
 
-- Sample pictures from both browsers are saved in `apps/media/src/graphics/fixtures/`. A picture made in the background and one made on the page were identical.
+- Sample pictures from all three browsers are saved in `apps/media/src/graphics/fixtures/`. A picture made in the background and one made on the page were identical, on the iPhone too.
 - **Speed:** in Chrome, adding two large photos (one almost 25 MB) and a damaged file never froze the screen for more than 50 ms.
 - **Accessibility** (axe 4.14.1, real development app, phone and desktop, light and dark, Student and Mentor): no WCAG A or AA problem on New post, My posts, Media, Graphic templates or the graphic editor, also on `7706482`. Checked again on `28a9a8a` (phone, light and dark) with the same result.
   - Two minor best-practice notes remain: a heading order in the Layers panel on a phone, and the floating New post button outside a landmark (older).
   - No sideways scroll. All touch targets are 44 px. Never more than one gold action.
 - **Keyboard only** (desktop, New post and the graphic editor): Tab reaches everything in screen order, every stop has a visible focus, a dialog keeps the focus and Esc closes it and gives it back, and the arrow keys move a chosen layer. With reduced motion nothing animates.
-
-iPhone Safari pictures: TO FILL
+- **iPhone Safari pictures:** the iPhone writes hidden data into every picture it makes (Exif and Photoshop blocks: only the picture's size, a color setting and an empty block; no place, date or device). The app takes it out before upload. Without that the server refuses all 20. The strict check was not changed. On the iPhone the app makes pictures in the background, and the page never stopped for more than 9 ms there, also with a 48-megapixel photo.
 
 ## Reviews
 - **Server:** correctness (Opus) 1 High, security (Opus Reviewer) no High. All closed.
@@ -119,7 +119,8 @@ Real Drive files, real Chrome, made-up accounts. No errors or warnings in the br
 - Signing out with unsaved changes loses them without a question. This is on purpose: on a shared phone nothing may hold up signing out.
 - Older than M6 (since M3a, Low): if the app is renewing the sign-in at the very moment somebody signs out, and the renewal is stuck on a bad connection and then succeeds, that device can stay signed in as that person. M6 doesn't make it more likely.
 - Whether an iPhone on iOS 17.1 or older works was only checked in the code.
-- Moving layers on a graphic by touch, and the picture check in Safari, need a real iPhone.
+- Moving layers on a graphic by touch still needs a real iPhone.
+- A phone or computer makes pictures on the page instead of in the background when it is too old for that, or when the background part does not start or cannot load its fonts or other drawing files. On the owner's iPhone the page way held up the screen for about 0.6 seconds with a 48-megapixel photo (at most about 0.1 seconds with the other test pictures).
 - Firefox stops for about 0.4 seconds while it opens a turned 48-megapixel photo.
 - On a very dark photo the purple W on the result starter has little contrast (1.75 to 1).
 
@@ -180,6 +181,7 @@ For the owner to overrule.
 - A cut-out photo must be a PNG. The check goes by the file, not by whether it really has a clear background.
 - The strict check of finished JPEG files is unchanged. The browser takes the extra information blocks (APP1 and APP13) out before sending.
 - The Firefox pause on a turned 48-megapixel photo is accepted as a known exception to the 200 ms rule, because it happens inside Firefox.
+- Making a picture on the page (see Known limitations) may go over the 200 ms rule with a very large photo (about 0.6 seconds measured that way on the owner's iPhone). This is accepted, because it is only the fallback: with pictures made in the background, the page on that iPhone never stopped for more than 9 ms.
 - Differences from the demo, on purpose:
   - The caption is a labeled box with a border, so it is easy to find and Insert field has a place (DESIGN section 5 says borderless).
   - Reviewers and Admins also get "Send for review". Scheduling comes with M7 and M8.

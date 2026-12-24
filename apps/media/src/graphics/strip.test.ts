@@ -51,10 +51,22 @@ const FIXTURES = [
   ["firefox-worker-png-story.jpg", 393, 699],
   ["firefox-page-png-story.jpg", 393, 699],
   ["firefox-worker-large-feed.jpg", 1440, 1800],
+  ["iphone-worker-exif-feed.jpg", 600, 750],
+  ["iphone-page-exif-feed.jpg", 600, 750],
+  ["iphone-worker-png-story.jpg", 393, 699],
+  ["iphone-page-png-story.jpg", 393, 699],
+  ["iphone-worker-large-feed.jpg", 1440, 1800],
 ] as const;
 
+const read = (name: string) => new Uint8Array(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
+
 it.each(FIXTURES)("%s passes the server's own check after the strip", (name, width, height) => {
-  const raw = new Uint8Array(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
+  const raw = read(name);
   const stripped = stripMetadata(raw);
   expect(stripped && checkCanvasJpeg(stripped)).toEqual({ ok: true, width, height });
+});
+
+// Why the strip is needed: what Safari writes is refused as it is.
+it.each(FIXTURES.filter(([name]) => name.startsWith("iphone-")))("%s is refused before the strip", name => {
+  expect(checkCanvasJpeg(read(name))).toEqual({ ok: false, code: "metadata_found" });
 });
