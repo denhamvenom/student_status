@@ -8,12 +8,32 @@ The guard is a safety net, not authority. The rules live in CLAUDE.md §Git and 
 
 It follows `cd`, `chdir`, `pushd`, `Set-Location`, `sl`, `Push-Location`, `git -C`, `--work-tree`, nested shells (`bash`, `sh`, `zsh`, `dash`, `pwsh`, `powershell`, `cmd` with `-c`, `-lc`, `-command`, `/c`, `/k`) and `package.json` scripts for `bun`, `npm`, `pnpm` and `yarn` (`run`, `--cwd`, `--prefix`, `--dir`, `-C`). It strips heredoc bodies and PowerShell here-strings and honours quotes. `MAX_DEPTH` is 4 for nested shells and scripts. A `cd` target that contains `$` or `%` cannot be resolved: the hook warns and checks from the previous directory. Non-git directories are allowed with a warning. It recognizes the Convex CLI through `npx`, `bunx`, `pnpx`, `pnpm`, `yarn`, `npm`, `bun`, `x`, `exec`, `dlx`, `run`, `node` or `node_modules/convex`.
 
+For the Convex checks (not the Git rules) it also looks past:
+
+- PowerShell assignments (`$name = ...`, including a typed variable).
+- `timeout`, `nice`, `stdbuf`, `setsid` and `env` with their options.
+- Launcher options that take a value, such as `bun --cwd`, `npm --prefix`, `pnpm -C` or `npx --package`. When an option or `env -C` names a folder, that folder is checked. `npm --prefix` and `npx --prefix` still run in the current folder, so both folders are checked.
+- Arguments that a package-script call passes on to its script (with `npm`, only those after `--`).
+
+## When `convex dev` counts as production
+
+`convex dev` follows the deploy rule, with the same message, when any of these points at production (names as in Convex 1.48.0):
+
+- `--prod`.
+- `--deployment` or `--deployment-name` set to `prod`, `production`, a `prod:` value or the production deployment name, `amicable-eel-413`.
+- `--url` containing that name, or `--admin-key` with a production key.
+- `CONVEX_DEPLOYMENT` set to a `prod:` value or that name, or a production key in `CONVEX_DEPLOY_KEY` or `CONVEX_DEPLOYMENT_TOKEN`: set on the command, with `env` or `export`, or with `$env:` earlier in the same command.
+- A file given to `--env-file` whose `CONVEX_DEPLOYMENT` or `CONVEX_DEPLOY_KEY` is production. A file that cannot be read counts as production when its name contains `prod`.
+- When nothing on the command names a target: the same two values in the folder's `.env.local`, then `.env`.
+
+A production key starts with `prod:` or has no type prefix. In env files the hook looks only at `CONVEX_DEPLOYMENT` and `CONVEX_DEPLOY_KEY`, and it never prints their values.
+
 Option spellings accepted: `--opt=value`, abbreviated long options (`--ha`), bundled short flags (`-fdn`, `-SW`), and `-Mode:Dev`, `-Mode=Dev`, `-M Dev` (also `-Mo`, `-Mod`) or a positional `Dev` for `start.ps1`.
 
 ## What it blocks (exit 2, reason shown to Claude)
 
-- `convex deploy` anywhere other than a clean `main` whose HEAD equals the local `origin/main` ref. Needs a local `refs/remotes/origin/main`. The hook does not fetch: run `git fetch origin` first. When HEAD differs from `origin/main` it gives one of three reasons: "HEAD is behind origin/main; run `git pull --ff-only` on main", "HEAD has commits that are not on origin/main; merge the PR on GitHub first, then pull main" or "HEAD has diverged from origin/main". The message restates: owner approval every time; merge PR, then pull main, deploy main, notify; never deploy a feature branch. A direct `convex deploy` from a worktree on `main` with a clean up-to-date tree passes: that is the intended release path (for example `wt-release`).
-- `convex dev`, `bun run dev:backend` (and any package script that expands to them) or `start.ps1 -Mode Dev` with a non-empty `git status --porcelain`, or on a branch that does not contain the local `origin/main` (a missing `origin/main` ref only warns). The message: sync only from your own worktree with a clean tree, announce the target deployment, one sync at a time, expect to replace the last sync.
+- `convex deploy`, or `convex dev` aimed at production, anywhere other than a clean `main` whose HEAD equals the local `origin/main` ref. Needs a local `refs/remotes/origin/main`. The hook does not fetch: run `git fetch origin` first. When HEAD differs from `origin/main` it gives one of three reasons: "HEAD is behind origin/main; run `git pull --ff-only` on main", "HEAD has commits that are not on origin/main; merge the PR on GitHub first, then pull main" or "HEAD has diverged from origin/main". The message restates: owner approval every time; merge PR, then pull main, deploy main, notify; never deploy a feature branch. A direct `convex deploy` from a worktree on `main` with a clean up-to-date tree passes: that is the intended release path (for example `wt-release`).
+- `convex dev` not aimed at production, `bun run dev:backend` (and any package script that expands to them) or `start.ps1 -Mode Dev` with a non-empty `git status --porcelain`, or on a branch that does not contain the local `origin/main` (a missing `origin/main` ref only warns). The message: sync only from your own worktree with a clean tree, announce the target deployment, one sync at a time, expect to replace the last sync.
 
 ## What it asks (exit 0 with `permissionDecision: "ask"` JSON)
 
@@ -31,7 +51,8 @@ Since November 11, 2026 (owner decision) these Git rewrites ask instead of block
 
 ## What it does not cover
 
-- Convex: `convex codegen`, `run`, `env set`, `import`, and any `--prod` flag.
+- Convex: `convex logs`, `function-spec`, `codegen`, `run`, `env`, `import` and other commands besides `deploy` and `dev` are never blocked, with or without `--prod` or a production env file.
+- Convex `deploy` and `dev` that the hook cannot read from the command text: a command, folder, target or key held in a variable or built while the command runs; other wrapper or launch tools; and variables set outside this one tool call (for example in the session's own environment).
 - Wrangler: a real `wrangler deploy` (dry runs are fine).
 - Git: `git pull`, `merge`, `rebase`, `fetch`, `commit`, `push`, `cherry-pick`, `branch -f`/`-D`, `update-ref`, `worktree remove`, `reset --soft|--mixed`. `git fetch` and `git worktree add|list|remove` are allowed on purpose. The shared checkout can still be moved by `git pull` or `git merge` without a prompt.
 - Tools other than Bash and PowerShell. Codex and other tools do not run Claude Code hooks, and PandaCode workers on other runtimes skip it, so the rules apply by hand.
@@ -43,6 +64,16 @@ Since November 11, 2026 (owner decision) these Git rewrites ask instead of block
 - Claude Code worktrees keep using the shared checkout's hook. `.gitignore` keeps `.claude/` ignored except `.claude/settings.json` and `.claude/hooks/`, so a session started inside another worktree gets the hook once those files are committed and the worktree's branch includes them. A session rooted in an old `wt-*` that predates the hook (added November 7-11) has none unless the root settings apply. Start sessions from the root folder so the root hook applies.
 - Sessions started in `C:\dev\denham-venom` use `C:\dev\denham-venom\.claude\settings.json` (outside this repository). It runs `node C:/dev/denham-venom/student-status-app/.claude/hooks/parallel-work-guard.mjs` by absolute path (same matcher, timeout 30). That is the shared checkout's copy, which can be stale. The file was identical to origin/main at `bd8b3fd`, before this refactor (SHA-256 prefix `74beae48`, 538 lines). After the refactor merges, the shared checkout's copy keeps the old AGENTS.md wording in two message strings (the header comment and `RULES_REF`) until that checkout is updated; this is harmless, because AGENTS.md points to CLAUDE.md. Drift risk: a hook change on main does not reach the root until the owner updates that checkout, or the root settings point at `wt-release/.claude/hooks/...`.
 - venom-media and venom-site have no hook.
+
+## Tests
+
+`.claude/hooks/parallel-work-guard.test.ts` runs the real hook as a child process against throwaway Git repositories, with no network. `bun run test`, and so the GitHub check, includes it. To run it alone:
+
+```
+bunx vitest run .claude/hooks
+```
+
+Add a case there when the hook changes.
 
 ## Self-test
 
