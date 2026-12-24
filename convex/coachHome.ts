@@ -3,6 +3,7 @@ import { ASSISTANT_OPERATIONS, isAssistantOperationName } from "../shared/assist
 import type { Doc, Id } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
 import { configured as timeclockCalendarConfigured, writeEnabled as teamCalendarWriteEnabled } from "./eventCalendar";
+import { firstState } from "./firstRegistration";
 import { activeSeason, requireRole, viewer } from "./lib/access";
 import { CALENDAR_REFRESH_GRACE_MS, calendarSyncStale, isCalendarRefreshSlot } from "./lib/calendarSchedule";
 import { enrollmentPending } from "./lib/eventEnrollmentState";
@@ -35,7 +36,7 @@ import { transportSummary } from "./travel";
  * Every read is indexed and bounded by `take(...)` or `.unique()`; no `.filter` on queries.
  *
  * Read limits (32,000 documents, 4,096 database calls and 16 MiB per query). Everything except the per-event facts is capped at
- * about 18,600 documents and 2,400 calls together, and is read first. The per-event facts (forms, transport, rooms) then check
+ * about 19,500 documents and 3,200 calls together, and is read first. The per-event facts (forms, transport, rooms) then check
  * what is really left (`ctx.meta.getTransactionMetrics`) before each step and stop early with `truncated` instead of failing.
  */
 
@@ -56,7 +57,7 @@ export const COACH_HOME_FORMS_WINDOW_DAYS = 14;
 /** Chicago calendar days ahead that Coming up gives transport, rooms and volunteer places (day 7 inclusive, the same day rule). */
 export const COACH_HOME_DETAILS_DAYS = 7;
 
-/** Other "Needs you" counts (withdrawals, leave notices, connection and assistant requests, profile corrections, sign-ups): read up to 101 rows, then "100+". */
+/** Other "Needs you" counts (withdrawals, leave notices, connection and assistant requests, profile corrections, sign-ups, FIRST registrations): "100+" above this. */
 const COUNT_CAP = 100;
 /** Upcoming events read by start time (`events.by_seasonId_and_startsAt`), shared by Coming up, the forms window and Key dates. */
 const UPCOMING_EVENTS_READ = 300;
@@ -66,6 +67,8 @@ const UNDER_WAY_EVENTS_READ = 20;
 const MAX_SIGNUP_EVENTS = 150, SIGNUP_EVENTS_AT_ONCE = 25;
 /** Active students of the season read once, so counting an event's sign-ups needs no read per student (the team has about 60). */
 const MAX_ROSTER = 500;
+/** Active students whose FIRST registration state is read at a time (one call each; the table has no index by season or status). */
+const FIRST_STATES_AT_ONCE = 50;
 /** Confirmed participants read per event (eventReadiness and transportSummary use 500). */
 const MAX_EVENT_PARTICIPANTS = 500;
 /** Permission coverage rows read per event (`permissionCoverage.by_seasonId_and_eventId`). */
@@ -184,10 +187,16 @@ const summaryReturns = v.object({
     /** admin.listJoinRequests reach: `joinRequests.by_status` pending (all seasons, as that page), take 101; capped => "100+". */
     joinRequests: cappedCount,
     /**
-     * withdrawals.pendingWithdrawals reach: `withdrawalRequests.by_status` status "pending" only (not "processing"), take 101,
-     * keeping requests whose student and event are in this season (as that query does).
+     * withdrawals.pendingWithdrawals reach: `withdrawalRequests.by_status` "pending", and "processing" whose money step stopped
+     * (`financialOperationJobs` state "failed", shown there as "Needs Coach review"), take 101 of each, keeping requests whose student
+     * and event are in this season (as that query does). One still running needs nobody, so it is not counted.
      */
     withdrawalRequests: cappedCount,
+    /**
+     * Active students of this season whose FIRST registration is reported done and waits for a Coach (`firstRegistrationStates.by_studentId`
+     * status "awaitingVerification"). capped = more than 100, or the roster is longer than MAX_ROSTER.
+     */
+    firstRegistrations: cappedCount,
     /**
      * withdrawals.wholeTeamLeaveNoticesPage: `wholeTeamLeaveNotices.by_seasonId_and_dismissedAt` undismissed, newest 101, keeping
      * notices whose student and event are in this season (as that query does).
@@ -211,9 +220,9 @@ const summaryReturns = v.object({
      * inactive students' rows, which nobody can approve or decline. Events under way first, then the shared upcoming read, up to
      * MAX_SIGNUP_EVENTS. capped = more than 100, or the count may be short: some events, sign-ups or students were not read.
      * eventId: the first of those events with such a sign-up (one under way first, then by start time), so the page can open it: the
-     * Events list shows no waiting count on a repeating series' card. Null when count is 0.
+     * Events list shows no waiting count on a repeating series' card. eventName: that event's name. Both null when count is 0.
      */
-    signupsToApprove: v.object({ count: v.number(), capped: v.boolean(), eventId: v.union(v.id("events"), v.null()) }),
+    signupsToApprove: v.object({ count: v.number(), capped: v.boolean(), eventId: v.union(v.id("events"), v.null()), eventName: v.union(v.string(), v.null()) }),
     /**
      * eventCalendar.syncProblems: events still to end (endsAt > asOf, calendarChoice set) in `calendarSyncState` failed or
      * conflict via `events.by_seasonId_and_calendarSyncState_and_archived_and_startsAt` (newest start first, 100 per state);
@@ -447,6 +456,17 @@ function eventFacts(ctx: QueryCtx, season: Doc<"seasons">, roster: Awaited<Retur
   return { people, forms, transport, rooms, fits, state };
 }
 
+/** Active students whose FIRST registration waits for a Coach, stopping once there are more than COUNT_CAP. */
+async function firstRegistrationsToVerify(ctx: QueryCtx, roster: Awaited<ReturnType<typeof activeRoster>>) {
+  const students = [...roster.ids];
+  let waiting = 0;
+  for (let i = 0; i < students.length && waiting <= COUNT_CAP; i += FIRST_STATES_AT_ONCE) {
+    const states = await Promise.all(students.slice(i, i + FIRST_STATES_AT_ONCE).map(id => firstState(ctx, id)));
+    waiting += states.filter(state => state?.status === "awaitingVerification").length;
+  }
+  return { count: Math.min(waiting, COUNT_CAP), capped: waiting > COUNT_CAP || !roster.complete };
+}
+
 /** Open volunteer spots, counted as the Volunteers page counts them. `changesAt`: the start times that change this answer. */
 async function volunteerNeeds(ctx: QueryCtx, season: Doc<"seasons">, now: number) {
   const { spots, more } = await collectOpenSpots(ctx, season, now, "upcoming", OPEN_SPOTS_SUMMARY_LIMIT);
@@ -480,20 +500,20 @@ async function volunteerNeeds(ctx: QueryCtx, season: Doc<"seasons">, now: number
  */
 async function signupsToApprove(ctx: QueryCtx, events: readonly Doc<"events">[], allRead: boolean, roster: Awaited<ReturnType<typeof activeRoster>>) {
   const most = Math.min(events.length, MAX_SIGNUP_EVENTS);
-  let eventsRead = 0, rowsRead = 0, waiting = 0, pageCut = false, eventId: Id<"events"> | null = null;
+  let eventsRead = 0, rowsRead = 0, waiting = 0, pageCut = false, first: Doc<"events"> | null = null;
   while (eventsRead < most && rowsRead <= COUNT_CAP) {
     const batch = events.slice(eventsRead, Math.min(eventsRead + SIGNUP_EVENTS_AT_ONCE, most));
     const pages = await Promise.all(batch.map(event => ctx.db.query("participants").withIndex("by_eventId_and_status", q => q.eq("eventId", event._id).eq("status", "pending")).take(COUNT_CAP + 1)));
-    for (const page of pages) {
+    for (const [i, page] of pages.entries()) {
       const active = page.filter(row => roster.ids.has(row.studentId));
       rowsRead += page.length;
       waiting += active.length;
       if (page.length > COUNT_CAP) pageCut = true;
-      eventId ??= active[0]?.eventId ?? null;
+      if (active.length > 0) first ??= batch[i];
     }
     eventsRead += batch.length;
   }
-  return { count: Math.min(waiting, COUNT_CAP), capped: waiting > COUNT_CAP || pageCut || eventsRead < events.length || !allRead || !roster.complete, eventId };
+  return { count: Math.min(waiting, COUNT_CAP), capped: waiting > COUNT_CAP || pageCut || eventsRead < events.length || !allRead || !roster.complete, eventId: first?._id ?? null, eventName: first?.name ?? null };
 }
 
 // ---------- Queries ----------
@@ -518,7 +538,10 @@ export const summary = query({
       const [student, event] = await Promise.all([ctx.db.get(row.studentId), ctx.db.get(row.eventId)]);
       return student?.seasonId === season._id && event?.seasonId === season._id;
     };
-    const withdrawals = (await Promise.all(withdrawalRows.map(inSeason))).filter(Boolean).length;
+    const processingRows = await ctx.db.query("withdrawalRequests").withIndex("by_status", q => q.eq("status", "processing")).take(COUNT_CAP + 1);
+    const jobs = await Promise.all(processingRows.map(row => row.jobId ? ctx.db.get(row.jobId) : null));
+    const stoppedRows = processingRows.filter((_, i) => jobs[i]?.state === "failed");
+    const withdrawals = (await Promise.all([...withdrawalRows, ...stoppedRows].map(inSeason))).filter(Boolean).length;
     const noticeRows = await ctx.db.query("wholeTeamLeaveNotices").withIndex("by_seasonId_and_dismissedAt", q => q.eq("seasonId", season._id).eq("dismissedAt", undefined)).order("desc").take(COUNT_CAP + 1);
     const notices = (await Promise.all(noticeRows.map(inSeason))).filter(Boolean).length;
     const connectionRows = await ctx.db.query("bulkInviteConnectionRequests").withIndex("by_seasonId_and_status", q => q.eq("seasonId", season._id).eq("status", "pending")).take(COUNT_CAP + 1);
@@ -563,6 +586,7 @@ export const summary = query({
     const underWay = underWayPage.slice(0, UNDER_WAY_EVENTS_READ).filter(event => !event.cancelled).reverse();
     const roster = await activeRoster(ctx, season);
     const signups = await signupsToApprove(ctx, [...underWay, ...upcoming], underWayPage.length <= UNDER_WAY_EVENTS_READ && upcomingPage.length <= UPCOMING_EVENTS_READ, roster);
+    const firstRegistrations = await firstRegistrationsToVerify(ctx, roster);
     const facts = eventFacts(ctx, season, roster);
     const signingPaused = await permissionSigningPaused(ctx);
 
@@ -616,7 +640,9 @@ export const summary = query({
     return {
       needsYou: {
         joinRequests: { count: Math.min(joinRows.length, COACH_HOME_JOIN_REQUEST_CAP), capped: joinRows.length > COACH_HOME_JOIN_REQUEST_CAP },
-        withdrawalRequests: capped(withdrawalRows.length, withdrawals),
+        // Either page cut, or the two together above the cap.
+        withdrawalRequests: capped(Math.max(withdrawalRows.length, processingRows.length, withdrawals), withdrawals),
+        firstRegistrations,
         wholeTeamLeaveNotices: capped(noticeRows.length, notices),
         connectionRequests: capped(connectionRows.length),
         assistantRequests: capped(assistantRows.length, assistantWaiting.length),

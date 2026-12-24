@@ -44,7 +44,8 @@ const volunteers: VolunteerItem[] = [
 export function summary(overrides: Partial<CoachSummary> = {}, needs: Partial<CoachSummary['needsYou']> = {}): CoachSummary {
   const needsYou: CoachSummary['needsYou'] = {
     joinRequests: { count: 2, capped: false }, withdrawalRequests: { count: 1, capped: false }, wholeTeamLeaveNotices: none,
-    connectionRequests: { count: 3, capped: false }, assistantRequests: { count: 1, capped: false }, profileCorrections: none, signupsToApprove: { ...none, eventId: null },
+    connectionRequests: { count: 3, capped: false }, assistantRequests: { count: 1, capped: false }, profileCorrections: none, signupsToApprove: { ...none, eventId: null, eventName: null },
+    firstRegistrations: none,
     calendarSyncProblems: { count: 0, more: false }, timeclockCalendarStale: false,
     formsDue: { events: [openHouseDue], more: false },
     ...needs,
@@ -95,13 +96,16 @@ const base = { now: NOW, name: NAME, here: whoIsHere(14), money: teamMoney(), pi
 
 /** `busy` is the board. `calm` has nothing waiting. `twoBlocked` combines two events in one red card. `paused` has permission signing paused. */
 export const coachHomeFixtures = {
-  busy: { ...base, summary: summary() },
+  busy: {
+    ...base,
+    summary: summary({}, { signupsToApprove: { count: 3, capped: false, eventId: teamMeeting.eventId, eventName: teamMeeting.name }, firstRegistrations: { count: 2, capped: false } }),
+  },
   twoBlocked: {
     ...base,
     summary: summary({ comingUp: [openHouse, comingUp('Winter Banquet', second.startsAt, { signedUp: 23, forms: second.forms, transport: { state: 'open', seatsNeeded: 0 } }), kickoff], volunteerNeeds: { items: [{ ...volunteers[1], filled: 3 }, volunteers[2]], openSpots: 9, more: false } }, {
       formsDue: { events: [openHouseDue, second, gold], more: false },
       calendarSyncProblems: { count: 2, more: false }, timeclockCalendarStale: true, wholeTeamLeaveNotices: { count: 1, capped: false }, joinRequests: { count: 100, capped: true },
-      signupsToApprove: { count: 2, capped: false, eventId: teamMeeting.eventId }, profileCorrections: { count: 1, capped: false },
+      signupsToApprove: { count: 2, capped: false, eventId: teamMeeting.eventId, eventName: teamMeeting.name }, profileCorrections: { count: 1, capped: false },
     }),
   },
   paused: { ...base, summary: summary({ signingPaused: true }) },

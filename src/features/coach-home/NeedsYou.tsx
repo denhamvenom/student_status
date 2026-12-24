@@ -39,7 +39,7 @@ function Row({ row }: { row: NeedsRow }) {
   const inside = <>
     <Icon size={20} aria-hidden="true" className="shrink-0 text-vs-accent-text" />
     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="text-[15px] leading-[1.3] font-normal text-vs-text">{lead ? <><b className="font-semibold text-vs-heading tabular-nums">{lead.lead}</b>{lead.rest}</> : row.text}</span>
+      <span className="min-w-0 text-[15px] leading-[1.3] font-normal text-vs-text [overflow-wrap:anywhere]">{lead ? <><b className="font-semibold text-vs-heading tabular-nums">{lead.lead}</b>{lead.rest}</> : row.text}</span>
       {row.badge && <StatusBadge tone="warning">{row.badge.text}</StatusBadge>}
     </span>
     <RowChevron />

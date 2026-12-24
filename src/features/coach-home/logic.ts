@@ -16,7 +16,10 @@ export const links = {
   joinRequests: '/enroll',
   /** Join requests has a Bulk Invite tab that holds the account connection requests; ?tab=bulk opens it. */
   connectionRequests: '/enroll?tab=bulk',
-  profileCorrections: '/adults',
+  /** Corrections are the last section of Users & Roles; the hash brings them into view. */
+  profileCorrections: '/adults#profile-corrections',
+  /** The roster on Team shows each student's FIRST registration state. */
+  firstRegistrations: '/team',
   /** The sign-ups section of the soonest event with someone waiting; a repeating meeting's card on Events doesn't say who is. */
   signupsToApprove: (eventId: string | null) => (eventId ? `/events/${eventId}#event-participants` : '/events'),
   withdrawals: '/withdrawals',
@@ -148,10 +151,12 @@ export function needsView(summary: CoachSummary, money: Loadable<TeamMoneyData>,
     if (value.count > 0 || value.capped) rows.push({ key, icon, text: value.count > 0 ? text(value.count, value.capped) : unread, to, badge: null })
   }
   if (forms.more) rows.push({ key: 'more-forms', icon: 'forms', text: copy.needs.moreForms, to: links.readiness, badge: null })
-  count('signups', 'signup', needs.signupsToApprove, copy.needs.signups, unchecked.signups, links.signupsToApprove(needs.signupsToApprove.eventId))
+  const signups = needs.signupsToApprove
+  count('signups', 'signup', signups, (n, capped) => copy.needs.signups(n, capped, signups.eventName), unchecked.signups, links.signupsToApprove(signups.eventId))
   count('join', 'join', needs.joinRequests, copy.needs.join, unchecked.join, links.joinRequests)
   count('withdrawals', 'withdrawal', needs.withdrawalRequests, copy.needs.withdrawals, unchecked.withdrawals, links.withdrawals)
   count('connections', 'connection', needs.connectionRequests, copy.needs.connections, unchecked.connections, links.connectionRequests)
+  count('first', 'signup', needs.firstRegistrations, copy.needs.firstRegistrations, unchecked.firstRegistrations, links.firstRegistrations)
   count('corrections', 'correction', needs.profileCorrections, copy.needs.corrections, unchecked.corrections, links.profileCorrections)
   count('assistant', 'assistant', needs.assistantRequests, copy.needs.assistant, unchecked.assistant, links.assistantRequests)
   count('leave', 'notice', needs.wholeTeamLeaveNotices, copy.needs.leaveNotices, unchecked.leaveNotices, links.withdrawals)

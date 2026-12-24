@@ -85,10 +85,13 @@ async function fixture(t: Test = createTest(schema, modules)) {
     job: (title: string, over: Partial<Doc<"volunteerJobs">> = {}) => t.run(ctx => ctx.db.insert("volunteerJobs", { seasonId: base.season, kind: over.eventId ? "eventJob" : "list", title, capacity: 2, createdBy: coachId, createdAt: 1, ...over })),
     /** A slot of its own time, or one that follows its event when `startsAt` is left out. */
     slot: (jobId: Id<"volunteerJobs">, startsAt: number | undefined, filled = 0, capacity = 2, over: Partial<Doc<"volunteerSlots">> = {}) => t.run(ctx => ctx.db.insert("volunteerSlots", { jobId, seasonId: base.season, kind: startsAt === undefined ? "event" : "day", allDay: false, filled, capacity, ...(startsAt === undefined ? {} : { startsAt, endsAt: startsAt + HOUR }), ...over })),
-    withdrawal: (eventId: Id<"events">, studentId: Id<"students">, status: Doc<"withdrawalRequests">["status"]) => t.run(async ctx => {
+    withdrawal: (eventId: Id<"events">, studentId: Id<"students">, status: Doc<"withdrawalRequests">["status"], jobState?: Doc<"financialOperationJobs">["state"]) => t.run(async ctx => {
       const participantId = await ctx.db.insert("participants", { eventId, studentId, status: "confirmed", createdAt: 1, updatedAt: 1 });
-      await ctx.db.insert("withdrawalRequests", { eventId, studentId, participantId, status, requestedBy: coachId, requestedAt: 1, idempotencyKey: `${eventId}-${studentId}-${status}` });
+      const idempotencyKey = `${eventId}-${studentId}-${status}-${jobState}`;
+      const jobId = jobState && await ctx.db.insert("financialOperationJobs", { kind: "withdrawal", studentId, eventId, actorId: coachId, generation: 1, state: jobState, step: 1, amountCents: 98765, committedCents: 0, idempotencyKey, chargeCursor: null, reason: "Synthetic", updatedAt: 1, ...(jobState === "failed" ? { lastError: "Synthetic 555-0105" } : {}) });
+      await ctx.db.insert("withdrawalRequests", { eventId, studentId, participantId, status, jobId, requestedBy: coachId, requestedAt: 1, idempotencyKey });
     }),
+    first: (studentId: Id<"students">, status: Doc<"firstRegistrationStates">["status"], seasonId = base.season) => t.run(ctx => ctx.db.insert("firstRegistrationStates", { studentId, seasonId, status, revision: 1, teamAccepted: status === "verified", consentRelease: status === "verified" })),
     notice: (eventId: Id<"events">, studentId: Id<"students">, over: Partial<Doc<"wholeTeamLeaveNotices">> = {}) => t.run(async ctx => {
       const participantId = await ctx.db.insert("participants", { eventId, studentId, status: "withdrawn", createdAt: 1, updatedAt: 1 });
       await ctx.db.insert("wholeTeamLeaveNotices", { seasonId: base.season, eventId, studentId, participantId, leftAt: 1, ...over });
@@ -177,6 +180,58 @@ describe("Needs you counts", () => {
     expect((await f.summary()).needsYou.withdrawalRequests).toEqual({ count: 1, capped: false });
   });
 
+  it("counts a withdrawal whose money step stopped, and not one still running", async () => {
+    const f = await fixture();
+    const event = await f.add.event(), oldEvent = await f.add.event({ seasonId: f.oldSeason });
+    const student = await f.add.student(), oldStudent = await f.add.student({ legalName: "Old Student", seasonId: f.oldSeason });
+    await f.add.withdrawal(event, student, "processing", "running");
+    expect((await f.summary()).needsYou.withdrawalRequests).toEqual({ count: 0, capped: false });
+    await f.add.withdrawal(event, student, "processing", "failed");
+    await f.add.withdrawal(oldEvent, oldStudent, "processing", "failed");
+    const page = await f.coach.query(api.withdrawals.pendingWithdrawals, {});
+    expect(page.filter(row => row.progress?.state === "failed")).toHaveLength(1);
+    expect((await f.summary()).needsYou.withdrawalRequests).toEqual({ count: 1, capped: false });
+    await f.add.withdrawal(event, student, "pending");
+    expect((await f.summary()).needsYou.withdrawalRequests).toEqual({ count: 2, capped: false });
+  });
+
+  it.each([
+    ["more are being processed than are read", 0, 101, "running", 0],
+    ["pending and stopped ones together pass 100", 60, 60, "failed", 100],
+  ] as const)("says the withdrawal count may be short when %s", async (_name, pending, processing, state, count) => {
+    const f = await fixture();
+    const event = await f.add.event(), student = await f.add.student();
+    for (let i = 0; i < pending; i++) await f.add.withdrawal(event, student, "pending");
+    for (let i = 0; i < processing; i++) await f.add.withdrawal(event, student, "processing", state);
+    expect((await f.summary()).needsYou.withdrawalRequests).toEqual({ count, capped: true });
+  });
+
+  it("counts active students of this season whose FIRST registration waits for a Coach", async () => {
+    const f = await fixture();
+    const inactive = await f.add.student({ legalName: "Gone Student", active: false }), old = await f.add.student({ legalName: "Old Student", seasonId: f.oldSeason });
+    await f.add.student({ legalName: "Nothing Reported" });
+    await f.add.first(await f.add.student({ legalName: "Verified Student" }), "verified");
+    await f.add.first(await f.add.student({ legalName: "Reopened Student" }), "needsCompletion");
+    await f.add.first(inactive, "awaitingVerification");
+    await f.add.first(old, "awaitingVerification", f.oldSeason);
+    expect((await f.summary()).needsYou.firstRegistrations).toEqual({ count: 0, capped: false });
+    await f.add.first(await f.add.student(), "awaitingVerification");
+    expect((await f.summary()).needsYou.firstRegistrations).toEqual({ count: 1, capped: false });
+  });
+
+  it.each([
+    ["exactly 100 waiting", 100, 0, { count: 100, capped: false }],
+    ["more than 100 waiting", 101, 0, { count: 100, capped: true }],
+    ["a roster longer than is read", 1, 500, { count: 1, capped: true }],
+  ])("FIRST registrations to check: %s", async (_name, waiting, others, expected) => {
+    const f = await fixture();
+    await f.add.many(waiting + others, async (ctx, i) => {
+      const studentId = await ctx.db.insert("students", { seasonId: f.season, legalName: `Student${i} Parkerson`, preferredName: "Student", email: "synthetic@example.invalid", subteam: "Build", active: true, travelTeam: false, roomCategoryLocked: false, allergies: { state: "unknown" }, medications: { state: "unknown" } });
+      if (i < waiting) await ctx.db.insert("firstRegistrationStates", { studentId, seasonId: f.season, status: "awaitingVerification", revision: 1, teamAccepted: false, consentRelease: false });
+    });
+    expect((await f.summary()).needsYou.firstRegistrations).toEqual(expected);
+  });
+
   it("counts leave notices as the Leave notices page lists them: not dismissed, and from this season", async () => {
     const f = await fixture();
     const event = await f.add.event(), oldEvent = await f.add.event({ seasonId: f.oldSeason });
@@ -228,7 +283,7 @@ describe("Needs you counts", () => {
     for (const over of [{ cancelled: true }, { cancelled: true, startsAt: NOW - HOUR }, { archived: true }, { archived: true, startsAt: NOW - HOUR }, { seasonId: f.oldSeason }]) await f.add.signUp(await f.add.event(over), student, { status: "pending" });
     const list = await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: listed });
     expect(list.reduce((sum, row) => sum + row.count, 0)).toBe(3);
-    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 3, capped: false, eventId: listed[2] });
+    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 3, capped: false, eventId: listed[2], eventName: "Under way" });
   });
 
   it.each([
@@ -241,7 +296,7 @@ describe("Needs you counts", () => {
     const student = await f.add.student();
     await f.add.many(waiting, (ctx, i) => ctx.db.insert("participants", { eventId: i % 2 ? second : first, studentId: student, status: "pending", createdAt: 1, updatedAt: 1 }));
     for (let i = 2; i < events; i++) await f.add.event({ startsAt: NOW + (i + 1) * HOUR });
-    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ ...expected, eventId: first });
+    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ ...expected, eventId: first, eventName: "Build night" });
   });
 
   it("names the soonest event with a sign-up to approve, a repeating meeting included, and none when nobody waits", async () => {
@@ -249,23 +304,23 @@ describe("Needs you counts", () => {
     const student = await f.add.student(), seriesId = await f.add.series();
     const signups = async () => (await f.summary()).needsYou.signupsToApprove;
     // Made latest first, so the order comes from the start times.
-    const later = await f.add.event({ startsAt: NOW + 5 * DAY }), meeting = await f.add.event({ seriesId, startsAt: NOW + 2 * DAY });
-    const lateUnderWay = await f.add.event({ startsAt: NOW - HOUR }), earlyUnderWay = await f.add.event({ startsAt: NOW - 90 * MINUTE });
+    const later = await f.add.event({ name: "Later", startsAt: NOW + 5 * DAY }), meeting = await f.add.event({ name: "Meeting", seriesId, startsAt: NOW + 2 * DAY });
+    const lateUnderWay = await f.add.event({ name: "Late under way", startsAt: NOW - HOUR }), earlyUnderWay = await f.add.event({ name: "Early under way", startsAt: NOW - 90 * MINUTE });
     await f.add.signUp(await f.add.event({ seriesId, startsAt: NOW + DAY }), student); // sooner, but nobody waits
-    expect(await signups()).toEqual({ count: 0, capped: false, eventId: null });
-    for (const [count, eventId] of [[1, later], [2, meeting], [3, lateUnderWay], [4, earlyUnderWay]] as const) {
+    expect(await signups()).toEqual({ count: 0, capped: false, eventId: null, eventName: null });
+    for (const [count, eventId, eventName] of [[1, later, "Later"], [2, meeting, "Meeting"], [3, lateUnderWay, "Late under way"], [4, earlyUnderWay, "Early under way"]] as const) {
       await f.add.signUp(eventId, student, { status: "pending" });
-      expect(await signups()).toEqual({ count, capped: false, eventId });
+      expect(await signups()).toEqual({ count, capped: false, eventId, eventName });
     }
   });
 
   it("leaves out sign-ups of students who are no longer active: nobody can approve or decline them", async () => {
     const f = await fixture();
-    const soonest = await f.add.event({ startsAt: NOW + DAY }), later = await f.add.event({ startsAt: NOW + 2 * DAY });
+    const soonest = await f.add.event({ startsAt: NOW + DAY }), later = await f.add.event({ name: "Later", startsAt: NOW + 2 * DAY });
     await f.add.signUp(soonest, await f.add.student({ legalName: "Gone Student", active: false }), { status: "pending" });
-    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 0, capped: false, eventId: null });
+    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 0, capped: false, eventId: null, eventName: null });
     await f.add.signUp(later, await f.add.student(), { status: "pending" });
-    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 1, capped: false, eventId: later });
+    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 1, capped: false, eventId: later, eventName: "Later" });
   });
 
   it.each([
@@ -276,7 +331,7 @@ describe("Needs you counts", () => {
     const event = await f.add.event(), gone = await f.add.student({ legalName: "Gone Student", active: false });
     await f.add.many(inactiveRows, ctx => ctx.db.insert("participants", { eventId: event, studentId: gone, status: "pending", createdAt: 1, updatedAt: 1 }));
     await f.add.many(activeStudents, (ctx, i) => ctx.db.insert("students", { seasonId: f.season, legalName: `Student${i} Parkerson`, preferredName: "Student", email: "synthetic@example.invalid", subteam: "Build", active: true, travelTeam: false, roomCategoryLocked: false, allergies: { state: "unknown" }, medications: { state: "unknown" } }));
-    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 0, capped: true, eventId: null });
+    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 0, capped: true, eventId: null, eventName: null });
   });
 
   it("counts Team Calendar problems as the staff alert lists them, and none while Calendar writes are off", async () => {
@@ -627,8 +682,10 @@ it("returns no contact details, addresses, health answers, full names or money",
     await ctx.db.insert("eventVehicles", { eventId: event, driverId, seats: 4 });
   });
   await f.add.clockIn(await f.add.session(NOW + HOUR), student, NOW - HOUR);
+  await f.add.withdrawal(event, student, "processing", "failed");
+  await f.add.first(student, "awaitingVerification");
   const summary = await f.summary(), here = await f.here();
-  expect(summary).toMatchObject({ needsYou: { joinRequests: { count: 1 }, withdrawalRequests: { count: 1 }, wholeTeamLeaveNotices: { count: 1 }, assistantRequests: { count: 1 } } });
+  expect(summary).toMatchObject({ needsYou: { joinRequests: { count: 1 }, withdrawalRequests: { count: 2 }, firstRegistrations: { count: 1 }, wholeTeamLeaveNotices: { count: 1 }, assistantRequests: { count: 1 } } });
   expect(here.students).toEqual([{ displayName: "Avery P." }]);
   expect(JSON.stringify([summary, here])).not.toMatch(/@|555-|Parkerson|Guardian|Emergency|Driver|Requester|peanut|inhaler|98765|allerg|medication|phone|email|address|cents/i);
 });

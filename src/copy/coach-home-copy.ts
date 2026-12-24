@@ -2,6 +2,7 @@ import { readinessCopy } from '@/features/design-review/readinessCopy'
 import { operationsCopy } from '@/lib/operations-copy'
 import { announcementsCopy } from '@/features/announcements/copy'
 import { volunteerStaffCopy } from '@/features/volunteer/staff/copy'
+import { assistantKeysCopy } from '@/features/assistant-keys/copy'
 
 /*
  * Every word on the Coach Home (docs/LANGUAGE.md, Coach Home spec section 3). Counts come first in each sentence; singular and
@@ -13,6 +14,8 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 export const cappedLabel = (count: number, capped: boolean) => `${count}${capped ? '+' : ''}`
 
 const nav = readinessCopy.navigation
+/** A count that couldn't be read says so, then names the page its row opens. */
+const seeOn = (what: string, page: string) => `Some ${what} couldn’t be checked here. Open ${page} to see them.`
 
 export const coachHomeCopy = {
   /** "Thu, Dec 17 · Good afternoon, Coach Rivera". */
@@ -25,7 +28,7 @@ export const coachHomeCopy = {
     tryAgain: 'Try again',
     /** The button's spoken name: "Try again: Coming up". */
     tryAgainFor: (heading: string) => `Try again: ${heading}`,
-    needs: { loading: 'Checking what needs you…', failed: 'Your waiting list didn’t load. Try again, or reload the page.' },
+    needs: { loading: 'Checking what needs you…', failed: 'What needs you didn’t load. Try again, or reload the page.' },
     comingUp: { loading: 'Loading events…', failed: 'Events didn’t load. Try again, or reload the page.' },
     volunteers: { loading: 'Loading volunteer needs…', failed: 'Volunteer needs didn’t load. Try again, or reload the page.' },
     summary: { loading: 'Loading team numbers…', failed: 'Team numbers didn’t load. Try again, or reload the page.' },
@@ -53,7 +56,13 @@ export const coachHomeCopy = {
     join: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'join request', 'join requests')} to review`,
     withdrawals: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'withdrawal request', 'withdrawal requests')} to review`,
     connections: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'account connection request', 'account connection requests')} to review`,
-    signups: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'event sign-up', 'event sign-ups')} waiting for approval`,
+    /** The row opens one event's page, so it names it: "for" a lone sign-up, "Start with" when there are more, which may all be there. */
+    signups: (count: number, capped: boolean, event: string | null) => {
+      const waiting = `${cappedLabel(count, capped)} ${plural(count, 'event sign-up', 'event sign-ups')} waiting for approval`
+      if (event === null) return waiting
+      return count === 1 && !capped ? `${waiting} for ${event}` : `${waiting}. Start with ${event}.`
+    },
+    firstRegistrations: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'FIRST registration', 'FIRST registrations')} to check`,
     corrections: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'profile correction', 'profile corrections')} to review`,
     assistant: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'assistant request', 'assistant requests')} waiting for approval`,
     leaveNotices: (count: number, capped: boolean) => `${cappedLabel(count, capped)} Whole Team ${plural(count, 'leave notice', 'leave notices')} to read`,
@@ -64,14 +73,15 @@ export const coachHomeCopy = {
     moreForms: 'More events may have permission forms missing',
     /** Nothing found, but the server could not read everything, so the page can't call it caught up. */
     unchecked: {
-      signups: 'Some event sign-ups couldn’t be checked here',
-      join: 'Some join requests couldn’t be checked here',
-      withdrawals: 'Some withdrawal requests couldn’t be checked here',
-      connections: 'Some account connection requests couldn’t be checked here',
-      corrections: 'Some profile corrections couldn’t be checked here',
-      assistant: 'Some assistant requests couldn’t be checked here',
-      leaveNotices: 'Some Whole Team leave notices couldn’t be checked here',
-      calendar: 'Some Team Calendar updates couldn’t be checked here',
+      signups: seeOn('event sign-ups', nav.events),
+      join: seeOn('join requests', nav.joinRequests),
+      withdrawals: seeOn('withdrawal requests', nav.withdrawals),
+      connections: seeOn('account connection requests', nav.joinRequests),
+      firstRegistrations: seeOn('FIRST registrations', nav.team),
+      corrections: seeOn('profile corrections', nav.users),
+      assistant: seeOn('assistant requests', assistantKeysCopy.title),
+      leaveNotices: seeOn('Whole Team leave notices', nav.withdrawals),
+      calendar: seeOn('Team Calendar updates', nav.events),
     },
   },
   summary: {
@@ -102,7 +112,7 @@ export const coachHomeCopy = {
     transportNotReady: 'Transport not ready',
     roomsNotFinal: 'Rooms not final',
     volunteerSpots: (filled: number, capacity: number) => `${filled} of ${capacity} volunteer ${plural(capacity, 'spot', 'spots')} filled`,
-    truncated: 'Some of these numbers are still updating.',
+    truncated: 'Some of these numbers may be incomplete. Open the event to check.',
   },
   /** The words the Volunteers page already uses, so both screens say the same thing. */
   volunteers: {

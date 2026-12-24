@@ -1,5 +1,6 @@
 import { userFacingError } from '@/lib/error-message'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useLocation } from 'react-router'
 import { useMutation, usePaginatedQuery } from 'convex/react'
 import type { FunctionReturnType } from 'convex/server'
 import type { Id } from '../convex/_generated/dataModel'
@@ -29,7 +30,25 @@ export function RequestProfileCorrection({studentId, revision, ownProfile=false}
 type Correction = FunctionReturnType<typeof api.profileSetup.corrections>["page"][number]
 export function ProfileCorrectionQueue() {
   const { results, status, loadMore } = usePaginatedQuery(api.profileSetup.corrections, {}, {initialNumItems: 20})
-  return <section><h2>{copy.queue}</h2>{status === 'LoadingFirstPage' ? <p role="status">{copy.loading}</p> : <>{results.length === 0 && status === 'Exhausted' && <p>{copy.empty}</p>}{results.map(row => <CorrectionReview key={`${row.requestId}:${row.revision}`} row={row}/>)}{status !== 'Exhausted' && <Button variant="outline" disabled={status === 'LoadingMore'} onClick={() => loadMore(20)}>{status === 'LoadingMore' ? copy.loadingMore : copy.loadMore}</Button>}</>}</section>
+  const { hash } = useLocation()
+  const section = useRef<HTMLElement>(null)
+  const loaded = status !== 'LoadingFirstPage'
+  // Coach Home links here with #profile-corrections. The sections above load on their own and push this one down,
+  // so it is held in view until the Coach touches the page, for 10 seconds at most.
+  useEffect(() => {
+    const node = section.current
+    if (!loaded || hash !== '#profile-corrections' || !node) return
+    const show = () => node.scrollIntoView({ block: 'start' })
+    const resize = new ResizeObserver(show)
+    const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
+    const stop = () => { resize.disconnect(); clearTimeout(timer); inputs.forEach(name => window.removeEventListener(name, stop)) }
+    const timer = setTimeout(stop, 10_000)
+    inputs.forEach(name => window.addEventListener(name, stop, { passive: true }))
+    show()
+    resize.observe(node.parentElement ?? node)
+    return stop
+  }, [loaded, hash])
+  return <section id="profile-corrections" ref={section} className="scroll-mt-[calc(var(--app-header-height,0px)+16px)]"><h2>{copy.queue}</h2>{status === 'LoadingFirstPage' ? <p role="status">{copy.loading}</p> : <>{results.length === 0 && status === 'Exhausted' && <p>{copy.empty}</p>}{results.map(row => <CorrectionReview key={`${row.requestId}:${row.revision}`} row={row}/>)}{status !== 'Exhausted' && <Button variant="outline" disabled={status === 'LoadingMore'} onClick={() => loadMore(20)}>{status === 'LoadingMore' ? copy.loadingMore : copy.loadMore}</Button>}</>}</section>
 }
 function CorrectionReview({row}:{row:Correction}){
   const correct=useMutation(api.profileSetup.correct),deny=useMutation(api.profileSetup.denyCorrection)

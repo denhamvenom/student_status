@@ -1,11 +1,11 @@
 import { userFacingError } from '@/lib/error-message'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { useSearchParams } from 'react-router'
 import { useMutation, useQuery } from 'convex/react'
 import { ConfirmAction } from '../../ConfirmAction'
 import { Button } from '../../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card'
-import { ASSISTANT_KEYS_PATH, type AssistantConnectionLifetime, type AssistantKeySummary, type AssistantOtherKeySummary, type AssistantPendingRequestSummary } from '../../../shared/assistant-keys'
+import type { AssistantConnectionLifetime, AssistantKeySummary, AssistantOtherKeySummary, AssistantPendingRequestSummary } from '../../../shared/assistant-keys'
 import { NotificationsBoundary } from '../../notifications/NotificationsBoundary'
 import { assistantKeysCopy as copy } from './copy'
 import { KeyWizard } from './KeyWizard'
@@ -14,9 +14,9 @@ import { assistantKeyRefs } from './refs'
 import { chicagoDayStart, formatDate, formatDateTime, useCoarseNow } from './time'
 
 /**
- * The requests waiting for this Coach; undefined while loading. The menu badge, the Home notice and the requests page share
- * one live query: its argument changes once a day, and requests that expired since are hidden here by the
- * coarse clock, less than 10 minutes after they expire (see useCoarseNow).
+ * The requests waiting for this Coach; undefined while loading. The menu badge and the requests page share one live query:
+ * its argument changes once a day, and requests that expired since are hidden here by the coarse clock, less than
+ * 10 minutes after they expire (see useCoarseNow).
  */
 export function usePendingRequests(): AssistantPendingRequestSummary[] | undefined {
   const now = useCoarseNow()
@@ -31,11 +31,6 @@ function NavBadge() {
   const count = usePendingRequests()?.length ?? 0
   if (count === 0) return null
   return <span className="badge badge-open ml-1.5"><span className="sr-only"> {copy.waiting.count(count)}</span><span aria-hidden="true">{count}</span></span>
-}
-
-/** The waiting requests on the Coach's Home, with Approve and Deny right there. Renders nothing when nothing waits. */
-export function AssistantRequestsNotice() {
-  return <NotificationsBoundary><div className="mb-5 empty:hidden"><PendingRequests onHome /></div></NotificationsBoundary>
 }
 
 type Mode = { kind: 'list' } | { kind: 'create' } | { kind: 'edit'; key: AssistantKeySummary }
@@ -201,19 +196,17 @@ function KeyRow({ item, onEdit, onMessage }: { item: AssistantKeySummary; onEdit
 type Outcome = { id: string; tone: 'ready' | 'open'; text: string; keyName: string; label: string }
 
 /** Requests from this Coach's keys that wait for a yes or no. Approving makes exactly the change shown, as the Coach. */
-export function PendingRequests({ onHome = false }: { onHome?: boolean }) {
+export function PendingRequests() {
   const pending = usePendingRequests()
   const [params] = useSearchParams()
   const highlight = params.get('request')
   const [outcomes, setOutcomes] = useState<Outcome[]>([])
   const record = (outcome: Outcome) => setOutcomes(current => [outcome, ...current.filter(item => item.id !== outcome.id)])
   const missing = highlight !== null && pending !== undefined && !pending.some(item => item.requestId === highlight) && !outcomes.some(item => item.id === highlight)
-  // Home shows this card only while something waits, or right after the Coach answered the last one.
-  if (onHome && (pending === undefined || pending.length === 0) && outcomes.length === 0) return null
   return <Card>
     <CardHeader><CardTitle>{copy.waiting.heading}{pending && pending.length > 0 && <span className="badge badge-open ml-2 align-middle"><span className="sr-only">{copy.waiting.count(pending.length)}</span><span aria-hidden="true">{pending.length}</span></span>}</CardTitle></CardHeader>
     <CardContent className="grid gap-3">
-      {missing && !onHome && <p role="status" className="m-0 text-muted-foreground">{copy.waiting.notFound}</p>}
+      {missing && <p role="status" className="m-0 text-muted-foreground">{copy.waiting.notFound}</p>}
       <div aria-live="polite" className="grid gap-2">
         {outcomes.map(outcome => <div key={outcome.id} role="status" className={`flex flex-wrap items-start justify-between gap-2 rounded-md border border-border p-3 ${outcome.tone === 'ready' ? 'ready-text' : 'open-text'}`}>
           <p className="m-0 min-w-0 font-semibold"><span className="block text-sm text-muted-foreground">{outcome.label} · {outcome.keyName}</span>{outcome.text}</p>
@@ -223,7 +216,6 @@ export function PendingRequests({ onHome = false }: { onHome?: boolean }) {
       {pending === undefined ? <p role="status" className="m-0 text-muted-foreground">{copy.loading}</p>
         : pending.length === 0 ? <p className="m-0 text-muted-foreground">{copy.waiting.none}</p>
         : <ul className="m-0 grid list-none gap-3 p-0">{pending.map(item => <RequestItem key={item.requestId} item={item} highlighted={item.requestId === highlight} onOutcome={record} />)}</ul>}
-      {onHome && <p className="m-0 text-sm"><Link to={ASSISTANT_KEYS_PATH}>{copy.waiting.homeLink}</Link></p>}
     </CardContent>
   </Card>
 }

@@ -334,7 +334,7 @@ function AdminFinance({viewer}:{viewer:Viewer}) {
   </>
 }
 function MoneyTools({viewer}:{viewer:Viewer}) {const canEdit=viewer.user?.role==='coach'||!!viewer.user?.financialEdit;return <><Heading title="Money tools" description="Manage fees and their due dates, match earlier fees, import payments and review exports and changes."/><Link to="/finances">← Money</Link>{!canEdit&&<p className="muted">{liveCopy.financeAdmin.viewOnlyNotice}</p>}{viewer.user?.role==='coach'&&<><FundraiserLinkSettings/><ZeffySync/></>}<FeeAdministration isCoach={viewer.user?.role==='coach'} canSetDueDates={viewer.user?.role==='coach'||(!!viewer.user?.travelLead&&!!viewer.user?.financialEdit)}/>{canEdit&&<PaymentAdministration mode="bulk"/>}<FinanceExport/><CoachFinanceChanges/></>}
-function CorrectionNotice(){const data=useQuery(api.workflowSummaries.profileCorrections,{});return data&&data.count>0?<p><Link to="/adults">{data.count}{data.more?'+':''} profile corrections waiting</Link></p>:null}
+function CorrectionNotice(){const data=useQuery(api.workflowSummaries.profileCorrections,{});return data&&data.count>0?<p><Link to="/adults#profile-corrections">{data.count}{data.more?'+':''} profile corrections waiting</Link></p>:null}
 function ProfileEditor({studentId,student}:{studentId:string;student:Student}){
   const update=useMutation(mUpdateProfile)
   const[revision,setRevision]=useState(student.profileRevision??0),[preferred,setPreferred]=useState(student.preferredName),[shirt,setShirt]=useState(student.shirtSize??'')
