@@ -7,7 +7,10 @@ import { consentProfileV2Validator } from "./consentProfileV2Schema";
 import { adminContactTopicValidator } from "./lib/adminContact";
 import { answerValue, questionKind } from "./lib/eventSignupExtras";
 import { sheetFileKind, sheetFolder } from "./lib/sheetKinds";
-import { directoryCategoryValidator, driveIndexErrorCodeValidator, mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaVariantTargetValidator, mediaMimeTypeValidator, mediaRoleValidator, uploadSessionStateValidator } from "./lib/mediaValidators";
+import {
+  directoryCategoryValidator, driveIndexErrorCodeValidator, graphicAspectValidator, graphicLayerValidator, mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaVariantTargetValidator, mediaMimeTypeValidator, mediaRoleValidator,
+  postDecisionValidator, postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, uploadSessionStateValidator,
+} from "./lib/mediaValidators";
 import { assistantApprovalValidator, assistantJobFields, assistantRequestStatusValidator, assistantScopesValidator, assistantStoredModeValidator } from "./lib/assistantKeyValidators";
 
 const role = v.union(v.literal("coach"), v.literal("mentor"), v.literal("parent"), v.literal("student"));
@@ -534,6 +537,8 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   /**
    * Venom Media assets (IMPLEMENTATION.md 4). Phone uploads are `source: "upload"` video rows in R2 (`backend: "r2"`). Copies taken from the team
    * Shared Drive are `source: "drive"`: images in Convex storage (`storageId`), videos in R2 (`r2Key`).
+   * A finished graphic is `source: "canvas"`, owned by its maker, and shares its file with its one variant. `madeFrom` lists the library pictures in it
+   * as the browser reported them: for the "removed from Drive" note, never for access.
    * `r2Key` and `r2UploadId` are server-only: never returned to a client, never logged, never in an audit row or an error.
    * `r2UploadId` is set only while a Drive video is being copied into R2 (a phone upload keeps its id in `uploadSessions`).
    * `sha256` is computed by the server, so it is unset until the asset is `ready`. `deleteAfter` is the time the sweeper acts on the row:
@@ -552,6 +557,7 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     storageId: v.optional(v.id("_storage")), r2Key: v.optional(v.string()), r2UploadId: v.optional(v.string()),
     state: mediaAssetStateValidator, errorCode: v.optional(mediaAssetErrorCodeValidator),
     createdBy: v.id("appUsers"), createdAt: v.number(), deleteAfter: v.optional(v.number()), sweepFailures: v.optional(v.number()),
+    graphicTemplateVersionId: v.optional(v.id("graphicTemplateVersions")), madeFrom: v.optional(v.array(v.id("mediaAssets"))),
   }).index("by_createdBy_and_createdAt", ["createdBy", "createdAt"]).index("by_driveFileId_and_driveMd5", ["driveFileId", "driveMd5"]).index("by_state_and_deleteAfter", ["state", "deleteAfter"]).index("by_storageId", ["storageId"]),
   /**
    * One publishable version of an asset (IMPLEMENTATION.md 4). Image variants are canvas re-encodes kept in Convex storage (`storageId`);
@@ -628,6 +634,29 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     .index("by_instagramHandle_and_archived", ["instagramHandle", "archived"]).index("by_instagramUserId_and_archived", ["instagramUserId", "archived"]).index("by_facebookPageId_and_archived", ["facebookPageId", "archived"])
     .searchIndex("search_text", { searchField: "searchText", filterFields: ["archived", "category"] }),
   directoryFavorites: defineTable({ userId: v.id("appUsers"), orgId: v.id("directoryOrgs") }).index("by_userId_and_orgId", ["userId", "orgId"]),
+  /**
+   * Venom Media posts (IMPLEMENTATION.md 4, 7). Only the author changes one. `plannedAt` is the time the author asks for; `scheduledAt` and the other
+   * approval and schedule fields are a Reviewer's (M7), and sending an edited post clears them. `authorTeamLabel` is set only for a Student author.
+   */
+  posts: defineTable({
+    authorId: v.id("appUsers"), type: postTypeValidator, title: v.string(), status: postStatusValidator,
+    eventId: v.optional(v.id("events")), sponsorOrgId: v.optional(v.id("directoryOrgs")), caption: v.string(), facebookCaption: v.optional(v.string()),
+    items: v.array(postItemValidator), tags: v.array(postTagValidator), platforms: v.array(postPlatformValidator), plannedAt: v.optional(v.number()),
+    captionTemplateId: v.optional(v.id("captionTemplates")), revision: v.number(), reviewedRevision: v.optional(v.number()),
+    approvedBy: v.optional(v.id("appUsers")), scheduledBy: v.optional(v.id("appUsers")), scheduledAt: v.optional(v.number()), scheduledJobId: v.optional(v.id("_scheduled_functions")),
+    authorTeamLabel: v.optional(v.string()), submittedAt: v.optional(v.number()), createdAt: v.number(), updatedAt: v.number(),
+  }).index("by_authorId_and_status", ["authorId", "status"]).index("by_authorId_and_updatedAt", ["authorId", "updatedAt"]).index("by_status_and_scheduledAt", ["status", "scheduledAt"]),
+  /** Append-only. Each send adds a `submitted` row with the content as it read then; it is never changed. */
+  postReviews: defineTable({
+    postId: v.id("posts"), revision: v.number(), decision: postDecisionValidator, snapshot: postSnapshotValidator,
+    by: v.id("appUsers"), selfApprovalReason: v.optional(v.string()), at: v.number(), note: v.optional(v.string()),
+  }).index("by_postId_and_at", ["postId", "at"]),
+  /** Graphic templates that Reviewers saved. The starter ones ship in the app. nameKey is unique among live templates. The layers are in the version rows. */
+  graphicTemplates: defineTable({ name: v.string(), nameKey: v.string(), aspect: graphicAspectValidator, currentVersionId: v.optional(v.id("graphicTemplateVersions")), archived: v.boolean(), revision: v.number(), updatedBy: v.id("appUsers"), updatedAt: v.number() })
+    .index("by_archived_and_nameKey", ["archived", "nameKey"]),
+  /** Never changed: each save of a template adds one. At most 30 layers (lib/graphicLayers.ts). */
+  graphicTemplateVersions: defineTable({ templateId: v.id("graphicTemplates"), version: v.number(), layers: v.array(graphicLayerValidator), createdBy: v.id("appUsers"), createdAt: v.number() })
+    .index("by_templateId_and_version", ["templateId", "version"]),
   /** Events an organization is linked to, for tag suggestions in Compose (M6). Nothing writes it yet. */
   directoryEventLinks: defineTable({ orgId: v.id("directoryOrgs"), eventId: v.id("events") }).index("by_eventId", ["eventId"]).index("by_orgId", ["orgId"]),
 });

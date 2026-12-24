@@ -1,5 +1,5 @@
 import { ConvexError } from "convex/values";
-import { withoutHiddenCharacters } from "./mediaFields";
+import { visibleText } from "./mediaFields";
 import type { MediaAssetErrorCode } from "./mediaValidators";
 
 // Rules and messages for phone video upload (IMPLEMENTATION.md 6.6, 6.7). Pure: no database, no R2. Constants are owner-tunable defaults (A-H1).
@@ -46,14 +46,6 @@ export function partLength(bytes: number, partNumber: number): number {
   return partNumber === count ? bytes - (count - 1) * PART_SIZE : PART_SIZE;
 }
 
-/**
- * One line without control, hidden or direction-changing characters. A lone half of a character (an emoji is two code units) goes too: the database
- * refuses a text that holds one, so a single such name could stop every write it is part of.
- */
-export function visibleText(raw: string): string {
-  // eslint-disable-next-line no-control-regex -- control characters are exactly what this removes
-  return withoutHiddenCharacters(raw.replace(/\p{Surrogate}/gu, "").replace(/[\u0000-\u001f\u007f]/g, "")).replace(/\s+/g, " ").trim();
-}
 /** The first `max` characters, never half of one. */
 export const cutText = (text: string, max: number) => Array.from(text).slice(0, max).join("");
 

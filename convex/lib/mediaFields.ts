@@ -5,6 +5,14 @@
 export const CAPTION_FIELDS = ["event.name", "event.date", "event.time", "event.location", "event.when", "team.number", "sponsor.name", "student.name", "student.subteam"] as const;
 export type CaptionField = (typeof CAPTION_FIELDS)[number];
 
+/** What a graphic can hold: the caption fields and the number of days to go. */
+export const GRAPHIC_FIELDS = [...CAPTION_FIELDS, "event.days"] as const;
+export type GraphicField = (typeof GRAPHIC_FIELDS)[number];
+
+export function isGraphicField(key: string): key is GraphicField {
+  return (GRAPHIC_FIELDS as readonly string[]).includes(key);
+}
+
 export function isCaptionField(key: string): key is CaptionField {
   return (CAPTION_FIELDS as readonly string[]).includes(key);
 }
@@ -14,17 +22,21 @@ export function fieldToken(field: CaptionField): string {
   return `{{${field}}}`;
 }
 
-export type TextPart = { kind: "text"; text: string } | { kind: "field"; field: CaptionField };
+export type TextPart<Field extends GraphicField = CaptionField> = { kind: "text"; text: string } | { kind: "field"; field: Field };
 
 const TOKEN = /\{\{([a-z]+\.[a-z]+)\}\}/g;
 
 /** Splits stored caption text into plain pieces and known fields. An unknown or malformed `{{…}}` stays plain text. */
-export function splitCaption(text: string): TextPart[] {
-  const parts: TextPart[] = [];
+export const splitCaption = (text: string): TextPart[] => splitFields(text, isCaptionField);
+/** The same for a text on a graphic. */
+export const splitGraphicText = (text: string): TextPart<GraphicField>[] => splitFields(text, isGraphicField);
+
+function splitFields<Field extends GraphicField>(text: string, isField: (key: string) => key is Field): TextPart<Field>[] {
+  const parts: TextPart<Field>[] = [];
   let last = 0;
   for (const match of text.matchAll(TOKEN)) {
     const key = match[1];
-    if (!isCaptionField(key)) continue;
+    if (!isField(key)) continue;
     if (match.index > last) parts.push({ kind: "text", text: text.slice(last, match.index) });
     parts.push({ kind: "field", field: key });
     last = match.index + match[0].length;
@@ -33,8 +45,10 @@ export function splitCaption(text: string): TextPart[] {
   return parts;
 }
 
+// Instagram's limits for one caption, checked on the text as it will be posted (M6).
 export const MAX_CAPTION_LENGTH = 2200;
 export const MAX_HASHTAGS = 30;
+export const MAX_MENTIONS = 20;
 export const MAX_TEMPLATE_NAME = 60;
 
 export type CaptionProblem = "empty" | "tooLong" | "controlCharacters" | "hiddenCharacters" | "unknownField";
@@ -81,12 +95,16 @@ export function captionProblem(text: string, options: { allowEmpty: boolean }): 
   // A text of only spaces and joiners has nothing to show, so it is empty.
   if (!hasVisibleText(trimmed)) return options.allowEmpty ? null : "empty";
   if (trimmed.length > MAX_CAPTION_LENGTH) return "tooLong";
-  if (hasHiddenCaptionCharacters(trimmed)) return "hiddenCharacters";
+  return plainTextProblem(trimmed, isCaptionField);
+}
+
+/** What makes a text unfit to post whatever its length: hidden or control characters, or a `{{…}}` that is not one of the fields. */
+export function plainTextProblem(text: string, isField: (key: string) => boolean): Extract<CaptionProblem, "hiddenCharacters" | "controlCharacters" | "unknownField"> | null {
+  if (hasHiddenCaptionCharacters(text)) return "hiddenCharacters";
   // eslint-disable-next-line no-control-regex -- the point of the check
-  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) return "controlCharacters";
-  const leftover = trimmed.replace(TOKEN, (whole, key: string) => (isCaptionField(key) ? "" : whole));
-  if (leftover.includes("{{") || leftover.includes("}}")) return "unknownField";
-  return null;
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) return "controlCharacters";
+  const leftover = text.replace(TOKEN, (whole, key: string) => (isField(key) ? "" : whole));
+  return leftover.includes("{{") || leftover.includes("}}") ? "unknownField" : null;
 }
 
 const HASHTAG_IN_TEXT = /(?<![\p{L}\p{N}_])#([\p{L}\p{N}_]{1,100})/gu;
@@ -96,6 +114,14 @@ export function countHashtags(body: string, hashtags: readonly string[]): number
   const seen = new Set<string>(hashtags.map(tag => tag.toLowerCase()));
   for (const match of body.matchAll(HASHTAG_IN_TEXT)) seen.add(match[1].toLowerCase());
   return seen.size;
+}
+
+/** An @ right after a letter, a number or an underscore is part of an email address, not a mention. */
+const MENTION_IN_TEXT = /(?<![\p{L}\p{N}_])@[A-Za-z0-9_.]*[A-Za-z0-9_]/gu;
+
+/** Every @mention in the text. The same account twice counts twice, the stricter reading of Instagram's limit. */
+export function countMentions(text: string): number {
+  return [...text.matchAll(MENTION_IN_TEXT)].length;
 }
 
 /**
@@ -165,6 +191,15 @@ export function isTeamNumber(text: string): boolean {
 export function isPlainLine(text: string): boolean {
   // eslint-disable-next-line no-control-regex -- the point of the check
   return !/[\u0000-\u001f\u007f]/.test(text);
+}
+
+/**
+ * One line without control, hidden or direction-changing characters. A lone half of a character (an emoji is two code units) goes too: the database
+ * refuses a text that holds one, so a single such name could stop every write it is part of.
+ */
+export function visibleText(raw: string): string {
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what this removes
+  return withoutHiddenCharacters(raw.replace(/\p{Surrogate}/gu, "").replace(/[\u0000-\u001f\u007f]/g, "")).replace(/\s+/g, " ").trim();
 }
 
 /** A name as shown: trimmed, with runs of spaces collapsed. */
