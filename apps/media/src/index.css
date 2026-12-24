@@ -373,3 +373,63 @@ body:has(.update-bar) .content { padding-bottom: 180px; }
   body:has(.tabbar) .update-bar { bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 84px); }
   body:has(.update-bar) .content { padding-bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 230px); }
 }
+
+/* Media library: the team Drive folder's photos and videos. The folder chips become a list at the left once there is room for it. */
+.lib-top { position: relative; margin-bottom: 16px; }
+.lib-top .btn[aria-disabled="true"], .lib-main .btn[aria-disabled="true"] { opacity: .6; cursor: default; }
+.lib-when { font-variant-numeric: tabular-nums; }
+/* The reason sits in the gap under the line, so the files do not move when an update starts or ends. */
+.lib-reason { position: absolute; top: 100%; right: 0; color: var(--muted); font-size: 12px; line-height: 16px; }
+.lib-refused { margin-top: 8px; }
+.lib-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.lib-side, .lib-main { min-width: 0; }
+.lib-side .lbl { margin-bottom: 8px; }
+.lib-folders { margin-bottom: 0; }
+.lib-search { margin-bottom: 16px; }
+.lib-note { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 16px; padding: 12px; border: 1px solid var(--line2); border-radius: var(--r); font-size: 13px; }
+.lib-note svg { width: 16px; height: 16px; flex: none; margin-top: 2px; color: var(--muted); }
+.lib-grid { display: grid; gap: 16px; align-items: start; transition: opacity .18s ease-out; }
+/* Pictures from before the folder or search changed, while the new ones load. */
+.lib-stale { opacity: .4; }
+.lib-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.mtile { overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
+.mtile-pic { position: relative; display: grid; place-items: center; background: var(--surface2); }
+.mtile-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.mtile-none { width: 32px; height: 32px; color: var(--muted); }
+.mtile-b { display: flex; flex-direction: column; gap: 4px; padding: 12px; }
+.mtile-b strong { font-size: var(--fs-sm); font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+.mtile-b > span { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+/* Figures only: tabular figures on the whole line would space out the hyphens in folder names. */
+.mtile-size { font-variant-numeric: tabular-nums; }
+.vdur { position: absolute; right: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 99px; background: rgba(17, 17, 20, .8); color: #fff; font-size: 12px; font-weight: 600; line-height: 16px; font-variant-numeric: tabular-nums; }
+.vdur svg { width: 9px; height: 9px; }
+.lib-skel { height: auto; margin: 0; border-radius: var(--r-card); }
+/* A team may have hundreds of folders: the filter scrolls by itself so the pictures stay near the top. The padding keeps focus rings whole. */
+@media (min-width: 861px) {
+  /* A chip scrolled into view brings its focus ring with it. */
+  .lib-folders .fchip { scroll-margin-block: 4px; }
+}
+@media (min-width: 861px) and (max-width: 1199px) {
+  /* About three rows of chips, with part of a fourth to show there are more. */
+  .lib-folders { align-content: flex-start; max-height: calc(3.5 * var(--ctl-sm) + 3 * 8px + 4px); overflow-y: auto; margin: -4px; padding: 4px; }
+  /* A long folder path wraps, and the chip grows with it. One line stays as high as before, with the same round ends. */
+  .lib-folders .fchip { height: auto; min-height: var(--ctl-sm); padding-block: 4px; border-radius: calc(var(--ctl-sm) / 2); }
+}
+@media (min-width: 1200px) {
+  .lib-layout { grid-template-columns: 216px minmax(0, 1fr); gap: 32px; }
+  .lib-folders { flex-direction: column; flex-wrap: nowrap; gap: 2px; max-height: max(240px, 100vh - 240px); overflow-y: auto; margin: -4px; padding: 4px; }
+  .lib-folders .fchip { flex: none; height: auto; min-height: var(--ctl); justify-content: flex-start; padding: 8px 12px; border: 0; border-radius: var(--r); background: transparent; font-size: var(--fs-sm); text-align: left; overflow-wrap: anywhere; }
+  .lib-folders .fchip:hover { background: var(--hover); }
+  .lib-folders .fchip[aria-pressed="true"] { background: var(--accent-tint); }
+}
+@media (max-width: 860px) {
+  .lib-grid, .lib-col { gap: 12px; }
+  .mtile-b { padding: 8px; }
+  /* 4px of air above and below the reason. The gap is there with or without the sentence, so nothing moves. */
+  .lib-top:has(> .lib-reason) { margin-bottom: 24px; }
+  .lib-reason { top: calc(100% + 4px); right: auto; left: 0; }
+  /* Room inside the scrolling row, so the focus ring is not cut off. */
+  .lib-folders { margin-block: -4px; padding-block: 4px; margin-left: -4px; padding-left: 4px; }
+  /* A focused chip is brought clear of the fade at the row’s end. */
+  .lib-folders .fchip { scroll-margin-inline: 40px; }
+}

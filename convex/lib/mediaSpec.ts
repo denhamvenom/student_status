@@ -12,19 +12,19 @@ export type ImageSize = { width: number; height: number };
 export type SourceImageCheck = ({ ok: true } & ImageSize) | { ok: false; code: "type_not_allowed" | "too_large" | "bad_header" };
 export type CanvasJpegCheck = ({ ok: true } & ImageSize) | { ok: false; code: "too_large" | "bad_header" | "metadata_found" };
 
-const SOI = 0xd8, EOI = 0xd9, SOS = 0xda, DQT = 0xdb, DRI = 0xdd, DHT = 0xc4, APP0 = 0xe0, APP2 = 0xe2, COM = 0xfe;
-const isAppOrComment = (marker: number) => (marker >= 0xe0 && marker <= 0xef) || marker === COM;
+export const SOI = 0xd8, EOI = 0xd9, SOS = 0xda, DQT = 0xdb, DRI = 0xdd, DHT = 0xc4, APP0 = 0xe0, APP2 = 0xe2, COM = 0xfe;
+export const isAppOrComment = (marker: number) => (marker >= 0xe0 && marker <= 0xef) || marker === COM;
 /** SOF0 to SOF15, without DHT, JPG and DAC which share the range. */
 const isFrame = (marker: number) => marker >= 0xc0 && marker <= 0xcf && marker !== DHT && marker !== 0xc8 && marker !== 0xcc;
 
 const uint16 = (bytes: Uint8Array, at: number) => (bytes[at] << 8) | bytes[at + 1];
-const uint32 = (bytes: Uint8Array, at: number) => bytes[at] * 0x1000000 + ((bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]);
-const startsWith = (bytes: Uint8Array, text: string, at = 0) => bytes.length >= at + text.length && [...text].every((char, i) => bytes[at + i] === char.charCodeAt(0));
-const plausible = ({ width, height }: ImageSize) => width >= 1 && height >= 1 && width <= MAX_SIDE && height <= MAX_SIDE && width * height <= MAX_PIXELS;
+export const uint32 = (bytes: Uint8Array, at: number) => bytes[at] * 0x1000000 + ((bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]);
+export const startsWith = (bytes: Uint8Array, text: string, at = 0) => bytes.length >= at + text.length && [...text].every((char, i) => bytes[at + i] === char.charCodeAt(0));
+export const plausible = ({ width, height }: ImageSize) => width >= 1 && height >= 1 && width <= MAX_SIDE && height <= MAX_SIDE && width * height <= MAX_PIXELS;
 
 type Segment = { marker: number; payload: Uint8Array; end: number };
 /** The marker segment at `at` (fill bytes allowed), or "eoi". Null when there is no well-formed marker with a length there. */
-function segmentAt(bytes: Uint8Array, at: number): Segment | { marker: "eoi"; end: number } | null {
+export function segmentAt(bytes: Uint8Array, at: number): Segment | { marker: "eoi"; end: number } | null {
   if (bytes[at] !== 0xff) return null;
   while (bytes[at + 1] === 0xff) at++;
   const marker = bytes[at + 1];
@@ -60,7 +60,7 @@ function jpegSize(bytes: Uint8Array): ImageSize | null {
 const PNG_DEPTHS: Record<number, readonly number[]> = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
 
 /** IHDR must be the first chunk: 8 signature bytes, then length 13, the name, 13 data bytes and a CRC. */
-function pngSize(bytes: Uint8Array): ImageSize | null {
+export function pngSize(bytes: Uint8Array): ImageSize | null {
   if (bytes.length < 33 || !startsWith(bytes, "\x89PNG\r\n\x1a\n") || uint32(bytes, 8) !== 13 || !startsWith(bytes, "IHDR", 12)) return null;
   const [depth, colour, compression, filter, interlace] = bytes.subarray(24, 29);
   if (!PNG_DEPTHS[colour]?.includes(depth) || compression !== 0 || filter !== 0 || interlace > 1) return null;
@@ -85,7 +85,7 @@ function jfifProblem(payload: Uint8Array): "bad_header" | "metadata_found" | nul
 }
 
 /** One colour profile, whole, and nothing else: "ICC_PROFILE\0", part 1 of 1, then a profile that states its own length and carries the ICC signature. */
-function isColourProfile(payload: Uint8Array): boolean {
+export function isColourProfile(payload: Uint8Array): boolean {
   if (!startsWith(payload, "ICC_PROFILE\0") || payload[12] !== 1 || payload[13] !== 1) return false;
   const profile = payload.subarray(14);
   return startsWith(profile, "acsp", 36) && uint32(profile, 0) === profile.length;
@@ -139,7 +139,7 @@ function scanHeaderFits(payload: Uint8Array, ids: readonly number[]): boolean {
 }
 
 /** Where the entropy-coded data starting at `at` ends: the next marker that is not stuffing or a restart. -1 when the file ends first. */
-function scanEnd(bytes: Uint8Array, at: number): number {
+export function scanEnd(bytes: Uint8Array, at: number): number {
   for (let i = at; i < bytes.length - 1; i++) {
     if (bytes[i] !== 0xff) continue;
     const next = bytes[i + 1];
