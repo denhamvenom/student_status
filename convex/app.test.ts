@@ -255,12 +255,13 @@ describe('Batch 4 workflow summaries and confirmation checks', () => {
       await ctx.db.insert('participants', {eventId:f.ids.event,studentId:f.ids.student,status:'pending',createdAt:1,updatedAt:1});
       await ctx.db.insert('participants', {eventId:f.ids.event,studentId:f.ids.other,status:'waitlist',createdAt:2,updatedAt:2});
     });
-    expect(await f.coach.query(api.workflowSummaries.waitingSignups,{eventId:f.ids.event})).toEqual({count:1,more:false});
-    await expect(f.student.query(api.workflowSummaries.waitingSignups,{eventId:f.ids.event})).rejects.toThrow("Coach or Travel Lead");
+    const ask = {eventIds:[f.ids.event]};
+    expect(await f.coach.query(api.workflowSummaries.waitingSignupsForEvents,ask)).toEqual([{eventId:f.ids.event,count:1,more:false}]);
+    await expect(f.student.query(api.workflowSummaries.waitingSignupsForEvents,ask)).rejects.toThrow("Coach or Travel Lead");
     await f.t.run(ctx=>ctx.db.patch(f.ids.event,{archived:true}));
-    await expect(f.coach.query(api.workflowSummaries.waitingSignups,{eventId:f.ids.event})).rejects.toThrow("no longer active");
+    expect(await f.coach.query(api.workflowSummaries.waitingSignupsForEvents,ask)).toEqual([]);
   });
-  it('waitingSignupsForEvents answers like waitingSignups for every event, in one request', async () => {
+  it('waitingSignupsForEvents answers for every event in one request', async () => {
     const f = await fixture();
     // Events with 0, 2 and 101 pending sign-ups (over the cap), plus one archived event and one from another season.
     const made = await f.t.run(async ctx => {
@@ -276,15 +277,10 @@ describe('Batch 4 workflow summaries and confirmation checks', () => {
       return { none, some, over, archived, elsewhere };
     });
     const batch = await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.none, made.some, made.over, made.archived, made.elsewhere, made.some] });
-    // Only events with someone waiting come back; archived and other-season events are left out instead of failing the request.
-    expect(batch).toHaveLength(2);
-    for (const [name, eventId] of [['none', made.none], ['some', made.some], ['over', made.over]] as const) {
-      const single = await f.coach.query(api.workflowSummaries.waitingSignups, { eventId });
-      const row = batch.find(entry => entry.eventId === eventId);
-      expect(row ? { count: row.count, more: row.more } : { count: 0, more: false }, name).toEqual(single);
-    }
-    expect(batch.find(entry => entry.eventId === made.over)).toMatchObject({ count: 100, more: true });
-    // A Travel Lead gets the same rows as the Coach; a plain Mentor is refused exactly as waitingSignups refuses them.
+    // Only events with someone waiting come back, once each; archived and other-season events are left out instead of failing
+    // the request, a waitlisted sign-up is not waiting, and the count stops at 100.
+    expect(batch).toEqual([{ eventId: made.some, count: 2, more: false }, { eventId: made.over, count: 100, more: true }]);
+    // A Travel Lead gets the same rows as the Coach; a plain Mentor and families are refused.
     const leadAuth = await f.t.run(async ctx => {
       const authUserId = await ctx.db.insert('users', { email: 'lead@example.org', name: 'Lead' });
       await ctx.db.insert('appUsers', { authUserId, email: 'lead@example.org', name: 'Lead', role: 'mentor', travelLead: true, financialEdit: false, active: true });
@@ -293,8 +289,6 @@ describe('Batch 4 workflow summaries and confirmation checks', () => {
     const lead = f.t.withIdentity({ subject: `${leadAuth}|session1` });
     const ask = [made.none, made.some, made.over];
     expect(await lead.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: ask })).toEqual(await f.coach.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: ask }));
-    expect(await lead.query(api.workflowSummaries.waitingSignups, { eventId: made.some })).toEqual({ count: 2, more: false });
-    await expect(f.mentor.query(api.workflowSummaries.waitingSignups, { eventId: made.some })).rejects.toThrow('Coach or Travel Lead');
     await expect(f.mentor.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.some] })).rejects.toThrow('Coach or Travel Lead');
     await expect(f.student.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.some] })).rejects.toThrow('Coach or Travel Lead');
     await expect(f.parent.query(api.workflowSummaries.waitingSignupsForEvents, { eventIds: [made.some] })).rejects.toThrow('Coach or Travel Lead');

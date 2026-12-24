@@ -96,17 +96,19 @@ Public function changes are additive for one release. #163 changes no public fun
 
 - New: `coachRoster.overview` (#152), `workflowSummaries.waitingSignupsForEvents` (#150), `timeclockRoster.clockActivity` (#145), `app.staffEventsPage` (#157).
 - New optional return fields: `nextChangeAt` (Parent summary, Mentor Home, "who is here", `volunteer.openJobs`), `truncated` (`volunteer.openJobs`), and the console status fields VenomTime uses (#145).
-- Deprecated, to remove in a later PR:
+- Deprecated at this release, then removed from the code on December 23, 2026 (PR #173; production Convex is deployed from main right after that merge on December 23, 2026, and the result is recorded on PR #173):
 
-| Function or use | Still used by |
-| --- | --- |
-| `coachRoster.directory` | no current screen (the Team roster screen stopped calling it in #162) |
-| `coachRoster.list` | no current screen |
-| `timeclockRoster.clockStatus` | VenomTime's fallback when the backend does not offer `clockActivity`; remove the fallback with it |
-| `workflowSummaries.waitingSignups` | no current screen |
-| `studentHome.parentSummary` with a moving `asOf` (the function stays) | the event page's requirement rows (`EventRequirementRows.tsx`) still pass a 30-second clock; change them first |
+| Function or use | Still used by at this release | December 23, 2026 |
+| --- | --- | --- |
+| `coachRoster.directory` | no current screen (the Team roster screen stopped calling it in #162) | removed |
+| `coachRoster.list` | no current screen | removed |
+| `timeclockRoster.clockStatus` | VenomTime's fallback when the backend does not offer `clockActivity` | removed, with the fallback; `consoleStatus` still returns `activityStatus` for screens already open |
+| `workflowSummaries.waitingSignups` | no current screen | removed |
+| `studentHome.parentSummary` with a moving `asOf` (the function stays) | the event page's requirement rows (`EventRequirementRows.tsx`) passed a 30-second clock | the rows now move `asOf` only at the server's next change |
 
 `app.listEvents` is not deprecated.
+
+Copies left open from before these dates stop working, until reloaded, once the removal is deployed: a VenomTime screen from December 20 or earlier (when an event is selected), and a Venom Status tab's Team roster (December 22 or earlier) and staff Events list (December 20 or earlier).
 
 ## Operating notes and rollback
 
@@ -122,7 +124,7 @@ Public function changes are additive for one release. #163 changes no public fun
 ## Not released yet
 
 - P2-4b (skip spreadsheets whose data did not change): parked. It needs change tracking on every write in the app, and after #159 two updates a day are already cheap.
-- Removal of the deprecated functions above: about December 27, 2026 or later, with the owner's OK.
+- Removal of the deprecated functions above (not part of this release): removed from the code December 23, 2026 with the owner's OK (PR #173). Production Convex is deployed from main right after that merge on December 23, 2026, and the result is recorded on PR #173.
 - [#140](https://github.com/denhamvenom/student_status/pull/140) (Phase 1 removals): on hold until on or after December 26, 2026.
 - Re-score with rubric v1.1 after the removal PR.
 

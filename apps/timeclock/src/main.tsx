@@ -11,7 +11,7 @@ import { hasElapsedSession, isEarlyClockOut, startVisibleClock } from "./visible
 import { eventQueryTime, eventAvailableAt, calendarStaleAt } from "./eventClock";
 import { createRosterSnapshot, rosterSnapshotScope } from "./rosterSnapshot";
 import { prepareTypography } from "./prepare-typography";
-import { clockRowFor, clockSingle, previewAgain, singleTapRequest, statusQueryFor } from "./tapFlow";
+import { clockRowFor, clockSingle, previewAgain, singleTapRequest } from "./tapFlow";
 import "./theme.css";
 import "./style.css";
 
@@ -182,12 +182,8 @@ function Timeclock({ role }: { role: "coach" | "mentor" }) {
   };
   const sessionRef = useRef(sessionId);
   sessionRef.current = sessionId;
-  // clockActivity reads only students with activity; rows join to the memory-only roster below. Until the backend
-  // reports it (activityStatus), keep the older clockStatus, which lists every roster student.
-  const statusQuery = statusQueryFor(consoleState);
-  const activityClock = useQuery(api.timeclockRoster.clockActivity, sessionId && statusQuery === "clockActivity" ? { sessionId } : "skip");
-  const legacyClock = useQuery(api.timeclockRoster.clockStatus, sessionId && statusQuery === "clockStatus" ? { sessionId } : "skip");
-  const clock = statusQuery === "clockActivity" ? activityClock : legacyClock;
+  // clockActivity reads only students with activity; rows join to the memory-only roster below.
+  const clock = useQuery(api.timeclockRoster.clockActivity, sessionId ? { sessionId } : "skip");
   const openMutation = useMutation(api.timeclock.openOccurrence);
   const createMutation = useMutation(api.timeclock.createUnscheduled);
   const selectMutation = useMutation(api.timeclock.selectConsole);
@@ -225,9 +221,8 @@ function Timeclock({ role }: { role: "coach" | "mentor" }) {
   const eventRows = useQuery(api.timeclock.todayEvents, consoleState !== undefined && !active ? { asOf: queryTime } : "skip");
   const events = eventRows?.map(event => ({ ...event, available: eventAvailableAt(event, now) }));
   const statuses = useMemo(() => new Map(clock?.students.map(s => [s.studentId, s]) ?? []), [clock]);
-  // clockStatus leaves out students who cannot be clocked (their button stays disabled); clockActivity leaves out
-  // students without activity, so a missing row there means no activity.
-  const statusFor = (id: StudentId) => !clock ? undefined : statusQuery === "clockActivity" ? clockRowFor(statuses, id) : statuses.get(id);
+  // clockActivity leaves out students without activity, so a missing row means no activity.
+  const statusFor = (id: StudentId) => clock ? clockRowFor(statuses, id) : undefined;
   const inCount = clock && roster ? roster.students.filter(s => statuses.get(s.studentId)?.status === "in").length : 0;
   // Group clock-in opens only after the operator PIN unlocks it on the server for this console and event. The
   // unlock lasts until the event ends or the console changes events; the server enforces it on every group clock-in.
