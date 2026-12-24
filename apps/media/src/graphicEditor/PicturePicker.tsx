@@ -40,7 +40,7 @@ export function PicturePicker({ use, work, onTaken, onHide, onClose }: { use: Pi
           {use === "cutout" ? <p className="muted gt-pick-note">{copy.pngOnly} {copy.noCutout} <button type="button" className="np-link" onClick={() => { onHide(); close(); }}>{copy.hideInstead}</button></p> : null}
           <div inert={adding}>
             <ScreenBoundary message={compose.libraryFailed}>
-              <LibraryBrowser admin={false} accept={use === "photo" ? "photos" : "cutouts"} max={1} chosen={chosen} onChange={files => { setChosen(files); setState({ status: "idle" }); }} />
+              <LibraryBrowser admin={false} accept={use === "photo" ? "photos" : "cutouts"} max={1} chosen={chosen} onChange={files => { setChosen(files); setState({ status: "idle" }); }} onBlocked={use === "cutout" ? () => setState({ status: "failed", message: copy.pngOnly }) : undefined} />
             </ScreenBoundary>
           </div>
           <div className="np-pick-bar">

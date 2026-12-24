@@ -4,8 +4,8 @@ import type { GraphicLayer } from "../../../../convex/lib/mediaValidators";
 import { asset, calls, kickoff, settled } from "../compose/testing";
 import { fillGraphicText } from "../../../../convex/lib/mediaFill";
 import { STARTER_GRAPHICS, type LayerBoxes } from "../graphics";
-import { cardLayers, CARD_VALUES, fitProblem, fittingFirst, gapOf, missingOn, nextEvent, OFFERED_FIELDS, postingDay, usesPostingDate, valuesFor, type Details } from "./fill";
-import { addLayer, changeLayer, dragBy, isPlaced, layerAt, mayChange, mayDesign, moveLayer, nudge, opened, pictureUses, withoutPicture, type Placed } from "./model";
+import { cardLayers, CARD_VALUES, emptyPlaces, fitProblem, fittingFirst, gapOf, missingOn, nextEvent, OFFERED_FIELDS, postingDay, usesPostingDate, valuesFor, type Details } from "./fill";
+import { addLayer, changeLayer, dragBy, hasVisible, isPlaced, layerAt, mayChange, mayDesign, moveLayer, nudge, opened, pictureUses, withoutPicture, type Placed } from "./model";
 import { createPainter } from "./painter";
 import { createPictures, takePicture, type PictureWork } from "./pictures";
 import { createSession } from "./session";
@@ -110,7 +110,7 @@ describe("undo", () => {
 describe("filling", () => {
   it.each([
     ["an empty photo", photo(1), nothing, "Add a photo"],
-    ["an empty cut-out", cutout(1), nothing, "Add a cut-out photo"],
+    ["an empty cut-out, which is optional", cutout(1), nothing, null],
     ["an empty text, by its layer's name", text(1, "  "), nothing, "Add the score"],
     ["a name in capitals", text(1, "", { name: "MVP" }), nothing, "Add the MVP"],
     ["event words without an event", text(1, "{{event.name}}"), nothing, "Choose event"],
@@ -145,6 +145,19 @@ describe("filling", () => {
   });
   it("shows names, not gaps, on the cards of all starters", () => {
     for (const { layers } of STARTER_GRAPHICS) for (const layer of cardLayers(layers, true)) { expect(missingOn(layer, CARD_VALUES)).toBeNull(); expect("text" in layer ? layer.text : "x").not.toBe(""); }
+  });
+});
+
+describe("a cut-out photo", () => {
+  const values = valuesFor(nothing, NOW);
+  it("still asks to be replaced when it is gone", () => { expect(gapOf(cutout(1, "a"), values, nothing, () => true)?.words).toBe("Replace the missing photo"); });
+  it("shows its place while it is empty, like a text that is not filled, but not once it has a picture or is hidden", () => {
+    const layers = [cutout(1), cutout(2, "a"), { ...cutout(3), hidden: true }, text(4, "", { name: "Score" }), text(5, "{{event.name}}"), text(6, "MATCH"), photo(7)];
+    expect([...emptyPlaces(layers, values, here)]).toEqual([[1, "Cut-out photo"], [4, "Score"], [5, "Missing: event name"]]);
+    expect([...emptyPlaces([cutout(2, "a")], values, () => true)]).toEqual([[2, "Cut-out photo"]]);
+  });
+  it("shows nothing while it is empty, so it can't be all there is", () => {
+    expect([hasVisible([cutout(1), { ...photo(2), hidden: true }]), hasVisible([cutout(1, "a")]), hasVisible([cutout(1), text(2, "Hi")])]).toEqual([false, true, true]);
   });
 });
 

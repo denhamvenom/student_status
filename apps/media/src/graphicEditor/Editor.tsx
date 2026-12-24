@@ -17,7 +17,7 @@ import { useNow } from "../useNow";
 import { Artwork } from "./Artwork";
 import { graphics as copy } from "./copy";
 import { DetailsPanel } from "./DetailsPanel";
-import { countsFrom, drawsNothing, eventGone, fitProblem, fixedInPost, gapOf, guessEvent, listWords, missingOn, usesPostingDate, valuesFor, type Details } from "./fill";
+import { countsFrom, emptyPlaces, eventGone, fitProblem, fixedInPost, gapOf, guessEvent, listWords, missingOn, usesPostingDate, valuesFor, type Details } from "./fill";
 import type { ForPost } from "./forPost";
 import { Layers } from "./Layers";
 import { LeaveQuestion } from "./LeaveQuestion";
@@ -100,7 +100,7 @@ export function Editor({ source: from, work: start, unlocked: unlockedAtFirst, r
   const fit = fitProblem(aspect, into);
   const reason = fit ?? first?.gap.words ?? (hasVisible(layers) ? null : copy.noneVisible);
   const missing = new Map(gaps.map(({ layer, gap }) => [layer.id, listWords(layer, gap, values)]));
-  const empty = new Map(gaps.flatMap(({ layer }) => (drawsNothing(layer, values) ? [[layer.id, missingOn(layer, values) ?? layer.name] as const] : [])));
+  const empty = emptyPlaces(layers, values, gone);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

@@ -74,7 +74,8 @@ const EVENT_GAPS: Partial<Record<GraphicField, Gap>> = {
 /** `away`: the chosen event is not available anymore. */
 export function gapOf(layer: GraphicLayer, values: FieldValues, { event, sponsor }: Details, gone: (assetId: string) => boolean, away = false): Gap | null {
   if (isPicture(layer)) {
-    if (!layer.assetId) return { fix: "picture", words: layer.kind === "photo" ? copy.addPhoto : copy.addCutout };
+    // A cut-out is optional: without a picture it is left out of the graphic.
+    if (!layer.assetId) return layer.kind === "photo" ? { fix: "picture", words: copy.addPhoto } : null;
     return gone(layer.assetId) ? { fix: "picture", words: copy.replaceGone } : null;
   }
   if (!isText(layer)) return null;
@@ -100,6 +101,10 @@ export const listWords = (layer: GraphicLayer, gap: Gap, values: FieldValues) =>
 
 /** Whether a layer that misses something draws nothing at all, so the screen shows where it is. A photo's place is the whole graphic. */
 export const drawsNothing = (layer: GraphicLayer, values: FieldValues) => (isText(layer) ? !hasVisibleText(fillGraphicText(layer.text, values).text) : layer.kind === "cutout");
+
+/** The visible layers that draw nothing yet, with the words on their label: what is not ready, and a cut-out without its picture. */
+export const emptyPlaces = (layers: readonly GraphicLayer[], values: FieldValues, gone: (assetId: string) => boolean): Map<number, string> =>
+  new Map(layers.filter(layer => !layer.hidden && drawsNothing(layer, values) && !(layer.kind === "cutout" && layer.assetId && !gone(layer.assetId))).map(layer => [layer.id, missingOn(layer, values) ?? layer.name]));
 
 /** The post the graphic goes back to. */
 export type Into = { type: PostType; files: number };

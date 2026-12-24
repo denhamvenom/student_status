@@ -22,6 +22,8 @@ type LibraryBrowserProps = {
   max: number;
   chosen: readonly DriveChoice[];
   onChange: (chosen: DriveChoice[]) => void;
+  /** A tap on a file that may not be chosen. */
+  onBlocked?: () => void;
 };
 
 const PAGE_SIZE = 40;
@@ -47,10 +49,10 @@ const blockedWords = (blocked: Blocked, max: number) => {
   }
 };
 
-type Choosing = Pick<LibraryBrowserProps, "accept" | "max" | "chosen" | "onChange">;
+type Choosing = Pick<LibraryBrowserProps, "accept" | "max" | "chosen" | "onChange" | "onBlocked">;
 
 /** One photo or video. The tile chooses it; the small link beside its name opens the file in Drive. */
-function Tile({ file, choosing: { accept, max, chosen, onChange } }: { file: LibraryFile; choosing: Choosing }) {
+function Tile({ file, choosing: { accept, max, chosen, onChange, onBlocked } }: { file: LibraryFile; choosing: Choosing }) {
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   const { thumbnail } = file;
   const video = file.kind === "video";
@@ -59,7 +61,7 @@ function Tile({ file, choosing: { accept, max, chosen, onChange } }: { file: Lib
   const blocked = whyBlocked(file, chosen, accept, max);
   return (
     <div role="listitem" className={on ? "mtile mtile-on" : "mtile"}>
-      <button type="button" className="mtile-pick" aria-pressed={on} aria-disabled={blocked ? true : undefined} onClick={() => { if (!blocked) onChange(toggleChoice(chosen, file, accept, max)); }}>
+      <button type="button" className="mtile-pick" aria-pressed={on} aria-disabled={blocked ? true : undefined} onClick={() => { if (blocked) onBlocked?.(); else onChange(toggleChoice(chosen, file, accept, max)); }}>
         <span className="mtile-pic" style={{ aspectRatio: 1 / tileShape(thumbnail) }}>
           {thumbnail && thumbnail.url !== brokenUrl
             ? <img src={thumbnail.url} alt="" width={thumbnail.width} height={thumbnail.height} loading="lazy" decoding="async" onError={() => setBrokenUrl(thumbnail.url)} />
@@ -146,7 +148,7 @@ function useFolders(status: LibraryStatus | undefined): LibraryFolder[] | undefi
   return folders.status === "ready" ? folders.list : undefined;
 }
 
-export function LibraryBrowser({ admin, accept, max, chosen, onChange }: LibraryBrowserProps) {
+export function LibraryBrowser({ admin, accept, max, chosen, onChange, onBlocked }: LibraryBrowserProps) {
   const columns = useSyncExternalStore(watchWidth, columnsNow);
   const [text, setText] = useState("");
   const [folderId, setFolderId] = useState<string | null>(null);
@@ -197,7 +199,7 @@ export function LibraryBrowser({ admin, accept, max, chosen, onChange }: Library
   let announced = "";
   if (view === "loading") results = <TilesSkeleton columns={columns} />;
   else if (view === "files" && shown) {
-    results = <Tiles files={shown.files} viewKey={shown.key} columns={columns} busy={refreshing} grid={grid} choosing={{ accept, max, chosen, onChange }} />;
+    results = <Tiles files={shown.files} viewKey={shown.key} columns={columns} busy={refreshing} grid={grid} choosing={{ accept, max, chosen, onChange, onBlocked }} />;
     // While the folder is read for the first time the count climbs all the time, so the reading is announced, once.
     announced = notice === "stillReading" ? copy.readingTitle : copy.shown(shown.files.length);
   } else if (view !== "files") {

@@ -79,7 +79,8 @@ export const mayMove = (layer: GraphicLayer | null): layer is Placed => layer !=
  * One that the template itself hides stays hidden: `shownAtFirst` is false for it.
  */
 export const mayHide = (layer: GraphicLayer, misses: boolean, shownAtFirst: boolean) => !layer.locked || (layer.hidden ? shownAtFirst : misses);
-export const hasVisible = (layers: readonly GraphicLayer[]) => layers.some(layer => !layer.hidden);
+/** Whether anything shows on the finished graphic. A cut-out without its picture is left out of it. */
+export const hasVisible = (layers: readonly GraphicLayer[]) => layers.some(layer => !layer.hidden && (layer.kind !== "cutout" || layer.assetId !== undefined));
 
 /** Without its picture a layer has to be filled again, so it can't stay locked. */
 export function withoutPicture(layer: PictureLayer): GraphicLayer {
