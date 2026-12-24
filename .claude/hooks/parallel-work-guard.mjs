@@ -10,7 +10,7 @@
 
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -20,6 +20,9 @@ const NO_ASK = process.env.STUDENT_STATUS_GUARD_NO_ASK === '1';
 const MAX_DEPTH = 4;
 const MAX_LISTED_PATHS = 20;
 const LIST_BUDGET_MS = 20000; // the hook itself times out at 30s
+const PRODUCTION_DEPLOYMENT = 'amicable-eel-413';
+// Not a variable name, so no real variable can collide with it.
+const SELECTED_PRODUCTION = 'selected production deployment';
 // In these modes an ask may be auto-approved without the owner seeing it, so block instead.
 const NO_PROMPT_MODES = new Set(['bypassPermissions', 'dontAsk']);
 let permissionMode = null;
@@ -100,13 +103,33 @@ function stripLiteralBlocks(command) {
   return out.join('\n');
 }
 
-// Split into simple-command segments (arrays of words), honouring quotes.
+// The inside of `$( ... )`, where `open` is the index of its "(", honouring quotes. Null if unclosed.
+function substitution(input, open) {
+  let depth = 0;
+  let quote = null;
+  for (let i = open; i < input.length; i += 1) {
+    const c = input[i];
+    if (quote) {
+      if (c === quote) quote = null;
+      else if (quote === '"' && (c === '\\' || c === '`')) i += 1;
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === '\\' || c === '`') i += 1;
+    else if (c === '(') depth += 1;
+    else if (c === ')' && --depth === 0) return { body: input.slice(open + 1, i), end: i };
+  }
+  return null;
+}
+
+// Split into simple-command segments (arrays of words), honouring quotes. A segment also lists, in
+// `substitutions`, the commands inside `$( ... )` in double quotes: the shell runs those first.
 function tokenize(input) {
   const segments = [];
   let words = [];
   let current = '';
   let hasWord = false;
   let quote = null;
+  let substitutions = [];
+  let substitutedTo = -1;
   const endWord = () => {
     if (hasWord) words.push(current);
     current = '';
@@ -114,8 +137,9 @@ function tokenize(input) {
   };
   const endSegment = () => {
     endWord();
-    if (words.length) segments.push(words);
+    if (words.length) segments.push(Object.assign(words, { substitutions }));
     words = [];
+    substitutions = [];
   };
   for (let i = 0; i < input.length; i += 1) {
     const c = input[i];
@@ -130,7 +154,18 @@ function tokenize(input) {
       else if ((c === '\\' || c === '`') && (next === '"' || next === '\\')) {
         current += next;
         i += 1;
-      } else current += c;
+      } else if ((c === '\\' || c === '`') && next === '$') {
+        current += c + next; // an escaped `$(` is plain text
+        i += 1;
+      } else {
+        // The words stay as they were; the substitution is only noted.
+        const found = c === '$' && next === '(' && i > substitutedTo ? substitution(input, i + 1) : null;
+        if (found) {
+          substitutions.push(found.body);
+          substitutedTo = found.end;
+        }
+        current += c;
+      }
       continue;
     }
     if (c === "'" || c === '"') {
@@ -173,6 +208,201 @@ function stripLeading(words) {
   return words.slice(i);
 }
 
+// Commands that run the rest of the line, with the options of each that take a separate value.
+const WRAPPERS = new Map([
+  ['timeout', ['-s', '--signal', '-k', '--kill-after']],
+  ['nice', ['-n', '--adjustment']],
+  ['stdbuf', ['-i', '-o', '-e', '--input', '--output', '--error']],
+  ['env', ['-u', '--unset', '-C', '--chdir']],
+  ['setsid', []],
+]);
+// Shell words that can come before a command on the same line.
+const BLOCK_WORDS = new Set(['if', 'elif', 'while', 'until', 'try', 'catch', 'finally']);
+
+// stripLeading for the Convex checks (the Git rules keep using stripLeading): also looks past
+// wrappers and PowerShell assignments, and remembers the variables they set.
+// Returns { words, vars (for this command), keep (for later commands), dir (from `env -C`) }.
+function unwrap(rawWords) {
+  let words = rawWords;
+  const vars = {};
+  let dir = null;
+  while (words.length) {
+    const [word] = words;
+    // PowerShell: `$r = command`, `[string]$r=command`, `$env:NAME = 'value'`.
+    const variable = /^(?:\[[^\]]*\])*\$(\{[^}]*\}|[\w:]+)(?:[+\-*/?]*=(.*))?$/s.exec(word);
+    if (variable) {
+      let value = variable[2];
+      let used = 1;
+      if (value === undefined) {
+        const operator = /^[+\-*/?]*=(.*)$/s.exec(words[1] ?? '');
+        if (!operator) break;
+        value = operator[1];
+        used = 2;
+      }
+      const rest = value ? [value, ...words.slice(used)] : words.slice(used);
+      const envName = /^\{?env:(\w+)\}?$/i.exec(variable[1]);
+      if (envName && rest.length <= 1) {
+        const set = rest[0] === '$null' ? '' : (rest[0] ?? '');
+        return { words: [], vars, keep: { [envName[1].toUpperCase()]: set }, dir };
+      }
+      words = rest;
+      continue;
+    }
+    const assignment = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(word);
+    if (assignment) {
+      vars[assignment[1]] = assignment[2];
+      words = words.slice(1);
+      continue;
+    }
+    const name = exeBase(word);
+    const valueOptions = WRAPPERS.get(name);
+    if (valueOptions) {
+      let i = 1;
+      while (i < words.length && words[i].startsWith('-')) {
+        const chdir = name === 'env' ? /^(?:-C|--chdir)(?:=(.+))?$/.exec(words[i]) : null;
+        if (chdir) dir = chdir[1] ?? words[i + 1] ?? null;
+        i += valueOptions.includes(words[i]) ? 2 : 1;
+      }
+      if (name === 'timeout') {
+        // A duration (`60`, `2m`, `.5m`) or a variable holding one.
+        if (!/^((\d+(\.\d+)?|\.\d+)[smhd]?|\$\{?[\w:]+\}?)$/.test(words[i] ?? '')) break;
+        i += 1;
+      }
+      words = words.slice(i);
+      continue;
+    }
+    if (!LEADING_NOISE.has(word.toLowerCase()) && !BLOCK_WORDS.has(word.toLowerCase())) break;
+    words = words.slice(1);
+  }
+  return { words, vars, keep: {}, dir };
+}
+
+// ---------- the Convex command and its target ----------
+
+// Launcher options whose value is a folder, and others whose value is not the program name.
+const DIR_OPTIONS = new Set(['--cwd', '--prefix', '--dir', '-C']);
+const VALUE_OPTIONS = new Set(['--package', '-p', '--filter', '-F', '--workspace', '-w', '--require', '-r', '--import', '--loader', '--config', '--cache', '--registry', '--loglevel', '--userconfig']);
+
+const isConvexWord = (word) => {
+  const base = exeBase(word);
+  return base === 'convex' || base.startsWith('convex@') || /node_modules[\\/]convex[\\/]/i.test(word);
+};
+
+// The narrow reading: the first Convex word, with only launchers and options before it.
+function plainConvex(words) {
+  const index = words.findIndex(isConvexWord);
+  return index >= 0 && words.slice(0, index).every((w) => LAUNCHERS.has(exeBase(w)) || w.startsWith('-')) ? index : -1;
+}
+
+// The wider reading, which also steps over the values of launcher options and notes named folders.
+function findConvex(words) {
+  const dirs = [];
+  const envArgs = [];
+  for (let i = 0; i < words.length; i += 1) {
+    const w = words[i];
+    const previous = words[i - 1];
+    if (DIR_OPTIONS.has(previous)) {
+      dirs.push(w);
+      continue;
+    }
+    const base = exeBase(w);
+    if (isConvexWord(w)) return { index: i, dirs, envArgs };
+    const glued = /^--(?:cwd|prefix|dir)=(.+)$/.exec(w);
+    if (glued) dirs.push(glued[1]);
+    if (/^--env-file=/.test(w)) envArgs.push(w);
+    if (w.startsWith('-') || LAUNCHERS.has(base)) continue;
+    if (previous === '--env-file') envArgs.push(previous, w);
+    else if (!VALUE_OPTIONS.has(previous)) return null;
+  }
+  return null;
+}
+
+function resolveDir(base, target) {
+  if (!/[$%]/.test(target)) return resolveFrom(base, target);
+  warn(`cannot resolve folder "${target}"; checking from ${base}`);
+  return base;
+}
+
+// The values given to `--name value` or `--name=value`.
+const optionValues = (args, name) =>
+  args.flatMap((a, i) => {
+    if (a === name) return [args[i + 1] ?? ''];
+    return a.startsWith(`${name}=`) ? [a.slice(name.length + 1)] : [];
+  });
+
+const isProdSelector = (value) => {
+  const s = value.toLowerCase();
+  return /^prod:|(^|:)(prod|production)$/.test(s) || s.split(':').pop() === PRODUCTION_DEPLOYMENT;
+};
+
+// A deploy key is `type:name|secret`; a key without a type is a production key.
+const isProdKey = (value = '') => {
+  const [prefix, secret] = value.split('|');
+  if (secret === undefined) return value.startsWith('prod:');
+  return prefix.startsWith('prod:') || !prefix.includes(':') || prefix.endsWith(`:${PRODUCTION_DEPLOYMENT}`);
+};
+
+const namesProduction = (vars) =>
+  /^prod:/.test(vars.CONVEX_DEPLOYMENT ?? '') ||
+  (vars.CONVEX_DEPLOYMENT ?? '').split(':').pop() === PRODUCTION_DEPLOYMENT ||
+  isProdKey(vars.CONVEX_DEPLOY_KEY) ||
+  isProdKey(vars.CONVEX_DEPLOYMENT_TOKEN);
+
+// Reads only the names that choose a deployment; the values are compared, never printed.
+// Returns null when the file cannot be read.
+function readTargetVars(folder, file) {
+  try {
+    const full = resolveFrom(folder, file);
+    if (!statSync(full).isFile()) return null;
+    const vars = {};
+    for (const line of readFileSync(full, 'utf8').split(/\r?\n/)) {
+      const match = /^\uFEFF?\s*(?:export\s+)?(CONVEX_DEPLOYMENT|CONVEX_DEPLOY_KEY|CONVEX_DEPLOYMENT_TOKEN)\s*(?:=|:\s)(.*)$/.exec(line);
+      if (!match) continue;
+      const raw = match[2].trim();
+      const quoted = /^(["'`])(.*?)\1/.exec(raw);
+      vars[match[1]] = quoted ? quoted[2] : raw.split('#')[0].trim();
+    }
+    return vars;
+  } catch {
+    return null;
+  }
+}
+
+// Whether `convex dev` with these arguments and variables, run in `folder`, would push to production.
+function aimsAtProduction(args, vars, folder) {
+  if (args.includes('--prod') || vars[SELECTED_PRODUCTION]) return true;
+  if ([...optionValues(args, '--deployment'), ...optionValues(args, '--deployment-name')].some(isProdSelector)) return true;
+  const urls = optionValues(args, '--url');
+  if (urls.some((url) => url.toLowerCase().includes(PRODUCTION_DEPLOYMENT))) return true;
+  if (optionValues(args, '--admin-key').some(isProdKey) || namesProduction(vars)) return true;
+  let fileNamesTarget = false;
+  for (const file of optionValues(args, '--env-file')) {
+    const found = readTargetVars(folder, file);
+    if (found ? namesProduction(found) : /prod/i.test(file.split(/[\\/]/).pop())) return true;
+    if (found?.CONVEX_DEPLOYMENT || found?.CONVEX_DEPLOY_KEY || found?.CONVEX_DEPLOYMENT_TOKEN) fileNamesTarget = true;
+  }
+  if (fileNamesTarget || urls.length || vars.CONVEX_DEPLOY_KEY) return false;
+  // The CLI also loads .env.local, then .env. A variable that is already set is not replaced, but a
+  // deploy key in a file still wins over CONVEX_DEPLOYMENT.
+  const loaded = { ...readTargetVars(folder, '.env'), ...readTargetVars(folder, '.env.local') };
+  return namesProduction({ ...loaded, ...Object.fromEntries(Object.entries(vars).filter(([, value]) => value)) });
+}
+
+// The values of these options are never repeated in a message.
+function masked(words) {
+  let hide = false;
+  return words.map((word) => {
+    const option = /^(--admin-key|--override-auth-password)(?:=(.*))?$/s.exec(word);
+    if (option) {
+      hide = !option[2];
+      return option[2] ? `${option[1]}=***` : word;
+    }
+    if (!hide || !word) return word; // after an empty value, the next word is hidden too
+    hide = false;
+    return '***';
+  });
+}
+
 function findPackageJson(dir) {
   let current = toNativePath(dir);
   for (;;) {
@@ -197,15 +427,43 @@ function packageScript(dir, name) {
 }
 
 // Returns findings: { kind: 'deploy' | 'devsync' | 'git', cwd, label, ... }
-function analyze(command, cwd, depth, via) {
+// `inherited` holds variables set by earlier commands; `forwarded` holds the arguments that a
+// package-script call passes on to its script.
+function analyze(command, cwd, depth, via, inherited = {}, forwarded = []) {
   if (depth > MAX_DEPTH) return [];
   const findings = [];
   let effectiveCwd = cwd;
+  const exported = { ...inherited };
   for (const rawWords of tokenize(stripLiteralBlocks(command))) {
-    const words = stripLeading(rawWords);
+    for (const body of rawWords.substitutions) {
+      // Convex findings only: the Git rules do not look inside a quoted substitution.
+      findings.push(...analyze(body, effectiveCwd, depth + 1, via, exported).filter((f) => f.kind !== 'git'));
+    }
+    const words = stripLeading(rawWords); // for cd, start.ps1 and Git
+    const unwrapped = unwrap(rawWords); // for everything that can reach Convex
+    Object.assign(exported, unwrapped.keep);
     if (!words.length) continue;
     const first = exeBase(words[0]);
-    const label = via || words.join(' ');
+    const run = unwrapped.words;
+    const program = run.length ? exeBase(run[0]) : '';
+    const vars = { ...exported, ...unwrapped.vars };
+    const runCwd = unwrapped.dir ? resolveDir(effectiveCwd, unwrapped.dir) : effectiveCwd;
+    const label = via || masked(run).join(' ');
+    // Git rules see what they always saw: nothing found behind a wrapper adds a Git finding.
+    const nested = (found, plain) => findings.push(...(plain ? found : found.filter((f) => f.kind !== 'git')));
+
+    if (program === 'export' || program === 'set') {
+      for (const w of run.slice(1)) {
+        const assignment = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(w);
+        if (assignment) exported[assignment[1]] = assignment[2];
+      }
+    }
+    // `unset NAME` and `Remove-Item Env:NAME` clear what was set earlier.
+    if (program === 'unset') {
+      for (const name of run.slice(1)) delete exported[name];
+    } else if (['remove-item', 'ri', 'rm', 'del'].includes(program)) {
+      for (const [, name] of run.slice(1).join(',').matchAll(/(?:^|,)env:\\?(\w+)/gi)) delete exported[name.toUpperCase()];
+    }
 
     if (CD_COMMANDS.has(first)) {
       const target = words.slice(1).find((w) => !/^(-|\/d$)/i.test(w));
@@ -215,47 +473,79 @@ function analyze(command, cwd, depth, via) {
     }
 
     // Nested shells: bash -c "...", pwsh -Command "...", cmd /c ...
-    if (SHELLS.has(first)) {
-      const flagIndex = words.findIndex((w, i) => i > 0 && /^(-c|-lc|-command|\/c|\/k)$/i.test(w));
-      if (flagIndex > 0 && flagIndex + 1 < words.length) {
-        const inner = first === 'cmd' || first === 'pwsh' || first === 'powershell'
-          ? words.slice(flagIndex + 1).join(' ')
-          : words[flagIndex + 1];
-        findings.push(...analyze(inner, effectiveCwd, depth + 1, via));
+    if (SHELLS.has(program)) {
+      // Git Bash writes cmd's `/c` as `//c`. It is looked for on its own, so that it does not hide a
+      // later `-c` or `-Command` of a shell that cmd starts.
+      const flagAt = (pattern) => run.findIndex((w, i) => i > 0 && pattern.test(w));
+      for (const flagIndex of [flagAt(/^(-c|-lc|-command|\/c|\/k)$/i), program === 'cmd' ? flagAt(/^\/\/[ck]$/i) : -1]) {
+        if (flagIndex > 0 && flagIndex + 1 < run.length) {
+          const inner = program === 'cmd' || program === 'pwsh' || program === 'powershell'
+            ? run.slice(flagIndex + 1).join(' ')
+            : run[flagIndex + 1];
+          nested(analyze(inner, runCwd, depth + 1, via, vars, forwarded), SHELLS.has(first) && !run[flagIndex].startsWith('//'));
+        }
       }
     }
 
-    // Direct Convex CLI (npx/bunx/bun x/npm exec/node_modules/.bin/convex ...)
-    for (let i = 0; i < words.length; i += 1) {
-      const base = exeBase(words[i]);
-      const isConvex = base === 'convex' || base.startsWith('convex@') || /node_modules[\\/]convex[\\/]/i.test(words[i]);
-      if (!isConvex) continue;
-      const prefixOk = words.slice(0, i).every((w) => LAUNCHERS.has(exeBase(w)) || w.startsWith('-'));
-      if (!prefixOk) break;
-      const sub = words.slice(i + 1).find((w) => !w.startsWith('-') && exeBase(w) !== 'convex');
-      if (sub === 'deploy') findings.push({ kind: 'deploy', cwd: effectiveCwd, label });
-      if (sub === 'dev') findings.push({ kind: 'devsync', cwd: effectiveCwd, label });
-      break;
+    // Direct Convex CLI (npx/bunx/bun x/npm exec/node_modules/.bin/convex ...). Both readings count:
+    // the narrow one, in the current folder, so nothing it catches is lost, and the wider one.
+    const convexCall = (list, index, envArgs, folders) => {
+      const after = list.slice(index + 1).concat(forwarded);
+      const [sub, action, target] = after.filter((w) => !w.startsWith('-') && exeBase(w) !== 'convex');
+      for (const folder of folders) {
+        if (sub === 'deploy') findings.push({ kind: 'deploy', cwd: folder, label });
+        if (sub === 'dev') findings.push({ kind: aimsAtProduction([...envArgs, ...after], vars, folder) ? 'deploy' : 'devsync', cwd: folder, label });
+      }
+      // Selecting a deployment changes where the commands after it go.
+      if (sub === 'deployment' && action === 'select' && target) exported[SELECTED_PRODUCTION] = isProdSelector(target) ? 'yes' : '';
+    };
+    const plain = plainConvex(words);
+    if (plain >= 0) convexCall(words, plain, [], [effectiveCwd]);
+    const wide = findConvex(run);
+    if (wide) {
+      // An option that names a folder does not always move the command there, so check both.
+      const folders = wide.dirs.length ? [runCwd, wide.dirs.reduce(resolveDir, runCwd)] : [runCwd];
+      convexCall(run, wide.index, wide.envArgs, folders);
     }
 
     // Package scripts: bun run X, bun X, npm run X, pnpm [run] X, yarn [run] X
-    if (['bun', 'npm', 'pnpm', 'yarn'].includes(first)) {
-      let scriptCwd = effectiveCwd;
+    if (['bun', 'npm', 'pnpm', 'yarn'].includes(program)) {
+      let scriptCwd = runCwd;
       const rest = [];
-      for (let i = 1; i < words.length; i += 1) {
-        const w = words[i];
+      const envArgs = [];
+      for (let i = 1; i < run.length; i += 1) {
+        const w = run[i];
         const eq = /^--(cwd|prefix|dir)=(.+)$/.exec(w);
         if (eq) scriptCwd = resolveFrom(scriptCwd, eq[2]);
-        else if (/^(--cwd|--prefix|--dir|-C)$/.test(w) && words[i + 1]) {
-          scriptCwd = resolveFrom(scriptCwd, words[i + 1]);
+        else if (DIR_OPTIONS.has(w) && run[i + 1]) {
+          scriptCwd = resolveFrom(scriptCwd, run[i + 1]);
           i += 1;
-        } else if (!w.startsWith('-')) rest.push(w);
+        } else if (w.startsWith('--env-file=')) envArgs.push(w);
+        else if (!w.startsWith('-')) {
+          const envValue = run[i - 1] === '--env-file';
+          if (envValue) envArgs.push('--env-file', w);
+          rest.push({ word: w, at: i, envValue });
+        }
       }
-      let name = null;
-      if (rest[0] === 'run' || rest[0] === 'run-script') name = rest[1];
-      else if (first !== 'npm') name = rest[0];
-      const script = name ? packageScript(scriptCwd, name) : null;
-      if (script) findings.push(...analyze(script.body, script.dir, depth + 1, `${first} run ${name} (${script.body})`));
+      const pick = (list) => {
+        if (list[0]?.word === 'run' || list[0]?.word === 'run-script') return list[1];
+        return program === 'npm' ? undefined : list[0];
+      };
+      let picked = pick(rest);
+      let script = picked ? packageScript(scriptCwd, picked.word) : null;
+      // `--env-file x` before the name: the script is the word after the value.
+      const shifted = !script;
+      if (shifted) {
+        picked = pick(rest.filter((r) => !r.envValue));
+        script = picked ? packageScript(scriptCwd, picked.word) : null;
+      }
+      if (script) {
+        const after = run.slice(picked.at + 1);
+        // npm passes on only what follows `--`; the others pass on everything after the name.
+        const passed = program !== 'npm' ? after : after.includes('--') ? after.slice(after.indexOf('--') + 1) : [];
+        const args = [...envArgs, ...passed.filter((w) => w !== '--'), ...forwarded];
+        nested(analyze(script.body, script.dir, depth + 1, `${program} run ${picked.word} (${script.body})`, vars, args), ['bun', 'npm', 'pnpm', 'yarn'].includes(first) && !shifted);
+      }
     }
 
     // start.ps1 -Mode Dev. PowerShell also accepts -Mode:Dev, abbreviated parameter

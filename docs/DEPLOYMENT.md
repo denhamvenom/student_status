@@ -19,7 +19,7 @@ Both checked-in Worker configurations disable workers.dev and version preview UR
 
 ## Publication behavior
 
-Repository evidence records main-only Cloudflare Git builds for both frontends (VERIFY dashboard settings and exact build configuration before release; Stale as of 2026-12-17: whether Media is main-connected is not documented). A push or merge to main can publish both websites, including a documentation-only commit. Local edits, commits, builds and packaging checks do not themselves publish. Merge to main only as part of an approved release.
+Repository evidence records main-only Cloudflare Git builds for both frontends (VERIFY dashboard settings and exact build configuration before release; Stale as of 2026-12-17: whether Media is main-connected is not documented). A push or merge to main can publish both websites, including a documentation-only commit. Local edits, commits, builds and packaging checks do not themselves publish. Merge to main only as part of an approved release, or under the merge rule in [CLAUDE.md](../CLAUDE.md#roles-and-standing-oks), which covers only changes that leave every published app and the backend unchanged.
 
 Workers Builds config from the hosting log: GitHub connection `denhamvenom/student_status`, root `/`, branch main only, one trigger per Worker, no preview builds, Bun 1.4.3, `VITE_CONVEX_URL=https://amicable-eel-413.convex.cloud`. Student Status: `bun install --frozen-lockfile && bun run build`, then `bunx wrangler deploy --config wrangler.jsonc`. Timeclock: the same with `bun run build:timeclock` and `bunx wrangler deploy --config apps/timeclock/wrangler.jsonc`. No OAuth or Convex secrets in the frontend.
 
