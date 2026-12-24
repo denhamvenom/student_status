@@ -1,10 +1,12 @@
 # Handoff
 
-December 23, 2026 | main `8b4193a` (#129)
+December 24, 2026 | main (#175)
 
 ## Student Status
 
-- Latest: December 23, update message (#170, main `efdc892`; no Convex deploy needed): "A new version is ready" with Refresh after every release that changes the app. Checked on the live site; not tried on a real iPhone or Android phone. [Decisions](docs/DECISIONS.md#update-message-december-23-2026).
+- Latest: December 24, the Convex library (which the apps and their server are built on) updated from 1.46.0 to 1.48.0 (PR #175): no change in how the apps work; production Convex is deployed from main right after that merge and the result is recorded on PR #175.
+- December 23, library updates (#174, main `6474512`): build, publishing and code-checking tools and one backend helper library refreshed, the `shadcn` package removed; the three built apps did not change.
+- December 23, update message (#170, main `efdc892`; no Convex deploy needed): "A new version is ready" with Refresh after every release that changes the app. Checked on the live site; not tried on a real iPhone or Android phone. [Decisions](docs/DECISIONS.md#update-message-december-23-2026).
 - December 22, three small fixes (#165 to #167; production Convex deployed for #165 and #167; 789 functions): the Attendance spreadsheet keeps its last numbers when a meeting changes during a build, and the next update builds it; VenomTime and the attendance pages share limits of 100 clock-ins and 500 corrections per student and meeting; nine rate limit tests use a fixed date (test only).
 - Efficiency Phase 2a, PR #110, PRs #144 to #160, #162 and #163 (main `761c970`, deployed to production Convex amicable-eel-413 on December 20 and 22, 2026; 789 functions). [Receipt](docs/releases/RELEASE_2026-12-22_EFFICIENCY_PHASE2A.md).
 - Earlier: [state machine fixes](docs/releases/RELEASE_2026-12-19_STATE_MACHINES.md) (#95, #96) and [Efficiency Phase 1](docs/releases/RELEASE_2026-12-19_EFFICIENCY_PHASE1.md) (#130 to #138), both December 19; [volunteer sign-ups Phase 2](docs/releases/RELEASE_2026-12-17_VOLUNTEER_PHASE2.md) (#128), December 18; [volunteer sign-ups](docs/releases/RELEASE_2026-12-16_VOLUNTEER_SIGNUPS.md) (#123), December 16. Older releases, including team spreadsheets, brand alignment, bulk invites and the Claude connector: CHANGELOG.md and docs/releases/.
@@ -24,7 +26,7 @@ December 23, 2026 | main `8b4193a` (#129)
 - Active checkout: feature work happens in `wt-*` worktrees made from origin/main (docs/REPOSITORY.md); the shared `student-status-app` checkout is stale and is left alone.
 - No feature PRs were open on December 23.
 - Two local worktrees hold unfinished work only as uncommitted files, nothing committed or pushed: `wt-coach-home` (branch `feat/coach-home`; a new Coach Home screen, last touched December 17) and `wt-roster-first` (branch `feat/roster-first-bulk`; verifying or sending back FIRST registration for several students at once, last touched November 13). Owner, December 23, 2026: keep both; finishing either needs the owner's go-ahead; do not remove the folders.
-- Score, baseline and decisions D-1 to D-11: [docs/EFFICIENCY.md](docs/EFFICIENCY.md), [docs/DECISIONS.md](docs/DECISIONS.md#efficiency-audit-and-phase-1-december-18-2026). Last score: 81.7% after Phase 1 (baseline 79.1%).
+- Score, baseline and decisions D-1 to D-11: [docs/EFFICIENCY.md](docs/EFFICIENCY.md), [docs/DECISIONS.md](docs/DECISIONS.md#efficiency-audit-and-phase-1-december-18-2026). Last score: 87.4% on December 24, after Phase 2a (baseline 79.1%).
 
 ## Owner decisions
 
@@ -38,13 +40,13 @@ December 23, 2026 | main `8b4193a` (#129)
 - Not confirmed (VERIFY): the first `eventSeries:tick` run and the Tuesday "Team Meeting" series import ([receipt](docs/releases/RELEASE_2026-11-04_EVENT_AUDIENCES.md)); Mentor Home indexes finished backfilling ([receipt](docs/releases/RELEASE_2026-11-07_MENTOR_HOME.md)).
 - App install and push have not been tried on a real iPhone or Android phone against production. [PWA receipt](docs/releases/RELEASE_2026-11-02_PWA_PUSH_NOTIFICATIONS.md)
 - Recalculate attendance (Coach-only) must run before kickoff (January 9, 2027) and after any kickoff change. [Backlog](docs/BACKLOG.md#product)
-- Real PDF signing stays deferred by the owner; backup/restore has not been proven; the history secret scan and dependency vulnerability inventory have not been done. [Backlog](docs/BACKLOG.md#securityrecovery)
+- Real PDF signing stays deferred by the owner; backup/restore has not been proven. [Backlog](docs/BACKLOG.md#securityrecovery)
 - Full-suite load timeouts (`feeBulk` and others) are an accepted known issue; never present targeted reruns as a clean suite. [Backlog](docs/BACKLOG.md#testing)
 
 ## Next
 
 - The owner checks the Zeffy review list (after #110 and #153).
 - PR #140 (Phase 1 removals) is merged and deployed. A copy of the app left open since before December 19 shows an error on Student Home, Readiness, attendance corrections or leave notices until it is reloaded.
-- Phase 2a removals (December 23, 2026, PR #173): the four deprecated functions are removed from the code. Production Convex is deployed from main right after this merge on December 23, 2026, and the result is recorded on PR #173. Reload any VenomTime screen open since December 20 or earlier. A Venom Status tab open since December 22 or earlier shows an error on Team roster (since December 20 or earlier, also on the staff Events list) until it is reloaded. Then re-score with rubric v1.1 (ask the owner first). [Receipt](docs/releases/RELEASE_2026-12-22_EFFICIENCY_PHASE2A.md#compatibility).
+- Phase 2a removals (December 23, 2026, PR #173): the four deprecated functions are removed from the code. Production Convex is deployed from main right after this merge on December 23, 2026, and the result is recorded on PR #173. Reload any VenomTime screen open since December 20 or earlier. A Venom Status tab open since December 22 or earlier shows an error on Team roster (since December 20 or earlier, also on the staff Events list) until it is reloaded. Re-scored on December 24 with rubric v1.1: Venom Status 82.3, VenomTime 92.5, overall 87.4 ([score](docs/EFFICIENCY.md#re-score-2026-12-24-after-phase-2a)). [Receipt](docs/releases/RELEASE_2026-12-22_EFFICIENCY_PHASE2A.md#compatibility).
 - P2-4b (skip unchanged spreadsheets) is parked. Efficiency Phase 2b and Phases 3 to 5 are not approved.
 - The owner picks other work from docs/BACKLOG.md.
