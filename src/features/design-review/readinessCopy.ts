@@ -6,7 +6,7 @@ export const readinessCopy = {
   seasonFallback: 'Current season',
   development: 'Development workspace — synthetic data only',
   role: 'Coach',
-  navigation: { joinRequests: 'Join requests', withdrawals: 'Withdrawal requests', fundraising: 'Fundraising', users: 'Users & Roles', season: 'Season', team: 'Team', events: 'Events', money: 'Money', reports: 'Team reports', admin: 'Admin', readiness: 'Event readiness', eventReadiness: 'Event readiness', drivers: 'Drivers', permissionForms: 'Permission forms', attendance: 'Attendance fixes', archived: 'Record review', settings: 'Settings', more: 'More', close: 'Close menu', signOut: 'Sign out' },
+  navigation: { home: 'Home', joinRequests: 'Join requests', withdrawals: 'Withdrawal requests', fundraising: 'Fundraising', users: 'Users & Roles', season: 'Season', team: 'Team', events: 'Events', money: 'Money', reports: 'Team reports', admin: 'Admin', readiness: 'Event readiness', eventReadiness: 'Event readiness', drivers: 'Drivers', permissionForms: 'Permission forms', attendance: 'Attendance fixes', archived: 'Record review', settings: 'Settings', more: 'More', close: 'Close menu', signOut: 'Sign out' },
   chooseEvent: 'Choose event',
   selectedEvent: 'Selected event summary',
   manageEvent: 'Manage event',

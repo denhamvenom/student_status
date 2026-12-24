@@ -1,6 +1,7 @@
 import { userFacingError } from '@/lib/error-message'
 import { operationsCopy, operationsText, requirementWizardCopy } from '../../lib/operations-copy'
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useLocation } from "react-router";
 import { useMutation, useQuery } from "convex/react";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { api } from "../../../convex/_generated/api";
@@ -52,6 +53,11 @@ export function EventOperations({ eventId, coach=false }: { eventId: Id<"events"
   const [adding, setAdding] = useState<{ questions: boolean; shifts: boolean }>({ questions: false, shifts: false });
   const [openSection, setOpenSection] = useState<string | null>(null);
   useEffect(() => { if (!openSection) return; const section = document.getElementById(openSection); if (section instanceof HTMLDetailsElement) { section.open = true; section.scrollIntoView({ block: "nearest" }); } setOpenSection(null); }, [openSection]);
+  // Home's waiting sign-ups row links here with #event-participants: open this section and bring it into view once loaded.
+  const { hash } = useLocation();
+  const participantsSection = useRef<HTMLDetailsElement>(null);
+  const loaded = data !== undefined;
+  useEffect(() => { if (!loaded || hash !== "#event-participants" || !participantsSection.current) return; participantsSection.current.open = true; participantsSection.current.scrollIntoView({ block: "start" }); }, [loaded, hash]);
 
   async function act(fn: () => Promise<unknown>, message: string) {
     setBusy(true); setError(""); setSuccess("");
@@ -97,7 +103,7 @@ export function EventOperations({ eventId, coach=false }: { eventId: Id<"events"
   };
   const kindTag = (r: Requirement) => r.kind === "info" ? ` · ${requirementWizardCopy.kinds.info}` : ` · ${requirementWizardCopy.kinds.checkoff}${r.dueAt ? operationsText.event.due(when(r.dueAt)) : ""}`;
   return <section aria-label={operationsCopy.event.eventOperations} className={styles.root}>
-    <details id="event-participants" className={styles.disclosure}><summary><strong>{operationsCopy.event.signupsAndCapacity}</strong><span>{countLine}</span></summary><div className={styles.disclosureBody}><Card><CardHeader><CardTitle>{operationsCopy.event.signupsAndCapacity}</CardTitle></CardHeader><CardContent className="space-y-4">
+    <details ref={participantsSection} id="event-participants" className={styles.disclosure}><summary><strong>{operationsCopy.event.signupsAndCapacity}</strong><span>{countLine}</span></summary><div className={styles.disclosureBody}><Card><CardHeader><CardTitle>{operationsCopy.event.signupsAndCapacity}</CardTitle></CardHeader><CardContent className="space-y-4">
       <p className={styles.statusLine}><span>{countLine}</span>{event.signupMode !== "assigned" && <span className="muted">· {operationsText.event.signupCloses(event.signupClosesAt ? when(event.signupClosesAt) : null)}</span>}<HelpToggle label={operationsCopy.event.signupRulesLabel}>{operationsCopy.event.signupRules}</HelpToggle></p>
       {pending.length > 0 && <div><h3 className="font-semibold">{operationsCopy.event.awaitingApproval}</h3><div className={styles.sectionRows}>{pending.map(p => <div className={styles.sectionRow} key={p.participantId}><span className="min-w-40">{p.name}</span><Button disabled={busy} onClick={() => void act(() => review({ eventId, studentId: p.studentId, decision: "approve" }), operationsText.event.approved(p.name))}>{operationsCopy.event.approve}</Button><Button variant="outline" disabled={busy || !reason.trim()} onClick={() => void act(() => review({ eventId, studentId: p.studentId, decision: "decline", reason: reason.trim() }), operationsText.event.declined(p.name))}>{operationsCopy.event.decline}</Button></div>)}</div></div>}
       {waitlist.length > 0 && <div><h3 className="font-semibold">{operationsCopy.event.waitlist}</h3><ol className={styles.sectionRows}>{waitlist.map((p, i) => <li className={styles.sectionRow} key={p.participantId}><span className="min-w-40">{i + 1}. {p.name} · {when(p.signedUpAt)}</span><Button disabled={busy || i !== 0 || data.available === 0} onClick={() => void act(() => review({ eventId, studentId: p.studentId, decision: "promote" }), operationsText.event.promoted(p.name))}>{operationsCopy.event.promote}</Button><Button variant="outline" disabled={busy || !reason.trim()} onClick={() => void act(() => review({ eventId, studentId: p.studentId, decision: "decline", reason: reason.trim() }), operationsText.event.removedFromWaitlist(p.name))}>{operationsCopy.event.decline}</Button></li>)}</ol></div>}

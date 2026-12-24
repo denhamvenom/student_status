@@ -59,7 +59,7 @@ Coaches and Travel Leads only. Open spots sits first on the Volunteers page (/vo
 | Nothing open | Nothing is open in the next 2 weeks / Every spot that starts in the next 2 weeks is full. Choose All upcoming to look further ahead.; Nothing is open right now / Every upcoming spot is full. | |
 | More than shown (at most 100 are listed) | There are more open spots than shown here. Open a list or an event to see the rest. | |
 | It could not load (the lists below still work) | Open spots did not load. Try again. If it keeps happening, contact a Coach.; Try again | |
-| Home card (Coach and Travel Lead; only when something is open; says nothing while loading or if it fails) | {n} volunteer spots open in the next 2 weeks ({n}=1: 1 volunteer spot open in the next 2 weeks); {n} is the number of rows in Open spots (Next 2 weeks), not the number of places left; See open spots (a link to Volunteers) | Vacancies |
+| Home card (Travel Lead only, Coaches see Volunteer needs on Coach Home instead; only when something is open; says nothing while loading or if it fails) | {n} volunteer spots open in the next 2 weeks ({n}=1: 1 volunteer spot open in the next 2 weeks); {n} is the number of rows in Open spots (Next 2 weeks), not the number of places left; See open spots (a link to Volunteers) | Vacancies |
 | Events list card (Coach and Travel Lead; only an event with jobs) | Volunteers {filled} of {needed} | Shifts filled |
 
 ### Staff: the Volunteers section of an event
