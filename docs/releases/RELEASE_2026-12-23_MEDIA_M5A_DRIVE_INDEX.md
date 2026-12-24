@@ -2,7 +2,7 @@
 
 **Status: not merged, not deployed.** [PR #172](https://github.com/denhamvenom/student_status/pull/172), branch `feat/media-m5a-drive-index`, based on main at `d0419a2`.
 
-Commits on the branch: `0d7543d`, `c41d551`, `16233b4`, `4c095f7`, `45f789c`, `7d86c45` (a small CSS fix) and `3b54927` (this note). Main (`6573bd7`) was merged in `7148d82`. Still open: the two sharing results in the live run, and the automatic check on the final head.
+Commits on the branch: `0d7543d`, `c41d551`, `16233b4`, `4c095f7`, `45f789c`, `7d86c45` (a small CSS fix) and `3b54927` (this note). Main (`6573bd7`) was merged in `7148d82`. `a2b53fa` added the live results to this note, and a last commit finishes it.
 
 | Item | Value |
 | --- | --- |
@@ -59,7 +59,7 @@ Editors and above can look through and search the team Drive's photos and videos
   - `driveFiles`: indexes `by_driveFileId`, `by_removed_and_modifiedTime`, `by_removed_and_kind_and_modifiedTime`, `by_folderId_and_removed_and_modifiedTime`, `by_folderId_and_removed_and_kind_and_modifiedTime`, `by_removed_and_seenWalk`, `by_removed_and_thumbState_and_thumbAfter` and `by_removed_and_purgeAfter`; search index `search_text`.
   - `driveFolders`: indexes `by_folderId`, `by_seenWalk_and_state` and `by_path`.
   - `driveIndexState`: index `by_key`.
-- **Functions:** 28 more than before the deploy, none removed by M5a: 23 internal in `media/driveIndex` and 5 public in `media/library`. Measured on development on Dec 23: 806 functions before, the same as main then, and 834 after.
+- **Functions:** 28 more than before the deploy, none removed by M5a: 23 internal in `media/driveIndex` and 5 public in `media/library`. Measured on development on Dec 23: 806 functions before, the same as main then, and 834 after. Production had 802 on Dec 24 (read only), the same as main after PR #173, so it should have 830 after M5a.
 - **Scheduled jobs:** 16 to 18: `update media drive index` (every 10 minutes) and `rebuild media drive index` (09:15 UTC).
 - **Env names:** none new.
 - **Drive has no settings in production before M11.** Both new jobs find nothing to do and write nothing, without errors (covered by tests). Production must not get the `MEDIA_DRIVE_*` values before M11.
@@ -74,11 +74,11 @@ Editors and above can look through and search the team Drive's photos and videos
 | `apps/media` with `src/lib/media-access` (worker runs) | 426 tests in 22 files passed |
 | Lint, both type checks, `check:media` build, `git diff --check` (worker runs) | Passed |
 | First build, also run by the lead | 1,506 and 945 tests passed |
-| GitHub `check` on `0d7543d`, `16233b4`, `45f789c` and `3b54927` | Green |
+| GitHub `check` on `0d7543d`, `16233b4`, `45f789c`, `3b54927` and `7148d82` (main merged) | Green |
 | After the merge of main (`7148d82`), run by the lead: backend tests | 1,606 tests in 14 files passed |
-| The same: access and screen tests | 939 tests in 26 files passed |
+| The same: access, upload and screen tests | 1,019 tests passed (939 in 26 files, and 80 upload tests) |
 | The same: type checks, lint and `git diff --check` | Passed |
-| **GitHub `check` on the final head** | **TO FILL** |
+| **GitHub `check` on the final head** | The result is on the pull request |
 
 - Key rules were each broken on purpose once, and their tests failed as they should.
 
@@ -87,21 +87,23 @@ Editors and above can look through and search the team Drive's photos and videos
 - **Security (Opus Reviewer):** 8 findings in the first round, all closed or deferred by name. The re-check says the security gate passes. Its three new Low gaps were fixed in `4c095f7`, confirmed by tests and the lead's reading, not re-reviewed.
 - **Screen (Sonnet):** no High, 5 Medium and 9 Low. All fixed in `45f789c` except the reading order, which goes down one column and then the next. This was accepted.
 - **Student persona, phone-size screen (Haiku, checked by Sonnet):** 9 of 9 tasks done, 11 taps, never stuck, no real problems.
-- **Browser check (Sonnet, real development build):** phone 390, 320, 1000, 1200 and 1440 px, light and dark. No sideways scroll, no console errors, Lighthouse accessibility 100 for Student and Coach.
+- **Browser check (Sonnet, real development build):** phone 390, 320, 1000, 1200 and 1440 px, light and dark. No sideways scroll, no console errors, Lighthouse accessibility 100 for Student and Coach (measured before the small CSS fix).
   - Two Low layout faults were found and fixed in `7d86c45`: a folder's focus ring cut by 4 px, and a very long folder path spilling out of its chip.
   - The CSS fixes were then confirmed in the running app on phone and desktop sizes, light and dark.
 - **Not checked:** a real phone, a screen reader, "Show more media" with real data (the test folder is too small) and a refused "Check now".
 
 ## Live run on development
-Run on Dec 23 and 24 on `third-bandicoot-18`, with the real Drive test folder. The app's own Drive access stayed read-only.
+Run on Dec 23 and 24 on `third-bandicoot-18`, with the real Drive: the test folder (Test Media), and for the sharing test a stand-in folder. The app's own Drive access stayed read-only.
 
 - First full reading: about 10 seconds, 12 files in 4 folders, all shown, 11 previews ready.
 - The text file renamed to `.jpg` stayed in the library with a plain tile.
-- Every later full reading kept all 12.
+- Every later full reading on Dec 23 kept all 12.
 - The nightly full reading ran by itself at 09:15 UTC on Dec 24 without problems.
 
 ### Drive changes
-The lead made the changes on Dec 24, through the lead's own Drive connection, which the owner gave access to the media drive. All new pictures were made up. The 12 older files stayed in the library through every update.
+The lead made the changes on Dec 24, through the lead's own Drive connection, which the owner gave access to the media drive. All new pictures were made up. The 12 older files stayed in the library through every update for these changes.
+
+The lead's Drive connection may change sharing only on things it created, not on Test Media. So the two sharing rows and the folder switch used a stand-in library, not Test Media itself: one of the lead's own test folders (3 pictures, one in a subfolder), shared with the app's read-only test account as Viewer. The development folder setting pointed at it for about 8 minutes.
 
 | Change | Expected | Result |
 | --- | --- | --- |
@@ -116,8 +118,9 @@ The lead made the changes on Dec 24, through the lead's own Drive connection, wh
 | Photo put in the trash | Hidden, preview deleted | Passed |
 | Folder put in the trash | The folder and its files are hidden | Passed: its 1 picture hidden, preview deleted |
 | Photo renamed | The new name shows | Passed: new name, same preview |
-| Sharing removed | Everything is hidden, and the screen says the team Drive can't be opened | TO FILL |
-| Sharing given back | Everything comes back, with previews | TO FILL |
+| Library pointed at another folder, then back (stand-in) | Only that folder's files show, and Test Media's come back afterwards | Passed: one update showed only the stand-in's 3 pictures; Test Media's 20 files were hidden, and the 2 old preview links checked no longer opened. After the setting was restored, one update brought back all 20 files with 19 previews (the text file named `.jpg` has none, as before). The stand-in folder then went into the trash |
+| Sharing removed (stand-in) | Everything is hidden, and the screen says the team Drive can't be opened | Passed: the next update, started by the lead 12 seconds after access ended, hid all 3 pictures, and all 3 preview links answered "not found". On the real screen, phone and desktop, a Student read "The team Drive can't be opened. Venom Media can't get into it right now. Contact a Coach." and a Coach read "Check that Venom Media can still view it in Google Drive, then choose Check now. If that doesn't help, ask the person who set up Venom Media." No old pictures, file names or folder names showed, and there were no console errors |
+| Sharing given back as Viewer (stand-in) | Everything comes back, with previews | Passed: the next update brought all 3 pictures back with previews within seconds, and an open page filled by itself without a reload |
 | Old preview links of a trashed photo and a moved-out photo | They no longer open | Passed: both answer "not found" (404) |
 
 The single-file changes and the folder changes were each picked up by one update started by the lead, done about 30 seconds after the last change.
@@ -128,6 +131,7 @@ The single-file changes and the folder changes were each picked up by one update
 - The 24-hour clock does not start when Google answers with success but nonsense.
 - After a crash the screen can say it is updating for up to 25 minutes.
 - A preview left behind by a crash between storing and saving stays until the M7 cleanup.
+- The time next to "Team Shared Drive" is the last successful update. It stays visible while the Drive can't be opened.
 - Choosing a folder shows only the files directly in it. Subfolders have their own entry.
 - Tapping a picture does nothing until M6.
 - The visible "Removed from Drive" note for Reviewers comes with the review screens in M7. The server check for it is built and tested now. That check also answers yes while the whole library is taken down, so the M7 wording must allow for that.
@@ -137,7 +141,7 @@ The single-file changes and the folder changes were each picked up by one update
 ## Production checks after deploy
 - Dry run first from a clean `wt-release` equal to origin/main, per `docs/REPOSITORY.md` “Production releases”.
 - Confirm `driveFiles`, `driveFolders`, `driveIndexState` and their indexes were added and none were removed.
-- Confirm there are 28 functions more than before the deploy, and M5a removed none.
+- Confirm there are 28 functions more than before the deploy, and M5a removed none (830 if production still has 802).
 - Confirm there are 18 scheduled jobs.
 - Confirm no `MEDIA_DRIVE_*` env names exist on production.
 - After 10 minutes, confirm `update media drive index` has no failed runs. Check `rebuild media drive index` after its first 09:15 UTC run.
