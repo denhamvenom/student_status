@@ -22,7 +22,7 @@ import type { ComposeIncoming } from "./incoming";
 import { createLeaving } from "./leaving";
 import { LeaveGuard } from "./LeaveGuard";
 import { MediaPart } from "./MediaPart";
-import { templateWords, type CaptionTemplate, type PostContent, type PostStatus, type Words } from "./post";
+import { removePlace, templateWords, type CaptionTemplate, type PostContent, type PostStatus, type Words } from "./post";
 import { Preview } from "./Preview";
 import { SendBar } from "./SendBar";
 import { openSentPost } from "./sentPost";
@@ -165,18 +165,24 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLo
   const showSponsor = askedSponsor || words.sponsor !== null || usesField(words, "sponsor.name");
   const facebookText = words.type !== "story" && words.facebook;
   const busy = sending || save.status === "removing";
-  // On a phone it comes after the preview: the last thing on the screen, not halfway.
+  const removeAt = removePlace(opened.stored?.status ?? null, postId !== null, sent);
+  const removePost = <RemovePost returned={status === "changes"} session={session} />;
+  // On a phone the end is after the preview: the last thing on the screen, not halfway.
   const wide = useWide();
-  const removePost = postId && !sent ? <div className="np-remove" inert={busy}><RemovePost returned={status === "changes"} session={session} /></div> : null;
+  const removeEnd = removeAt === "end" ? <div className="np-remove" inert={busy}>{removePost}</div> : null;
+  const showStatus = opened.stored !== null || status !== "draft";
 
   return (
     <div className="np">
       <div className="np-form">
         <div className="np-form-in" inert={busy}>
-          {status !== "draft" || linkToMine ? (
+          {showStatus || linkToMine ? (
             <div className="np-top">
-              {status !== "draft" ? <StatusMark status={status} /> : <span />}
-              {linkToMine ? <Link className="np-link" to="/mine">{copy.myPosts}</Link> : null}
+              {showStatus ? <StatusMark status={status} /> : <span />}
+              <div className="np-top-end">
+                {linkToMine ? <Link className="np-link" to="/mine">{copy.myPosts}</Link> : null}
+                {removeAt === "top" ? removePost : null}
+              </div>
             </div>
           ) : null}
           {sent ? <p className="np-note">{copy.sentNote}</p> : status === "changes" ? <p className="np-note">{copy.changesNote}</p> : null}
@@ -212,7 +218,7 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLo
           <MediaPart files={files} type={words.type} session={session} videos={videos} say={show} />
           <TagsPart words={words} files={files} session={session} say={show} />
           <WherePart words={words} session={session} />
-          {wide ? removePost : null}
+          {wide ? removeEnd : null}
         </div>
         <SendBar
           save={save} sent={sent} block={block} sending={sending} onSend={() => { void session.send(); }} onFix={() => { if (block) goTo(block.place); }}
@@ -220,7 +226,7 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLo
         />
       </div>
       <Preview words={words} files={files} now={now} videos={videos} />
-      {wide ? null : removePost}
+      {wide ? null : removeEnd}
       <LeaveGuard session={session} leaving={leaving} onAddress={onAddress} />
       {region}
     </div>

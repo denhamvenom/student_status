@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { sendBlock, missingRows, counts, previewPieces, tagsOutsideText, valuesFor, type Place } from "./checks";
 import { filesOf, type PostFile } from "./files";
-import { contentOf, editingFor, looksLikeId, plannedOf, replaceField, replaceInBoth, storedContent, templateWords, wordsOf, type PostStatus, type ServerPost, type Words } from "./post";
+import { contentOf, editingFor, looksLikeId, plannedOf, removePlace, replaceField, replaceInBoth, storedContent, templateWords, wordsOf, type PostStatus, type ServerPost, type Words } from "./post";
 import { file, id, kickoff, readyPhoto, readyVideo, videoAsset, words } from "./testing";
 
 // The rules are the M6 contract (decisions 5 to 8) and the brief.
 const NOW = Date.UTC(2027, 0, 1, 18); // January 1, 2027, noon Central
+
+describe("where a post is deleted", () => {
+  it.each([
+    ["a draft that was opened", "draft", true, false, "top"], ["a returned post", "changes", true, false, "top"], ["a sent post", "pending", true, true, null],
+    ["a new post that is not saved yet", null, false, false, null], ["a new post that was saved while it is written, where nothing may move", null, true, false, "end"],
+  ] as const)("%s", (_name, opened, saved, sent, place) => { expect(removePlace(opened, saved, sent)).toBe(place); });
+});
 
 describe("what is saved", () => {
   const written = words({ caption: "Hello", facebookCaption: "Hello, Facebook", captionTemplateId: id("t"), tags: [{ orgId: id("o"), name: "Org", inPhoto: true }] });

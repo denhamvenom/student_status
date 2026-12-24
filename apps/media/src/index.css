@@ -514,6 +514,7 @@ body:has(.selbar) .fab { display: none; }
 .np-form-in > .np-top + .np-note { margin-top: -12px; }
 .np-closed .np-note { margin-top: 12px; }
 .np-note { max-width: 60ch; padding: 12px; border: 1px solid var(--line2); border-radius: var(--r); font-size: 13px; }
+.np-top-end { display: flex; align-items: center; gap: 16px; }
 .np-link { display: inline-flex; align-items: center; min-height: 32px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 13px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
 .np-own { align-self: flex-start; margin-top: -16px; }
 .np-types { align-self: flex-start; }
@@ -703,6 +704,8 @@ dialog.modal:has(.np-pick) { width: min(960px, calc(100% - 32px)); }
   .np-mentions .np-options { max-height: 196px; }
   .np-pick-bar { margin: 16px -16px -16px; padding: 12px 16px; }
   .np-pick-bar .primary { flex: 1; }
+  .np-pick-bar:has(.gt-pick-error) { flex-wrap: wrap; }
+  .np-pick-bar .gt-pick-error { flex: 1 0 100%; }
   .np-tall { max-height: 520px; }
   /* Above the tab bar, always in reach. The page scrolls far enough that it never hides anything. */
   .content:has(.np-bar) { padding-bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 150px); }

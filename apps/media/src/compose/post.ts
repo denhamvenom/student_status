@@ -150,5 +150,14 @@ export function editingFor(status: PostStatus): Editing {
   }
 }
 
+/**
+ * Where the button that deletes a post stands. `opened` is its status when the screen opened, null for a new post. A new one keeps the button at the
+ * end, also after it saved itself, because nothing may move while somebody types.
+ */
+export function removePlace(opened: PostStatus | null, saved: boolean, sent: boolean): "top" | "end" | null {
+  if (!saved || sent) return null;
+  return opened === null ? "end" : "top";
+}
+
 /** Ids are lowercase letters and numbers of about this length. Anything else in an address is no post, and the server is not asked. */
 export const looksLikeId = (text: string) => /^[a-z0-9]{25,40}$/.test(text);
