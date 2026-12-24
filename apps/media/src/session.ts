@@ -80,6 +80,7 @@ export async function signOutUnasked({ goHome, restart, ...steps }: Omit<SignOut
     try { await goHome(); } finally { signingOut = false; }
   };
   const restartUnasked = () => {
+    signingOut = true;
     clearTimeout(stillHere);
     stillHere = setTimeout(() => { signingOut = false; }, STILL_HERE_MS);
     restart();

@@ -6,7 +6,7 @@ import { settled, words } from "./compose/testing";
 import { leavingGraphic } from "./graphicEditor/LeaveQuestion";
 import type { Work } from "./graphicEditor/model";
 import { createSession as createGraphic } from "./graphicEditor/session";
-import { SIGN_OUT_TIMEOUT_MS, signOutUnasked } from "./session";
+import { isSigningOut, SIGN_OUT_TIMEOUT_MS, signOutUnasked } from "./session";
 
 // Signing out with something unsaved, on both screens that ask. The router, the guards and the sessions are the real ones.
 
@@ -89,4 +89,23 @@ describe.each([["New post", newPost], ["the graphic editor", graphicEditor]])("s
     await vi.runAllTimersAsync();
     expect(guard.holdsPage()).toBe(true);
   });
+});
+
+it("starts each forced reload silent when a second tap outlasts the first one's two seconds", async () => {
+  vi.useFakeTimers();
+  try {
+    const silentAtRestart: boolean[] = [];
+    const forced = { signOut: never, clearKey: vi.fn(), clearTokens: vi.fn(), goHome: vi.fn(), restart: () => { silentAtRestart.push(isSigningOut()); } };
+    void signOutUnasked(forced);
+    await vi.advanceTimersByTimeAsync(3000);
+    void signOutUnasked(forced); // while the first is still waiting, so it cannot stop the first one's two seconds
+    await vi.advanceTimersByTimeAsync(SIGN_OUT_TIMEOUT_MS);
+    expect(silentAtRestart).toEqual([true, true]);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(isSigningOut()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(isSigningOut()).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });
