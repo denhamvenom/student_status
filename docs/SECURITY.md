@@ -82,7 +82,7 @@ The privacy and authorization rules live in CLAUDE.md ("Privacy and authorizatio
 - Rehearsal and seed files (`bootstrap.ts`, `developerScenarios.ts`, `developmentRehearsal.ts`, `consentRehearsal.ts`, `consentPdfRehearsal.ts`, `reviewerRehearsal.ts`, `syntheticRehearsalCleanup.ts`) each check `CONVEX_CLOUD_URL` against the dev URL; cleanup also needs its own `SYNTHETIC_REHEARSAL_CLEANUP_*` pair.
 
 ## Guard hook
-The parallel-work guard is a safety net, not authority. Production, main merges and deploys still need the owner's OK each time. Behaviour and gaps: [PARALLEL_WORK_GUARD.md](PARALLEL_WORK_GUARD.md).
+The parallel-work guard is a safety net, not authority. Production, deploys and main merges outside the [merge rule](../CLAUDE.md#roles-and-standing-oks) still need the owner's OK each time. Behaviour and gaps: [PARALLEL_WORK_GUARD.md](PARALLEL_WORK_GUARD.md).
 
 ## Paths
 [SENSITIVE_PATHS.md](SENSITIVE_PATHS.md)
