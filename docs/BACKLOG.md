@@ -7,7 +7,7 @@ Read this only when the owner requests backlog work or the current task relates 
 - Recovery: choose an approved budget/plan without relying on historical pricing; include stored PDF files, secure backup/export storage, alerts and seven-day recovery-window proposal separately from five-year retention; prove isolated restore including code/config and pending scheduled work. Manual launch snapshots do not close this gap.
 - Security/operations: verify production config/ownership/least privilege and branch protection/build settings. Measure actual load/I/O, PDF/draft storage and billing before cost promises; abandoned draft cleanup needs reference-safe design and approval.
 - **Confirmed October 22 by owner — Zeffy schedule:** an automatic run completed successfully without pressing Run now. The scheduled-execution evidence gap is closed by owner confirmation; no additional credit or inspection was performed in this documentation update. Existing 7 AM/7 PM America/Chicago schedule remains unchanged.
-- **Deferred October 22 by owner — production signing:** the owner is not ready for real PDF signing. Do not enable it; resume only on explicit instruction. This decision does not assert or change the current deployment flag and does not reopen approved PDF wording.
+- **Deferred October 22 by owner — production signing:** the owner is not ready for real PDF signing. Do not enable it; resume only on explicit instruction. This decision does not assert or change the current deployment flag and does not reopen approved PDF wording. Owner, December 24, 2026: before signing is turned on, add a “signed forms to review” row to Coach Home’s Needs you ([DECISIONS.md](DECISIONS.md#coach-home-december-17-2026)).
 - **Confirmed October 22 by owner — parent inbox flow:** the live invitation/email-code sign-in flow from a real inbox completed successfully. That evidence gap is closed by owner confirmation; this documentation update did not send an invitation or perform a sign-in.
 - Production ownership, least privilege, branch protection and main-connected build settings need operational confirmation before relevant changes. A push to main can deploy both websites; local edits do not authorize a push, merge, deployment or data operation.
 - Retention, shared identities, holds, exports and responsible organization/contact policy are in [DECISIONS.md](DECISIONS.md#retention); disposal/backup coverage is not established.
@@ -39,6 +39,11 @@ Accepted deferrals are listed in [KNOWN_GAPS.md](KNOWN_GAPS.md); consult them on
   - Mentor "Required meetings attended" may read "Not counted yet" if `attendanceMeetings` is empty; verify on live data.
   - The Home vs Money balance fix assumes charges missing the outstanding flag; verify on development data.
   - Event Readiness and roster first-load query cost has not been measured.
+- Coach Home suggestions (December 24, 2026; not approved by the owner):
+  - List an event that is under way on Home; worth doing before the first competition.
+  - Show driver details waiting for approval on Home.
+  - Filter Team to students waiting for a FIRST check (belongs with the unfinished `wt-roster-first` work).
+  - Fix the Season page’s sideways scroll on a phone (91 px at 390 px wide; also noted under Testing, October 25).
 - Roster bulk edit and assigning CAD/Leadership from the roster subteam dropdown.
 - Student Home wording: carousel, FIRST registration/Consent & Release jargon, doubled "optional" label on open signups.
 - Owner decision: whether Travel Leads keep adding/removing Mentor invitations on Coach-only required events (current policy allows it).
