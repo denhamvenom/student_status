@@ -12,8 +12,13 @@ For the Convex checks (not the Git rules) it also looks past:
 
 - PowerShell assignments (`$name = ...`, including a typed variable).
 - `timeout`, `nice`, `stdbuf`, `setsid` and `env` with their options.
-- Launcher options that take a value, such as `bun --cwd`, `npm --prefix`, `pnpm -C` or `npx --package`. When an option or `env -C` names a folder, that folder is checked. `npm --prefix` and `npx --prefix` still run in the current folder, so both folders are checked.
+- Shell words in front of a command: `if`, `elif`, `while`, `until`, `try`, `catch`, `finally` and `!`.
+- Launcher options that take a value, such as `bun --cwd`, `npm --prefix`, `pnpm -C` or `npx --package`.
 - Arguments that a package-script call passes on to its script (with `npm`, only those after `--`).
+
+It also reads `cmd //c` and `//k` (how Git Bash writes `/c` and `/k`) and commands inside `$( )` in double quotes. Single quotes and an escaped `$` stay plain text.
+
+When a launcher option names a folder, both the current folder and the named one must pass. Some forms, such as `bun --cwd=DIR x`, do not move the command there. `env -C` does move it, so its folder is the one checked.
 
 ## When `convex dev` counts as production
 
@@ -22,11 +27,12 @@ For the Convex checks (not the Git rules) it also looks past:
 - `--prod`.
 - `--deployment` or `--deployment-name` set to `prod`, `production`, a `prod:` value or the production deployment name, `amicable-eel-413`.
 - `--url` containing that name, or `--admin-key` with a production key.
-- `CONVEX_DEPLOYMENT` set to a `prod:` value or that name, or a production key in `CONVEX_DEPLOY_KEY` or `CONVEX_DEPLOYMENT_TOKEN`: set on the command, with `env` or `export`, or with `$env:` earlier in the same command.
-- A file given to `--env-file` whose `CONVEX_DEPLOYMENT` or `CONVEX_DEPLOY_KEY` is production. A file that cannot be read counts as production when its name contains `prod`.
-- When nothing on the command names a target: the same two values in the folder's `.env.local`, then `.env`.
+- `CONVEX_DEPLOYMENT` set to a `prod:` value or that name, or a production key in `CONVEX_DEPLOY_KEY` or `CONVEX_DEPLOYMENT_TOKEN`: set on the command, with `env` or `export`, or with `$env:` earlier in the same command. `unset NAME`, `Remove-Item Env:NAME` and `$env:NAME = $null` clear it again.
+- `convex deployment select` of a production deployment earlier in the same command.
+- A file given to `--env-file` with production in one of those three names. A file that cannot be read counts as production when its name contains `prod`.
+- The folder's `.env.local`, then `.env`, unless the command names a target another way. When only `CONVEX_DEPLOYMENT` is set on the command, a production key in these files still counts.
 
-A production key starts with `prod:` or has no type prefix. In env files the hook looks only at `CONVEX_DEPLOYMENT` and `CONVEX_DEPLOY_KEY`, and it never prints their values.
+A production key starts with `prod:` or has no type prefix. In env files the hook looks only at those three names and never prints their values. The values of `--admin-key` and `--override-auth-password` are shown as `***` in messages.
 
 Option spellings accepted: `--opt=value`, abbreviated long options (`--ha`), bundled short flags (`-fdn`, `-SW`), and `-Mode:Dev`, `-Mode=Dev`, `-M Dev` (also `-Mo`, `-Mod`) or a positional `Dev` for `start.ps1`.
 
@@ -52,7 +58,7 @@ Since November 11, 2026 (owner decision) these Git rewrites ask instead of block
 ## What it does not cover
 
 - Convex: `convex logs`, `function-spec`, `codegen`, `run`, `env`, `import` and other commands besides `deploy` and `dev` are never blocked, with or without `--prod` or a production env file.
-- Convex `deploy` and `dev` that the hook cannot read from the command text: a command, folder, target or key held in a variable or built while the command runs; other wrapper or launch tools; and variables set outside this one tool call (for example in the session's own environment).
+- Convex `deploy` and `dev` that the hook cannot read from the command text: a command, folder, target or key held in a variable or built while the command runs; other wrapper or launch tools; a second command inside a one-line `{ }` block; and variables set outside this one tool call (for example in the session's own environment). The hook reads commands as written and does not work out which branches will run.
 - Wrangler: a real `wrangler deploy` (dry runs are fine).
 - Git: `git pull`, `merge`, `rebase`, `fetch`, `commit`, `push`, `cherry-pick`, `branch -f`/`-D`, `update-ref`, `worktree remove`, `reset --soft|--mixed`. `git fetch` and `git worktree add|list|remove` are allowed on purpose. The shared checkout can still be moved by `git pull` or `git merge` without a prompt.
 - Tools other than Bash and PowerShell. Codex and other tools do not run Claude Code hooks, and PandaCode workers on other runtimes skip it, so the rules apply by hand.
