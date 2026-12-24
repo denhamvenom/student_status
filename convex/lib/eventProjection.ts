@@ -59,7 +59,7 @@ export function familyEvent(event: Doc<"events">): FamilyEvent {
 }
 
 /** Shape of access.mentorEvent (plain Mentors without Travel Lead). */
-const mentorEventValidator = v.object({
+export const mentorEventValidator = v.object({
   _id: v.id("events"), name: v.string(), type: eventFields.type, startsAt: v.number(), endsAt: v.number(), destination: v.string(),
   onsite: v.optional(v.boolean()), locationType: v.union(v.literal("inPerson"), v.literal("virtual")), cancelled: v.boolean(),
   mediaSupportRequested: v.boolean(), enrollmentState: v.union(v.literal("running"), v.literal("failed"), v.literal("complete"), v.literal("cancelled")),

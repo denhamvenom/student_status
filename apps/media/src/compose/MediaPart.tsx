@@ -1,0 +1,278 @@
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { ArrowLeft, ArrowRight, Film, GripVertical, Image as ImageIcon, MoreHorizontal, Plus, Trash2 } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router";
+import { useStore } from "zustand";
+import { chicagoMidnight } from "../../../../shared/chicago-time";
+import { pictureTargetFor } from "../../../../convex/lib/mediaPost";
+import type { PostType } from "../../../../convex/lib/mediaValidators";
+import { dialogs } from "../copy";
+import { Dialog } from "../Dialog";
+import type { DriveChoice } from "../library/choosing";
+import { LibraryBrowser } from "../library/LibraryBrowser";
+import { centralWords } from "../myPosts";
+import { lengthInWords } from "../mediaLibrary";
+import { ScreenBoundary } from "../ScreenBoundary";
+import type { useToasts } from "../Toasts";
+import { useNow } from "../useNow";
+import { compose as copy } from "./copy";
+import { coverOf, coverTimes, dayCountOf, stageOf, wasCropped, type PostFile } from "./files";
+import { maxFiles, plannedOf, type Words } from "./post";
+import type { Removal, Session } from "./session";
+import { useVideo, type VideoAddresses } from "./video";
+
+// The photos and videos of the post: adding them from the team library, where each one is, their order, and a Reel's cover.
+
+const nameOf = (file: PostFile) => file.name || copy.file.unnamed;
+
+function AddDialog({ type, room, onAdd, onClose }: { type: PostType; room: number; onAdd: (chosen: DriveChoice[]) => void; onClose: () => void }) {
+  const [chosen, setChosen] = useState<DriveChoice[]>([]);
+  return (
+    <Dialog title={copy.addTitle} onClose={onClose}>
+      {({ close }) => (
+        <div className="np-pick">
+          <ScreenBoundary message={copy.libraryFailed}>
+            <LibraryBrowser admin={false} accept={type === "reel" ? "videos" : "both"} max={room} chosen={chosen} onChange={setChosen} />
+          </ScreenBoundary>
+          <div className="np-pick-bar">
+            {chosen.length === 0 ? <span id="np-pick-why" className="np-why">{copy.addWaits[type]}</span> : null}
+            <button type="button" className="btn" onClick={close}>{dialogs.cancel}</button>
+            <button type="button" className="btn primary" aria-disabled={chosen.length === 0} aria-describedby={chosen.length === 0 ? "np-pick-why" : undefined} onClick={() => { if (chosen.length > 0) { onAdd(chosen); close(); } }}>{copy.addChosen(chosen.length)}</button>
+          </div>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+/** The "…" menu, over the tile's own picture, so the strip that scrolls sideways never cuts it off. */
+function TileMenu({ name, first, last, onMove, onRemove }: { name: string; first: boolean; last: boolean; onMove: (by: -1 | 1) => void; onRemove: () => void }) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const close = () => { if (menu.current) menu.current.open = false; };
+  useEffect(() => {
+    const away = (event: Event) => { if (menu.current?.open && event.target instanceof Node && !menu.current.contains(event.target)) menu.current.open = false; };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, []);
+  const pick = (run: () => void) => () => { close(); menu.current?.querySelector("summary")?.focus(); run(); };
+  return (
+    <details ref={menu} className="np-tile-menu" onKeyDown={event => { if (event.key === "Escape" && menu.current?.open) { close(); menu.current.querySelector("summary")?.focus(); event.stopPropagation(); } }}>
+      <summary aria-label={copy.file.more(name)} title={copy.file.more(name)}><MoreHorizontal aria-hidden="true" strokeWidth={2} /></summary>
+      <div className="np-tile-pop card">
+        {first ? null : <button type="button" onClick={pick(() => onMove(-1))}><ArrowLeft aria-hidden="true" strokeWidth={1.75} />{copy.file.moveLeft}</button>}
+        {last ? null : <button type="button" onClick={pick(() => onMove(1))}><ArrowRight aria-hidden="true" strokeWidth={1.75} />{copy.file.moveRight}</button>}
+        <button type="button" onClick={onRemove}><Trash2 aria-hidden="true" strokeWidth={1.75} />{copy.file.remove}</button>
+      </div>
+    </details>
+  );
+}
+
+function TilePicture({ file, type }: { file: PostFile; type: PostType }) {
+  const [broken, setBroken] = useState<string | null>(null);
+  const picture = file.pictures[pictureTargetFor(type)];
+  const Icon = file.kind === "video" ? Film : ImageIcon;
+  if (picture && picture.url !== broken) return <img src={picture.url} alt="" draggable={false} onError={() => setBroken(picture.url)} />;
+  return (
+    <>
+      <Icon className="np-tile-icon" aria-hidden="true" strokeWidth={1.5} />
+      {file.kind === "video" && file.asset?.durationMs ? <span className="vdur">{lengthInWords(file.asset.durationMs)}</span> : null}
+    </>
+  );
+}
+
+/** The day a graphic counts its days from. On another day than the post goes out, its count is wrong: that is said, but it holds nothing up. */
+function DayCount({ file, words }: { file: PostFile; words: Words }) {
+  const now = useNow();
+  const count = dayCountOf(file.asset?.countsFrom ?? null, plannedOf(words), words.date);
+  if (!count) return null;
+  const day = centralWords(chicagoMidnight(count.day), now).date;
+  return <span className={count.off ? "np-tile-why" : "np-tile-state"} role="status">{count.off ? copy.file.dayCountOff(day) : copy.file.dayCount(day)}</span>;
+}
+
+type Drag = { key: string; over: number };
+
+function Strip({ files, type, session, onRemove }: { files: readonly PostFile[]; type: PostType; session: Session; onRemove: (file: PostFile) => void }) {
+  const list = useRef<HTMLUListElement>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [said, setSaid] = useState("");
+  /** The handle to give the focus back to: moving a tile takes it away. */
+  const refocus = useRef<string | null>(null);
+  const many = files.length > 1;
+  const words = useStore(session.store, state => state.words);
+
+  useEffect(() => {
+    if (!refocus.current) return;
+    list.current?.querySelector<HTMLElement>(`[data-key="${refocus.current}"] .np-grip`)?.focus();
+    refocus.current = null;
+  }, [files]);
+
+  function move(file: PostFile, to: number) {
+    const target = Math.min(Math.max(to, 0), files.length - 1);
+    if (files.indexOf(file) === target) return;
+    session.moveFile(file.key, target);
+    setSaid(copy.file.moved(nameOf(file), target + 1, files.length));
+  }
+
+  function onKey(event: KeyboardEvent, file: PostFile, at: number) {
+    const by = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : 0;
+    if (by === 0) return;
+    event.preventDefault();
+    refocus.current = file.key;
+    move(file, at + by);
+  }
+
+  /** The place of the tile nearest to the pointer. */
+  function placeAt(x: number, y: number): number {
+    const distances = [...(list.current?.children ?? [])].map(tile => { const { left, right, top, bottom } = tile.getBoundingClientRect(); return Math.hypot((left + right) / 2 - x, (top + bottom) / 2 - y); });
+    return distances.indexOf(Math.min(...distances));
+  }
+  function onPointerMove(event: PointerEvent) {
+    if (!drag) return;
+    const strip = list.current;
+    if (strip) {
+      // Near an end of the strip, it comes along.
+      const { left, right } = strip.getBoundingClientRect();
+      if (event.clientX < left + 40) strip.scrollLeft -= 12;
+      else if (event.clientX > right - 40) strip.scrollLeft += 12;
+    }
+    const over = placeAt(event.clientX, event.clientY);
+    if (over !== drag.over) setDrag({ ...drag, over });
+  }
+
+  const from = drag ? files.findIndex(file => file.key === drag.key) : -1;
+  const mark = (at: number) => (!drag || at !== drag.over || at === from ? "" : at < from ? " np-drop-before" : " np-drop-after");
+  return (
+    <>
+      <ul ref={list} className="np-tiles" aria-label={copy.mediaList}>
+        {files.map((file, at) => {
+          const stage = stageOf(file, type), name = nameOf(file);
+          return (
+            <li key={file.key} data-key={file.key} className={`np-tile${stage.at === "failed" ? " np-tile-failed" : ""}${drag?.key === file.key ? " np-dragging" : ""}${mark(at)}`}>
+              <div className={stage.at === "ready" || stage.at === "failed" ? "np-tile-pic" : "np-tile-pic np-busy"}><TilePicture file={file} type={type} /></div>
+              <div className="np-tile-tools">
+                {many ? (
+                  <button
+                    type="button" className="np-grip" aria-label={copy.file.reorder(name, at + 1, files.length)} title={name} onKeyDown={event => onKey(event, file, at)}
+                    onPointerDown={event => { if (event.button === 0) { event.currentTarget.setPointerCapture(event.pointerId); setDrag({ key: file.key, over: at }); } }}
+                    onPointerMove={onPointerMove} onPointerCancel={() => setDrag(null)}
+                    onPointerUp={() => { if (drag) move(file, drag.over); setDrag(null); }}
+                  ><GripVertical aria-hidden="true" strokeWidth={1.75} /></button>
+                ) : null}
+                {many
+                  ? <TileMenu name={name} first={at === 0} last={at === files.length - 1} onMove={by => move(file, at + by)} onRemove={() => onRemove(file)} />
+                  : <><span className="np-tile-name">{name}</span><button type="button" className="np-tile-remove" aria-label={copy.file.removeNamed(name)} title={copy.file.removeNamed(name)} onClick={() => onRemove(file)}><Trash2 aria-hidden="true" strokeWidth={1.75} /></button></>}
+              </div>
+              {many ? <span className="np-tile-name">{name}</span> : null}
+              <DayCount file={file} words={words} />
+              {stage.at === "failed" ? (
+                <>
+                  <span className="np-tile-why">{stage.message}</span>
+                  <span className="np-tile-fix">
+                    {stage.again
+                      ? <button type="button" className="btn sm" aria-label={copy.file.tryAgainNamed(name)} onClick={() => session.retryFile(file.key)}>{copy.file.tryAgain}</button>
+                      : <button type="button" className="btn sm" aria-label={copy.file.removeNamed(name)} onClick={() => onRemove(file)}>{copy.file.remove}</button>}
+                  </span>
+                </>
+              ) : (
+                <span className="np-tile-state">{stage.at === "adding" ? copy.file.adding : stage.at === "preparing" ? copy.file.preparing : wasCropped(file.asset, file.pictures[pictureTargetFor(type)]) ? copy.file.cropped : ""}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="sr" role="status">{said}</p>
+      {/* The progress of all files in one line, so each step is not read out by itself. */}
+      <p className="sr" role="status">{files.some(file => ["adding", "preparing"].includes(stageOf(file, type).at)) ? copy.block.adding : ""}</p>
+    </>
+  );
+}
+
+/** Three frames of the video itself, played by the browser and stopped there. Nothing reads their pixels. */
+function CoverPicker({ file, videos, onPick }: { file: PostFile; videos: VideoAddresses; onPick: (at: number) => void }) {
+  const [measured, setMeasured] = useState<number | null>(null);
+  const video = useVideo(videos, file.assetId!);
+  const duration = file.asset?.durationMs ?? measured;
+  const chosen = coverOf(file);
+  if (video.status === "failed") return <div className="np-quiet np-cover-off"><span>{copy.videoOff}</span><button type="button" className="btn sm" onClick={video.tryAgain}>{copy.file.tryAgain}</button></div>;
+  return (
+    <div className="np-cover" role="group" aria-labelledby="np-cover-label">
+      <span id="np-cover-label" className="lbl">{copy.cover}</span>
+      <div className="np-frames">
+        {(duration ? coverTimes(duration) : [0]).map((at, place) => (
+          <button key={place} type="button" className="np-frame" aria-pressed={chosen === at} aria-label={copy.coverChoice(place + 1, lengthInWords(at))} aria-disabled={!duration} onClick={() => { if (duration) onPick(at); }}>
+            {video.status === "ready" ? (
+              // The time in the address makes a phone show that frame before anything is played.
+              <video
+                src={`${video.url}#t=${(at / 1000).toFixed(2)}`} muted playsInline preload="metadata" tabIndex={-1} aria-hidden="true" onError={video.onError}
+                onLoadedMetadata={event => { const { duration: seconds } = event.currentTarget; if (Number.isFinite(seconds)) setMeasured(Math.floor(seconds * 1000)); }}
+              />
+            ) : null}
+            <span className="vdur">{lengthInWords(at)}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type Say = ReturnType<typeof useToasts>["show"];
+type Props = { files: readonly PostFile[]; type: PostType; session: Session; videos: VideoAddresses; say: Say };
+
+export function MediaPart({ files, type, session, videos, say }: Props) {
+  const navigate = useNavigate();
+  const [adding, setAdding] = useState(false);
+  /** A new object for every press of Make a graphic, once what is written is saved. */
+  const [toGraphic, setToGraphic] = useState<object | null>(null);
+  const gone = useRef<object | null>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const single = maxFiles(type) === 1;
+  const room = maxFiles(type) - (single ? 0 : files.length);
+  const reel = type === "reel" ? files.at(0) : undefined;
+
+  function add(chosen: DriveChoice[]) {
+    const left = session.addDrive(chosen);
+    if (left > 0) say(copy.didNotFit[type](left));
+  }
+  function offerUndo(removal: Removal) {
+    say(copy.file.removed(nameOf(removal.file)), "ok", {
+      label: dialogs.undo,
+      run() {
+        const { back, madeRoom } = removal.undo();
+        // While the post is being sent nothing changes, so the way back stays.
+        if (!back) offerUndo(removal);
+        else if (madeRoom) offerUndo(madeRoom);
+      },
+    });
+  }
+  function remove(file: PostFile) {
+    const removal = session.removeFile(file.key);
+    if (removal) offerUndo(removal);
+    addButton.current?.focus({ preventScroll: true });
+  }
+  /** The next worker's screen gives the graphic back to this post, so what is written goes there first. */
+  async function makeGraphic() {
+    await session.flush();
+    setToGraphic({});
+  }
+  const { postId } = useStore(session.store);
+  const [params] = useSearchParams();
+  // A draft that was just made gets its address first, so Back returns to it and not to an empty post.
+  const hasAddress = params.get("post") === postId;
+  useEffect(() => {
+    if (toGraphic === gone.current || !hasAddress) return;
+    gone.current = toGraphic;
+    void navigate(`/templates?tab=graphic${postId ? `&post=${postId}` : ""}`);
+  }, [toGraphic, hasAddress, postId, navigate]);
+
+  return (
+    <section id="np-media" className="np-part">
+      <h2 className="np-head">{copy.media}</h2>
+      {files.length > 0 ? <Strip files={files} type={type} session={session} onRemove={remove} /> : null}
+      <div className="row">
+        {room > 0 ? <button ref={addButton} type="button" className="btn" data-fix aria-label={single && files.length > 0 ? undefined : copy.addTitle} onClick={() => setAdding(true)}><Plus aria-hidden="true" strokeWidth={1.75} />{single && files.length > 0 ? copy.replace : copy.add}</button> : null}
+        {type !== "reel" && room > 0 ? <button type="button" className="btn" onClick={() => { void makeGraphic(); }}>{copy.makeGraphic}</button> : null}
+      </div>
+      {reel?.kind === "video" && reel.assetId && stageOf(reel, type).at === "ready" ? <CoverPicker key={reel.key} file={reel} videos={videos} onPick={at => session.setCover(reel.key, at)} /> : null}
+      {adding ? <AddDialog type={type} room={room} onAdd={add} onClose={() => setAdding(false)} /> : null}
+    </section>
+  );
+}

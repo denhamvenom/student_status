@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { captionProblem, directorySearchText, fieldToken, formatHashtags, isNumericId, isTeamNumber, normalizeInstagramHandle, parseHashtags, splitCaption, verifiedTagTarget, searchTerms, nameKey, tidyName, countHashtags, captionLengthWithHashtags, hasHiddenCaptionCharacters, hasHiddenNameCharacters, hasVisibleText } from "./mediaFields";
+import { captionProblem, directorySearchText, fieldToken, formatHashtags, isNumericId, isTeamNumber, normalizeInstagramHandle, parseHashtags, splitCaption, verifiedTagTarget, searchTerms, nameKey, tidyName, countHashtags, captionLengthWithHashtags, hasHiddenCaptionCharacters, hasHiddenNameCharacters, hasVisibleText, visibleText } from "./mediaFields";
 
 describe("splitCaption", () => {
   it("splits plain text and known fields, in order", () => {
@@ -107,6 +107,56 @@ describe("hidden characters in captions", () => {
   });
   it.each([["woman technologist", "\u{1F469}\u200D\u{1F4BB}"], ["rainbow flag", "\u{1F3F3}\uFE0F\u200D\u{1F308}"], ["a joiner in a script that needs it", "\u0915\u094D\u200D\u0937"]])("accepts a caption with %s, which is built with a zero-width joiner", (_label, text) => {
     expect(captionProblem(`Go Venom ${text}`, { allowEmpty: false })).toBeNull();
+  });
+});
+
+describe("runs of the invisible characters that real writing uses one at a time", () => {
+  const kept = ["\u200c", "\u200d", "\ufe0e", "\ufe0f"];
+  it.each(kept.flatMap(first => kept.map(second => [first + second] as const)))("%j is refused in a caption and dropped from a name, unless an emoji is built with it", run => {
+    const emoji = run === "\ufe0f\u200d";
+    expect(captionProblem(`Go${run}Venom`, { allowEmpty: false })).toBe(emoji ? null : "hiddenCharacters");
+    expect(visibleText(`Go${run}Venom`)).toBe(emoji ? `Go${run}Venom` : "GoVenom");
+  });
+  it("refuses a third one after the pair an emoji is built with", () => {
+    for (const run of ["\ufe0f\u200d\u200d", "\ufe0f\u200d\ufe0f\u200d"]) {
+      expect(captionProblem(`Go${run}Venom`, { allowEmpty: false })).toBe("hiddenCharacters");
+      expect(visibleText(`Go${run}Venom`)).toBe("GoVenom");
+    }
+  });
+});
+
+describe("invisible characters that spell or pad something nobody sees", () => {
+  const tags = (text: string) => Array.from(text, letter => String.fromCodePoint(0xe0000 + letter.charCodeAt(0))).join("");
+  const flag = (region: string) => `\u{1F3F4}${tags(region)}\u{E007F}`;
+  it.each([
+    ["Unicode tag letters", tags("hidden")], ["the Hangul filler", "\u3164"], ["the half-width Hangul filler", "\uffa0"], ["a Hangul choseong filler", "\u115f"], ["a Hangul jungseong filler", "\u1160"],
+    ["the combining grapheme joiner", "\u034f"], ["the Mongolian vowel separator", "\u180e"], ["a musical format character", "\u{1d173}"], ["an annotation mark", "\ufff9"],
+  ])("refuses %s in a caption, takes it out of a name, and does not count it as text", (_name, hidden) => {
+    expect(captionProblem(`Go${hidden} Venom`, { allowEmpty: false })).toBe("hiddenCharacters");
+    expect(visibleText(`Go${hidden} Venom`)).toBe("Go Venom");
+    expect(captionProblem(hidden, { allowEmpty: false })).toBe("empty");
+  });
+  it("takes a soft hyphen out of a name, and does not count it as text", () => {
+    expect(visibleText("Go\u00ad Venom")).toBe("Go Venom");
+    expect(hasVisibleText("\u00ad")).toBe(false);
+  });
+  it.each([["England", flag("gbeng")], ["Scotland", flag("gbsct")], ["Wales", flag("gbwls")], ["a red heart", "\u2764\ufe0f"], ["a keycap", "8\ufe0f\u20e3"], ["the woman technologist", "\u{1F469}\u200D\u{1F4BB}"],
+    ["the rainbow flag", "\u{1F3F3}\ufe0f\u200d\u{1F308}"], ["a heart as text", "\u2764\ufe0e"], ["two hearts in a row", "\u2764\ufe0f\u2764\ufe0f"], ["a waving hand with a skin tone", "\u{1F44B}\u{1F3FD}"],
+    ["a detective with a skin tone", "\u{1F575}\u{1F3FD}\u200d\u2640\ufe0f"]])("keeps %s", (_name, emoji) => {
+    expect(captionProblem(`Go ${emoji}`, { allowEmpty: false })).toBeNull();
+    expect(captionProblem(emoji, { allowEmpty: false })).toBeNull();
+    expect(visibleText(`Go ${emoji}`)).toBe(`Go ${emoji}`);
+  });
+  it.each([["a flag of no place, spelling something", flag("secret")], ["a flag with more after it", `${flag("gbeng")}${tags("x")}`], ["a flag without its end", `\u{1F3F4}${tags("gbeng")}`], ["the letters without the flag", `${tags("gbeng")}\u{E007F}`]])("refuses %s", (_name, text) => {
+    expect(captionProblem(`Go ${text}`, { allowEmpty: false })).toBe("hiddenCharacters");
+  });
+  // A variation selector shows nothing, and there are 256 of them: a run of them after a word can hold a message.
+  it.each([
+    ["a run of selectors", "\ufe00\ufe05\u{E0101}\u{E01EF}"], ["the emoji selector twice", "\ufe0f\ufe0f"], ["a run of the two allowed selectors", "\ufe0e\ufe0f\ufe0f\ufe0e"],
+    ["one supplementary selector", "\u{E0100}"], ["one selector that emoji do not use", "\ufe00"], ["a Mongolian selector", "\u180b"], ["selectors with something hidden between them", "\ufe0f\u200b\ufe0f"],
+  ])("refuses %s after a word, and takes it out of a name", (_name, selectors) => {
+    expect(captionProblem(`Go Venom${selectors}`, { allowEmpty: false })).toBe("hiddenCharacters");
+    expect(visibleText(`Go Venom${selectors}!`)).toBe("Go Venom!");
   });
 });
 

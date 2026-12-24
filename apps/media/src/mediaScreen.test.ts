@@ -113,7 +113,7 @@ type Args = { text?: string; folderId?: string };
 const mocks = vi.hoisted(() => ({
   role: "editor", status: undefined as unknown, asked: [] as unknown[],
   page: (() => undefined) as (args: unknown) => unknown,
-  refresh: vi.fn(), loadMore: vi.fn(), folders: vi.fn(),
+  refresh: vi.fn(), loadMore: vi.fn(), folders: vi.fn(), navigate: vi.fn(),
 }));
 vi.mock("convex/react", () => {
   const convex = { query: () => mocks.folders() as Promise<unknown> };
@@ -128,7 +128,7 @@ vi.mock("convex/react", () => {
     },
   };
 });
-vi.mock("react-router", () => ({ useOutletContext: () => ({ name: "Alex Example", role: mocks.role }) }));
+vi.mock("react-router", () => ({ useOutletContext: () => ({ name: "Alex Example", role: mocks.role }), useNavigate: () => mocks.navigate }));
 
 type Health = Partial<{ updating: boolean; failed: boolean; folderUnavailable: boolean }>;
 const ready = (health: Health = {}, updatedAt = 1_000): LibraryStatus => ({ state: "ready", updatedAt, updating: false, failed: false, folderUnavailable: false, ...health });
@@ -154,6 +154,9 @@ const said = () => find(node => node.getAttribute("role") === "status" && node.g
 const names = () => byClass("mtile").map(tile => find(node => node.nodeName === "STRONG", tile)[0].textContent).sort();
 const headings = () => find(node => node.nodeName === "H2").map(node => node.textContent);
 const note = () => byClass("empty-note")[0]?.textContent;
+const pick = (name: string) => byClass("mtile-pick").find(node => find(child => child.nodeName === "STRONG", node)[0].textContent === name) as Node_;
+const picked = () => byClass("mtile-pick").filter(node => node.getAttribute("aria-pressed") === "true").map(node => find(child => child.nodeName === "STRONG", node)[0].textContent).sort();
+const bar = () => byClass("selbar")[0];
 
 /** Draws the screen, again after the stand-ins change, and lets effects and the folder read finish. */
 async function show() { await act(async () => { root.render(createElement(Media)); }); }
@@ -171,6 +174,7 @@ beforeEach(() => {
   mocks.page = () => all("a", "b");
   mocks.refresh.mockReset().mockResolvedValue(null);
   mocks.loadMore.mockReset();
+  mocks.navigate.mockReset();
   mocks.folders.mockReset().mockResolvedValue([kickoff]);
   container = browser.document.body.appendChild(browser.document.createElement("div"));
   root = createRoot(container as unknown as Element);
@@ -379,5 +383,45 @@ describe("a tile", () => {
     mocks.page = () => ({ results: [file("turned", { width: 4000, height: 3000, thumbnail: { url: "https://example.test/turned", width: 300, height: 400 } })], status: "Exhausted" });
     await show();
     expect(byClass("mtile-pic")[0].style.aspectRatio).toBeCloseTo(0.75);
+  });
+});
+
+describe("choosing files", () => {
+  it("keeps the choice through a search, and hands every chosen file to New post", async () => {
+    mocks.page = args => ((args as Args).text ? all("z") : all("a", "b"));
+    await show();
+    expect(bar()).toBeUndefined();
+    await click(pick("a.jpg"));
+    await search("zzz");
+    await click(pick("z.jpg"));
+    await search("");
+    expect(picked()).toEqual(["a.jpg"]);
+    expect(find(node => node.nodeName === "SPAN", bar())[0].textContent).toBe("2 selected");
+    await click(button("Use in post"));
+    expect(mocks.navigate).toHaveBeenCalledWith("/compose", { state: { compose: { driveFiles: [
+      { driveFileId: "a", name: "a.jpg", kind: "image" },
+      { driveFileId: "z", name: "z.jpg", kind: "image" },
+    ] } } });
+  });
+
+  it("takes a file out again, and Clear empties the choice", async () => {
+    await show();
+    await click(pick("a.jpg"));
+    await click(pick("b.jpg"));
+    await click(pick("a.jpg"));
+    expect(picked()).toEqual(["b.jpg"]);
+    await click(button("Clear"));
+    expect(picked()).toEqual([]);
+    expect(bar()).toBeUndefined();
+  });
+
+  it("stops at 10, and says why on the files left over", async () => {
+    const ids = Array.from({ length: 11 }, (_, index) => `f${index}`);
+    mocks.page = () => all(...ids);
+    await show();
+    for (const id of ids) await click(pick(`${id}.jpg`));
+    expect(picked()).toHaveLength(10);
+    expect(pick("f10.jpg").getAttribute("aria-disabled")).toBe("true");
+    expect(find(node => node.getAttribute("class") === "mtile-why").map(node => node.textContent)).toEqual(["Limit of 10 reached"]);
   });
 });

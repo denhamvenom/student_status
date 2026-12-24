@@ -1,7 +1,7 @@
 import { ConvexError } from "convex/values";
 import { CANVAS_JPEG_MAX_BYTES } from "./mediaSpec";
-import { searchTerms } from "./mediaFields";
-import { cutText, MAX_NAME_LENGTH, uploadMessage, visibleText } from "./mediaUpload";
+import { searchTerms, visibleText } from "./mediaFields";
+import { cutText, MAX_NAME_LENGTH, uploadMessage } from "./mediaUpload";
 import type { MediaAssetErrorCode, MediaVariantTarget } from "./mediaValidators";
 
 // Rules and messages for the team Drive library (IMPLEMENTATION.md 6.2, 6.3, 3.5). Pure: no database, no Drive, no R2.
@@ -163,7 +163,8 @@ export function checkPictureShape(target: ImageTarget, size: { width: number; he
 export type LibraryRefusalCode =
   | "drive_off" | "not_in_library" | "too_many_copies" | "daily_copy_limit"
   | "asset_not_found" | "bad_target" | "bad_dimensions" | "too_many_pictures" | "daily_picture_limit"
-  | "index_off" | "index_busy" | "index_limit";
+  | "index_off" | "index_busy" | "index_limit"
+  | "video_not_found" | "video_not_ready" | "video_preview_off";
 export type LibraryErrorCode = MediaAssetErrorCode | LibraryRefusalCode;
 
 const UNKNOWN_MESSAGE = "The file couldn’t be added. Try again. If it keeps happening, contact a Coach.";
@@ -183,6 +184,9 @@ const MESSAGES: Record<LibraryErrorCode, string> = {
   index_off: "The team Drive isn’t connected to Venom Media yet, so there’s nothing to update. Ask the person who set up Venom Media to connect it.",
   index_busy: "The library is already being updated. New files show up here when it’s done.",
   index_limit: "Check now has been used too many times this hour. Try again in an hour; the library also updates by itself.",
+  video_not_found: "We can’t find that video. Go back to the Media library and choose it again.",
+  video_not_ready: "That video isn’t ready to play. If it’s still being added, wait a few minutes, then try again.",
+  video_preview_off: "The video can’t be played right now. Try again in a few minutes. If it keeps happening, contact a Coach.",
   type_not_allowed: "That kind of file can’t be used. Choose a JPG or PNG photo, or an MP4 or MOV video.",
   too_large: "That file is too big (photos up to 25 MB, videos up to 300 MB). Choose a smaller one, or ask a Coach.",
   size_mismatch: "The file may have changed or moved in Drive while it was being added. Choose it again.",
@@ -218,6 +222,9 @@ export function pictureError(code: LibraryErrorCode): ConvexError<LibraryErrorDa
   const notTheirs = code === "type_not_allowed" || code === "too_large" || code === "bad_header" || code === "metadata_found" || code === "unknown";
   return notTheirs ? new ConvexError({ code, message: PICTURE_MESSAGE }) : libraryError(code);
 }
+
+/** What a finished graphic is called in the library: one clean line. Never empty. */
+export const cleanGraphicName = (raw: string) => cutText(visibleText(raw) || "Graphic", MAX_NAME_LENGTH);
 
 /** The message stored codes turn into: phone-upload wording for a phone upload, Drive wording for everything else. */
 export function assetMessage(source: "drive" | "canvas" | "upload", code: MediaAssetErrorCode): string {

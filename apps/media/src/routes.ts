@@ -25,15 +25,20 @@ export type NewPost = "show" | "quiet" | "hide";
 
 export type RouteInfo = { id: RouteId; path: string; title: string; phoneTitle: string; audience: Audience; newPost: NewPost; editorNewPost?: NewPost };
 
-/** The New post state for one role: Editors have no gold action of their own on the Directory, so it shows New post there. */
-export function newPostFor(route: RouteInfo, role: StaffRole): NewPost {
+/** The New post state for one role and address. Editors have no gold action of their own on the Directory, so it shows New post there. The gallery of graphic templates has none either; an open graphic has. */
+export function newPostFor(route: RouteInfo, role: StaffRole, search = ""): NewPost {
+  if (route.id === "templates") {
+    const params = new URLSearchParams(search);
+    if (params.get("tab") === "graphic" && !params.get("graphic")) return "show";
+  }
   return role === "editor" && route.editorNewPost ? route.editorNewPost : route.newPost;
 }
 
 /** Paths from IMPLEMENTATION.md section 2 (Router). `POST /share` is not a route; only a service worker answers it. */
 export const ROUTES: readonly RouteInfo[] = [
   { id: "calendar", path: "calendar", title: pages.calendar.title, phoneTitle: pages.calendar.title, audience: EVERYONE, newPost: "show" },
-  { id: "mine", path: "mine", title: pages.mine.title, phoneTitle: pages.mine.title, audience: ["editor"], newPost: "show" },
+  // Every role writes posts and finds them again here. Only an Editor has it in the navigation (nav.ts).
+  { id: "mine", path: "mine", title: pages.mine.title, phoneTitle: pages.mine.title, audience: EVERYONE, newPost: "show" },
   { id: "compose", path: "compose", title: pages.compose.title, phoneTitle: pages.compose.title, audience: EVERYONE, newPost: "hide" },
   { id: "composeShared", path: "compose/shared", title: pages.compose.title, phoneTitle: pages.compose.title, audience: EVERYONE, newPost: "hide" },
   { id: "review", path: "review", title: pages.review.title, phoneTitle: pages.review.tab, audience: ["reviewer", "admin"], newPost: "show" },

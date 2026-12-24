@@ -904,7 +904,7 @@ describe("myAssets", () => {
     await asset(f, f.ids.other, { createdAt: 4 });
     const page = await f.clients.editor.query(api.media.library.myAssets, { paginationOpts: { numItems: 10, cursor: null } });
     expect(page.page.map(item => item.createdAt)).toEqual([3, 2, 1]);
-    expect(Object.keys(page.page[2]).sort()).toEqual(["bytes", "createdAt", "durationMs", "height", "id", "kind", "message", "mimeType", "name", "previewUrl", "source", "state", "width"]);
+    expect(Object.keys(page.page[2]).sort()).toEqual(["bytes", "countsFrom", "createdAt", "durationMs", "height", "id", "kind", "message", "mimeType", "name", "previewUrl", "source", "state", "width"]);
     expect(page.page.map(item => item.message)).toEqual([libraryError("location_found").data.message, uploadMessage("location_found"), null]);
     expect(page.page[2].previewUrl).toEqual(expect.any(String));
     expect(page.page.slice(0, 2).map(item => item.previewUrl)).toEqual([null, null]);

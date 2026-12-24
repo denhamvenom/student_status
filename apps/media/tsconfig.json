@@ -7,5 +7,5 @@
     "isolatedModules": true, "noEmit": true, "types": ["vite/client", "node"],
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src", "vite.config.ts", "headers.ts", "headers.test.ts", "pwaBuild.ts", "pwaBuild.test.ts", "pwaAssets.test.ts", "serviceWorker.test.ts", "devSignInGuard.ts", "devSignInGuard.test.ts"]
+  "include": ["src", "scripts", "vite.config.ts", "headers.ts", "headers.test.ts", "pwaBuild.ts", "pwaBuild.test.ts", "pwaAssets.test.ts", "serviceWorker.test.ts", "devSignInGuard.ts", "devSignInGuard.test.ts"]
 }

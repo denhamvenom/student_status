@@ -58,12 +58,13 @@ export const pages = {
   templates: { title: "Templates", nav: "Templates", tab: "Templates" },
   settings: { title: "Settings", nav: "Settings", tab: "Settings" },
 } as const;
+/** The title of New post while it shows a post that was sent before. */
+export const sentPostTitle = "Post";
 
 /** The empty line each screen shows until its feature is built (DESIGN.md section 9.3, "Empty"). */
 export const empty = {
   calendar: "No posts",
   mine: "No posts yet",
-  compose: "New post",
   composeShared: "No media",
   review: "Nothing to review",
   reviewPost: "Post not found",
@@ -112,12 +113,42 @@ export const mediaLibrary = {
   updateFailedAdmin: "The last update didn’t finish, so new files may be missing. It tries again by itself; if this is still here tomorrow, ask the person who set up Venom Media.",
   stillReading: "Still reading the team Drive. More files are on the way.",
   loadFailed: "Media library could not load. Try again. If it keeps happening, contact a Coach.",
+  selected: (count: number) => `${count} selected`,
+  selectionLabel: "Selected files",
+  clear: "Clear",
+  useInPost: "Use in post",
+  openFile: (name: string) => `Open ${name} in Drive (opens in a new tab)`,
+  photosOnly: "Photos only",
+  videosOnly: "Videos only",
+  pngOnly: "PNG only",
+  full: (max: number) => `Limit of ${max} reached`,
+} as const;
+
+/** What each post status is called, everywhere. Typed against the stored statuses where it is shown (postStatus.tsx). */
+export const postStatus = {
+  draft: "Draft",
+  changes: "Needs changes",
+  pending: "In review",
+  approved: "Approved",
+  scheduled: "Scheduled",
+  publishing: "Publishing",
+  published: "Published",
+  partial: "Partly published",
+  failed: "Failed",
+  cancelled: "Canceled",
+} as const;
+
+export const myPosts = {
+  listLabel: "Your posts",
+  edited: (when: string) => `Edited ${when}`,
+  showMore: "Show more posts",
+  sent: "Sent for review",
+  loadFailed: "My posts could not load. Try again. If it keeps happening, contact a Coach.",
 } as const;
 
 /** The one plain line under an empty screen that has somewhere to start, or that is not built yet. */
 export const emptyNote = {
   calendar: "Scheduled posts show here. Start with New post.",
-  compose: "Writing posts isn’t available yet.",
 } as const;
 
 export const settings = {
@@ -165,7 +196,7 @@ export const upload = {
   failed: "The upload failed. Try again. If it keeps happening, contact a Coach.",
 } as const;
 
-/** What each placeholder in a caption template is called on screen. The stored text is never shown (DESIGN.md section 5, "Chip field"). Indexing it by CaptionField fails to compile when a field has no name. */
+/** What each placeholder in a caption template is called on screen. The stored text is never shown (DESIGN.md section 5, "Chip field"). Indexing it by GraphicField fails to compile when a field has no name. */
 export const fieldNames = {
   "event.name": "Event name",
   "event.date": "Event date",
@@ -176,6 +207,7 @@ export const fieldNames = {
   "sponsor.name": "Sponsor name",
   "student.name": "Student name",
   "student.subteam": "Subteam",
+  "event.days": "Days to go",
 } as const;
 
 /** Shared by the dialogs on the Directory and Templates screens. */
@@ -249,6 +281,7 @@ export const directory = {
 } as const;
 
 export const templates = {
+  tabs: { label: "Templates", caption: "Caption templates", graphic: "Graphic templates" },
   listLabel: "Caption templates",
   newTemplate: "New template",
   empty: "No templates",

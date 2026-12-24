@@ -21,7 +21,8 @@ if (!convexUrl) {
 } else {
   captureInstallPrompt();
   registerServiceWorker();
-  const client = new ConvexReactClient(convexUrl);
+  // On a shared device nothing may hold up signing out, so Convex's own "leave this page?" question is off. New post and the graphic editor ask by themselves.
+  const client = new ConvexReactClient(convexUrl, { unsavedChangesWarning: false });
   createRoot(root).render(
     <StrictMode>
       <ConvexAuthProvider client={client} storageNamespace={`media:${convexUrl}`}>

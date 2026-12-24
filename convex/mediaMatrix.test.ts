@@ -27,7 +27,7 @@ const RANK = { signedOut: 0, none: 1, editor: 2, studentEditor: 2, reviewer: 3, 
 type Persona = keyof typeof RANK;
 type MinPersona = Exclude<Persona, "studentEditor">;
 const PERSONAS = Object.keys(RANK) as Persona[];
-type Ids = { target: Id<"appUsers">; student: Id<"students">; session: Id<"uploadSessions">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates">; photo: Id<"mediaAssets">; limited: Id<"appUsers"> };
+type Ids = { target: Id<"appUsers">; student: Id<"students">; session: Id<"uploadSessions">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates">; photo: Id<"mediaAssets">; limited: Id<"appUsers">; video: Id<"mediaAssets">; draft: Id<"posts">; sent: Id<"posts">; graphic: Id<"graphicTemplates">; archivedGraphic: Id<"graphicTemplates"> };
 type Entry = { min: MinPersona; args: (ids: Ids) => Record<string, unknown> };
 
 /** The access refusals a caller can get: viewer() sign-in checks, requireRole and requireMediaRole. Anything else (such as a bad-arguments error) is not a refusal. */
@@ -39,6 +39,9 @@ const REFUSALS = [
 ];
 
 const page = { paginationOpts: { numItems: 5, cursor: null } };
+const layer = { id: 1, name: "Team logo", opacity: 100, hidden: false, locked: false, kind: "logo" as const, version: "white" as const, size: 120, x: 50, y: 90 };
+/** Content that may be saved and, with a video, sent. */
+const reel = (video: Id<"mediaAssets">, caption: string) => ({ type: "reel", caption, facebookCaption: null, items: [{ assetId: video, variantIds: [] }], tags: [], platforms: ["instagram"], eventId: null, sponsorOrgId: null, plannedAt: null, captionTemplateId: null });
 /** Keys are "<module path>:<export name>". Add every new public Media function here with the lowest role allowed to call it. */
 const MATRIX: Record<string, Entry> = {
   "mediaAccess:setMediaRoleForAdult": { min: "coach", args: ids => ({ userId: ids.target, role: "editor", expectedRevision: 0, reason: "Matrix check" }) },
@@ -78,6 +81,23 @@ const MATRIX: Record<string, Entry> = {
   "media/templates:save": { min: "reviewer", args: () => ({ name: "Matrix check", body: "Go Venom", hashtags: [] }) },
   "media/templates:archive": { min: "reviewer", args: ids => ({ templateId: ids.template, expectedRevision: 1 }) },
   "media/templates:restore": { min: "reviewer", args: ids => ({ templateId: ids.archivedTemplate, expectedRevision: 2 }) },
+  // Posts, events and graphics (M6). The posts are the Editor persona's; "own post only" for every persona above it is in the describe below.
+  "media/library:asset": { min: "editor", args: ids => ({ assetId: ids.photo }) },
+  "media/library:videoPreview": { min: "editor", args: ids => ({ assetId: ids.video }) },
+  "media/library:uploadGraphic": { min: "editor", args: ids => ({ versionId: null, name: "Matrix graphic", target: "ig_feed", madeFrom: [ids.photo], countsFrom: null, image: Uint8Array.from(canvasJpeg(1080, 1350)).buffer }) },
+  "media/events:forMedia": { min: "editor", args: () => ({ now: 0 }) },
+  "media/posts:create": { min: "editor", args: ids => ({ content: reel(ids.video, "Matrix check") }) },
+  "media/posts:updateDraft": { min: "editor", args: ids => ({ postId: ids.draft, expectedRevision: 1, content: reel(ids.video, "Matrix check") }) },
+  "media/posts:submit": { min: "editor", args: ids => ({ postId: ids.draft, expectedRevision: 1 }) },
+  "media/posts:resubmit": { min: "editor", args: ids => ({ postId: ids.sent, expectedRevision: 2, content: reel(ids.video, "Matrix check") }) },
+  "media/posts:deleteDraft": { min: "editor", args: ids => ({ postId: ids.draft, expectedRevision: 1 }) },
+  "media/posts:listMine": { min: "editor", args: () => page },
+  "media/posts:get": { min: "editor", args: ids => ({ postId: ids.draft }) },
+  "media/graphicTemplates:list": { min: "editor", args: () => ({}) },
+  "media/graphicTemplates:get": { min: "editor", args: ids => ({ templateId: ids.graphic }) },
+  "media/graphicTemplates:save": { min: "reviewer", args: () => ({ name: "Matrix check", aspect: "1:1", layers: [layer] }) },
+  "media/graphicTemplates:archive": { min: "reviewer", args: ids => ({ templateId: ids.graphic, expectedRevision: 1 }) },
+  "media/graphicTemplates:restore": { min: "reviewer", args: ids => ({ templateId: ids.archivedGraphic, expectedRevision: 2 }) },
 };
 
 // The upload and library functions call R2 and Google once the role check passes, so the whole file runs against the in-memory fakes and with
@@ -152,7 +172,19 @@ async function seed() {
   await fakeR2.putPart(urls[0].url, new Uint8Array(1000));
   // A ready team Drive photo, to save a version of.
   const photo = await t.run(ctx => ctx.db.insert("mediaAssets", { source: "drive", name: "matrix.jpg", mimeType: "image/jpeg", kind: "image", bytes: 10, backend: "convex", state: "ready", createdBy: coach.userId, createdAt: Date.now() }));
-  return { t, clients, ids: { target: target.userId, student: pupilRecord, session: started.sessionId, org, template, archivedOrg, archivedTemplate, photo, limited: editor.userId } };
+  const video = await t.run(ctx => ctx.db.insert("mediaAssets", { source: "drive", name: "matrix.mp4", mimeType: "video/mp4", kind: "video", bytes: 10, backend: "r2", r2Key: "v/matrix", state: "ready", createdBy: coach.userId, createdAt: Date.now() }));
+  const post = (status: "draft" | "pending", revision: number) => t.run(ctx => ctx.db.insert("posts", {
+    authorId: editor.userId, type: "reel", title: "Matrix post", status, caption: "Go Venom", items: [{ assetId: video, variantIds: [] }], tags: [], platforms: ["instagram"], revision, createdAt: Date.now(), updatedAt: Date.now(),
+  }));
+  const draft = await post("draft", 1), sent = await post("pending", 2);
+  const graphicTemplate = (name: string, archived: boolean, revision: number) => t.run(async ctx => {
+    const templateId = await ctx.db.insert("graphicTemplates", { name, nameKey: name.toLowerCase(), aspect: "4:5", archived, revision, updatedBy: coach.userId, updatedAt: Date.now() });
+    const currentVersionId = await ctx.db.insert("graphicTemplateVersions", { templateId, version: 1, layers: [layer], createdBy: coach.userId, createdAt: Date.now() });
+    await ctx.db.patch(templateId, { currentVersionId });
+    return templateId;
+  });
+  const graphic = await graphicTemplate("Matrix graphic", false, 1), archivedGraphic = await graphicTemplate("Matrix archived graphic", true, 2);
+  return { t, clients, ids: { video, draft, sent, graphic, archivedGraphic, target: target.userId, student: pupilRecord, session: started.sessionId, org, template, archivedOrg, archivedTemplate, photo, limited: editor.userId } };
 }
 type Client = Record<"query" | "mutation" | "action", (ref: never, args: never) => Promise<unknown>>;
 const asClient = (client: unknown) => client as Client;
@@ -187,7 +219,7 @@ describe("Media authorization matrix", () => {
 
   it.each(refused)("$key refuses $persona", async ({ key, kind, persona, entry }) => {
     const { t, clients, ids } = await seed();
-    const stored = () => t.run(async ctx => ({ grants: await ctx.db.query("mediaAccess").take(50), limits: await ctx.db.query("mediaPictureLimits").take(50), audits: await ctx.db.query("audit").take(50) }));
+    const stored = () => t.run(async ctx => ({ grants: await ctx.db.query("mediaAccess").take(50), limits: await ctx.db.query("mediaPictureLimits").take(50), posts: await ctx.db.query("posts").take(50), graphics: await ctx.db.query("graphicTemplates").take(50), audits: await ctx.db.query("audit").take(50) }));
     const before = await stored();
     const call = () => asClient(clients[persona])[kind](makeFunctionReference<typeof kind>(key) as never, entry.args(ids) as never);
     // It must be an access refusal. A bad-arguments failure or any other error is not one.
@@ -210,6 +242,17 @@ describe("Media authorization matrix", () => {
     expect((error as ConvexError<{ code: string }>).data).toMatchObject({ code: "session_not_found" });
     expect(await t.run(ctx => ctx.db.get(ids.session))).toEqual(before); // untouched
     expect(fakeR2.log).toHaveLength(logged); // and R2 was not asked anything
+  });
+
+  // A post belongs to its author. A higher role reads it, but gets the answer for a post that does not exist when it tries to change it.
+  const ownPostOnly = ["media/posts:updateDraft", "media/posts:submit", "media/posts:resubmit", "media/posts:deleteDraft"];
+  it.each(ownPostOnly.flatMap(key => others.map(persona => ({ key, persona }))))("$key refuses $persona on the Editor's post", async ({ key, persona }) => {
+    const { t, clients, ids } = await seed();
+    const before = await t.run(ctx => ctx.db.query("posts").take(50));
+    const error = await asClient(clients[persona]).mutation(makeFunctionReference<"mutation">(key) as never, MATRIX[key].args(ids) as never).then(() => null, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(ConvexError);
+    expect((error as ConvexError<string>).data).toBe("We can’t find that post. Go back to My posts and open it again.");
+    expect(await t.run(ctx => ctx.db.query("posts").take(50))).toEqual(before);
   });
 
   // Every function also works at its lowest allowed role (each against a fresh seed, because mutations change it).
