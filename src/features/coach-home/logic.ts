@@ -1,0 +1,329 @@
+import { chicagoDateString, TEAM_TIME_ZONE } from '../../../shared/chicago-time'
+import { cappedLabel, coachHomeCopy } from '@/copy/coach-home-copy'
+import { eventTypeLabel } from '@/lib/event-copy'
+import { ASSISTANT_KEYS_PATH } from '../../../shared/assistant-keys'
+import { formatMoney, formatShortDate, initialsOf } from '../student-home/format'
+import type { ComingUpEvent, CoachSummary, FormsDueEvent, Loadable, PinnedData, TeamMoneyData, VolunteerItem, WhoIsHereData } from './contract'
+
+const copy = coachHomeCopy
+
+/** Where every row and button goes. Only routes that exist in LiveApp. */
+export const links = {
+  joinRequests: '/enroll',
+  /** Join requests has a Bulk Invite tab that holds the account connection requests; ?tab=bulk opens it. */
+  connectionRequests: '/enroll?tab=bulk',
+  withdrawals: '/withdrawals',
+  assistantRequests: ASSISTANT_KEYS_PATH,
+  permissionForms: '/permissions',
+  events: '/events',
+  newEvent: '/events/new',
+  event: (eventId: string) => `/events/${eventId}`,
+  eventTeamCalendar: (eventId: string) => `/events/${eventId}#team-calendar`,
+  eventVolunteers: (eventId: string) => `/events/${eventId}#event-volunteers`,
+  volunteerLists: '/volunteer-lists',
+  newVolunteerList: '/volunteer-lists/new',
+  volunteerList: (jobId: string) => `/volunteer-lists/${jobId}`,
+  attendance: '/attendance',
+  money: '/finances',
+  announcements: '/announcements',
+  season: '/season',
+} as const
+
+// ---------- Dates (every date is shown in the team's time zone) ----------
+
+const DAY_MS = 86_400_000
+const dayOf = (epoch: number) => Date.parse(`${chicagoDateString(epoch)}T00:00:00Z`) / DAY_MS
+const part = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', { timeZone: TEAM_TIME_ZONE, ...options })
+const timeFormat = part({ hour: 'numeric', minute: '2-digit' })
+const weekdayFormat = part({ weekday: 'short' })
+const dayFormat = part({ day: 'numeric' })
+const monthFormat = part({ month: 'short' })
+const hourFormat = part({ hour: 'numeric', hour12: false })
+
+/** Whole Chicago calendar days from `now` to `epoch` (0 = today). */
+export const daysUntil = (epoch: number, now: number) => dayOf(epoch) - dayOf(now)
+
+/** "10:00 AM". */
+export const formatTime = (epoch: number) => timeFormat.format(epoch)
+
+/** "Sat", "19" and "Dec" for the date block of an event row. */
+export const dateBlock = (epoch: number) => ({ weekday: weekdayFormat.format(epoch), day: dayFormat.format(epoch), month: monthFormat.format(epoch) })
+
+/** "May 1" from a "YYYY-MM-DD" date with no time. */
+export function formatPlanDate(isoDate: string) {
+  const [year, month, day] = isoDate.split('-').map(Number)
+  if (!year || !month || !day) return ''
+  return new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' }).format(Date.UTC(year, month - 1, day, 12))
+}
+
+export function dayPart(now: number): 'morning' | 'afternoon' | 'evening' {
+  const hour = Number(hourFormat.format(now)) % 24
+  return hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'
+}
+
+/** "Coach Rivera" from "Alex Rivera" or "Coach Rivera"; just "Coach" when there is no name. */
+export function greetingName(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean)
+  if (/^coach$/i.test(words[0] ?? '')) words.shift()
+  return words.length === 0 ? 'Coach' : `Coach ${words[words.length - 1]}`
+}
+
+export const greetingLine = (now: number, name: string) => copy.greeting(formatShortDate(now), dayPart(now), greetingName(name))
+
+// ---------- Urgency ----------
+
+export type Urgency = 'red' | 'gold' | 'neutral'
+
+/** Red within 7 days, gold 8 to 14 days, neutral beyond. */
+export const urgencyOf = (days: number): Urgency => (days <= 7 ? 'red' : days <= 14 ? 'gold' : 'neutral')
+
+export type ChipTone = 'urgent' | 'warning' | 'success' | 'calm'
+
+/** The red budget: the permission-forms plan for Needs you and the one red chip on Coming up. */
+export type FormsPlan = {
+  /** The single red card: events within 7 days with forms missing, combined when there are two or more. null when none. */
+  urgent: { events: FormsDueEvent[]; missing: number; soonest: FormsDueEvent; days: number } | null
+  /** Events 8 to 14 days away with forms missing, soonest first: one gold row each. */
+  gold: { event: FormsDueEvent; days: number }[]
+  /** The only event whose chip in Coming up is red. */
+  redEventId: string | null
+}
+
+export function formsPlan(events: readonly FormsDueEvent[], now: number): FormsPlan {
+  const blocked = events.filter(event => event.forms.missing > 0).map(event => ({ event, days: daysUntil(event.startsAt, now) })).sort((a, b) => a.event.startsAt - b.event.startsAt)
+  const red = blocked.filter(item => urgencyOf(item.days) === 'red')
+  const gold = blocked.filter(item => urgencyOf(item.days) === 'gold')
+  const urgent = red.length === 0 ? null : { events: red.map(item => item.event), missing: red.reduce((sum, item) => sum + item.event.forms.missing, 0), soonest: red[0].event, days: red[0].days }
+  return { urgent, gold, redEventId: urgent ? urgent.soonest.eventId : null }
+}
+
+// ---------- Needs you ----------
+
+export type NeedsIcon = 'join' | 'withdrawal' | 'connection' | 'assistant' | 'notice' | 'calendar' | 'clock' | 'alert' | 'forms'
+export type NeedsRow = { key: string; icon: NeedsIcon; text: string; to: string; badge: { tone: ChipTone; text: string } | null }
+export type UrgentCard = { badge: string; title: string; fact: string | null; action: string; label: string; to: string }
+
+export function urgentCard(plan: FormsPlan, paused: boolean): UrgentCard | null {
+  const { urgent } = plan
+  if (!urgent) return null
+  const single = urgent.events.length === 1
+  const where = single ? copy.needs.eventWhen(urgent.soonest.name, formatShortDate(urgent.soonest.startsAt)) : copy.needs.eventsThisWeek(urgent.events.length)
+  const title = copy.needs.formsMissing(urgent.missing, where, paused)
+  // The fact line needs one event's totals and a form that is open to sign.
+  const fact = single && !paused ? copy.needs.turnedIn(urgent.soonest.forms.turnedIn, urgent.soonest.forms.total) : null
+  const badge = copy.needs.dayBadge(urgent.days)
+  const action = copy.needs.reviewForms
+  return { badge, title, fact, action, label: copy.needs.urgentLabel(title, badge, fact, action), to: links.permissionForms }
+}
+
+export type NeedsView = { urgent: UrgentCard | null; rows: NeedsRow[]; allClear: boolean }
+
+/** Needs you: the red card, then gold forms rows (first), then one count row per kind that is not zero. */
+export function needsView(summary: CoachSummary, moneyAccountsNeedReview: boolean, now: number): NeedsView {
+  const needs = summary.needsYou
+  const plan = formsPlan(needs.formsDue.events, now)
+  const rows: NeedsRow[] = plan.gold.map(({ event, days }) => ({
+    key: `forms-${event.eventId}`, icon: 'forms' as const, to: links.permissionForms,
+    text: copy.needs.formsMissing(event.forms.missing, copy.needs.eventWhen(event.name, formatShortDate(event.startsAt)), summary.signingPaused),
+    badge: { tone: 'warning' as const, text: copy.needs.dayBadge(days) },
+  }))
+  const count = (key: string, icon: NeedsIcon, value: { count: number; capped: boolean }, text: (count: number, capped: boolean) => string, to: string) => {
+    if (value.count > 0) rows.push({ key, icon, text: text(value.count, value.capped), to, badge: null })
+  }
+  count('join', 'join', needs.joinRequests, copy.needs.join, links.joinRequests)
+  count('withdrawals', 'withdrawal', needs.withdrawalRequests, copy.needs.withdrawals, links.withdrawals)
+  count('connections', 'connection', needs.connectionRequests, copy.needs.connections, links.connectionRequests)
+  count('assistant', 'assistant', needs.assistantRequests, copy.needs.assistant, links.assistantRequests)
+  count('leave', 'notice', needs.wholeTeamLeaveNotices, copy.needs.leaveNotices, links.withdrawals)
+  if (needs.calendarSyncProblems.count > 0) rows.push({ key: 'calendar', icon: 'calendar', text: copy.needs.calendar(needs.calendarSyncProblems.count, needs.calendarSyncProblems.more), to: links.events, badge: null })
+  if (needs.timeclockCalendarStale) rows.push({ key: 'venomtime-calendar', icon: 'clock', text: copy.needs.venomTimeCalendar, to: links.attendance, badge: null })
+  if (moneyAccountsNeedReview) rows.push({ key: 'money', icon: 'alert', text: copy.needs.moneyAccounts, to: links.money, badge: null })
+  const urgent = urgentCard(plan, summary.signingPaused)
+  return { urgent, rows, allClear: urgent === null && rows.length === 0 }
+}
+
+/** Splits "2 join requests to review" into the count ("2", "100+") and the rest, so the count can be bold. null when no count leads. */
+export function splitLead(text: string): { lead: string; rest: string } | null {
+  const match = /^(\d+\+?)( .*)$/.exec(text)
+  return match ? { lead: match[1], rest: match[2] } : null
+}
+
+/** Team money's "failed" state is what puts "Some student money accounts need review" in Needs you. */
+export const moneyNeedsReview = (money: Loadable<TeamMoneyData>) => money !== undefined && !(money instanceof Error) && money.state === 'failed'
+
+// ---------- Coming up ----------
+
+export type EventChip = { key: string; tone: ChipTone; text: string; icon: 'forms' | 'check' | 'seats' | 'rooms' | null }
+export type EventDetails = {
+  meter: { pct: number; label: string } | null
+  chips: EventChip[]
+  volunteers: { text: string; to: string } | null
+}
+export type EventRow = {
+  key: string; to: string; title: string; date: ReturnType<typeof dateBlock>; meta: string; chips: EventChip[]; details: EventDetails | null; detailsLabel: string
+}
+
+/** The forms chip's color follows the window; within 7 days only the soonest blocked event's chip is red and the rest are gold. */
+export function formsChipTone(days: number, eventId: string, plan: FormsPlan): ChipTone {
+  const urgency = urgencyOf(days)
+  if (urgency === 'red') return plan.redEventId === eventId ? 'urgent' : 'warning'
+  return urgency === 'gold' ? 'warning' : 'calm'
+}
+
+export const percent = (filled: number, capacity: number) => (capacity > 0 ? Math.max(0, Math.min(100, Math.round((filled / capacity) * 100))) : 0)
+
+export function eventRow(event: ComingUpEvent, now: number, plan: FormsPlan, paused: boolean): EventRow {
+  const days = daysUntil(event.startsAt, now)
+  const meta = [eventTypeLabel(event.type), formatTime(event.startsAt), event.location, event.repeats ? copy.comingUp.repeats : null].filter((item): item is string => !!item).join(' · ')
+  const chips: EventChip[] = [{ key: 'signed', tone: 'calm', text: copy.comingUp.signedUp(event.signedUp), icon: null }]
+  const missing = event.forms?.missing ?? 0
+  if (event.forms && missing > 0) chips.push({ key: 'forms', tone: formsChipTone(days, event.eventId, plan), text: copy.comingUp.formsChip(missing, paused), icon: 'forms' })
+  let details: EventDetails | null = null
+  if (urgencyOf(days) === 'red') {
+    const meter = event.forms && event.forms.total > 0 && !paused ? { pct: percent(event.forms.turnedIn, event.forms.total), label: copy.comingUp.formsMeter(event.forms.turnedIn, event.forms.total) } : null
+    const extra: EventChip[] = []
+    if (event.transport.state === 'ready') extra.push({ key: 'drivers', tone: 'success', text: copy.comingUp.driversSet, icon: 'check' })
+    if (event.transport.state === 'open') extra.push({ key: 'seats', tone: 'calm', text: copy.comingUp.seatsNeeded(event.transport.seatsNeeded), icon: 'seats' })
+    if (event.rooms === 'notFinal') extra.push({ key: 'rooms', tone: 'calm', text: copy.comingUp.roomsNotFinal, icon: 'rooms' })
+    const volunteers = event.volunteerSlots ? { text: copy.comingUp.volunteerSlots(event.volunteerSlots.filled, event.volunteerSlots.capacity), to: links.eventVolunteers(event.eventId) } : null
+    if (meter || extra.length || volunteers) details = { meter, chips: extra, volunteers }
+  }
+  return { key: event.eventId, to: links.event(event.eventId), title: event.name, date: dateBlock(event.startsAt), meta, chips, details, detailsLabel: copy.comingUp.detailsLabel(event.name) }
+}
+
+// ---------- Volunteer needs ----------
+
+export type VolunteerRow = { key: string; to: string; title: string; nextSlot: string; filled: number; capacity: number; pct: number; label: string; badge: string | null }
+
+export function volunteerRow(item: VolunteerItem, now: number): VolunteerRow {
+  const days = daysUntil(item.nextSlotStartsAt, now)
+  const underHalf = item.capacity > 0 && item.filled * 2 < item.capacity
+  const eventJob = item.kind === 'eventJob' && item.eventId !== null
+  return {
+    key: item.jobId,
+    to: eventJob ? links.eventVolunteers(item.eventId as string) : links.volunteerList(item.jobId),
+    title: item.kind === 'eventJob' && item.eventName ? copy.volunteers.eventJob(item.name, item.eventName) : item.name,
+    nextSlot: copy.volunteers.nextSlot(formatShortDate(item.nextSlotStartsAt)),
+    filled: item.filled, capacity: item.capacity, pct: percent(item.filled, item.capacity), label: copy.volunteers.filled(item.filled, item.capacity),
+    badge: underHalf && days <= 3 ? copy.volunteers.startsIn(days) : null,
+  }
+}
+
+// ---------- Who's here now ----------
+
+/** "Avery P." from "Avery Parker"; a name that is already short stays as it is. */
+export function shortName(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean)
+  if (words.length < 2) return words[0] ?? ''
+  const last = Array.from(words[words.length - 1].replace(/[^\p{L}\p{N}]/gu, ''))[0]
+  return last ? `${words[0]} ${last.toUpperCase()}.` : words[0]
+}
+
+export const HERE_AVATARS = 5
+
+export type HereView = { count: number; truncated: boolean; avatars: { initials: string; name: string }[]; more: number; label: string; firstClockIn: string | null }
+
+export function hereView(data: WhoIsHereData): HereView {
+  const shown = data.students.slice(0, HERE_AVATARS).map(student => shortName(student.displayName))
+  const more = Math.max(0, data.count - shown.length)
+  return {
+    count: data.count, truncated: data.truncated, more,
+    avatars: shown.map(name => ({ name, initials: initialsOf(name) })),
+    label: copy.here.label(data.count, data.truncated, shown, more),
+    firstClockIn: data.firstClockInAt === null ? null : copy.here.firstClockIn(formatTime(data.firstClockInAt)),
+  }
+}
+
+// ---------- Team money and the summary row ----------
+
+export type MoneyView =
+  | { kind: 'loading' } | { kind: 'error' } | { kind: 'updating' } | { kind: 'failed' }
+  | { kind: 'ready'; raised: string | null; travelTeam: string; updated: string | null; due: string }
+
+export function moneyView(data: Loadable<TeamMoneyData>): MoneyView {
+  if (data === undefined) return { kind: 'loading' }
+  if (data instanceof Error) return { kind: 'error' }
+  if (data.state === 'updating') return { kind: 'updating' }
+  if (data.state === 'failed') return { kind: 'failed' }
+  const { finance } = data
+  return {
+    kind: 'ready', raised: finance.raisedCents === null ? null : formatMoney(finance.raisedCents), travelTeam: copy.money.students(data.travelTeamStudents),
+    updated: finance.updatedAt === null ? null : copy.money.updated(formatTime(finance.updatedAt)), due: formatMoney(finance.dueCents),
+  }
+}
+
+export type SummaryCell = { key: 'here' | 'money' | 'slots'; value: string; label: string; to: string }
+
+export function summaryCells(here: Loadable<WhoIsHereData>, money: Loadable<TeamMoneyData>, summary: Loadable<CoachSummary>): SummaryCell[] {
+  const s = copy.summary
+  const shown = <T,>(data: Loadable<T>, read: (loaded: T) => { n: number; capped: boolean }) => {
+    if (data === undefined) return { value: s.loadingValue, n: 0 }
+    if (data instanceof Error) return { value: s.unavailable, n: 0 }
+    const { n, capped } = read(data)
+    return { value: cappedLabel(n, capped), n }
+  }
+  const students = shown(here, data => ({ n: data.count, capped: data.truncated }))
+  const slots = shown(summary, data => ({ n: data.volunteerNeeds.openSlots, capped: data.volunteerNeeds.truncated }))
+  const m = moneyView(money)
+  const moneyValue = m.kind === 'loading' ? s.loadingValue : m.kind === 'updating' ? s.updating : m.kind === 'ready' ? m.due : s.unavailable
+  return [
+    { key: 'here', value: students.value, label: s.clockedIn(students.n), to: links.attendance },
+    { key: 'money', value: moneyValue, label: s.balanceDue, to: links.money },
+    { key: 'slots', value: slots.value, label: s.slotsOpen(slots.n), to: links.volunteerLists },
+  ]
+}
+
+// ---------- Pinned and key dates ----------
+
+export type PinnedRow = { id: string; urgent: boolean; title: string; first: string | null; by: string }
+const firstLine = (body: string) => body.split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? ''
+export const MAX_PINNED_ROWS = 3
+
+/** At most three pinned messages whose Show until has not passed; urgent ones first, then newest. */
+export function pinnedRows(pinned: PinnedData, now: number): PinnedRow[] {
+  return pinned
+    .filter(message => message.showUntil === null || message.showUntil > now)
+    .sort((a, b) => Number(b.urgent) - Number(a.urgent) || b.pinnedAt - a.pinnedAt)
+    .slice(0, MAX_PINNED_ROWS)
+    .map(message => {
+      const line = firstLine(message.body)
+      const title = message.title?.trim()
+      return { id: message.id, urgent: message.urgent, title: title || line, first: title && line ? line : null, by: copy.pinned.by(message.authorName) }
+    })
+}
+
+export type KeyDateRow = { key: string; label: string; title: string; when: string; to: string }
+
+/** Kickoff and the next competition, only when their date is known, still ahead and not already one of the Coming up events. */
+export function keyDateRows(keyDates: CoachSummary['keyDates'], comingUp: readonly ComingUpEvent[], now: number): KeyDateRow[] {
+  const rows: KeyDateRow[] = []
+  const listed = new Set(comingUp.map(event => event.eventId as string))
+  if (keyDates.kickoffAt !== null) {
+    const kickoffAt = keyDates.kickoffAt
+    const days = daysUntil(kickoffAt, now)
+    const sameDay = comingUp.some(event => daysUntil(event.startsAt, kickoffAt) === 0)
+    if (days >= 0 && !sameDay) rows.push({ key: 'kickoff', label: copy.pinned.season, title: copy.pinned.kickoff, when: copy.pinned.keyDateWhen(formatShortDate(kickoffAt), days), to: links.events })
+  }
+  const next = keyDates.nextCompetition
+  if (next && !listed.has(next.eventId)) rows.push({ key: 'competition', label: copy.pinned.nextCompetition, title: next.name, when: copy.pinned.keyDateWhen(formatShortDate(next.startsAt), daysUntil(next.startsAt, now)), to: links.event(next.eventId) })
+  return rows
+}
+
+// ---------- Season reminders ----------
+
+export type ReminderRow = { key: string; icon: 'refresh' | 'calendar'; title: string; detail: string | null; to: string }
+
+export function reminderRows(reminders: CoachSummary['seasonReminders'], kickoffAt: number | null, now: number): ReminderRow[] {
+  const rows: ReminderRow[] = []
+  const r = copy.reminders
+  switch (reminders.attendanceRecalc) {
+    case 'running': rows.push({ key: 'recalc', icon: 'refresh', title: r.running, detail: r.runningDetail, to: links.attendance }); break
+    case 'failed': rows.push({ key: 'recalc', icon: 'refresh', title: r.failed, detail: r.failedDetail(copy.pages.attendance), to: links.attendance }); break
+    case 'uninitialized': rows.push({ key: 'recalc', icon: 'refresh', title: r.recalculate, detail: kickoffAt !== null && daysUntil(kickoffAt, now) >= 0 ? r.before(formatShortDate(kickoffAt)) : null, to: links.attendance }); break
+    case 'complete': break
+  }
+  const plan = reminders.nextSeasonPlan
+  if (plan === null || plan.state === 'cancelled') rows.push({ key: 'plan', icon: 'calendar', title: r.plan, detail: null, to: links.season })
+  else if (plan.state !== 'complete') rows.push({ key: 'plan', icon: 'calendar', title: r.review, detail: plan.targetStartDate ? r.starts(formatPlanDate(plan.targetStartDate)) : null, to: links.season })
+  return rows
+}

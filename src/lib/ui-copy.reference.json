@@ -118,9 +118,9 @@
         "Money"
       ],
       "coach": [
+        "Home",
         "Team",
         "Events",
-        "Readiness",
         "Money"
       ],
       "travelLead": [
@@ -138,7 +138,7 @@
     "home": {
       "student": "Status",
       "parent": "Status",
-      "coach": "Team",
+      "coach": "Home",
       "travelLead": "Team",
       "mentor": "Team report"
     }

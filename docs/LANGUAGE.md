@@ -51,7 +51,7 @@ This file holds the global rules, Roles, Terms and the wordmark. Screen-by-scree
 | Idea | Students & Parents | Staff | Avoid |
 |---|---|---|---|
 | The money section | Money | Money (section); account (one student's money: "Dev Student's account") | Finances, Finance, Student accounts (as a section name) |
-| Landing page after sign-in | Home | Team (Coach, Travel Lead); Profile (Mentor) | Status (as a page name) |
+| Landing page after sign-in | Home | Home (Coach); Team (Travel Lead); Profile (Mentor) | Status (as a page name) |
 | Profile pages | Profile (Student menu); {Student's name}'s profile (Parent menu, one or several students) | Profile (own); student record (a student's staff page) | Profile & health, health profile, Parent health and contact profile, My profile, Student profile |
 | Health section | Health information: Allergies, Medications, Insurance, Physician | Health information | Medical (as a step name), Prescriptions |
 | Event permission form | Permission form; Permission forms (menu) | Permission form; Permission forms (menu) | Forms (menu), field trip form, field trip PDF, consent snapshot/evidence, PDF wording version |

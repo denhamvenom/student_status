@@ -1,0 +1,103 @@
+import type { Id } from '../../../convex/_generated/dataModel'
+import { at } from '../student-home/fixtures'
+import type { CoachSummary, ComingUpEvent, PinnedData, TeamMoneyData, VolunteerItem, WhoIsHereData } from './contract'
+
+/*
+ * Synthetic Coach Home states for the dev preview and for tests. Fictional people, events and money only.
+ * Times are Chicago wall-clock times so each state reads the same on any machine. They match the approved laptop and phone boards.
+ */
+
+export const NOW = at('2026-12-17T15:30')
+export const NAME = 'Casey Rivera'
+
+const eventId = (key: string) => `fixture_event_${key}` as Id<'events'>
+const jobId = (key: string) => `fixture_job_${key}` as Id<'volunteerJobs'>
+const none = { count: 0, capped: false }
+
+export function comingUp(key: string, startsAt: number, overrides: Partial<ComingUpEvent> = {}): ComingUpEvent {
+  return {
+    eventId: eventId(key), name: key, type: 'Team', startsAt, location: null, repeats: false, signedUp: 12, forms: null,
+    transport: { state: 'notApplicable' }, rooms: 'notApplicable', volunteerSlots: null, ...overrides,
+  }
+}
+
+export const openHouse = comingUp('Robotics Open House', at('2026-12-19T10:00'), {
+  type: 'Outreach', location: 'Denham Springs High School gym', signedUp: 22, forms: { missing: 4, turnedIn: 18, total: 22 },
+  transport: { state: 'ready' }, volunteerSlots: { filled: 9, capacity: 14 },
+})
+const teamMeeting = comingUp('Team Meeting', at('2026-12-22T18:00'), { location: 'Robotics room', repeats: true, signedUp: 31 })
+const carWash = comingUp('Winter Car Wash', at('2027-01-02T09:00'), { type: 'Fundraiser', signedUp: 12 })
+const kickoff = comingUp('Kickoff', at('2027-01-09T09:00'), { signedUp: 35 })
+
+const volunteers: VolunteerItem[] = [
+  { kind: 'list', jobId: jobId('greeters'), eventId: null, name: 'Open House greeters', eventName: null, filled: 3, capacity: 4, nextSlotStartsAt: at('2026-12-19T09:30') },
+  { kind: 'list', jobId: jobId('concession'), eventId: null, name: 'Concession stand', eventName: null, filled: 6, capacity: 10, nextSlotStartsAt: at('2026-12-19T09:30') },
+  { kind: 'eventJob', jobId: jobId('snacks'), eventId: eventId('Week 1 Regional'), name: 'Pit snacks', eventName: 'Week 1 Regional', filled: 2, capacity: 8, nextSlotStartsAt: at('2027-03-04T08:00') },
+]
+
+export function summary(overrides: Partial<CoachSummary> = {}, needs: Partial<CoachSummary['needsYou']> = {}): CoachSummary {
+  // The cast keeps this fixture valid while the server's summary shape settles (one money field is being removed).
+  const needsYou = {
+    joinRequests: { count: 2, capped: false }, withdrawalRequests: { count: 1, capped: false }, wholeTeamLeaveNotices: none,
+    connectionRequests: { count: 3, capped: false }, assistantRequests: { count: 1, capped: false },
+    calendarSyncProblems: { count: 0, more: false }, timeclockCalendarStale: false,
+    formsDue: { events: [{ eventId: openHouse.eventId, name: openHouse.name, startsAt: openHouse.startsAt, forms: openHouse.forms! }], more: false },
+    ...needs,
+  } as CoachSummary['needsYou']
+  return {
+    needsYou, comingUp: [openHouse, teamMeeting, carWash, kickoff], signingPaused: false,
+    volunteerNeeds: { items: volunteers, openSlots: 11, truncated: false },
+    keyDates: { kickoffAt: at('2027-01-09T00:00'), nextCompetition: { eventId: eventId('Week 1 Regional'), name: 'Week 1 Regional', startsAt: at('2027-03-04T09:00') } },
+    seasonReminders: { attendanceRecalc: 'uninitialized', nextSeasonPlan: { state: 'reviewing', targetStartDate: '2027-05-01' } },
+    ...overrides,
+  }
+}
+
+export function whoIsHere(count: number, names: string[] = ['Avery P.', 'Jordan K.', 'Maya R.', 'Sam L.', 'Devin T.', 'Riley B.'], truncated = false): WhoIsHereData {
+  return { count, firstClockInAt: count === 0 ? null : at('2026-12-17T15:05'), students: names.slice(0, Math.min(count, 6)).map((displayName, i) => ({ displayName, clockedInAt: at('2026-12-17T15:05') + i * 60_000 })), truncated }
+}
+
+export function teamMoney(overrides: Partial<Extract<TeamMoneyData, { state: 'ready' }>['finance']> = {}): TeamMoneyData {
+  return {
+    state: 'ready', maintenance: null, activeStudents: 38, inactiveStudents: 2, travelTeamStudents: 24,
+    finance: { chargedCents: 900_000, paidCents: 558_000, dueCents: 342_000, travelBalanceCents: 120_000, personalAvailableCents: 60_000, fundraisingAvailableCents: 60_000, raisedCents: 891_500, travelShareCents: 0, transferredInCents: 0, updatedAt: at('2026-12-17T14:14'), ...overrides },
+  }
+}
+
+export const money = {
+  updating: { state: 'updating', maintenance: null, activeStudents: 38, inactiveStudents: 2, travelTeamStudents: 24, finance: null, processed: 12, rebuildRunning: true, canRebuild: false, message: 'Money records are still being prepared. Check back in a few minutes.' } as TeamMoneyData,
+  failed: { state: 'failed', maintenance: null, activeStudents: 38, inactiveStudents: 2, travelTeamStudents: 24, finance: null, processed: 0, rebuildRunning: false, canRebuild: true, message: 'Some student accounts need Coach review before team totals can be shown.' } as TeamMoneyData,
+}
+
+export const pinned: PinnedData = [
+  { id: 'fixture_pin_parking' as PinnedData[number]['id'], title: 'Open House parking change', body: 'Park in the north lot; the gym lot is closed.', authorName: 'Coach Rivera', authorRole: 'coach', pinnedAt: at('2026-12-16T09:00'), showUntil: null, urgent: true },
+  { id: 'fixture_pin_shop' as PinnedData[number]['id'], title: 'Shop closed Dec 24 to Jan 1', body: 'The shop is closed for winter break.', authorName: 'Coach Rivera', authorRole: 'coach', pinnedAt: at('2026-12-10T09:00'), showUntil: null, urgent: false },
+]
+
+const calm = summary(
+  { comingUp: [teamMeeting], volunteerNeeds: { items: [], openSlots: 0, truncated: false }, keyDates: { kickoffAt: null, nextCompetition: null }, seasonReminders: { attendanceRecalc: 'complete', nextSeasonPlan: null } },
+  { joinRequests: none, withdrawalRequests: none, connectionRequests: none, assistantRequests: none, formsDue: { events: [], more: false } },
+)
+
+const second = { eventId: eventId('Winter Banquet'), name: 'Winter Banquet', startsAt: at('2026-12-23T18:00'), forms: { missing: 3, turnedIn: 20, total: 23 } }
+const gold = { eventId: eventId('Build Season Prep'), name: 'Build Season Prep', startsAt: at('2026-12-29T18:00'), forms: { missing: 3, turnedIn: 30, total: 33 } }
+
+export type CoachHomeFixture = { now: number; name: string; summary: CoachSummary; here: WhoIsHereData; money: TeamMoneyData; pinned: PinnedData }
+
+const base = { now: NOW, name: NAME, here: whoIsHere(14), money: teamMoney(), pinned }
+
+/** `busy` is the board. `calm` has nothing waiting. `twoBlocked` combines two events in one red card. `paused` has permission signing paused. */
+export const coachHomeFixtures = {
+  busy: { ...base, summary: summary() },
+  twoBlocked: {
+    ...base,
+    summary: summary({ comingUp: [openHouse, comingUp('Winter Banquet', second.startsAt, { signedUp: 23, forms: second.forms }), kickoff], volunteerNeeds: { items: [{ ...volunteers[1], filled: 3 }, volunteers[2]], openSlots: 12, truncated: false } }, {
+      formsDue: { events: [{ eventId: openHouse.eventId, name: openHouse.name, startsAt: openHouse.startsAt, forms: openHouse.forms! }, second, gold], more: false },
+      calendarSyncProblems: { count: 2, more: false }, timeclockCalendarStale: true, wholeTeamLeaveNotices: { count: 1, capped: false }, joinRequests: { count: 100, capped: true },
+    }),
+  },
+  paused: { ...base, summary: summary({ signingPaused: true }) },
+  calm: { ...base, summary: calm, here: whoIsHere(0), pinned: [] },
+  moneyUpdating: { ...base, summary: summary(), money: money.updating },
+  moneyFailed: { ...base, summary: summary(), money: money.failed },
+} satisfies Record<string, CoachHomeFixture>

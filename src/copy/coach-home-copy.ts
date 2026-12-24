@@ -1,0 +1,141 @@
+import { readinessCopy } from '@/features/design-review/readinessCopy'
+import { announcementsCopy } from '@/features/announcements/copy'
+import { volunteerStaffCopy } from '@/features/volunteer/staff/copy'
+
+/*
+ * Every word on the Coach Home (docs/LANGUAGE.md, Coach Home spec section 3). Counts come first in each sentence; singular and
+ * plural are handled here so no screen builds a sentence by hand. Page names come from the real menu labels.
+ */
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
+/** A count that stops at the read cap: "100+". */
+export const cappedLabel = (count: number, capped: boolean) => `${count}${capped ? '+' : ''}`
+
+const nav = readinessCopy.navigation
+
+export const coachHomeCopy = {
+  /** "Thu, Dec 17 · Good afternoon, Coach Rivera". */
+  greeting: (date: string, part: 'morning' | 'afternoon' | 'evening', name: string) => `${date} · Good ${part}${name ? `, ${name}` : ''}`,
+  /** Real page names, so a link says where it goes. */
+  pages: { events: 'Events', money: nav.money, season: nav.season, attendance: nav.attendance, permissionForms: nav.permissionForms, volunteerLists: volunteerStaffCopy.nav, announcements: announcementsCopy.title },
+  open: (page: string) => `Open ${page}`,
+  states: {
+    loading: (title: string) => `Loading ${title}…`,
+    failed: (title: string) => `Couldn’t load ${title}.`,
+    tryAgain: 'Try again',
+  },
+  /** Lower-case block names for "Loading volunteer needs…" and "Couldn’t load volunteer needs." */
+  names: {
+    needs: 'what needs you', comingUp: 'coming up', volunteers: 'volunteer needs', summary: 'the team summary', here: 'who’s here now',
+    money: 'team money', pinned: 'pinned announcements', seasonReminders: 'season reminders',
+  },
+  needs: {
+    title: 'Needs you',
+    allClear: 'All caught up. Nothing is waiting on you.',
+    reviewForms: 'Review permission forms',
+    /** "In 2 days", "Today", "Tomorrow": the badge on an event with forms missing. */
+    dayBadge: (days: number) => (days <= 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`),
+    formsMissing: (count: number, where: string, paused: boolean) => `${count} permission ${plural(count, 'form', 'forms')} ${paused ? 'not open yet' : 'missing'} for ${where}`,
+    /** "Robotics Open House (Sat, Dec 19)". */
+    eventWhen: (name: string, date: string) => `${name} (${date})`,
+    /** The combined urgent card: "7 permission forms missing for 2 events this week". */
+    eventsThisWeek: (events: number) => `${events} events this week`,
+    turnedIn: (turnedIn: number, total: number) => `${turnedIn} of ${total} permission forms are turned in.`,
+    /** The whole red card is one link; this is its spoken name. */
+    urgentLabel: (title: string, badge: string, fact: string | null, action: string) => [title, badge, fact, action].filter(Boolean).join('. ') + '.',
+    join: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'join request', 'join requests')} to review`,
+    withdrawals: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'withdrawal request', 'withdrawal requests')} to review`,
+    connections: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'account connection request', 'account connection requests')} to review`,
+    assistant: (count: number, capped: boolean) => `${cappedLabel(count, capped)} ${plural(count, 'assistant request', 'assistant requests')} waiting for approval`,
+    leaveNotices: (count: number, capped: boolean) => `${cappedLabel(count, capped)} Whole Team ${plural(count, 'leave notice', 'leave notices')} to read`,
+    calendar: (count: number, more: boolean) => `Team Calendar didn’t update for ${cappedLabel(count, more)} ${plural(count, 'event', 'events')}`,
+    venomTimeCalendar: 'VenomTime calendar stopped updating',
+    moneyAccounts: 'Some student money accounts need review',
+  },
+  summary: {
+    region: 'Team summary',
+    clockedIn: (count: number) => plural(count, 'student clocked in', 'students clocked in'),
+    balanceDue: 'balance due',
+    slotsOpen: (count: number) => plural(count, 'volunteer slot open', 'volunteer slots open'),
+    updating: 'Updating…',
+    unavailable: '—',
+    loadingValue: '…',
+  },
+  comingUp: {
+    title: 'Coming up',
+    seeAll: 'See all events',
+    empty: 'No upcoming events.',
+    newEvent: 'New event',
+    signedUp: (count: number) => `${count} signed up`,
+    repeats: 'Repeats',
+    formsChip: (count: number, paused: boolean) => `${count} permission ${plural(count, 'form', 'forms')} ${paused ? 'not open yet' : 'missing'}`,
+    detailsLabel: (name: string) => `${name} details`,
+    formsMeter: (turnedIn: number, total: number) => `${turnedIn} of ${total} permission forms turned in`,
+    driversSet: 'Drivers set',
+    seatsNeeded: (count: number) => `${count} more ${plural(count, 'seat', 'seats')} needed`,
+    roomsNotFinal: 'Rooms not final',
+    volunteerSlots: (filled: number, capacity: number) => `${filled} of ${capacity} volunteer slots filled`,
+  },
+  volunteers: {
+    title: 'Volunteer needs',
+    seeAll: 'See all volunteer lists',
+    empty: 'Every upcoming volunteer slot is filled.',
+    newList: 'New volunteer list',
+    eventJob: (job: string, event: string) => `${job} for ${event}`,
+    nextSlot: (date: string) => `Next slot ${date}`,
+    filled: (filled: number, capacity: number) => `${filled} of ${capacity} slots filled`,
+    startsIn: (days: number) => (days <= 0 ? 'Starts today' : days === 1 ? 'Starts tomorrow' : `Starts in ${days} days`),
+  },
+  here: {
+    title: 'Who’s here now',
+    where: 'At VenomTime',
+    empty: 'No students are clocked in.',
+    firstClockIn: (time: string) => `First clock-in ${time}`,
+    more: (count: number) => `+${count} more`,
+    /** "14 students clocked in: Avery P., Jordan K. and 12 more". */
+    label: (count: number, truncated: boolean, names: readonly string[], more: number) => {
+      const total = `${cappedLabel(count, truncated)} ${plural(count, 'student', 'students')} clocked in`
+      if (names.length === 0) return total
+      const list = more > 0 || names.length === 1 ? names.join(', ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+      return `${total}: ${list}${more > 0 ? ` and ${more} more` : ''}`
+    },
+  },
+  money: {
+    title: 'Team money',
+    raised: 'Raised so far',
+    raisedNotReady: 'Not ready yet',
+    travelTeam: 'Travel Team',
+    students: (count: number) => `${count} ${plural(count, 'student', 'students')}`,
+    updated: (time: string) => `Updated ${time}`,
+    updating: 'Money totals are updating. Check back in a few minutes.',
+    failed: 'Couldn’t prepare money totals.',
+  },
+  pinned: {
+    title: 'Pinned and key dates',
+    urgent: announcementsCopy.urgentBadge,
+    by: (name: string) => `By ${name}`,
+    empty: 'No pinned announcements.',
+    seeAll: 'See all announcements',
+    newAnnouncement: 'New announcement',
+    keyDates: 'Key dates',
+    nextCompetition: 'Next competition',
+    kickoff: 'Kickoff',
+    season: 'Season',
+    keyDateWhen: (date: string, days: number) => `${date} · ${days <= 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`}`,
+  },
+  reminders: {
+    title: 'Season reminders',
+    seeAll: 'Open Season',
+    lock: 'Only Coaches see these',
+    empty: 'No season reminders right now.',
+    recalculate: 'Recalculate attendance before kickoff',
+    before: (date: string) => `Before ${date}`,
+    running: 'Attendance is recalculating',
+    runningDetail: 'Check back in a few minutes.',
+    failed: 'Attendance recalculation didn’t finish',
+    failedDetail: (page: string) => `Open ${page} to try again`,
+    review: 'Review returning students for next season',
+    plan: 'Plan next season',
+    starts: (date: string) => `Starts ${date}`,
+  },
+} as const
