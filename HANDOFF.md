@@ -1,6 +1,6 @@
 # Handoff
 
-December 24, 2026 | main (#175)
+December 24, 2026 | main (#177)
 
 ## Student Status
 
@@ -24,8 +24,8 @@ December 24, 2026 | main (#175)
 ## In progress
 
 - Active checkout: feature work happens in `wt-*` worktrees made from origin/main (docs/REPOSITORY.md); the shared `student-status-app` checkout is stale and is left alone.
-- No feature PRs were open on December 23.
-- Two local worktrees hold unfinished work only as uncommitted files, nothing committed or pushed: `wt-coach-home` (branch `feat/coach-home`; a new Coach Home screen, last touched December 17) and `wt-roster-first` (branch `feat/roster-first-bulk`; verifying or sending back FIRST registration for several students at once, last touched November 13). Owner, December 23, 2026: keep both; finishing either needs the owner's go-ahead; do not remove the folders.
+- Coach Home (a Coach's new first page, roster on Team) is finished (PR #181) and waits for the owner's OK to merge and deploy. The owner also has to confirm that Needs you leaves permission forms out while signing is paused, including signed forms waiting for review. [Receipt](docs/releases/RELEASE_2026-12-24_COACH_HOME.md).
+- `wt-roster-first` (branch `feat/roster-first-bulk`; verifying or sending back FIRST registration for several students at once, last touched November 13) holds unfinished work only as uncommitted files. Owner, December 23, 2026: keep it; finishing it needs the owner's go-ahead; do not remove the folder.
 - Score, baseline and decisions D-1 to D-11: [docs/EFFICIENCY.md](docs/EFFICIENCY.md), [docs/DECISIONS.md](docs/DECISIONS.md#efficiency-audit-and-phase-1-december-18-2026). Last score: 87.4% on December 24, after Phase 2a (baseline 79.1%).
 
 ## Owner decisions

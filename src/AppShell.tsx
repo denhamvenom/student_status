@@ -2,7 +2,7 @@ import { RoleSwitchButton, RoleSwitchContext } from "./RoleChoice"
 import { userFacingError } from '@/lib/error-message'
 import { observeStickyHeader } from './lib/sticky-header'
 import { phoneLabel, uiCopy } from './lib/ui-copy'
-import { menu, navigationCopy, staysOnCurrentGroup } from './lib/navigation-copy'
+import { activePathFor, menu, navigationCopy, staysOnCurrentGroup } from './lib/navigation-copy'
 import { useContext, useState, useRef, useLayoutEffect, type ReactNode } from 'react'
 import { useMutation } from 'convex/react'
 import { Link, useLocation } from 'react-router'
@@ -27,7 +27,7 @@ import { ASSISTANT_KEYS_PATH } from '../shared/assistant-keys'
 import { volunteerStaffCopy } from './features/volunteer/staff/copy'
 type ShellViewer = { user: { name: string; email: string } | null; season: { name: string } | null }
 export { menu }
-export const primaryPaths:Record<string,string[]>={student:['/','/events','/finances','/profile'],parent:['/','/events','/forms','/finances'],coach:['/','/events','/readiness','/finances'],travelLead:['/readiness','/events','/','/drivers'],mentor:['/','/events/new','/invited']}
+export const primaryPaths:Record<string,string[]>={student:['/','/events','/finances','/profile'],parent:['/','/events','/forms','/finances'],coach:['/','/team','/events','/finances'],travelLead:['/readiness','/events','/','/drivers'],mentor:['/','/events/new','/invited']}
 /** A Mentor's pages: Home, Create and Schedule on the phone bar; About you (Profile, Team report) and Settings under More. */
 /** Shown inside About you in the Mentor's More menu instead of as plain links. */
 const aboutPaths = new Set(['/myprofile', '/report'])
@@ -44,7 +44,7 @@ export function AppShell({ children, viewer, familyContext, role = "coach", prof
   const [more, setMore] = useState(false)
   const openRoleChoice = useContext(RoleSwitchContext)
   const { pathname } = useLocation()
-  const activePath = pathname === '/attendance/report' ? '/attendance' : pathname.startsWith('/volunteer-lists') ? '/volunteer-lists' : pathname.startsWith('/events/archive') ? '/events/archive' : role === 'mentor' && pathname.startsWith('/events/') ? (pathname === '/events/new' ? pathname : '/') : pathname.startsWith('/events/') ? '/events' : role === 'coach' && (pathname === '/team' || pathname.startsWith('/team/')) ? '/' : pathname
+  const activePath = activePathFor(pathname, role)
   const [previousPath, setPreviousPath] = useState(pathname)
   if (previousPath !== pathname) { setPreviousPath(pathname); setMore(false) }
   const [themeError, setThemeError] = useState('')
@@ -58,7 +58,8 @@ export function AppShell({ children, viewer, familyContext, role = "coach", prof
   if (role === 'student') return <><OfflineBanner/><NotificationSync viewingInbox={pathname === '/inbox'}/><StudentShell userName={viewer.user?.name} familyContext={familyContext} dark={resolvedTheme === 'dark'} onToggleTheme={() => void changeTheme()} onSignOut={() => void exit()} themeError={themeError} signOutError={signOutError}>{children}</StudentShell></>
   const nav = navigationCopy.groups
   const groups: Record<string, [string, string][]> = {
-    [nav.team]: [[nav.team, '/'], [nav.joinRequests, '/enroll'], [nav.attendance, '/attendance'], [nav.reports, '/reports']],
+    ...(role === 'coach' ? { [nav.home]: [[nav.home, '/']] as [string, string][] } : {}),
+    [nav.team]: [[nav.team, role === 'coach' ? '/team' : '/'], [nav.joinRequests, '/enroll'], [nav.attendance, '/attendance'], [nav.reports, '/reports']],
     [nav.events]: [[nav.events, '/events'], [volunteerStaffCopy.nav, '/volunteer-lists'], [mentorHomeCopy.nav.schedule, '/invited'], ['Past events', '/events/archive'], [nav.readiness, '/readiness'], [nav.permissionForms, '/permissions'], [nav.drivers, '/drivers'], [nav.withdrawals, '/withdrawals'], [navigationCopy.labels.announcements, '/announcements']],
     [nav.money]: [[nav.money, '/finances'], [nav.fundraising, '/fundraising']],
     [nav.admin]: [[nav.users, '/adults'], [nav.season, '/season'], [nav.archived, '/retention'], ['Money tools', '/money-tools'], [assistantKeysCopy.title, ASSISTANT_KEYS_PATH], [nav.settings, '/settings']],
@@ -80,7 +81,7 @@ export function AppShell({ children, viewer, familyContext, role = "coach", prof
   const additionalLinks = allowed.filter(([, path]) => !primary.includes(path))
   const moreGroups = staff ? Object.entries(filteredGroups).map(([label, links]) => [label, links.filter(([, path]) => !primary.includes(path))] as const).filter(([, links]) => links.length > 0) : []
   const roleLabel = role === 'travelLead' ? navigationCopy.travelLeadRole : role[0].toUpperCase() + role.slice(1)
-  const icon = (path: string) => path === '/events/new' ? <CalendarPlus size={21}/> : path === '/events' || path === '/invited' ? <Calendar size={21}/> : path === '/finances' ? <DollarSign size={21}/> : path === '/readiness' ? <SquareCheck size={21}/> : path === '/' ? (staff ? <Users size={21}/> : <Home size={21}/>) : path === '/profile' || path === '/myprofile' ? <UserRound size={21}/> : path === '/settings' ? <Settings size={21}/> : path === '/drivers' ? <Car size={21}/> : <FileText size={21}/>
+  const icon = (path: string) => path === '/events/new' ? <CalendarPlus size={21}/> : path === '/events' || path === '/invited' ? <Calendar size={21}/> : path === '/finances' ? <DollarSign size={21}/> : path === '/readiness' ? <SquareCheck size={21}/> : path === '/team' ? <Users size={21}/> : path === '/' ? (staff && role !== 'coach' ? <Users size={21}/> : <Home size={21}/>) : path === '/profile' || path === '/myprofile' ? <UserRound size={21}/> : path === '/settings' ? <Settings size={21}/> : path === '/drivers' ? <Car size={21}/> : <FileText size={21}/>
   return <div ref={shellRef} className={styles.review}>
     <OfflineBanner/>
     <NotificationSync viewingInbox={pathname === '/inbox'}/>
@@ -88,7 +89,7 @@ export function AppShell({ children, viewer, familyContext, role = "coach", prof
       <div className={styles.headerInner}>
         <Link to="/" aria-label={copy.brand} className={styles.brand}><img src={brandLogo} width={39} height={34} alt="" /><Wordmark /></Link>
         <nav className={styles.groupNav} aria-label={navigationCopy.main}><div className={styles.navInner}>{staff
-          ? Object.entries(filteredGroups).map(([label, links]) => <Link key={label} to={links[0][1]} aria-current={group === label ? 'page' : undefined} onClick={event => { if (staysOnCurrentGroup(pathname, links.map(([, path]) => path)) && !(links[0][1] === '/finances' && pathname !== '/finances')) event.preventDefault() }}>{label}{role === 'coach' && label === nav.admin && <AssistantNavBadge/>}</Link>)
+          ? Object.entries(filteredGroups).map(([label, links]) => <Link key={label} to={links[0][1]} aria-current={group === label ? 'page' : undefined} onClick={event => { if (staysOnCurrentGroup(pathname, links.map(([, path]) => path), role) && !(links[0][1] === '/finances' && pathname !== '/finances')) event.preventDefault() }}>{label}{role === 'coach' && label === nav.admin && <AssistantNavBadge/>}</Link>)
           : allowed.map(([label, path]) => <Link key={path} to={path} aria-current={path === activePath ? 'page' : undefined}>{label}</Link>)}</div></nav>
         <div className={styles.headerActions}>
           <NotificationBell className={styles.headerButton}/>
@@ -107,7 +108,7 @@ export function AppShell({ children, viewer, familyContext, role = "coach", prof
       </div>
       {themeError && <p role="alert" className={styles.themeError}>{themeError}</p>}
       {signOutError && <p role="alert" className={styles.themeError}>{signOutError}</p>}
-      {staff && <nav className={styles.subNav} aria-label={`${group} ${navigationCopy.subSuffix}`}><div className={styles.navInner}>{filteredGroups[group]?.map(([label, path]) => <Link key={path} to={path} aria-current={path === activePath ? 'page' : undefined}>{label}{path === ASSISTANT_KEYS_PATH && <AssistantNavBadge/>}</Link>)}</div></nav>}
+      {staff && !(role === 'coach' && group === nav.home) && <nav className={styles.subNav} aria-label={`${group} ${navigationCopy.subSuffix}`}><div className={styles.navInner}>{filteredGroups[group]?.map(([label, path]) => <Link key={path} to={path} aria-current={path === activePath ? 'page' : undefined}>{label}{path === ASSISTANT_KEYS_PATH && <AssistantNavBadge/>}</Link>)}</div></nav>}
       {familyContext && <div className={styles.familyContext}>{familyContext}</div>}
     </header>
     {import.meta.env.DEV && <div className={styles.development} role="status">{copy.development}</div>}
