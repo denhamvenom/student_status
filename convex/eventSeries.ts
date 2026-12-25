@@ -47,6 +47,7 @@ const templateArgs = {
   audienceStudentIds: v.optional(v.array(v.id("students"))), mentorInviteUserIds: v.optional(v.array(v.id("appUsers"))), inviteSubteamMentors: v.optional(v.boolean()), locationType: v.optional(v.union(v.literal("inPerson"), v.literal("virtual"))),
 };
 const ruleArgs = v.object({ startDate: v.string(), weekdays: v.array(v.number()), intervalWeeks: v.number(), localStartTime: v.string(), durationMinutes: v.number(), untilDate: v.optional(v.string()), count: v.optional(v.number()) });
+type RuleArgs = { startDate: string; weekdays: number[]; intervalWeeks: number; localStartTime: string; durationMinutes: number; untilDate?: string; count?: number };
 type TemplateArgs = {
   type: Doc<"events">["type"]; destination: string; travel: string; overnight: boolean; roomingEnabled: boolean; feeCents: number; signupMode?: "open" | "approval"; capacity?: number;
   allowWithdrawal: boolean; permissionRequired: boolean; firstRequired: boolean; mediaSupportRequested?: boolean; isOutreach?: boolean; onsite?: boolean;
@@ -105,7 +106,7 @@ const COACH_CHANGED_MEETING = "A Coach changed a meeting in this series. Ask a C
  * Outreach) without detaching it, and that meeting then stops being the Mentor's to manage (canMentorManageEvent). So a
  * plain Mentor's series-wide change (this and following, end date) is refused when it would touch such a meeting.
  */
-async function requireMentorOwnsRows(ctx: MutationCtx, user: AppUser, rows: Doc<"events">[]) {
+async function requireMentorOwnsRows(ctx: QueryCtx | MutationCtx, user: AppUser, rows: Doc<"events">[]) {
   if (!isPlainMentor(user)) return;
   const seriesCache = new Map<Id<"eventSeries">, Doc<"eventSeries"> | null>();
   for (const row of rows) if (!row.cancelled && !(await canMentorManageEvent(ctx, user, row, seriesCache))) throw new ConvexError(COACH_CHANGED_MEETING);
@@ -141,7 +142,7 @@ async function buildTemplate(ctx: MutationCtx, user: AppUser, season: Doc<"seaso
   };
 }
 
-function ruleFromArgs(rule: { startDate: string; weekdays: number[]; intervalWeeks: number; localStartTime: string; durationMinutes: number; untilDate?: string; count?: number }): SeriesRule {
+export function ruleFromArgs(rule: RuleArgs): SeriesRule {
   const out: SeriesRule = { anchorDate: rule.startDate, weekdays: rule.weekdays, intervalWeeks: rule.intervalWeeks, startLocalTime: rule.localStartTime, durationMinutes: rule.durationMinutes };
   if (rule.untilDate !== undefined) out.endsOnDate = rule.untilDate;
   if (rule.count !== undefined) out.maxOccurrences = rule.count;
@@ -149,7 +150,7 @@ function ruleFromArgs(rule: { startDate: string; weekdays: number[]; intervalWee
 }
 
 /** Validates the rule and anchors it on its first meeting (so Google's DTSTART week and the app's interval weeks agree). */
-function normalizedRule(rule: SeriesRule): SeriesRule {
+export function normalizedRule(rule: SeriesRule): SeriesRule {
   const errors = validateSeriesRule(rule);
   if (errors.length) throw new ConvexError(errors[0]);
   const first = firstOccurrence(rule);
@@ -177,47 +178,64 @@ async function firstRow(ctx: MutationCtx, seriesId: Id<"eventSeries">) {
 
 const createResult = v.object({ seriesId: v.id("eventSeries"), firstEventId: v.union(v.id("events"), v.null()) });
 
+export type CreateSeriesArgs = TemplateArgs & { name: string; rule: RuleArgs; addToCalendar?: boolean };
+
+/** The checks made before looking at who is asking. */
+async function requireSeriesCreatable(ctx: MutationCtx, args: CreateSeriesArgs) {
+  if ((args.mentorInviteUserIds?.length ?? 0) > MAX_MENTOR_INVITES || (args.audienceStudentIds?.length ?? 0) > MAX_AUDIENCE_STUDENTS || args.rule.weekdays.length > 7) throw new ConvexError("Choose up to 200 Mentors, 200 students and 7 days.");
+  await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
+}
+
+/** Inserts the series and its first meetings for `user`. Call only after requireSeriesCreatable. */
+async function insertSeries(ctx: MutationCtx, user: AppUser, args: CreateSeriesArgs): Promise<{ seriesId: Id<"eventSeries">; firstEventId: Id<"events"> | null }> {
+  if (isPlainMentor(user)) {
+    requireMentorMeetingFields(args);
+    if (args.addToCalendar) throw new ConvexError("Only a Coach or Travel Lead can add a series to Team Calendar. Create it without Team Calendar.");
+  } else requireSeriesStaff(user);
+  const season = await activeSeason(ctx);
+  const now = Date.now();
+  const rule = normalizedRule(ruleFromArgs(args.rule));
+  if (args.rule.startDate < todayKey(now)) throw new ConvexError("Start the series today or later.");
+  if (args.addToCalendar && !writeEnabled()) throw new ConvexError("Calendar updates are turned off in this copy of Venom Status. Create the series without Team Calendar.");
+  await requireNoCalendarDuplicate(ctx, season._id, rule);
+  const { name: rawName, rule: _rule, addToCalendar, ...template } = args;
+  const name = rawName.trim();
+  const built = await buildTemplate(ctx, user, season, name, template);
+  if (isPlainMentor(user)) requireMentorMeetingFields(built.template); // the stored (mapped) template must still be Mentor-safe
+  const seriesId = await ctx.db.insert("eventSeries", {
+    seasonId: season._id, createdBy: user._id, createdAt: now, name, status: "active", origin: "created", template: built.template, ...seriesFieldsFromRule(rule), templateRevision: 1,
+    mentorInviteIds: built.mentorInviteIds, subteamMentorInviteIds: built.subteamMentorInviteIds, audienceStudentIds: built.audienceStudentIds, generatedThrough: 0,
+    ...(addToCalendar ? { calendarSyncState: "pending" as const } : {}),
+  });
+  const series = (await ctx.db.get(seriesId))!;
+  const { audience, assigned } = await seriesAudienceStudentIds(ctx, series);
+  if (built.template.capacity !== undefined && assigned.length > built.template.capacity) throw new ConvexError("More students are required than the meeting's capacity. Choose fewer students or raise the capacity.");
+  const toKey = windowEndKey(now) > addDays(rule.anchorDate, 1) ? windowEndKey(now) : addDays(rule.anchorDate, 1);
+  const generated = await generateRuleOccurrences(ctx, series, rule.anchorDate, toKey);
+  if (generated.more) await ctx.scheduler.runAfter(0, internal.eventSeries.generate, { seriesId, toKey });
+  else await ctx.db.patch(seriesId, { generatedThrough: windowEndMs(now) });
+  const first = await firstRow(ctx, seriesId);
+  // Exactly one notice for the whole series.
+  if (first) {
+    await notifyEventSeriesCreated(ctx, { eventId: first._id, seriesName: name, studentIds: audience, staffUserIds: [...built.mentorInviteIds, ...built.subteamMentorInviteIds] });
+    await queueMentorMeetingOpenDigest(ctx, { eventId: first._id }); // M4, once for the series (its first meeting)
+  }
+  if (addToCalendar) await ctx.scheduler.runAfter(0, internal.eventSeriesCalendar.createMaster, { seriesId });
+  await audit(ctx, user, "eventSeries", seriesId, "create", null, { name, rule, addToCalendar: addToCalendar ?? false });
+  return { seriesId, firstEventId: first?._id ?? null };
+}
+
+/** `create` for a given account (an assistant key's Coach). */
+export async function createSeriesFor(ctx: MutationCtx, actor: AppUser, args: CreateSeriesArgs) {
+  await requireSeriesCreatable(ctx, args);
+  return await insertSeries(ctx, actor, args);
+}
+
 export const create = mutation({
   args: { name: v.string(), ...templateArgs, rule: ruleArgs, addToCalendar: v.optional(v.boolean()) }, returns: createResult,
   handler: async (ctx, args) => {
-    if ((args.mentorInviteUserIds?.length ?? 0) > MAX_MENTOR_INVITES || (args.audienceStudentIds?.length ?? 0) > MAX_AUDIENCE_STUDENTS || args.rule.weekdays.length > 7) throw new ConvexError("Choose up to 200 Mentors, 200 students and 7 days.");
-    await requireSeasonFinanceReady(ctx, (await activeSeason(ctx))._id);
-    const user = await seriesUser(ctx);
-    if (isPlainMentor(user)) {
-      requireMentorMeetingFields(args);
-      if (args.addToCalendar) throw new ConvexError("Only a Coach or Travel Lead can add a series to Team Calendar. Create it without Team Calendar.");
-    } else requireSeriesStaff(user);
-    const season = await activeSeason(ctx);
-    const now = Date.now();
-    const rule = normalizedRule(ruleFromArgs(args.rule));
-    if (args.rule.startDate < todayKey(now)) throw new ConvexError("Start the series today or later.");
-    if (args.addToCalendar && !writeEnabled()) throw new ConvexError("Calendar updates are turned off in this copy of Venom Status. Create the series without Team Calendar.");
-    await requireNoCalendarDuplicate(ctx, season._id, rule);
-    const { name: rawName, rule: _rule, addToCalendar, ...template } = args;
-    const name = rawName.trim();
-    const built = await buildTemplate(ctx, user, season, name, template);
-    if (isPlainMentor(user)) requireMentorMeetingFields(built.template); // the stored (mapped) template must still be Mentor-safe
-    const seriesId = await ctx.db.insert("eventSeries", {
-      seasonId: season._id, createdBy: user._id, createdAt: now, name, status: "active", origin: "created", template: built.template, ...seriesFieldsFromRule(rule), templateRevision: 1,
-      mentorInviteIds: built.mentorInviteIds, subteamMentorInviteIds: built.subteamMentorInviteIds, audienceStudentIds: built.audienceStudentIds, generatedThrough: 0,
-      ...(addToCalendar ? { calendarSyncState: "pending" as const } : {}),
-    });
-    const series = (await ctx.db.get(seriesId))!;
-    const { audience, assigned } = await seriesAudienceStudentIds(ctx, series);
-    if (built.template.capacity !== undefined && assigned.length > built.template.capacity) throw new ConvexError("More students are required than the meeting's capacity. Choose fewer students or raise the capacity.");
-    const toKey = windowEndKey(now) > addDays(rule.anchorDate, 1) ? windowEndKey(now) : addDays(rule.anchorDate, 1);
-    const generated = await generateRuleOccurrences(ctx, series, rule.anchorDate, toKey);
-    if (generated.more) await ctx.scheduler.runAfter(0, internal.eventSeries.generate, { seriesId, toKey });
-    else await ctx.db.patch(seriesId, { generatedThrough: windowEndMs(now) });
-    const first = await firstRow(ctx, seriesId);
-    // Exactly one notice for the whole series.
-    if (first) {
-      await notifyEventSeriesCreated(ctx, { eventId: first._id, seriesName: name, studentIds: audience, staffUserIds: [...built.mentorInviteIds, ...built.subteamMentorInviteIds] });
-      await queueMentorMeetingOpenDigest(ctx, { eventId: first._id }); // M4, once for the series (its first meeting)
-    }
-    if (addToCalendar) await ctx.scheduler.runAfter(0, internal.eventSeriesCalendar.createMaster, { seriesId });
-    await audit(ctx, user, "eventSeries", seriesId, "create", null, { name, rule, addToCalendar: addToCalendar ?? false });
-    return { seriesId, firstEventId: first?._id ?? null };
+    await requireSeriesCreatable(ctx, args);
+    return await insertSeries(ctx, await seriesUser(ctx), args);
   },
 });
 
@@ -347,8 +365,7 @@ export const cancelOccurrence = mutation({
 
 // ---------- this and following ----------
 
-async function requireFutureSplit(ctx: MutationCtx, seriesId: Id<"eventSeries">, fromKey: string) {
-  const user = await seriesUser(ctx);
+export async function requireFutureSplit(ctx: QueryCtx | MutationCtx, user: AppUser, seriesId: Id<"eventSeries">, fromKey: string) {
   const series = await ctx.db.get(seriesId);
   const season = await activeSeason(ctx);
   if (!series || series.seasonId !== season._id) throw new ConvexError("This series is no longer available. Reload to see the latest.");
@@ -381,60 +398,81 @@ const endArgs = v.optional(v.union(v.object({ kind: v.literal("until"), date: v.
  * are canceled, and the old series ends the day before. On Team Calendar a new master is created, rows/claims re-pointed,
  * then the old master gets UNTIL = start(fromKey) - 1 s. One representative notice (first affected meeting) is sent.
  */
+export type EditFutureArgs = { seriesId: Id<"eventSeries">; fromKey: string; name?: string; destination?: string; localStartTime?: string; durationMinutes?: number; weekdays?: number[]; intervalWeeks?: number; end?: { kind: "until"; date: string } | { kind: "count"; count: number } | { kind: "never" } };
+
+/** The rule, name and place "this and following" would give the new series, with their checks. */
+export function plannedFutureEdit(series: Doc<"eventSeries">, rule: SeriesRule, args: EditFutureArgs) {
+  const split = splitRuleAt(rule, args.fromKey);
+  let after: SeriesRule = { ...split.after, ...(args.localStartTime !== undefined ? { startLocalTime: args.localStartTime } : {}), ...(args.durationMinutes !== undefined ? { durationMinutes: args.durationMinutes } : {}), ...(args.weekdays !== undefined ? { weekdays: args.weekdays } : {}), ...(args.intervalWeeks !== undefined ? { intervalWeeks: args.intervalWeeks } : {}) };
+  if (args.end) {
+    const { endsOnDate: _e, maxOccurrences: _m, ...base } = after;
+    after = args.end.kind === "until" ? { ...base, endsOnDate: args.end.date } : args.end.kind === "count" ? { ...base, maxOccurrences: args.end.count } : base;
+  }
+  after = normalizedRule(after);
+  const name = args.name?.trim() ?? series.name;
+  if (!name || name.length > MAX_NAME) throw new ConvexError("Enter a name up to 250 characters.");
+  const destination = series.template.onsite ? series.template.destination : args.destination?.trim() ?? series.template.destination;
+  if (destination.length > 500) throw new ConvexError("Enter a place up to 500 characters.");
+  return { split, after, name, destination };
+}
+
+/**
+ * What "this and following" does to one existing meeting: canceled when it isn't on the new rule, otherwise its new times.
+ * `material`: the meeting itself changes (one changed on its own keeps its changes).
+ */
+export function editedMeeting(row: Doc<"events">, after: SeriesRule, name: string, destination: string) {
+  const key = row.seriesOccurrenceKey!;
+  if (!isOccurrence(after, key)) return { removed: true as const };
+  const startsAt = occurrenceStart(after, key), endsAt = startsAt + after.durationMinutes * 60_000;
+  const material = !row.seriesDetached && (name !== row.name || destination !== row.destination || startsAt !== row.startsAt || endsAt !== row.endsAt);
+  return { removed: false as const, startsAt, endsAt, material };
+}
+
+export async function editFutureFor(ctx: MutationCtx, actor: AppUser, args: EditFutureArgs): Promise<{ seriesId: Id<"eventSeries"> }> {
+  const { user, series, rule, rows } = await requireFutureSplit(ctx, actor, args.seriesId, args.fromKey);
+  const { split, after, name, destination } = plannedFutureEdit(series, rule, args);
+  const now = Date.now();
+  const { _id: _oldId, _creationTime: _ct, calendarMasterId: oldMasterId, calendarEtag: _etag, calendarRecurrence: _rec, calendarSyncState: _state, calendarError: _err, calendarRevision: _rev, calendarProviderUpdatedAt: _upd, untilDate: _u, count: _c, ...copy } = series;
+  // The new series is generated as the editor (who just passed requireSeriesEditor), not the original creator.
+  // A Mentor's series stays theirs when a Coach or Travel Lead edits it (the Mentor keeps managing it); otherwise the editor owns the new series.
+  const originalCreator = await ctx.db.get(series.createdBy);
+  // Only while the series is still a Mentor-safe one (same test as seriesEditBlocker); a former Travel Lead's fee/travel/Calendar series is owned by the editor.
+  // A Parent with Mentor staff access counts as a Mentor creator here (lib/mentorMeetings isMentorCapable).
+  const keepCreator = isMentorCapable(originalCreator) && !(originalCreator.role === "mentor" && originalCreator.travelLead) && isMentorSeriesNow(series);
+  const newSeriesId = await ctx.db.insert("eventSeries", { ...copy, createdBy: keepCreator ? series.createdBy : user._id, name, createdAt: now, origin: "created", status: "active", template: { ...series.template, destination }, ...seriesFieldsFromRule(after), predecessorSeriesId: series._id, templateRevision: series.templateRevision + 1, ...(oldMasterId ? { calendarSyncState: "pending" as const } : {}) });
+  // Mentors' series sign-ups continue on the new series (before it generates meetings); moved rows point at them.
+  await carrySeriesSignups(ctx, series._id, newSeriesId, args.fromKey, rows.filter(row => isOccurrence(after, row.seriesOccurrenceKey!)).map(row => row._id), now);
+  // The old series ends the day before the split (COUNT becomes an end date).
+  await ctx.db.patch(series._id, { untilDate: addDays(args.fromKey, -1), count: undefined, ...(split.before === null && canMoveSeries(series.status, "ended") ? { status: "ended" as const } : {}) });
+  let representative: Doc<"events"> | null = null;
+  for (const row of rows) {
+    const edit = editedMeeting(row, after, name, destination);
+    if (edit.removed) { if (!row.cancelled) representative ??= row; await cancelRowQuietly(ctx, row, user._id); continue; }
+    const { startsAt, endsAt, material } = edit;
+    const changes = row.seriesDetached ? {} : { name, destination, startsAt, endsAt };
+    if (material) { await invalidatePermissionCoverage(ctx, row, user._id); if (!row.cancelled) representative ??= row; }
+    await ctx.db.patch(row._id, { seriesId: newSeriesId, ...changes });
+    if (material && endsAt !== row.endsAt) await scheduleEventArchive(ctx, row._id);
+  }
+  if (representative) {
+    // At most one notice per person for the whole operation: the first affected meeting stands for the rest.
+    if (isOccurrence(after, representative.seriesOccurrenceKey!)) await notifyEventScheduleChange(ctx, representative);
+    else await notifyEventCancelled(ctx, { eventId: representative._id });
+  }
+  const fresh = (await ctx.db.get(newSeriesId))!;
+  const toKey = windowEndKey(now);
+  const generated = await generateRuleOccurrences(ctx, fresh, after.anchorDate, toKey);
+  if (generated.more) await ctx.scheduler.runAfter(0, internal.eventSeries.generate, { seriesId: newSeriesId, toKey });
+  else await ctx.db.patch(newSeriesId, { generatedThrough: windowEndMs(now) });
+  if (oldMasterId) await ctx.scheduler.runAfter(0, internal.eventSeriesCalendar.splitMaster, { oldSeriesId: series._id, newSeriesId, oldMasterId, untilMs: occurrenceStart(rule, args.fromKey) - 1000, deleteOld: split.before === null });
+  await audit(ctx, user, "eventSeries", series._id, "editFuture", { rule }, { newSeriesId, fromKey: args.fromKey, rule: after, name, destination });
+  return { seriesId: newSeriesId };
+}
+
 export const editFuture = mutation({
   args: { seriesId: v.id("eventSeries"), fromKey: v.string(), name: v.optional(v.string()), destination: v.optional(v.string()), localStartTime: v.optional(v.string()), durationMinutes: v.optional(v.number()), weekdays: v.optional(v.array(v.number())), intervalWeeks: v.optional(v.number()), end: endArgs },
   returns: v.object({ seriesId: v.id("eventSeries") }),
-  handler: async (ctx, args) => {
-    const { user, series, rule, rows } = await requireFutureSplit(ctx, args.seriesId, args.fromKey);
-    const split = splitRuleAt(rule, args.fromKey);
-    let after: SeriesRule = { ...split.after, ...(args.localStartTime !== undefined ? { startLocalTime: args.localStartTime } : {}), ...(args.durationMinutes !== undefined ? { durationMinutes: args.durationMinutes } : {}), ...(args.weekdays !== undefined ? { weekdays: args.weekdays } : {}), ...(args.intervalWeeks !== undefined ? { intervalWeeks: args.intervalWeeks } : {}) };
-    if (args.end) {
-      const { endsOnDate: _e, maxOccurrences: _m, ...base } = after;
-      after = args.end.kind === "until" ? { ...base, endsOnDate: args.end.date } : args.end.kind === "count" ? { ...base, maxOccurrences: args.end.count } : base;
-    }
-    after = normalizedRule(after);
-    const name = args.name?.trim() ?? series.name;
-    if (!name || name.length > MAX_NAME) throw new ConvexError("Enter a name up to 250 characters.");
-    const destination = series.template.onsite ? series.template.destination : args.destination?.trim() ?? series.template.destination;
-    if (destination.length > 500) throw new ConvexError("Enter a place up to 500 characters.");
-    const now = Date.now();
-    const { _id: _oldId, _creationTime: _ct, calendarMasterId: oldMasterId, calendarEtag: _etag, calendarRecurrence: _rec, calendarSyncState: _state, calendarError: _err, calendarRevision: _rev, calendarProviderUpdatedAt: _upd, untilDate: _u, count: _c, ...copy } = series;
-    // The new series is generated as the editor (who just passed requireSeriesEditor), not the original creator.
-    // A Mentor's series stays theirs when a Coach or Travel Lead edits it (the Mentor keeps managing it); otherwise the editor owns the new series.
-    const originalCreator = await ctx.db.get(series.createdBy);
-    // Only while the series is still a Mentor-safe one (same test as seriesEditBlocker); a former Travel Lead's fee/travel/Calendar series is owned by the editor.
-    // A Parent with Mentor staff access counts as a Mentor creator here (lib/mentorMeetings isMentorCapable).
-    const keepCreator = isMentorCapable(originalCreator) && !(originalCreator.role === "mentor" && originalCreator.travelLead) && isMentorSeriesNow(series);
-    const newSeriesId = await ctx.db.insert("eventSeries", { ...copy, createdBy: keepCreator ? series.createdBy : user._id, name, createdAt: now, origin: "created", status: "active", template: { ...series.template, destination }, ...seriesFieldsFromRule(after), predecessorSeriesId: series._id, templateRevision: series.templateRevision + 1, ...(oldMasterId ? { calendarSyncState: "pending" as const } : {}) });
-    // Mentors' series sign-ups continue on the new series (before it generates meetings); moved rows point at them.
-    await carrySeriesSignups(ctx, series._id, newSeriesId, args.fromKey, rows.filter(row => isOccurrence(after, row.seriesOccurrenceKey!)).map(row => row._id), now);
-    // The old series ends the day before the split (COUNT becomes an end date).
-    await ctx.db.patch(series._id, { untilDate: addDays(args.fromKey, -1), count: undefined, ...(split.before === null && canMoveSeries(series.status, "ended") ? { status: "ended" as const } : {}) });
-    let representative: Doc<"events"> | null = null;
-    for (const row of rows) {
-      const key = row.seriesOccurrenceKey!;
-      if (!isOccurrence(after, key)) { if (!row.cancelled) representative ??= row; await cancelRowQuietly(ctx, row, user._id); continue; }
-      const startsAt = occurrenceStart(after, key), endsAt = startsAt + after.durationMinutes * 60_000;
-      const changes = row.seriesDetached ? {} : { name, destination, startsAt, endsAt };
-      const material = !row.seriesDetached && (name !== row.name || destination !== row.destination || startsAt !== row.startsAt || endsAt !== row.endsAt);
-      if (material) { await invalidatePermissionCoverage(ctx, row, user._id); if (!row.cancelled) representative ??= row; }
-      await ctx.db.patch(row._id, { seriesId: newSeriesId, ...changes });
-      if (material && endsAt !== row.endsAt) await scheduleEventArchive(ctx, row._id);
-    }
-    if (representative) {
-      // At most one notice per person for the whole operation: the first affected meeting stands for the rest.
-      if (isOccurrence(after, representative.seriesOccurrenceKey!)) await notifyEventScheduleChange(ctx, representative);
-      else await notifyEventCancelled(ctx, { eventId: representative._id });
-    }
-    const fresh = (await ctx.db.get(newSeriesId))!;
-    const toKey = windowEndKey(now);
-    const generated = await generateRuleOccurrences(ctx, fresh, after.anchorDate, toKey);
-    if (generated.more) await ctx.scheduler.runAfter(0, internal.eventSeries.generate, { seriesId: newSeriesId, toKey });
-    else await ctx.db.patch(newSeriesId, { generatedThrough: windowEndMs(now) });
-    if (oldMasterId) await ctx.scheduler.runAfter(0, internal.eventSeriesCalendar.splitMaster, { oldSeriesId: series._id, newSeriesId, oldMasterId, untilMs: occurrenceStart(rule, args.fromKey) - 1000, deleteOld: split.before === null });
-    await audit(ctx, user, "eventSeries", series._id, "editFuture", { rule }, { newSeriesId, fromKey: args.fromKey, rule: after, name, destination });
-    return { seriesId: newSeriesId };
-  },
+  handler: async (ctx, args) => await editFutureFor(ctx, await seriesUser(ctx), args),
 });
 
 /**
@@ -442,20 +480,22 @@ export const editFuture = mutation({
  * then the master gets UNTIL (or is deleted when nothing of it is in the past). One representative cancellation notice.
  * Returns how many meetings were canceled (scheduled ones not already canceled, plus later ones of an ending series).
  */
+export async function cancelFutureFor(ctx: MutationCtx, actor: AppUser, args: { seriesId: Id<"eventSeries">; fromKey: string }): Promise<{ cancelled: number }> {
+  const { user, series, rule, rows } = await requireFutureSplit(ctx, actor, args.seriesId, args.fromKey);
+  const split = splitRuleAt(rule, args.fromKey);
+  const representative = rows.find(row => !row.cancelled) ?? null;
+  const cancelled = removedMeetingKeys(rule, rows, args.fromKey).length;
+  for (const row of rows) await cancelRowQuietly(ctx, row, user._id);
+  await ctx.db.patch(series._id, { untilDate: addDays(args.fromKey, -1), count: undefined, ...(split.before === null && canMoveSeries(series.status, "cancelled") ? { status: "cancelled" as const } : {}) });
+  if (representative) await notifyEventCancelled(ctx, { eventId: representative._id });
+  if (series.calendarMasterId) await ctx.scheduler.runAfter(0, internal.eventSeriesCalendar.truncateMaster, { seriesId: series._id, untilMs: occurrenceStart(rule, args.fromKey) - 1000, deleteMaster: split.before === null });
+  await audit(ctx, user, "eventSeries", series._id, "cancelFuture", { untilDate: series.untilDate ?? null, count: series.count ?? null }, { fromKey: args.fromKey });
+  return { cancelled };
+}
+
 export const cancelFuture = mutation({
   args: { seriesId: v.id("eventSeries"), fromKey: v.string() }, returns: v.object({ cancelled: v.number() }),
-  handler: async (ctx, args) => {
-    const { user, series, rule, rows } = await requireFutureSplit(ctx, args.seriesId, args.fromKey);
-    const split = splitRuleAt(rule, args.fromKey);
-    const representative = rows.find(row => !row.cancelled) ?? null;
-    const cancelled = removedMeetingKeys(rule, rows, args.fromKey).length;
-    for (const row of rows) await cancelRowQuietly(ctx, row, user._id);
-    await ctx.db.patch(series._id, { untilDate: addDays(args.fromKey, -1), count: undefined, ...(split.before === null && canMoveSeries(series.status, "cancelled") ? { status: "cancelled" as const } : {}) });
-    if (representative) await notifyEventCancelled(ctx, { eventId: representative._id });
-    if (series.calendarMasterId) await ctx.scheduler.runAfter(0, internal.eventSeriesCalendar.truncateMaster, { seriesId: series._id, untilMs: occurrenceStart(rule, args.fromKey) - 1000, deleteMaster: split.before === null });
-    await audit(ctx, user, "eventSeries", series._id, "cancelFuture", { untilDate: series.untilDate ?? null, count: series.count ?? null }, { fromKey: args.fromKey });
-    return { cancelled };
-  },
+  handler: async (ctx, args) => await cancelFutureFor(ctx, await seriesUser(ctx), args),
 });
 
 // ---------- change the end date ----------
@@ -511,7 +551,7 @@ function latestEnd(series: Doc<"eventSeries">, successor: string | null): string
 }
 
 /** Every meeting date of `rule` in [fromKey, toKeyExclusive), paging past the per-call occurrence cap. */
-function ruleKeys(rule: SeriesRule, fromKey: string, toKeyExclusive: string): string[] {
+export function ruleKeys(rule: SeriesRule, fromKey: string, toKeyExclusive: string): string[] {
   const keys: string[] = [];
   for (let cursor = fromKey; ;) {
     const page = occurrencesBetween(rule, cursor, toKeyExclusive);
@@ -526,7 +566,7 @@ function ruleKeys(rule: SeriesRule, fromKey: string, toKeyExclusive: string): st
  * new end that have no row yet, in order. Those inside the 8-week window are added now; the rest by the daily job as their
  * dates get closer. Meetings the series already had (generated or not) aren't counted.
  */
-async function meetingsToAdd(ctx: QueryCtx, series: Doc<"eventSeries">, rule: SeriesRule, endDate: string, now: number): Promise<string[]> {
+export async function meetingsToAdd(ctx: QueryCtx,series: Doc<"eventSeries">, rule: SeriesRule, endDate: string, now: number): Promise<string[]> {
   const today = todayKey(now), currentEnd = currentEndKey(series);
   const fromKey = [series.startDate, today, currentEnd === null ? today : addDays(currentEnd, 1)].reduce((latest, key) => key > latest ? key : latest);
   const rows = await ctx.db.query("events").withIndex("by_seriesId_and_seriesOccurrenceKey", q => q.eq("seriesId", series._id).gte("seriesOccurrenceKey", fromKey)).take(MAX_PREVIEW_ROWS);
@@ -539,7 +579,7 @@ async function meetingsToAdd(ctx: QueryCtx, series: Doc<"eventSeries">, rule: Se
  * the later meetings of `rule` (the current rule) not generated yet when the series has an end. A never-ending series counts
  * only its scheduled rows.
  */
-function removedMeetingKeys(rule: SeriesRule, rows: Doc<"events">[], fromKey: string): string[] {
+export function removedMeetingKeys(rule: SeriesRule,rows: Doc<"events">[], fromKey: string): string[] {
   const known = new Set(rows.map(row => row.seriesOccurrenceKey));
   const removed = rows.filter(row => !row.cancelled && row.seriesOccurrenceKey).map(row => row.seriesOccurrenceKey!);
   if (rule.endsOnDate !== undefined || rule.maxOccurrences !== undefined) removed.push(...ruleKeys(rule, fromKey, addDays(fromKey, 367)).filter(key => !known.has(key)));
@@ -547,7 +587,7 @@ function removedMeetingKeys(rule: SeriesRule, rows: Doc<"events">[], fromKey: st
 }
 
 /** Date of the series' last meeting under its current rule, or null when it never ends. */
-function currentEndKey(series: Doc<"eventSeries">): string | null {
+export function currentEndKey(series: Doc<"eventSeries">): string | null {
   if (series.untilDate !== undefined) return series.untilDate;
   if (series.count === undefined) return null;
   const rule = ruleOf(series);
@@ -589,42 +629,49 @@ function endDatePlan(series: Doc<"eventSeries">, endDate: string, today: string,
  * already sent; restoring would need another). On Team Calendar their re-appearing instances are re-linked and canceled
  * there as instance exceptions (eventSeriesCalendar.linkInstances -> eventCalendar.push), so both sides agree.
  */
+/** Every check "Change end date" makes, with the plan and the meetings it would cancel. Writes nothing. */
+export async function requireEndDateChange(ctx: QueryCtx | MutationCtx, user: AppUser, seriesId: Id<"eventSeries">, endDate: string) {
+  const season = await activeSeason(ctx);
+  const series = await ctx.db.get(seriesId);
+  if (!series || series.seasonId !== season._id) throw new ConvexError("This series is no longer available. Reload to see the latest.");
+  requireSeriesEditor(user, series);
+  if (series.status !== "active" && series.status !== "ended") throw new ConvexError("This series needs review or was canceled. Reload to see the latest.");
+  const now = Date.now(), today = todayKey(now);
+  const plan = endDatePlan(series, endDate, today, await successorStart(ctx, series));
+  if (plan.problem !== null) throw new ConvexError(plan.problem);
+  if (series.calendarMasterId && !writeEnabled()) throw new ConvexError("Calendar updates are turned off in this copy of Venom Status, so this Team Calendar series can't be changed here.");
+  const rows = plan.shortening ? await rowsFrom(ctx, series._id, addDays(endDate, 1)) : [];
+  await requireMentorOwnsRows(ctx, user, rows);
+  if (await sessionsExistOn(ctx, rows)) throw new ConvexError("Attendance has already been taken for a meeting after that date. Choose a later end date.");
+  return { series, plan, rows, now, today };
+}
+
+export async function setEndDateFor(ctx: MutationCtx, user: AppUser, args: { seriesId: Id<"eventSeries">; endDate: string }): Promise<{ cancelled: number; lastMeetingDate: string | null }> {
+  const { series, plan, rows, now, today } = await requireEndDateChange(ctx, user, args.seriesId, args.endDate);
+  const live = rows.filter(row => !row.cancelled);
+  for (const row of rows) await cancelRowQuietly(ctx, row, user._id);
+  const reopen = series.status === "ended" && canMoveSeries(series.status, "active") && hasOccurrenceFrom(plan.rule, today);
+  await ctx.db.patch(series._id, { untilDate: args.endDate, count: undefined, ...(reopen ? { status: "active" as const } : {}) });
+  // At most one notice per person for the whole operation: the first canceled meeting stands for the rest.
+  if (live[0]) await notifyEventCancelled(ctx, { eventId: live[0]._id });
+  // The Calendar job reads the series' end when it runs, so the last of several quick changes wins.
+  if (series.calendarMasterId) await ctx.scheduler.runAfter(0, internal.eventSeriesCalendar.setMasterUntil, { seriesId: series._id });
+  else if (!plan.shortening && (series.status === "active" || reopen)) {
+    const fresh = (await ctx.db.get(series._id))!;
+    const fromKey = fresh.startDate > today ? fresh.startDate : today;
+    const toKey = windowEndKey(now) > addDays(fromKey, 1) ? windowEndKey(now) : addDays(fromKey, 1);
+    const generated = await generateRuleOccurrences(ctx, fresh, fromKey, toKey);
+    if (generated.more) await ctx.scheduler.runAfter(0, internal.eventSeries.generate, { seriesId: series._id, toKey });
+    else await ctx.db.patch(series._id, { generatedThrough: Math.max(fresh.generatedThrough ?? 0, windowEndMs(now)) });
+  }
+  await audit(ctx, user, "eventSeries", series._id, "setEndDate", { untilDate: series.untilDate ?? null, count: series.count ?? null }, { endDate: args.endDate, cancelled: live.length });
+  return { cancelled: live.length, lastMeetingDate: plan.lastMeetingDate };
+}
+
 export const setEndDate = mutation({
   args: { seriesId: v.id("eventSeries"), endDate: v.string() },
   returns: v.object({ cancelled: v.number(), lastMeetingDate: v.union(v.string(), v.null()) }),
-  handler: async (ctx, args) => {
-    const user = await seriesUser(ctx);
-    const season = await activeSeason(ctx);
-    const series = await ctx.db.get(args.seriesId);
-    if (!series || series.seasonId !== season._id) throw new ConvexError("This series is no longer available. Reload to see the latest.");
-    requireSeriesEditor(user, series);
-    if (series.status !== "active" && series.status !== "ended") throw new ConvexError("This series needs review or was canceled. Reload to see the latest.");
-    const now = Date.now(), today = todayKey(now);
-    const plan = endDatePlan(series, args.endDate, today, await successorStart(ctx, series));
-    if (plan.problem !== null) throw new ConvexError(plan.problem);
-    if (series.calendarMasterId && !writeEnabled()) throw new ConvexError("Calendar updates are turned off in this copy of Venom Status, so this Team Calendar series can't be changed here.");
-    const rows = plan.shortening ? await rowsFrom(ctx, series._id, addDays(args.endDate, 1)) : [];
-    await requireMentorOwnsRows(ctx, user, rows);
-    if (await sessionsExistOn(ctx, rows)) throw new ConvexError("Attendance has already been taken for a meeting after that date. Choose a later end date.");
-    const live = rows.filter(row => !row.cancelled);
-    for (const row of rows) await cancelRowQuietly(ctx, row, user._id);
-    const reopen = series.status === "ended" && canMoveSeries(series.status, "active") && hasOccurrenceFrom(plan.rule, today);
-    await ctx.db.patch(series._id, { untilDate: args.endDate, count: undefined, ...(reopen ? { status: "active" as const } : {}) });
-    // At most one notice per person for the whole operation: the first canceled meeting stands for the rest.
-    if (live[0]) await notifyEventCancelled(ctx, { eventId: live[0]._id });
-    // The Calendar job reads the series' end when it runs, so the last of several quick changes wins.
-    if (series.calendarMasterId) await ctx.scheduler.runAfter(0, internal.eventSeriesCalendar.setMasterUntil, { seriesId: series._id });
-    else if (!plan.shortening && (series.status === "active" || reopen)) {
-      const fresh = (await ctx.db.get(series._id))!;
-      const fromKey = fresh.startDate > today ? fresh.startDate : today;
-      const toKey = windowEndKey(now) > addDays(fromKey, 1) ? windowEndKey(now) : addDays(fromKey, 1);
-      const generated = await generateRuleOccurrences(ctx, fresh, fromKey, toKey);
-      if (generated.more) await ctx.scheduler.runAfter(0, internal.eventSeries.generate, { seriesId: series._id, toKey });
-      else await ctx.db.patch(series._id, { generatedThrough: Math.max(fresh.generatedThrough ?? 0, windowEndMs(now)) });
-    }
-    await audit(ctx, user, "eventSeries", series._id, "setEndDate", { untilDate: series.untilDate ?? null, count: series.count ?? null }, { endDate: args.endDate, cancelled: live.length });
-    return { cancelled: live.length, lastMeetingDate: plan.lastMeetingDate };
-  },
+  handler: async (ctx, args) => await setEndDateFor(ctx, await seriesUser(ctx), args),
 });
 
 /**

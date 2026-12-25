@@ -1,7 +1,8 @@
 import { ConvexError, v } from "convex/values";
-import { paginationOptsValidator, paginationResultValidator } from "convex/server";
-import { query } from "./_generated/server";
-import { activeSeason, requireRole, viewer } from "./lib/access";
+import { paginationOptsValidator, paginationResultValidator, type PaginationOptions } from "convex/server";
+import type { Doc } from "./_generated/dataModel";
+import { query, type QueryCtx } from "./_generated/server";
+import { activeSeason, requireRole, viewer, type AppUser } from "./lib/access";
 
 // Coach workspace selectors only; clock commands remain in the separate app.
 
@@ -19,17 +20,21 @@ export const students = query({
   },
 });
 
+/** One meeting as the list shows it, with its event's title. */
+export async function sessionRow(ctx: QueryCtx, s: Doc<"timeclockSessions">) {
+  return { sessionId: s._id, title: (await ctx.db.get(s.occurrenceId))?.title ?? "Unavailable event", state: s.state, scheduledStart: s.scheduledStart, scheduledEnd: s.scheduledEnd, effectiveEnd: s.effectiveEnd, needsReview: s.needsReview };
+}
+
 // Meetings of the active season, newest first, one page at a time. Titles are looked up only for the page returned.
+export async function sessionsFor(ctx: QueryCtx, actor: AppUser, paginationOpts: PaginationOptions) {
+  requireRole(actor, "coach");
+  const season = await activeSeason(ctx);
+  const result = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id)).order("desc").paginate(paginationOpts);
+  return { ...result, page: await Promise.all(result.page.map(s => sessionRow(ctx, s))) };
+}
+
 export const sessions = query({
   args: { paginationOpts: paginationOptsValidator },
   returns: paginationResultValidator(v.object({ sessionId: v.id("timeclockSessions"), title: v.string(), state: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled")), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), needsReview: v.boolean() })),
-  handler: async (ctx, args) => {
-    requireRole(await viewer(ctx), "coach");
-    const season = await activeSeason(ctx);
-    const result = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id)).order("desc").paginate(args.paginationOpts);
-    return {
-      ...result,
-      page: await Promise.all(result.page.map(async s => ({ sessionId: s._id, title: (await ctx.db.get(s.occurrenceId))?.title ?? "Unavailable event", state: s.state, scheduledStart: s.scheduledStart, scheduledEnd: s.scheduledEnd, effectiveEnd: s.effectiveEnd, needsReview: s.needsReview }))),
-    };
-  },
+  handler: async (ctx, args) => await sessionsFor(ctx, await viewer(ctx), args.paginationOpts),
 });

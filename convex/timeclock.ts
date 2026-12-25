@@ -8,6 +8,7 @@ import { verifyTimeclockPin } from "./lib/timeclockPin";
 import { requireTimeclockSeasonWritable, timeclockTransitionLocked } from "./lib/timeclockTransition";
 import { invalidateAttendanceSession, invalidateAttendanceSessionAfterTap } from "./lib/attendanceReports";
 import { effectiveIntervals } from "./lib/effectiveIntervals";
+import { eventOccurrences } from "./lib/timeclockReads";
 
 const occurrenceId = v.id("timeclockOccurrences");
 const sessionId = v.id("timeclockSessions");
@@ -164,7 +165,11 @@ export const applyCalendarOccurrence = internalMutation({
     await requireTimeclockSeasonWritable(ctx, season._id);
     const existing = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "calendar").eq("sourceKey", args.sourceKey)).unique();
     if (existing && existing.seasonId !== season._id) return existing._id;
-    if (existing?.providerUpdatedAt !== undefined && args.providerUpdatedAt !== undefined && args.providerUpdatedAt < existing.providerUpdatedAt) return existing._id;
+    if (existing?.providerUpdatedAt !== undefined && args.providerUpdatedAt !== undefined && args.providerUpdatedAt < existing.providerUpdatedAt) {
+      // Still seen: otherwise a full sync's reconcileCalendarGeneration would treat the entry as gone and close its session.
+      await ctx.db.patch(existing._id, { lastSeenGeneration: args.generation });
+      return existing._id;
+    }
     const now = Date.now();
     if (!existing) return await ctx.db.insert("timeclockOccurrences", { seasonId: season._id, source: "calendar", sourceKey: args.sourceKey, title: args.title.trim(), allDay: args.allDay, scheduledStart: args.scheduledStart, scheduledEnd: args.scheduledEnd, allDayStartDate: args.allDayStartDate, allDayEndDate: args.allDayEndDate, recurringEventId: args.recurringEventId, originalStartTime: args.originalStartTime, providerVersion: args.providerVersion, providerUpdatedAt: args.providerUpdatedAt, cancelled: args.cancelled, observedAt: args.observedAt, revision: 1, needsReview: false, lastSeenGeneration: args.generation });
     const session = await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", existing._id)).unique();
@@ -201,6 +206,29 @@ export const applyCalendarOccurrence = internalMutation({
     return existing._id;
   },
 });
+
+/**
+ * For a cancellation or a new time that is on its way to Team Calendar: brings VenomTime's own entry for the event into line
+ * at once, so nobody can open the old one before the next Calendar refresh (which would then clock them out). Only an entry
+ * nobody has opened changes, and no session, visit or lock is written. Recorded as applyCalendarOccurrence records it, which
+ * then finds nothing new.
+ */
+export async function alignUnopenedOccurrences(ctx: MutationCtx, event: Doc<"events">) {
+  if (!event.calendarChoice || await timeclockTransitionLocked(ctx, event.seasonId)) return;
+  const now = Date.now(), cancelled = event.cancelled ?? false;
+  for (const occurrence of await eventOccurrences(ctx, event)) {
+    if (occurrence.seasonId !== event.seasonId || occurrence.cancelled) continue;
+    if (await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", occurrence._id)).first()) continue;
+    // A new time never closes an all-day entry, so only its cancellation is passed on.
+    if (!cancelled && (occurrence.allDay || (occurrence.scheduledStart === event.startsAt && occurrence.scheduledEnd === event.endsAt))) continue;
+    const newStart = cancelled ? occurrence.scheduledStart : event.startsAt, newEnd = cancelled ? occurrence.scheduledEnd : event.endsAt;
+    const revision = occurrence.revision + 1;
+    // providerUpdatedAt: a new time wins over any Google version older than it (someone's earlier edit there, or a push that
+    // failed), which a refresh would otherwise apply to the session opened since. A later Google edit still applies.
+    await ctx.db.patch(occurrence._id, { scheduledStart: newStart, scheduledEnd: newEnd, cancelled, observedAt: now, revision, ...(cancelled ? {} : { providerUpdatedAt: now }) });
+    await ctx.db.insert("timeclockScheduleRevisions", { occurrenceId: occurrence._id, revision, observedAt: now, previousStart: occurrence.scheduledStart, previousEnd: occurrence.scheduledEnd, newStart, newEnd, cause: cancelled ? "cancellation" : "calendar" });
+  }
+}
 
 const CALENDAR_RECONCILE_BATCH = 100;
 export const reconcileCalendarGeneration = internalMutation({
@@ -278,36 +306,39 @@ async function unscheduledLimit(ctx: MutationCtx, actor: AppUser, seasonId: Id<"
   return occurrences.filter(occurrence => occurrence?.source === "manual").length >= MAX_UNSCHEDULED_PER_DAY ? fail("UNSCHEDULED_DAY_LIMIT", { limit: MAX_UNSCHEDULED_PER_DAY }) : null;
 }
 
+/** createUnscheduled for an operator already resolved on the server. The event starts now; nobody is clocked in or out. */
+export async function createUnscheduledFor(ctx: MutationCtx, actor: AppUser, args: { title: string; durationMs: number; key: string }): Promise<Result> {
+  const now = Date.now();
+  if (await timeclockTransitionLocked(ctx, (await activeSeason(ctx))._id)) return fail("SEASON_TRANSITION");
+  return await command(ctx, actor, args.key, JSON.stringify(["manual", args.title, args.durationMs]), async () => {
+    const title = args.title.trim();
+    // Idempotent without its receipt (receipts are purged after 7 days): the event made with this key is returned, never a second one.
+    const priors = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "manual").eq("sourceKey", args.key)).take(2);
+    if (priors.length > 1) return fail("KEY_REUSED");
+    const prior = priors[0];
+    if (prior) {
+      const priorSession = await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", prior._id)).unique();
+      if (!priorSession || priorSession.openedBy !== actor._id || prior.title !== title || (prior.scheduledEnd ?? 0) - (prior.scheduledStart ?? 0) !== args.durationMs) return fail("KEY_REUSED");
+      if (prior.seasonId !== (await activeSeason(ctx))._id) return fail("FINISHED");
+      return good({ occurrenceId: prior._id, sessionId: priorSession._id });
+    }
+    if (!title || title.length > 160 || !Number.isFinite(args.durationMs) || args.durationMs <= 0 || !Number.isSafeInteger(now + args.durationMs)) return fail("INVALID_WINDOW");
+    if (args.durationMs > MAX_EVENT_MS) return fail("EVENT_TOO_LONG", { limit: MAX_EVENT_MS / HOUR_MS });
+    const season = await activeSeason(ctx);
+    const limited = await unscheduledLimit(ctx, actor, season._id, now);
+    if (limited) return limited;
+    const end = now + args.durationMs;
+    const occurrence = await ctx.db.insert("timeclockOccurrences", { seasonId: season._id, source: "manual", sourceKey: args.key, title, allDay: false, scheduledStart: now, scheduledEnd: end, cancelled: false, observedAt: now, revision: 1, needsReview: false });
+    const session = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence, seasonId: season._id, state: "open", scheduledStart: now, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false });
+    await invalidateAttendanceSession(ctx, session);
+    await ctx.scheduler.runAt(end, internal.timeclock.scheduledClose, { sessionId: session, expectedRevision: 1, expectedEnd: end });
+    return good({ occurrenceId: occurrence, sessionId: session });
+  });
+}
+
 export const createUnscheduled = mutation({
   args: { title: v.string(), durationMs: v.number(), key: v.string() }, returns: commandResult,
-  handler: async (ctx, args): Promise<Result> => {
-    const actor = await operator(ctx); const now = Date.now();
-    if (await timeclockTransitionLocked(ctx, (await activeSeason(ctx))._id)) return fail("SEASON_TRANSITION");
-    return await command(ctx, actor, args.key, JSON.stringify(["manual", args.title, args.durationMs]), async () => {
-      const title = args.title.trim();
-      // Idempotent without its receipt (receipts are purged after 7 days): the event made with this key is returned, never a second one.
-      const priors = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "manual").eq("sourceKey", args.key)).take(2);
-      if (priors.length > 1) return fail("KEY_REUSED");
-      const prior = priors[0];
-      if (prior) {
-        const priorSession = await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", prior._id)).unique();
-        if (!priorSession || priorSession.openedBy !== actor._id || prior.title !== title || (prior.scheduledEnd ?? 0) - (prior.scheduledStart ?? 0) !== args.durationMs) return fail("KEY_REUSED");
-        if (prior.seasonId !== (await activeSeason(ctx))._id) return fail("FINISHED");
-        return good({ occurrenceId: prior._id, sessionId: priorSession._id });
-      }
-      if (!title || title.length > 160 || !Number.isFinite(args.durationMs) || args.durationMs <= 0 || !Number.isSafeInteger(now + args.durationMs)) return fail("INVALID_WINDOW");
-      if (args.durationMs > MAX_EVENT_MS) return fail("EVENT_TOO_LONG", { limit: MAX_EVENT_MS / HOUR_MS });
-      const season = await activeSeason(ctx);
-      const limited = await unscheduledLimit(ctx, actor, season._id, now);
-      if (limited) return limited;
-      const end = now + args.durationMs;
-      const occurrence = await ctx.db.insert("timeclockOccurrences", { seasonId: season._id, source: "manual", sourceKey: args.key, title, allDay: false, scheduledStart: now, scheduledEnd: end, cancelled: false, observedAt: now, revision: 1, needsReview: false });
-      const session = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence, seasonId: season._id, state: "open", scheduledStart: now, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false });
-      await invalidateAttendanceSession(ctx, session);
-      await ctx.scheduler.runAt(end, internal.timeclock.scheduledClose, { sessionId: session, expectedRevision: 1, expectedEnd: end });
-      return good({ occurrenceId: occurrence, sessionId: session });
-    });
-  },
+  handler: async (ctx, args): Promise<Result> => await createUnscheduledFor(ctx, await operator(ctx), args),
 });
 
 export const selectConsole = mutation({
@@ -369,39 +400,44 @@ export const consoleStatus = query({
 const TODAY_READ_LIMIT = 500;
 const TODAY_OPEN_SESSION_LIMIT = 100;
 
+/** The events of the Chicago day that contains `asOf`, for a caller whose access is already checked. */
+export async function todayEventsFor(ctx: QueryCtx, asOf: number) {
+  const season = await activeSeason(ctx);
+  const day = chicagoDayBounds(asOf);
+  const dateKey = chicagoDateKey(asOf);
+  // Every read is a bounded window around today, so the cost does not grow with the season. Index order puts a
+  // missing field before any number or string, so the lower bounds below also skip rows without that field.
+  // Timed events that start today.
+  const startingToday = await ctx.db.query("timeclockOccurrences").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id).gte("scheduledStart", day.start).lt("scheduledStart", day.end)).take(TODAY_READ_LIMIT + 1);
+  // Timed events that started earlier and run into today; newest first so a cap keeps the likeliest ones.
+  const carriedIn = await ctx.db.query("timeclockOccurrences").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id).gte("scheduledStart", day.start - MAX_CARRY_IN_MS).lt("scheduledStart", day.start)).order("desc").take(TODAY_READ_LIMIT + 1);
+  // All-day events that start today or within the all-day window before it; newest first.
+  const allDay = await ctx.db.query("timeclockOccurrences").withIndex("by_seasonId_and_allDayStartDate", q => q.eq("seasonId", season._id).gte("allDayStartDate", addDaysToDateKey(dateKey, -MAX_ALL_DAY_SPAN_DAYS)).lte("allDayStartDate", dateKey)).order("desc").take(TODAY_READ_LIMIT + 1);
+  const openSessions = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_state", q => q.eq("seasonId", season._id).eq("state", "open")).take(TODAY_OPEN_SESSION_LIMIT + 1);
+  if (startingToday.length > TODAY_READ_LIMIT || carriedIn.length > TODAY_READ_LIMIT || allDay.length > TODAY_READ_LIMIT || openSessions.length > TODAY_OPEN_SESSION_LIMIT) {
+    console.warn(`todayEvents read cap reached: startingToday=${startingToday.length} carriedIn=${carriedIn.length} allDay=${allDay.length} openSessions=${openSessions.length}`);
+  }
+  const byId = new Map<Id<"timeclockOccurrences">, Doc<"timeclockOccurrences">>();
+  for (const occurrence of [...startingToday.slice(0, TODAY_READ_LIMIT), ...carriedIn.slice(0, TODAY_READ_LIMIT)]) if (!occurrence.allDay && (occurrence.scheduledEnd ?? Number.NEGATIVE_INFINITY) > day.start && (occurrence.scheduledStart ?? Number.POSITIVE_INFINITY) < day.end) byId.set(occurrence._id, occurrence);
+  for (const occurrence of allDay.slice(0, TODAY_READ_LIMIT)) if (occurrence.allDay && (occurrence.allDayEndDate ?? "") > dateKey) byId.set(occurrence._id, occurrence);
+  for (const session of openSessions.slice(0, TODAY_OPEN_SESSION_LIMIT)) {
+    const occurrence = await ctx.db.get(session.occurrenceId);
+    if (occurrence) byId.set(occurrence._id, occurrence);
+  }
+  const rows = [];
+  for (const occurrence of byId.values()) {
+    const session = await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", occurrence._id)).unique();
+    const state: "open" | "closed" | "cancelled" | "unopened" = session?.state ?? (occurrence.cancelled ? "cancelled" : "unopened");
+    rows.push({ occurrenceId: occurrence._id, title: occurrence.title, allDay: occurrence.allDay, scheduledStart: session?.scheduledStart ?? occurrence.scheduledStart ?? null, scheduledEnd: session?.scheduledEnd ?? occurrence.scheduledEnd ?? null, effectiveEnd: session?.effectiveEnd ?? null, sessionId: session?._id ?? null, state, available: !occurrence.cancelled && (session?.state === "open" ? asOf < session.effectiveEnd : !session && (occurrence.allDay || (occurrence.scheduledEnd ?? 0) > asOf)), revision: session?.revision ?? occurrence.revision, needsReview: session?.needsReview ?? occurrence.needsReview });
+  }
+  return rows.sort((a, b) => (a.scheduledStart ?? 0) - (b.scheduledStart ?? 0) || a.title.localeCompare(b.title));
+}
+
 export const todayEvents = query({
   args: { asOf: v.number() }, returns: v.array(v.object({ occurrenceId, title: v.string(), allDay: v.boolean(), scheduledStart: v.union(v.number(), v.null()), scheduledEnd: v.union(v.number(), v.null()), effectiveEnd: v.union(v.number(), v.null()), sessionId: v.union(sessionId, v.null()), state: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled"), v.literal("unopened")), available: v.boolean(), revision: v.number(), needsReview: v.boolean() })),
   handler: async (ctx, args) => {
     await operator(ctx);
-    const season = await activeSeason(ctx);
-    const day = chicagoDayBounds(args.asOf);
-    const dateKey = chicagoDateKey(args.asOf);
-    // Every read is a bounded window around today, so the cost does not grow with the season. Index order puts a
-    // missing field before any number or string, so the lower bounds below also skip rows without that field.
-    // Timed events that start today.
-    const startingToday = await ctx.db.query("timeclockOccurrences").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id).gte("scheduledStart", day.start).lt("scheduledStart", day.end)).take(TODAY_READ_LIMIT + 1);
-    // Timed events that started earlier and run into today; newest first so a cap keeps the likeliest ones.
-    const carriedIn = await ctx.db.query("timeclockOccurrences").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id).gte("scheduledStart", day.start - MAX_CARRY_IN_MS).lt("scheduledStart", day.start)).order("desc").take(TODAY_READ_LIMIT + 1);
-    // All-day events that start today or within the all-day window before it; newest first.
-    const allDay = await ctx.db.query("timeclockOccurrences").withIndex("by_seasonId_and_allDayStartDate", q => q.eq("seasonId", season._id).gte("allDayStartDate", addDaysToDateKey(dateKey, -MAX_ALL_DAY_SPAN_DAYS)).lte("allDayStartDate", dateKey)).order("desc").take(TODAY_READ_LIMIT + 1);
-    const openSessions = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_state", q => q.eq("seasonId", season._id).eq("state", "open")).take(TODAY_OPEN_SESSION_LIMIT + 1);
-    if (startingToday.length > TODAY_READ_LIMIT || carriedIn.length > TODAY_READ_LIMIT || allDay.length > TODAY_READ_LIMIT || openSessions.length > TODAY_OPEN_SESSION_LIMIT) {
-      console.warn(`todayEvents read cap reached: startingToday=${startingToday.length} carriedIn=${carriedIn.length} allDay=${allDay.length} openSessions=${openSessions.length}`);
-    }
-    const byId = new Map<Id<"timeclockOccurrences">, Doc<"timeclockOccurrences">>();
-    for (const occurrence of [...startingToday.slice(0, TODAY_READ_LIMIT), ...carriedIn.slice(0, TODAY_READ_LIMIT)]) if (!occurrence.allDay && (occurrence.scheduledEnd ?? Number.NEGATIVE_INFINITY) > day.start && (occurrence.scheduledStart ?? Number.POSITIVE_INFINITY) < day.end) byId.set(occurrence._id, occurrence);
-    for (const occurrence of allDay.slice(0, TODAY_READ_LIMIT)) if (occurrence.allDay && (occurrence.allDayEndDate ?? "") > dateKey) byId.set(occurrence._id, occurrence);
-    for (const session of openSessions.slice(0, TODAY_OPEN_SESSION_LIMIT)) {
-      const occurrence = await ctx.db.get(session.occurrenceId);
-      if (occurrence) byId.set(occurrence._id, occurrence);
-    }
-    const rows = [];
-    for (const occurrence of byId.values()) {
-      const session = await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", occurrence._id)).unique();
-      const state: "open" | "closed" | "cancelled" | "unopened" = session?.state ?? (occurrence.cancelled ? "cancelled" : "unopened");
-      rows.push({ occurrenceId: occurrence._id, title: occurrence.title, allDay: occurrence.allDay, scheduledStart: session?.scheduledStart ?? occurrence.scheduledStart ?? null, scheduledEnd: session?.scheduledEnd ?? occurrence.scheduledEnd ?? null, effectiveEnd: session?.effectiveEnd ?? null, sessionId: session?._id ?? null, state, available: !occurrence.cancelled && (session?.state === "open" ? args.asOf < session.effectiveEnd : !session && (occurrence.allDay || (occurrence.scheduledEnd ?? 0) > args.asOf)), revision: session?.revision ?? occurrence.revision, needsReview: session?.needsReview ?? occurrence.needsReview });
-    }
-    return rows.sort((a, b) => (a.scheduledStart ?? 0) - (b.scheduledStart ?? 0) || a.title.localeCompare(b.title));
+    return await todayEventsFor(ctx, args.asOf);
   },
 });
 

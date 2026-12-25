@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
 import { audit, ownStudent, viewer } from "./lib/access";
 import { requireEnrollmentComplete } from "./lib/eventEnrollmentState";
 import { MAX_QUESTIONS, MAX_QUESTION_ROWS, activeQuestions, answerInput, answerValue, checkAnswers, checkListSizes, cleanQuestion, liveEvent, questionKind, questionRows, requireEventStaff, saveAnswers } from "./lib/eventSignupExtras";
@@ -91,22 +92,34 @@ export const responses = query({
   args: { eventId: v.id("events") },
   returns: v.object({ questions: v.array(questionResult), rows: v.array(v.object({ studentId: v.id("students"), name: v.string(), status: v.union(v.literal("pending"), v.literal("confirmed"), v.literal("waitlist")), answers: v.array(answerResult) })) }),
   handler: async (ctx, args) => {
-    const user = await viewer(ctx); requireEventStaff(user);
-    const event = await liveEvent(ctx, args.eventId);
-    const questions = await questionRows(ctx, event._id);
+    const { event, questions } = await responseQuestionsFor(ctx, await viewer(ctx), args);
     const participants = await ctx.db.query("participants").withIndex("by_eventId", q => q.eq("eventId", event._id)).take(501);
     if (participants.length > 500) throw new ConvexError("This event has too many signups to show here. Contact a Coach.");
     const rows = [];
     for (const p of participants) {
-      if (p.status === "withdrawn") continue;
-      const student = await ctx.db.get(p.studentId);
-      if (!student?.active) continue;
-      const answers = await ctx.db.query("eventQuestionAnswers").withIndex("by_eventId_and_studentId", q => q.eq("eventId", event._id).eq("studentId", p.studentId)).take(MAX_QUESTION_ROWS);
-      rows.push({ studentId: p.studentId, name: student.legalName || student.preferredName || "Student", status: p.status, answers: answers.map(a => ({ questionId: a.questionId, value: a.value })) });
+      const row = await responseRowFor(ctx, p);
+      if (row) rows.push(row);
     }
-    return { questions: questions.map(project), rows: rows.sort((a, b) => a.name.localeCompare(b.name)) };
+    return { questions, rows: rows.sort((a, b) => a.name.localeCompare(b.name)) };
   },
 });
+
+/** The staff check, the current event and its questions behind the answers table, for this actor (the signed-in viewer, or an assistant key's Coach). */
+export async function responseQuestionsFor(ctx: QueryCtx, user: Doc<"appUsers">, args: { eventId: Id<"events"> }) {
+  requireEventStaff(user);
+  const event = await liveEvent(ctx, args.eventId);
+  const questions = await questionRows(ctx, event._id);
+  return { event, questions: questions.map(project) };
+}
+
+/** One signup's row in that table; null for a withdrawn signup or an inactive student. Call responseQuestionsFor first: it holds the access checks. */
+export async function responseRowFor(ctx: QueryCtx, participant: Doc<"participants">) {
+  if (participant.status === "withdrawn") return null;
+  const student = await ctx.db.get(participant.studentId);
+  if (!student?.active) return null;
+  const answers = await ctx.db.query("eventQuestionAnswers").withIndex("by_eventId_and_studentId", q => q.eq("eventId", participant.eventId).eq("studentId", participant.studentId)).take(MAX_QUESTION_ROWS);
+  return { studentId: participant.studentId, name: student.legalName || student.preferredName || "Student", status: participant.status, answers: answers.map(a => ({ questionId: a.questionId, value: a.value })) };
+}
 
 /**
  * A signed-up Student (including Coach-assigned events) saves the full set of answers; blanks clear earlier answers.

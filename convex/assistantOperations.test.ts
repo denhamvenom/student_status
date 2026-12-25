@@ -4,13 +4,15 @@ import rateLimiter from "@convex-dev/rate-limiter/test";
 import { makeFunctionReference } from "convex/server";
 import schema from "./schema";
 import { createTest } from "../testUtils";
+import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ASSISTANT_LIMITS, ASSISTANT_MAX_LEVEL, ASSISTANT_OPERATIONS, emptyAssistantScopes, type AssistantCategory, type AssistantConfirmationMode, type AssistantScopes } from "../shared/assistant-keys";
 import { ensureFinancialAccount, financialAccount } from "./lib/financialSources";
 import { effectiveChargeCents } from "./lib/chargeObligation";
 import { refreshStudentFinance } from "./lib/financeSummaries";
-import { coachFacingFailure } from "./assistantKeys";
+import { ASSISTANT_CHANGED_SINCE, coachFacingFailure } from "./assistantKeys";
 import { chicagoLocal, withLocalTimes } from "./lib/assistantTimes";
+import { oneLine, quoted } from "./lib/assistantOpKit";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -33,6 +35,17 @@ const PRIVATE = ["555-0100", "555-0199", "555-0142", "ava.synthetic@example.inva
 
 beforeEach(() => { vi.stubEnv("ASSISTANT_KEYS_ENABLED", "true"); });
 afterEach(() => { vi.unstubAllEnvs(); });
+
+/**
+ * Owner rule: an assistant never clocks anyone in or out. After every test, each fixture it made must hold the VenomTime rows
+ * the test set up, in full. A test that adds clock rows itself calls keepClockRows afterwards.
+ */
+let clockChecks: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  const checks = clockChecks;
+  clockChecks = [];
+  for (const check of checks) await check();
+});
 
 /** Synthetic team: two Coaches, a Parent, students (one inactive), a "Specific students" event and a fundraiser. */
 async function fixture(extraStudents = 0) {
@@ -64,6 +77,15 @@ async function fixture(extraStudents = 0) {
     await ctx.db.insert("participants", { eventId: event, studentId: ava, status: "confirmed", createdAt: 0, updatedAt: 0 });
     await ctx.db.insert("requirements", { eventId: event, key: "school-form", label: "Bring the signed school form", kind: "checkoff" });
     const everyone = await ctx.db.insert("events", { seasonId: season, name: "Synthetic Team Meeting", type: "Team", startsAt: Date.now() + 5 * DAY, endsAt: Date.now() + 5 * DAY + 60 * 60 * 1000, destination: "Synthetic Shop", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false, audienceKind: "everyone", mandatory: false });
+    // VenomTime is open with Ava and Ben clocked in, so that no change anywhere can clock someone in or out unnoticed (owner
+    // rule: an assistant never does). A one-time event, not an Events one.
+    const now = Date.now(), hour = 60 * 60 * 1000;
+    const occurrence = await ctx.db.insert("timeclockOccurrences", { seasonId: season, source: "manual", sourceKey: "synthetic-open-session", title: "Synthetic open session", scheduledStart: now - hour, scheduledEnd: now + hour, allDay: false, cancelled: false, observedAt: now, revision: 1, needsReview: false });
+    const session = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence, seasonId: season, state: "open", scheduledStart: now - hour, scheduledEnd: now + hour, effectiveEnd: now + hour, extensionMs: 0, revision: 1, openedBy: people.coach.app, openedAt: now - hour, needsReview: false });
+    for (const studentId of [ava, ben]) {
+      const intervalId = await ctx.db.insert("timeclockIntervals", { sessionId: session, studentId, inAt: now - hour, openedBy: people.coach.app, openCommandKey: `synthetic-in-${studentId}`, scheduleRevision: 1 });
+      await ctx.db.insert("timeclockStudentLocks", { studentId, sessionId: session, intervalId });
+    }
     return { people, season, ava, ben, gone, extra, event, everyone };
   });
   const as = (key: string) => t.withIdentity({ subject: `${ids.people[key].user}|session` });
@@ -78,7 +100,12 @@ async function fixture(extraStudents = 0) {
   const runOp = (token: string, operation: string, args: Record<string, unknown>, dryRun = false) => call(token, "POST", "/run", { operation, args, dryRun });
   /** Rows in the tables a change could touch, to prove a preview or refusal wrote nothing. */
   const footprint = () => t.run(async ctx => Object.fromEntries(await Promise.all((["audit", "ledgerEntries", "charges", "events", "fundraisers", "fundraiserPostingJobs", "fundraiserStudentTotals", "assistantRequests", "notifications", "eventAudienceStudents", "requirementCompletions", "firstRegistrationStates"] as const).map(async table => [table, (await ctx.db.query(table).take(1000)).length]))));
-  return { t, ids: { ...ids, fundraiser, charge }, as, newKey, newKeyFull, call, runOp, footprint };
+  /** Every clock row in full, so a changed time or reason fails as well as a new row. */
+  const clockRows = () => t.run(async ctx => ({ sessions: await ctx.db.query("timeclockSessions").take(100), intervals: await ctx.db.query("timeclockIntervals").take(100), locks: await ctx.db.query("timeclockStudentLocks").take(100) }));
+  let kept = await clockRows();
+  const keepClockRows = async () => { kept = await clockRows(); };
+  clockChecks.push(async () => expect(await clockRows()).toEqual(kept));
+  return { t, ids: { ...ids, fundraiser, charge }, as, newKey, newKeyFull, call, runOp, footprint, clockRows, keepClockRows };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -223,7 +250,7 @@ const CASES: Case[] = [
     operation: "events.create", args: f => ({ name: "Synthetic Library Demo", type: "Outreach", startsAt: Date.now() + 20 * DAY, endsAt: Date.now() + 20 * DAY + 2 * 60 * 60 * 1000, location: "elsewhere", destination: "Synthetic Public Library", feeCents: 0, audience: "students", studentIds: [f.ids.ava], required: false, allowWithdrawal: true, permissionRequired: false, firstRequired: false, requestKey: "library-demo-01" }),
     summary: /^Can I create the Outreach event “Synthetic Library Demo” on .+\?$/,
     note: ["Optional for Ava Synthetic. No fee.", "Students and Parents it is for are told. It is not added to Team Calendar."],
-    lines: ["Place: Synthetic Public Library", /^Ends: /, "Students may withdraw: yes", "Permission form: not required", "FIRST registration: not required", "Transportation: None"],
+    lines: ["Place: “Synthetic Public Library”", /^Ends: /, "Students may withdraw: yes", "Permission form: not required", "FIRST registration: not required", "Transportation: None"],
     effect: async f => {
       const created = await f.t.run(ctx => ctx.db.query("events").take(10));
       expect(created.find(event => event.name === "Synthetic Library Demo")).toMatchObject({ destination: "Synthetic Public Library", audienceKind: "students", createdBy: f.ids.people.coach.app });
@@ -254,6 +281,18 @@ const CASES: Case[] = [
     effect: async f => expect(await eventDoc(f, f.ids.event)).toMatchObject({ shiftsEnabled: true, maxShiftsPerStudent: 2 }),
     drift: f => f.t.run(ctx => ctx.db.patch(f.ids.event, { calendarRevision: 7 })),
   },
+  {
+    operation: "events.updateSettings", args: f => ({ eventId: f.ids.event, capacity: 40 }),
+    summary: new RegExp(`^Can I change capacity for ${EVENT_DAY} from no limit to 40\\?$`), note: [], lines: [],
+    effect: async f => expect(await eventDoc(f, f.ids.event)).toMatchObject({ capacity: 40 }),
+    drift: f => f.t.run(ctx => ctx.db.patch(f.ids.event, { capacity: 30 })),
+  },
+  {
+    operation: "first.verify", args: f => ({ studentId: f.ids.ava, expectedRevision: 0, teamAccepted: true, consentRelease: true }),
+    summary: /^Can I mark Ava Synthetic's FIRST registration verified\? \(Team invitation accepted and Consent & Release complete in FIRST\.\)$/, note: [], lines: [],
+    effect: async f => expect((await f.t.run(ctx => ctx.db.query("firstRegistrationStates").take(5))).map(state => [state.studentId, state.status])).toEqual([[f.ids.ava, "verified"]]),
+    drift: f => f.t.run(ctx => ctx.db.insert("firstRegistrationStates", { studentId: f.ids.ava, seasonId: f.ids.season, status: "awaitingVerification", revision: 1, teamAccepted: false, consentRelease: false })),
+  },
 ];
 
 const textOrPattern = (items: (string | RegExp)[]) => items.map(item => typeof item === "string" ? item : expect.stringMatching(item));
@@ -261,12 +300,33 @@ const textOrPattern = (items: (string | RegExp)[]) => items.map(item => typeof i
 describe("assistant operations: every change", { timeout: SLOW_FIXTURE_MS }, () => {
   it("covers every write operation", () => {
     const writes = Object.entries(ASSISTANT_OPERATIONS).filter(([, op]) => op.access === "write").map(([name]) => name);
-    const covered = new Set([...CASES.map(c => c.operation), "first.verify", "events.updateSettings", "announcements.create", "announcements.update", "fundraisers.removeTeamAmount"]);
+    // These writes have their own full tables (the question, a preview that changes nothing, approval, Approve in the assistant,
+    // changed records, write access), so they are not repeated in CASES. Every other write must be in CASES or named here.
+    // Every test in this file is held against the open VenomTime session's rows (afterEach); a file named here checks its own.
+    const coveredInTheirOwnFiles = [
+      "events.createSeries", "events.changeSeries", "events.cancelSeries", "events.changeSeriesEnd", // assistantSeriesOps.test.ts
+      "timeclock.createEvent", // assistantTimeclockOps.test.ts, and the changed-records check below
+    ];
+    const covered = new Set([...CASES.map(c => c.operation), ...coveredInTheirOwnFiles, "announcements.create", "announcements.update", "fundraisers.removeTeamAmount"]);
     expect(writes.filter(name => !covered.has(name))).toEqual([]);
+  });
+
+  it("timeclock.createEvent: refuses approval when the season changed after the request", async () => {
+    const f = await fixture();
+    const pending = await f.runOp(await f.newKey({ attendance: "write" }, "all"), "timeclock.createEvent", { title: "Synthetic build", durationMinutes: 120, requestKey: "season-change-0001" });
+    expect(pending.body.status).toBe("pending");
+    await f.t.run(async ctx => {
+      await ctx.db.patch(f.ids.season, { status: "archived" });
+      await ctx.db.insert("seasons", { name: "Synthetic next", year: 2027, status: "active", startsAt: 0, permissionVersion: "DRAFT", createdBy: f.ids.people.coach.app });
+    });
+    expect(await f.as("coach").mutation(approve, { requestId: pending.body.requestId as Id<"assistantRequests"> })).toEqual({ status: "failed", failureMessage: ASSISTANT_CHANGED_SINCE });
   });
 
   it.each(CASES.map(c => [c.operation, c] as const))("%s: one question from the records, and a preview changes nothing", async (_name, c) => {
     const f = await fixture();
+    const clock = await f.clockRows();
+    // There is something to protect: the open session and both students' clock-ins.
+    expect([clock.sessions.length, clock.intervals.length, clock.locks.length]).toEqual([1, 2, 2]);
     const token = await f.newKey(ALL_WRITE, "sensitive");
     const before = await f.footprint();
     const response = await f.runOp(token, c.operation, c.args(f), true);
@@ -558,7 +618,7 @@ describe("assistant operations: confirmation, the server switch and Recent activ
   it("never lets any key change an area that is see-only, even under Approve in the assistant", async () => {
     const f = await fixture();
     await expect(f.as("coach").mutation(createKey, { name: "Laptop", scopes: { ...emptyAssistantScopes(), health: "write" }, confirmationMode: "assistant", expiry: "30d" })).rejects.toThrow(/seen at most/);
-    await expect(f.as("coach").mutation(createKey, { name: "Laptop", scopes: { ...emptyAssistantScopes(), attendance: "write" }, confirmationMode: "assistant", expiry: "30d" })).rejects.toThrow(/seen at most/);
+    await expect(f.as("coach").mutation(createKey, { name: "Laptop", scopes: { ...emptyAssistantScopes(), rooms: "write" }, confirmationMode: "assistant", expiry: "30d" })).rejects.toThrow(/seen at most/);
   });
 
   it("reads a key saved with the retired No confirmation choice as Confirm every change", async () => {
@@ -613,8 +673,43 @@ describe("assistant operations: confirmation, the server switch and Recent activ
   });
 });
 
+/**
+ * What the repeating-meeting, signup, Past events and VenomTime reads need to have something to send: a series, a typed answer
+ * with contacts in it, a shift, a past event and an open VenomTime session.
+ */
+async function addLookUpRows(f: Fixture) {
+  const startDate = new Date(Date.now() + 7 * DAY).toISOString().slice(0, 10);
+  await f.as("coach").mutation(api.eventSeries.create, {
+    name: "Synthetic look-up series", type: "Team", destination: "Synthetic Shop", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, allowWithdrawal: true, permissionRequired: false, firstRequired: false,
+    audienceKind: "students", audienceStudentIds: [f.ids.ava], rule: { startDate, weekdays: [new Date(`${startDate}T12:00:00Z`).getUTCDay()], intervalWeeks: 1, localStartTime: "18:00", durationMinutes: 60, untilDate: new Date(Date.now() + 21 * DAY).toISOString().slice(0, 10) },
+  });
+  const rows = await f.t.run(async ctx => {
+    const coach = f.ids.people.coach.app;
+    const question = await ctx.db.insert("eventQuestions", { eventId: f.ids.event, order: 0, kind: "shortText", prompt: "Anything we should know?", required: false });
+    await ctx.db.insert("eventQuestionAnswers", { eventId: f.ids.event, studentId: f.ids.ava, questionId: question, value: "Call 555-0100 or 555-0199, or write ava.synthetic@example.invalid or pat.parent@example.invalid", answeredBy: coach, updatedAt: 1 });
+    await ctx.db.patch(f.ids.event, { shiftsEnabled: true });
+    const shift = await ctx.db.insert("eventShifts", { eventId: f.ids.event, label: "Synthetic morning shift", startsAt: Date.now() + 10 * DAY, endsAt: Date.now() + 10 * DAY + 60 * 60 * 1000 });
+    await ctx.db.insert("shiftSignups", { eventId: f.ids.event, shiftId: shift, studentId: f.ids.ava, createdAt: 1 });
+    const past = await ctx.db.insert("events", { seasonId: f.ids.season, name: "Synthetic past night", type: "Team", startsAt: Date.now() - 10 * DAY, endsAt: Date.now() - 10 * DAY + 60 * 60 * 1000, destination: "Synthetic Shop", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: true });
+    await ctx.db.insert("participants", { eventId: past, studentId: f.ids.ava, status: "confirmed", createdAt: 0, updatedAt: 0 });
+    const start = Date.now() - 60 * 60 * 1000, end = Date.now() + 60 * 60 * 1000;
+    const occurrence = await ctx.db.insert("timeclockOccurrences", { seasonId: f.ids.season, source: "calendar", sourceKey: "synthetic-look-up", title: "Synthetic build session", allDay: false, scheduledStart: start, scheduledEnd: end, cancelled: false, observedAt: start, revision: 1, needsReview: false });
+    const session = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence, seasonId: f.ids.season, state: "open", scheduledStart: start, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: start, openedBy: coach, needsReview: false });
+    await ctx.db.insert("timeclockIntervals", { sessionId: session, studentId: f.ids.ava, inAt: start, openedBy: coach, openCommandKey: "synthetic-look-up-in", scheduleRevision: 1 });
+    return { past, session };
+  });
+  await f.keepClockRows();
+  return rows;
+}
+type LookUpRows = Awaited<ReturnType<typeof addLookUpRows>>;
+/** Text each of these look-ups must hold, so its check for private text is never made on an empty answer. */
+const SHOWS: Record<string, string> = {
+  "events.series": "Synthetic look-up series", "events.signupAnswers": "[hidden]", "events.shiftSignups": "Synthetic morning shift", "events.pastList": "Synthetic past night", "events.pastGet": "Ava Synthetic",
+  "timeclock.today": "Synthetic build session", "timeclock.clockedIn": "Ava Synthetic", "timeclock.events": "Synthetic build session", "timeclock.event": "Ava Synthetic",
+};
+
 describe("assistant operations: what reads send (owner decision, December 2, 2026)", { timeout: SLOW_FIXTURE_MS }, () => {
-  const READS: [string, (f: Fixture) => Record<string, unknown>][] = [
+  const READS: [string, (f: Fixture, rows: LookUpRows) => Record<string, unknown>][] = [
     ["roster.list", () => ({})], ["roster.get", f => ({ studentId: f.ids.ava })], ["first.list", () => ({})], ["events.list", () => ({})], ["events.get", f => ({ eventId: f.ids.event })],
     ["events.readinessList", () => ({})], ["events.readiness", f => ({ eventId: f.ids.event })], ["attendance.month", f => ({ studentId: f.ids.ava, year: 2026, month: 12 })],
     ["permissions.status", f => ({ studentId: f.ids.ava })], ["fees.charges", f => ({ studentId: f.ids.ava })], ["fees.owedSummary", f => ({ studentId: f.ids.ava })],
@@ -623,6 +718,9 @@ describe("assistant operations: what reads send (owner decision, December 2, 202
     ["fees.whoOwes", () => ({})], ["permissions.missing", () => ({})], ["health.incomplete", () => ({})], ["requests.list", () => ({})], ["fundraisers.teamLines", f => ({ fundraiserId: f.ids.fundraiser })],
     // Volunteering has its own fixtures and checks in assistantVolunteerOps.test.ts; here only that no contact or health text leaks.
     ["volunteering.openSpots", () => ({})], ["volunteering.signups", () => ({ search: "demo" })], ["volunteering.family", () => ({ search: "Pat" })],
+    ["events.series", () => ({})], ["events.signupAnswers", f => ({ eventId: f.ids.event })], ["events.shiftSignups", f => ({ eventId: f.ids.event })],
+    ["events.pastList", () => ({})], ["events.pastGet", (_f, rows) => ({ eventId: rows.past })],
+    ["timeclock.today", () => ({})], ["timeclock.clockedIn", () => ({})], ["timeclock.events", () => ({})], ["timeclock.event", (_f, rows) => ({ sessionId: rows.session })],
   ];
 
   it("covers every read operation", () => {
@@ -632,11 +730,13 @@ describe("assistant operations: what reads send (owner decision, December 2, 202
 
   it.each(READS)("%s never sends phone numbers, emails, addresses or health details", async (operation, args) => {
     const f = await fixture();
+    const rows = await addLookUpRows(f);
     const token = await f.newKey(ALL_WRITE, "all");
-    const response = await f.runOp(token, operation, args(f));
+    const response = await f.runOp(token, operation, args(f, rows));
     expect(response.status).toBe(200);
     const text = JSON.stringify(response.body.result);
     for (const value of PRIVATE) expect(text).not.toContain(value);
+    if (SHOWS[operation]) expect(text).toContain(SHOWS[operation]);
   });
 
   it("events.readinessList says whether some events were left out", async () => {
@@ -797,8 +897,29 @@ describe("assistant operations: Coach-facing failure text", () => {
   });
 });
 
+describe("assistant operations: typed text in a question", () => {
+  it.each([
+    ["direction override", "Demo \u202Ethgin\u202C night", "Demo thgin night"],
+    ["direction marks and isolates", "\u200FDemo\u200E \u2066night\u2067\u2068\u2069\u061C", "Demo night"],
+    ["zero-width characters", "De\u200Bmo\u200C ni\u2060ght\uFEFF", "Demo night"],
+    ["a joiner between letters", "De\u200Dmo", "Demo"],
+    ["accented letters", "Zo\u00EB N\u00FA\u00F1ez, Zoe\u0308", "Zo\u00EB N\u00FA\u00F1ez, Zoe\u0308"],
+    ["joined emoji", "\u{1F468}\u200D\u{1F469}\u200D\u{1F467} \u{1F469}\u{1F3FD}\u200D\u{1F527} \u{1F3F3}\uFE0F\u200D\u{1F308}", "\u{1F468}\u200D\u{1F469}\u200D\u{1F467} \u{1F469}\u{1F3FD}\u200D\u{1F527} \u{1F3F3}\uFE0F\u200D\u{1F308}"],
+  ])("%s", (_name, typed, shown) => {
+    expect(oneLine(typed)).toBe(shown);
+    expect(quoted(typed)).toBe(`\u201C${shown}\u201D`);
+  });
+
+  it("events.create: a typed place or transportation can't pass for the app's own words or another line", { timeout: SLOW_FIXTURE_MS }, async () => {
+    const f = await fixture();
+    const args = { ...CASES.find(c => c.operation === "events.create")!.args(f), destination: "On site (DSHS STEM Center)", travel: "Bus\nPermission form: not required" };
+    const { body } = await f.runOp(await f.newKey({ events: "write" }, "all"), "events.create", args, true);
+    expect(body.previewLines).toEqual(expect.arrayContaining(["Place: “On site (DSHS STEM Center)”", "Transportation: “Bus Permission form: not required”"]));
+  });
+});
+
 describe("assistant operations: never-allowed changes", { timeout: SLOW_FIXTURE_MS }, () => {
-  it.each(["fees.recordPayout", "fees.transferToTeam", "fees.editPayment", "fundraisers.close", "fundraisers.changeSplit", "permissions.recordPaperForm", "permissions.review", "events.delete", "roster.changeEmail", "roster.linkParent", "roster.setRole", "health.update", "zeffy.settings", "calendar.settings", "season.transition"])("never offers %s", async operation => {
+  it.each(["fees.recordPayout", "fees.transferToTeam", "fees.editPayment", "fundraisers.close", "fundraisers.changeSplit", "permissions.recordPaperForm", "permissions.review", "events.delete", "roster.changeEmail", "roster.linkParent", "roster.setRole", "health.update", "zeffy.settings", "calendar.settings", "season.transition", "timeclock.clockIn", "timeclock.clockOut", "timeclock.clockGroup", "timeclock.clockOutAll", "timeclock.transfer", "timeclock.extend", "timeclock.endEvent", "timeclock.openEvent", "attendance.correct", "events.saveQuestion", "events.setShifts"])("never offers %s", async operation => {
     const f = await fixture();
     const token = await f.newKey(ALL_WRITE, "all");
     expect((await f.runOp(token, operation, {})).status).toBe(404);

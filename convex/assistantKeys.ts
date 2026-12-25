@@ -27,7 +27,7 @@ type Request = Doc<"assistantRequests">;
 
 /**
  * Per-key limits: requests of any kind; changes (run right away or sent for approval); and previews. Changes and previews
- * are counted before anything is checked or tried, and a large list costs more (requestCost).
+ * are counted before anything is checked or tried, and a large list or a repeating-meeting change costs more (requestCost).
  */
 const limiter = new RateLimiter(components.rateLimiter, {
   assistantRequest: { kind: "token bucket", rate: 60, period: MINUTE, capacity: 60 },
@@ -123,11 +123,15 @@ function requireListSizes(spec: AssistantArgsSpec, raw: unknown) {
   }
 }
 
-/** Rate-limit tokens for a request: one, plus one per ITEMS_PER_TOKEN items in its longest list. */
-function requestCost(args: unknown) {
-  if (!args || typeof args !== "object") return 1;
+/** Writes that can add or change dozens of meetings and sign up many students at once cost more than one token. */
+const BASE_COST: Partial<Record<AssistantOperationName, number>> = { "events.createSeries": 2, "events.changeSeries": 2, "events.changeSeriesEnd": 2 };
+
+/** Rate-limit tokens for a request: the operation's base cost (1 unless listed), plus one per ITEMS_PER_TOKEN items in its longest list. */
+function requestCost(operation: string, args: unknown) {
+  const base = isAssistantOperationName(operation) ? BASE_COST[operation] ?? 1 : 1;
+  if (!args || typeof args !== "object") return base;
   const longest = Math.max(0, ...Object.values(args).map(value => Array.isArray(value) ? value.length : 0));
-  return 1 + Math.floor(longest / ITEMS_PER_TOKEN);
+  return base + Math.floor(longest / ITEMS_PER_TOKEN);
 }
 
 /** The change itself, without the retry key, to spot the same change sent twice. */
@@ -225,8 +229,8 @@ export const chargeWrite = internalMutation({
     // A list longer than the operation allows is refused here, before it is counted, with the same "split it" message.
     if (isAssistantOperationName(args.operation)) requireListSizes(ASSISTANT_OPERATIONS[args.operation].args, args.args);
     const bucket = args.dryRun ? "assistantPreview" as const : "assistantWrite" as const;
-    const limit = await limiter.limit(ctx, bucket, { key: key._id, count: Math.min(requestCost(args.args), BUCKET_CAPACITY[bucket]) });
-    if (!limit.ok) throw assistantError("rate_limited", args.dryRun ? "This assistant key asked for too many previews in the last hour." : "This assistant key asked for too many changes in the last hour.", "Wait, then try again. Large lists count more.", limit.retryAfter);
+    const limit = await limiter.limit(ctx, bucket, { key: key._id, count: Math.min(requestCost(args.operation, args.args), BUCKET_CAPACITY[bucket]) });
+    if (!limit.ok) throw assistantError("rate_limited", args.dryRun ? "This assistant key asked for too many previews in the last hour." : "This assistant key asked for too many changes in the last hour.", "Wait, then try again. Large lists and repeating meetings count more.", limit.retryAfter);
     return null;
   },
 });
@@ -688,9 +692,26 @@ function errorMessage(error: unknown) {
 
 /** The app's own next step ("Reload…", "…review again") means nothing on an approval card; the Coach asks the assistant instead. */
 const COACH_NEXT_STEP = "Wait a moment, then ask the assistant to send it again.";
+/**
+ * The app's refusals about a repeating series' state or a date (convex/eventSeries.ts). The same request would be refused
+ * again, so the Coach is told to have the assistant ask afresh. Whole messages only; a test raises each from the app.
+ */
+const SERIES_REFUSALS: ReadonlySet<string> = new Set([
+  "This series is no longer available. Reload to see the latest.",
+  "This series needs review or has ended. Reload to see the latest.",
+  "This series needs review or was canceled. Reload to see the latest.",
+  "That date isn't a meeting in this series. Reload and choose a meeting.",
+  "Choose a meeting after today. Change earlier meetings one at a time.",
+  "Attendance has already been taken for a meeting on or after that date. Choose a later meeting.",
+  "Attendance has already been taken for a meeting after that date. Choose a later end date.",
+  "Start the series today or later.",
+  "Choose today or a later date.",
+]);
+const SERIES_NEXT_STEP = "Ask the assistant to look again and send a new request.";
 export function coachFacingFailure(message: string) {
   const sentences = message.match(/[^.!?]+[.!?]*/g)?.map(part => part.trim()).filter(Boolean) ?? [message];
   const kept = sentences.filter(sentence => !/\breload\b/i.test(sentence) && !/\breview\b.*\bagain\b/i.test(sentence));
+  if (SERIES_REFUSALS.has(message)) return [...kept, SERIES_NEXT_STEP].join(" ");
   return kept.length === sentences.length ? message : [...kept, COACH_NEXT_STEP].join(" ");
 }
 

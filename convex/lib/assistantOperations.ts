@@ -23,6 +23,9 @@ import { ROSTER_OPERATIONS } from "./assistantRosterOps";
 import { EVENT_OPERATIONS } from "./assistantEventOps";
 import { LIST_OPERATIONS, scanActiveStudents, searchTerms, studentMatches } from "./assistantListOps";
 import { VOLUNTEER_OPERATIONS } from "./assistantVolunteerOps";
+import { SERIES_OPERATIONS } from "./assistantSeriesOps";
+import { EVENT_READ_OPERATIONS, eventSummary } from "./assistantEventReadOps";
+import { TIMECLOCK_OPERATIONS } from "./assistantTimeclockOps";
 import { parentDisplayName, usableParentName } from "./parentDisplayName";
 
 export { assistantError, type WriteOperation } from "./assistantOpKit";
@@ -105,17 +108,6 @@ type Registry = { [K in AssistantOperationName]: (typeof ASSISTANT_OPERATIONS)[K
 export type RegistryPart<K extends AssistantOperationName> = Pick<Registry, K>;
 type ReadName = { [K in AssistantOperationName]: (typeof ASSISTANT_OPERATIONS)[K]["access"] extends "read" ? K : never }[AssistantOperationName];
 
-/** The event fields an assistant sees: what the Coach's event list shows, without calendar or job bookkeeping. */
-function eventSummary(event: Doc<"events">) {
-  return {
-    eventId: event._id, name: event.name, type: event.type, startsAt: event.startsAt, endsAt: event.endsAt, destination: event.destination,
-    locationType: event.locationType ?? "inPerson", cancelled: event.cancelled ?? false, signupMode: event.signupMode, assignmentScope: event.assignmentScope ?? null,
-    capacity: event.capacity ?? null, signupClosesAt: event.signupClosesAt ?? null, roomDeadline: event.roomDeadline ?? null, allowWithdrawal: event.allowWithdrawal,
-    permissionRequired: event.permissionRequired, overnight: event.overnight, roomingEnabled: event.roomingEnabled, isOutreach: event.isOutreach ?? false,
-    feeCents: event.feeCents, audience: event.audienceKind ?? null, audienceSubteams: event.audienceSubteams ?? [], required: event.mandatory ?? false, repeating: event.seriesId !== undefined,
-  };
-}
-
 const SETTING_FIELDS = ["capacity", "signupClosesAt", "roomDeadline", "allowWithdrawal", "isOutreach"] as const;
 type SettingField = (typeof SETTING_FIELDS)[number];
 const SETTING_LABELS: Record<SettingField, string> = { capacity: "Capacity", signupClosesAt: "Signup deadline", roomDeadline: "Room deadline", allowWithdrawal: "Students may withdraw", isOutreach: "Counts as Outreach" };
@@ -161,7 +153,7 @@ async function announcementChange(ctx: QueryCtx, args: Args) {
  * form status. Never health details (only complete or not), and never phone numbers, emails or home addresses of
  * students, parents, guardians or emergency contacts. Nothing from an app query is passed through whole.
  */
-const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fundraisers.get" | "fundraisers.teamLines" | keyof typeof LIST_OPERATIONS | keyof typeof VOLUNTEER_OPERATIONS>> = {
+const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fundraisers.get" | "fundraisers.teamLines" | keyof typeof LIST_OPERATIONS | keyof typeof VOLUNTEER_OPERATIONS | keyof typeof SERIES_OPERATIONS | keyof typeof EVENT_READ_OPERATIONS | keyof typeof TIMECLOCK_OPERATIONS>> = {
   "roster.list": {
     run: async ({ ctx, actor, args }) => {
       const item = (row: Awaited<ReturnType<typeof directoryRowFor>>) => ({
@@ -422,7 +414,7 @@ const OLDER_WRITES: Pick<Registry, "first.verify" | "events.updateSettings" | "a
   },
 };
 
-export const ASSISTANT_REGISTRY: Registry = { ...READ_OPERATIONS, ...LIST_OPERATIONS, ...VOLUNTEER_OPERATIONS, ...OLDER_WRITES, ...FUNDS_OPERATIONS, ...FEES_OPERATIONS, ...ROSTER_OPERATIONS, ...EVENT_OPERATIONS };
+export const ASSISTANT_REGISTRY: Registry = { ...READ_OPERATIONS, ...LIST_OPERATIONS, ...VOLUNTEER_OPERATIONS, ...OLDER_WRITES, ...FUNDS_OPERATIONS, ...FEES_OPERATIONS, ...ROSTER_OPERATIONS, ...EVENT_OPERATIONS, ...SERIES_OPERATIONS, ...EVENT_READ_OPERATIONS, ...TIMECLOCK_OPERATIONS };
 
 export function isReadOperation(name: AssistantOperationName) {
   return ASSISTANT_OPERATIONS[name].access === "read";

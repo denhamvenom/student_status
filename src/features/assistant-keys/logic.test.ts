@@ -6,8 +6,9 @@ const scopes = (changes: Partial<AssistantScopes>): AssistantScopes => ({ ...emp
 
 describe('assistant key access choices', () => {
   it('offers no "See and change" choice where nothing can be changed, and every area can be None', () => {
-    // Health is never writable; Attendance, Permission forms and Rooms have no changes yet (owner decision, December 2, 2026); Volunteering is look-ups only (December 17, 2026).
-    const seeOnly = ['health', 'attendance', 'permissions', 'rooms', 'volunteering']
+    // Health is never writable; Permission forms and Rooms have no changes yet (owner decision, December 2, 2026); Volunteering is look-ups only (December 17, 2026).
+    // Attendance can be See and change since December 25, 2026: it lets a key start a one-time VenomTime event, never clock anyone.
+    const seeOnly = ['health', 'permissions', 'rooms', 'volunteering']
     for (const category of seeOnly) {
       expect(levelChoices(category as (typeof ASSISTANT_CATEGORIES)[number])).toEqual(['none', 'read'])
       expect(levelLabel(category as (typeof ASSISTANT_CATEGORIES)[number], 'read')).toBe('See only')

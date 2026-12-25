@@ -48,12 +48,14 @@
  * Never possible with any key: creating, changing or revoking keys; changing roles, accounts or sign-in emails; linking
  * parents; season transitions; permanent deletions or record purges; signing as a parent or recording a signed form;
  * approving pending requests; Zeffy, Team Calendar or other connection settings; payouts and transfers out of a
- * student's account; editing recorded payments. Health is read-only at most.
+ * student's account; editing recorded payments; clocking anyone in or out; opening, extending or ending a VenomTime event
+ * (starting a new one-time event is allowed: timeclock.createEvent); correcting attendance. Health is read-only at most.
  */
 
 import { subteamOptions } from "../src/lib/subteams";
 import { chargeCurrency, overpaymentConfirmCents } from "../src/lib/charge-money";
 import { AUDIENCE_GROUPS } from "../convex/lib/eventAudienceRules";
+import { MAX_DURATION_MINUTES, MAX_INTERVAL_WEEKS, MAX_SERIES_OCCURRENCES, MIN_DURATION_MINUTES } from "../convex/lib/seriesRecurrence";
 
 export const ASSISTANT_API_PREFIX = "/assistant/v1";
 /** Tokens look like `vsk_<64 hex characters>`; the first ASSISTANT_TOKEN_VISIBLE_LENGTH characters are shown in the app. */
@@ -113,14 +115,14 @@ export const ASSISTANT_SENSITIVE_CATEGORIES: readonly AssistantCategory[] = ["pe
 
 /** The highest level a key may hold per category. Health is never writable; areas with no changes yet are read only. */
 export const ASSISTANT_MAX_LEVEL: Record<AssistantCategory, AssistantLevel> = {
-  roster: "write", first: "write", events: "write", attendance: "read", permissions: "read", rooms: "read", fees: "write", funds: "write", health: "read", announcements: "write", volunteering: "read",
+  roster: "write", first: "write", events: "write", attendance: "write", permissions: "read", rooms: "read", fees: "write", funds: "write", health: "read", announcements: "write", volunteering: "read",
 };
 
 export const ASSISTANT_CATEGORY_INFO: Record<AssistantCategory, { label: string; description: string }> = {
   roster: { label: "Roster", description: "Student names, subteams, groups and signups. Never phone numbers, emails or addresses." },
   first: { label: "FIRST registration", description: "FIRST registration status and verification." },
-  events: { label: "Events", description: "Events, event settings and event readiness." },
-  attendance: { label: "Attendance", description: "Attendance and Timeclock records. See only." },
+  events: { label: "Events", description: "Events, settings, readiness, repeating meetings, signup answers, shifts and Past events. Phone numbers and emails typed in answers are hidden." },
+  attendance: { label: "Attendance", description: "Attendance and VenomTime records. See and change also lets it start a one-time VenomTime event. It can never clock anyone in or out or correct attendance." },
   permissions: { label: "Permission forms", description: "Whether each permission form is in or not. See only; it can never sign as a parent." },
   rooms: { label: "Rooms and travel", description: "Room groups and room choices. See only." },
   fees: { label: "Fees and payments", description: "Fees, payments and Balance due." },
@@ -242,6 +244,18 @@ export const ASSISTANT_LIMITS = {
   paymentRows: 50,
 } as const;
 
+/** Day names a repeating meeting takes. A name's position is the app's weekday number (0 = Sunday … 6 = Saturday). */
+export const ASSISTANT_WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
+
+/** Args shared by the repeating-meeting operations. */
+const SERIES = { seriesId: { kind: "id", table: "eventSeries", description: "The repeating meeting's seriesId (from events.series)." } } as const satisfies AssistantArgsSpec;
+const FROM_DATE = { fromDate: { kind: "string", minLength: 10, maxLength: 10, description: "The first meeting to change, as YYYY-MM-DD: a meeting date after today (from events.series)." } } as const satisfies AssistantArgsSpec;
+const WEEKDAYS = { kind: "list", minItems: 1, maxItems: 7, uniqueBy: "self", description: "The days it meets.", item: { kind: "enum", values: ASSISTANT_WEEKDAYS, description: "A day of the week." } } as const satisfies AssistantListArgSpec;
+const EVERY_WEEKS = { kind: "number", integer: true, min: 1, max: MAX_INTERVAL_WEEKS, optional: true, description: `Repeat every this many weeks, 1 to ${MAX_INTERVAL_WEEKS}.` } as const satisfies AssistantScalarArgSpec;
+const START_TIME = { kind: "string", minLength: 5, maxLength: 5, description: "Start time as HH:MM, 24-hour, Central time (for example 18:00)." } as const satisfies AssistantScalarArgSpec;
+const DURATION = { kind: "number", integer: true, min: MIN_DURATION_MINUTES, max: MAX_DURATION_MINUTES, description: `How long each meeting lasts, in minutes (${MIN_DURATION_MINUTES} to ${MAX_DURATION_MINUTES}).` } as const satisfies AssistantScalarArgSpec;
+const END_DATE = { kind: "string", minLength: 10, maxLength: 10, description: "Last date a meeting can be on, as YYYY-MM-DD, at most one year after the start date." } as const satisfies AssistantScalarArgSpec;
+
 /**
  * "requests" is not an area a Coach grants: it holds the one read of a connection's own requests (requests.list), which every
  * key and connection may use without any area's access.
@@ -335,10 +349,58 @@ export const ASSISTANT_OPERATIONS = {
     isOutreach: { kind: "boolean", optional: true, description: "For a Fundraiser: counts as Outreach." },
     ...REQUEST_KEY,
   } },
-  "events.updateDetails": { category: "events", access: "write", sensitive: true, label: "Edit event details", description: "Change an event's name, place, start or end. Omit a field to keep it. Families are told about a schedule change, and permission forms for it need a new signature when the name, place or time changes. A repeating meeting changes for this meeting only.", args: { ...EVENT, name: { kind: "string", minLength: 1, maxLength: 250, optional: true, description: "New name." }, destination: { kind: "string", maxLength: 500, optional: true, description: "New place." }, startsAt: { kind: "number", optional: true, description: "New start (Unix milliseconds)." }, endsAt: { kind: "number", optional: true, description: "New end (Unix milliseconds)." } } },
-  "events.cancel": { category: "events", access: "write", sensitive: true, label: "Cancel an event", description: "Cancel one event (one meeting of a repeating series). Families are told, and its permission forms need a new signature. Fees are not changed.", args: { ...EVENT } },
+  "events.updateDetails": { category: "events", access: "write", sensitive: true, label: "Edit event details", description: "Change an event's name, place, start or end. Omit a field to keep it. Families are told about a schedule change, and permission forms for it need a new signature when the name, place or time changes. A repeating meeting changes for this meeting only. A new start or end is refused while VenomTime has the event open; a Coach does that in Venom Status.", args:{ ...EVENT, name: { kind: "string", minLength: 1, maxLength: 250, optional: true, description: "New name." }, destination: { kind: "string", maxLength: 500, optional: true, description: "New place." }, startsAt: { kind: "number", optional: true, description: "New start (Unix milliseconds)." }, endsAt: { kind: "number", optional: true, description: "New end (Unix milliseconds)." } } },
+  "events.cancel": { category: "events", access: "write", sensitive: true, label: "Cancel an event", description: "Cancel one event (one meeting of a repeating series). Families are told, and its permission forms need a new signature. Fees are not changed. Refused while VenomTime has the event open; a Coach cancels it in Venom Status.", args: { ...EVENT } },
   "events.editStudents": { category: "events", access: "write", sensitive: true, label: "Edit an event's students", description: `Add or remove students on a "Specific students" event, the same as Edit students (up to ${ASSISTANT_LIMITS.audienceStudents} changes). On a required event added students are signed up and charged its fee; a Coach's removal of a student with a fee cancels that fee in the background. scope thisAndFuture also changes later meetings of a repeating series.`, args: { ...EVENT, add: { kind: "list", minItems: 0, maxItems: ASSISTANT_LIMITS.audienceStudents, uniqueBy: "self", optional: true, description: "Students to add.", item: STUDENT_ID }, remove: { kind: "list", minItems: 0, maxItems: ASSISTANT_LIMITS.audienceStudents, uniqueBy: "self", optional: true, description: "Students to remove.", item: STUDENT_ID }, scope: { kind: "enum", values: ["this", "thisAndFuture"], optional: true, description: "For a repeating meeting: this meeting only (default) or this and all future meetings." } } },
   "events.updateShiftSettings": { category: "events", access: "write", label: "Change shift settings", description: "Turn shifts on or off and set the most and fewest shifts each student picks. Omit a limit to keep it; null clears it.", args: { ...EVENT, shiftsEnabled: { kind: "boolean", description: "Students pick shifts." }, maxShiftsPerStudent: { kind: "number", integer: true, min: 1, max: 100, optional: true, nullable: true, description: "Most shifts per student, or null for no limit." }, minShiftsPerStudent: { kind: "number", integer: true, min: 1, max: 100, optional: true, nullable: true, description: "Fewest shifts per student, or null for 1." } } },
+
+  // Repeating meetings.
+  "events.series": { category: "events", access: "read", label: "Repeating meetings", description: "This season's repeating meetings: seriesId, how each one repeats, its start and end dates, its status and its next meetings (eventId and date).", args: { ...PAGE_ARGS } },
+  "events.createSeries": { category: "events", access: "write", sensitive: true, label: "Create repeating meetings", description: "Create weekly repeating meetings. Send endDate or meetingCount, not both; leave both out for no end date. Choose who they are for with audience (everyone, subteams or specific students) and required. These meetings have no fee, travel, overnight stay, permission form or FIRST requirement, and are not added to Team Calendar; a Coach does those in Venom Status. Check events.series first so you don't create a second copy.", args: {
+    name: { kind: "string", minLength: 1, maxLength: 250, description: "Meeting name." },
+    type: { kind: "enum", values: ["Team", "Outreach"], optional: true, description: "Event type (default Team)." },
+    weekdays: WEEKDAYS,
+    everyWeeks: { ...EVERY_WEEKS, description: `Repeat every this many weeks, 1 to ${MAX_INTERVAL_WEEKS} (default 1).` },
+    startDate: { kind: "string", minLength: 10, maxLength: 10, description: "Date it starts, as YYYY-MM-DD, today or later." },
+    startTime: START_TIME,
+    durationMinutes: DURATION,
+    endDate: { ...END_DATE, optional: true },
+    meetingCount: { kind: "number", integer: true, min: 1, max: MAX_SERIES_OCCURRENCES, optional: true, description: `How many meetings in all, 1 to ${MAX_SERIES_OCCURRENCES}.` },
+    location: { kind: "enum", values: ["onsite", "elsewhere", "virtual"], description: "onsite: DSHS STEM Center; elsewhere: the destination below; virtual: Discord." },
+    destination: { kind: "string", maxLength: 500, optional: true, description: "Where it is, when location is elsewhere." },
+    audience: { kind: "enum", values: ["everyone", "subteams", "students"], description: "Who the meetings are for. Meetings for Mentors only are made in Venom Status." },
+    subteams: { kind: "list", minItems: 1, maxItems: 7, uniqueBy: "self", optional: true, description: "Subteams, when audience is subteams.", item: { kind: "enum", values: AUDIENCE_GROUPS, description: "A subteam." } },
+    studentIds: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.audienceStudents, uniqueBy: "self", optional: true, description: "Students, when audience is students.", item: STUDENT_ID },
+    required: { kind: "boolean", description: "Required: students in the audience are signed up automatically. Optional: they can sign up." },
+    needsApproval: { kind: "boolean", optional: true, description: "For optional meetings: a Coach or Travel Lead approves each signup." },
+    capacity: { kind: "number", integer: true, min: 1, max: 500, optional: true, description: "Most students per meeting, if limited." },
+    allowWithdrawal: { kind: "boolean", description: "Students may ask to withdraw." },
+    ...REQUEST_KEY,
+  } },
+  "events.changeSeries": { category: "events", access: "write", sensitive: true, label: "Change repeating meetings", description: "Change one meeting of a repeating series and all the meetings after it. Omit a field to keep it. Families are told about a schedule change. The changed meetings get a new seriesId, so call events.series again afterwards. For one meeting only, use events.updateDetails; to change when the series ends, use events.changeSeriesEnd.", args: {
+    ...SERIES, ...FROM_DATE,
+    name: { kind: "string", minLength: 1, maxLength: 250, optional: true, description: "New name." },
+    destination: { kind: "string", maxLength: 500, optional: true, description: "New place. A series held at the DSHS STEM Center keeps that place: sending a different one refuses the whole change, so leave this out for it." },
+    startTime: { ...START_TIME, optional: true },
+    durationMinutes: { ...DURATION, optional: true },
+    weekdays: { ...WEEKDAYS, optional: true },
+    everyWeeks: EVERY_WEEKS,
+  } },
+  "events.cancelSeries": { category: "events", access: "write", sensitive: true, label: "Cancel repeating meetings", description: "Cancel one meeting of a repeating series and all the meetings after it. Families are told. For one meeting only, use events.cancel.", args: { ...SERIES, ...FROM_DATE } },
+  "events.changeSeriesEnd": { category: "events", access: "write", sensitive: true, label: "Change when repeating meetings end", description: "Set a new end date for a repeating series: a later date adds meetings, an earlier date cancels the meetings after it.", args: { ...SERIES, endDate: END_DATE } },
+
+  // Signup answers, shifts and Past events (see only).
+  "events.signupAnswers": { category: "events", access: "read", label: "Signup answers", description: "A current event's signup questions and each signed-up student's answers. Phone numbers and emails typed in an answer are hidden, and some other long numbers may be too. A page can be short while nextCursor is set, so keep going until it is null.", args: { ...EVENT, ...PAGE_ARGS } },
+  "events.shiftSignups": { category: "events", access: "read", label: "Shift signups", description: "The shifts of a current event, who picked each one, and who still needs to pick. Phone numbers and emails typed in a shift name are hidden, and some other long numbers may be too.", args:{ ...EVENT } },
+  "events.pastList": { category: "events", access: "read", label: "Past events", description: "Past events, newest first, each with its season's name.", args: { ...PAGE_ARGS } },
+  "events.pastGet": { category: "events", access: "read", label: "One past event", description: "One past event and a page of who was signed up.", args: { eventId: { kind: "id", table: "events", description: "The past event's id (from events.pastList)." }, ...PAGE_ARGS } },
+
+  // VenomTime (Timeclock). Never clocks anyone in or out.
+  "timeclock.today": { category: "attendance", access: "read", label: "VenomTime today", description: "Today's VenomTime events: state, times, sessionId when there is one, and how many students are clocked in.", args: {} },
+  "timeclock.clockedIn": { category: "attendance", access: "read", label: "Clocked in now", description: "Students clocked in right now, the event and since when.", args: {} },
+  "timeclock.events": { category: "attendance", access: "read", label: "VenomTime events", description: "This season's VenomTime events, newest first, each with its sessionId.", args: { ...PAGE_ARGS } },
+  "timeclock.event": { category: "attendance", access: "read", label: "One VenomTime event", description: "One VenomTime event: each student's clock-in and clock-out times and total time.", args: { sessionId: { kind: "id", table: "timeclockSessions", description: "The event's sessionId (from timeclock.events or timeclock.today)." }, ...PAGE_ARGS } },
+  "timeclock.createEvent": { category: "attendance", access: "write", sensitive: true, label: "Start a VenomTime event", description: "Start a one-time VenomTime event at once, as soon as the change is made; it can't be scheduled for later. It never clocks anyone in or out.", args: { title: { kind: "string", minLength: 1, maxLength: 160, description: "Event name." }, durationMinutes: { kind: "number", integer: true, min: 1, max: 1080, description: "How long it runs, in minutes (1 to 1080)." }, ...REQUEST_KEY } },
 } as const satisfies Record<string, OperationDefinition>;
 
 export type AssistantOperationName = keyof typeof ASSISTANT_OPERATIONS;
@@ -374,6 +436,7 @@ export function writeNeedsApproval(mode: AssistantConfirmationMode, category: As
 export const ASSISTANT_SENSITIVE_EXTRAS = [
   "Roster changes (they can add a student to required events with fees)",
   "New events, event details, canceling an event and Edit students (they can add or cancel fees, tell families, void signed forms or update Team Calendar)",
+  "Creating, changing and canceling repeating meetings, and starting a VenomTime event",
 ] as const;
 
 /** Sensitive area, or an operation marked sensitive because it can add or cancel fees. */
