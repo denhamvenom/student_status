@@ -5,7 +5,7 @@ import { makeFunctionReference } from "convex/server";
 import schema from "./schema";
 import { createTest } from "../testUtils";
 import type { Id } from "./_generated/dataModel";
-import { ASSISTANT_MAX_LEVEL, emptyAssistantScopes, type AssistantConfirmationMode, type AssistantScopes } from "../shared/assistant-keys";
+import { ASSISTANT_LIMITS, ASSISTANT_MAX_LEVEL, emptyAssistantScopes, type AssistantConfirmationMode, type AssistantScopes } from "../shared/assistant-keys";
 import { assistantRefs } from "./lib/assistantRefs";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -290,6 +290,29 @@ describe("assistant keys: confirmation modes and approval", () => {
     await expect(f.t.mutation(approve, { requestId })).rejects.toThrow(/not signed in/);
     await expect(f.as("mentor").mutation(approve, { requestId })).rejects.toThrow();
     expect(await f.firstState()).toBeNull();
+  });
+});
+
+describe("assistant keys: what a change or preview costs", () => {
+  const students = Array.from({ length: ASSISTANT_LIMITS.audienceStudents }, (_, index) => `student-${index}`);
+  // The hourly buckets hold 10 changes or 20 previews; `fits` is how many of the same request one full bucket takes. A
+  // repeating meeting costs 2, so a Coach can still set up a season.
+  it.each<[string, Record<string, unknown>, boolean, number]>([
+    ["events.createSeries", {}, false, 5],
+    ["events.createSeries", {}, true, 10],
+    ["events.changeSeries", {}, false, 5],
+    ["events.changeSeriesEnd", {}, false, 5],
+    // The largest list costs a whole bucket of changes (10 of 20 previews), and still goes through.
+    ["events.createSeries", { studentIds: students }, false, 1],
+    ["events.createSeries", { studentIds: students }, true, 2],
+    ["events.cancelSeries", {}, false, 10],
+    ["events.create", {}, false, 10],
+  ])("%s %#", async (operation, args, dryRun, fits) => {
+    const f = await fixture();
+    const { keyId } = await f.newKey({ events: "write" });
+    const charge = () => f.t.mutation(assistantRefs.chargeWrite, { keyId, operation, args, dryRun });
+    for (let i = 0; i < fits; i++) await charge();
+    await expect(charge()).rejects.toThrow(/asked for too many/);
   });
 });
 

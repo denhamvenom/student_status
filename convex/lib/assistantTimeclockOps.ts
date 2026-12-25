@@ -1,0 +1,132 @@
+import { ConvexError } from "convex/values";
+import type { Id } from "../_generated/dataModel";
+import type { QueryCtx } from "../_generated/server";
+import { sessionRow, sessionsFor } from "../attendanceOperations";
+import { createUnscheduledFor, todayEventsFor } from "../timeclock";
+import { activeSeason, requireRole } from "./access";
+import { appRequestKey, assistantError, nameOf, page, pageOptions, plural, quoted, type Args, type RunMeta } from "./assistantOpKit";
+import type { RegistryPart } from "./assistantOperations";
+import { intervalMinutes } from "./attendanceReportView";
+import { effectiveIntervalRows } from "./effectiveIntervals";
+import { tokenHash } from "./invitationIdentity";
+import { clockedInNow, sessionStudentsPage } from "./timeclockReads";
+
+/**
+ * VenomTime (Timeclock) for assistants: look-ups, and starting a one-time event. Nothing here may clock anyone in or out,
+ * open, extend or end a calendar event, or correct attendance. Every result is built field by field: never who ran the
+ * clock, correction reasons, PIN or console data.
+ */
+
+/** A meeting of the active season only; VenomTime keeps earlier seasons out of its own lists. */
+async function currentSession(ctx: QueryCtx, sessionId: Id<"timeclockSessions">) {
+  const session = await ctx.db.get(sessionId);
+  if (!session || session.seasonId !== (await activeSeason(ctx))._id) throw assistantError("not_found", "That VenomTime event isn't in the current season.", "Use timeclock.events to see this season's events.");
+  return session;
+}
+
+/** Students are listed in id order; the cursor is the last id of the page before. */
+function studentAfter(ctx: QueryCtx, cursor: unknown): Id<"students"> | null {
+  if (cursor === undefined || cursor === null) return null;
+  const id = typeof cursor === "string" && cursor.startsWith("u:") ? ctx.db.normalizeId("students", cursor.slice(2)) : null;
+  if (!id) throw assistantError("bad_request", "That cursor isn't from this list.", "Start again without a cursor, then use the nextCursor each page returns.");
+  return id;
+}
+
+const durationMs = (args: Args) => (args.durationMinutes as number) * 60_000;
+
+/** "2 hours", "1 hour 30 minutes" or "45 minutes". */
+function lasts(minutes: number) {
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  return [hours ? plural(hours, "hour") : "", rest ? plural(rest, "minute") : ""].filter(Boolean).join(" ");
+}
+
+/** VenomTime's own messages (apps/timeclock/src/main.tsx) for a refused new event, worded for an assistant and its Coach. */
+function refusal(code: string | undefined, limit: number | undefined) {
+  switch (code) {
+    case "SEASON_TRANSITION": return "The season is being updated, so new VenomTime events are paused. Ask for it again after the Coach finishes the season change.";
+    case "UNSCHEDULED_DAY_LIMIT": return `The Coach who owns this key has already created ${limit} unscheduled VenomTime events today, the most one person can create in a day. Use an event that is already under Today's events in VenomTime, or ask another Coach, Mentor or Travel Lead to sign in to VenomTime and create one.`;
+    case "UNSCHEDULED_MONTH_LIMIT": return "No more unscheduled VenomTime events can be created this month. A Coach or Travel Lead needs to add this event to the Team Calendar, then choose Refresh Calendar in VenomTime.";
+    case "EVENT_TOO_LONG": return `A one-time VenomTime event can last up to ${limit} hours. Choose a shorter length.`;
+    case "INVALID_WINDOW": return "That event name or length isn't valid. Send a name of 1 to 160 characters and a whole number of minutes.";
+    case "FINISHED": return "The event from this request has already finished, so nothing new was started. Ask the assistant to send a new request.";
+    case "KEY_REUSED": return "This request was already used for a different VenomTime event. Ask the assistant to send a new request.";
+    default:
+      // The code alone, for whoever reads the server log; it means nothing on an approval card.
+      console.warn(`createEvent refused with an unknown code: ${code ?? "none"}`);
+      return "VenomTime couldn't start the event. Check Today's events in VenomTime, then ask for it again.";
+  }
+}
+
+/** VenomTime's command key allows only letters, digits, - and _, so the app's retry key for this key's request is hashed. */
+const commandKey = async (args: Args, meta: RunMeta) => `assistant-${await tokenHash(appRequestKey(args, meta))}`;
+
+export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.clockedIn" | "timeclock.events" | "timeclock.event" | "timeclock.createEvent"> = {
+  "timeclock.today": {
+    run: async ({ ctx, actor, now }) => {
+      requireRole(actor, "coach");
+      const { rows } = await clockedInNow(ctx, (await activeSeason(ctx))._id, now);
+      return {
+        items: (await todayEventsFor(ctx, now)).map(event => ({
+          sessionId: event.sessionId, title: event.title, state: event.state, allDay: event.allDay, scheduledStart: event.scheduledStart, scheduledEnd: event.scheduledEnd,
+          effectiveEnd: event.effectiveEnd, clockedInCount: rows.filter(row => row.session._id === event.sessionId).length,
+        })),
+      };
+    },
+  },
+  "timeclock.clockedIn": {
+    run: async ({ ctx, actor, now }) => {
+      requireRole(actor, "coach");
+      const { rows, truncated } = await clockedInNow(ctx, (await activeSeason(ctx))._id, now);
+      const titles = new Map<Id<"timeclockSessions">, string>();
+      for (const { session } of rows) if (!titles.has(session._id)) titles.set(session._id, (await sessionRow(ctx, session)).title);
+      const items = rows.map(row => ({ studentId: row.student._id, name: nameOf(row.student), sessionId: row.session._id, eventTitle: titles.get(row.session._id)!, clockedInAt: row.inAt }))
+        .sort((a, b) => a.clockedInAt - b.clockedInAt || a.name.localeCompare(b.name));
+      return { count: items.length, items, moreNotListed: truncated };
+    },
+  },
+  "timeclock.events": {
+    run: async ({ ctx, actor, args }) => page(await sessionsFor(ctx, actor, pageOptions(args)), row => ({
+      sessionId: row.sessionId, title: row.title, state: row.state, scheduledStart: row.scheduledStart, scheduledEnd: row.scheduledEnd, effectiveEnd: row.effectiveEnd, needsReview: row.needsReview,
+    })),
+  },
+  "timeclock.event": {
+    run: async ({ ctx, actor, args, now }) => {
+      requireRole(actor, "coach");
+      const session = await currentSession(ctx, args.sessionId as Id<"timeclockSessions">);
+      const { students, isDone } = await sessionStudentsPage(ctx, session._id, studentAfter(ctx, args.cursor), pageOptions(args).numItems);
+      const items = [];
+      for (const { studentId, corrected } of students) {
+        // Coach corrections applied. A visit still open runs to now, and only before the event's end is it "no clock-out yet".
+        const visits = (await effectiveIntervalRows(ctx, session, studentId, now)).sort((a, b) => a.inAt - b.inAt);
+        items.push({
+          studentId, name: nameOf(await ctx.db.get(studentId)),
+          intervals: visits.map(visit => ({ inAt: visit.inAt, outAt: visit.open && now < session.effectiveEnd ? null : visit.outAt })),
+          totalMinutes: intervalMinutes(visits), adjustedByCoach: corrected,
+        });
+      }
+      return { event: await sessionRow(ctx, session), items, nextCursor: isDone ? null : `u:${students[students.length - 1].studentId}` };
+    },
+  },
+  "timeclock.createEvent": {
+    // The event starts when the change is made. Approval rebuilds this text and refuses any difference, so it holds no time.
+    preview: async (_ctx, actor, args) => {
+      requireRole(actor, "coach");
+      return {
+        summary: `Can I start the one-time VenomTime event ${quoted(args.title)} for ${lasts(args.durationMinutes as number)}?`,
+        note: ["It starts as soon as this is approved, and students can clock in then.", "Nobody is clocked in or out by this."],
+        lines: [],
+      };
+    },
+    // An approval asked for in one season never starts an event in the next; everything else is checked again by `run`.
+    fingerprint: async ctx => JSON.stringify((await activeSeason(ctx))._id),
+    run: async (ctx, actor, args, meta) => {
+      requireRole(actor, "coach");
+      const result = await createUnscheduledFor(ctx, actor, { title: String(args.title), durationMs: durationMs(args), key: await commandKey(args, meta) });
+      // Thrown, not returned, so a refused event never reaches the Coach and leaves no receipt behind.
+      if (!result.ok || !result.sessionId) throw new ConvexError(refusal(result.code, result.limit));
+      const session = await currentSession(ctx, result.sessionId);
+      const row = await sessionRow(ctx, session);
+      return { sessionId: row.sessionId, title: row.title, state: row.state, scheduledStart: row.scheduledStart, scheduledEnd: row.scheduledEnd };
+    },
+  },
+};

@@ -1,13 +1,15 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
-import type { QueryCtx } from "../_generated/server";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { createEventFor, type NewEvent } from "../admin";
 import { updateEventDetailsFor } from "../eventCalendar";
 import { audienceRemovalPreviewFor, changeAudienceStudentsFor, needsPutBack } from "../eventAudienceEdit";
 import { updateShiftSettingsFor } from "../eventShifts";
 import { recordRequirementFor } from "../participation";
+import { alignUnopenedOccurrences } from "../timeclock";
 import { day, dollars, nothingToChange, oneLine, plural, quoted, studentName, studentsOrName, when, type Args } from "./assistantOpKit";
 import type { RegistryPart } from "./assistantOperations";
+import { openSessionForEvent } from "./timeclockReads";
 
 /** Events: New event, event details and cancel, Edit students, shift settings and requirement check-offs. */
 
@@ -20,6 +22,28 @@ async function eventOrThrow(ctx: QueryCtx, eventId: Id<"events">) {
   return event;
 }
 const eventTitle = (event: Doc<"events">) => `${quoted(event.name)} on ${day(event.startsAt)}`;
+/**
+ * An assistant never clocks anyone out. The next Calendar update passes a cancellation or a new time on to the event VenomTime
+ * has open, which clocks students out or moves when they are, so both are refused while it is open (in preview and in run).
+ */
+async function requireNotOpenInVenomTime(ctx: QueryCtx, event: Doc<"events">) {
+  if (await openSessionForEvent(ctx, event)) throw new ConvexError(`${quoted(event.name)} is open in VenomTime now. Canceling it or changing its time could clock students out or change when they are clocked out, so an assistant can't do that. A Coach can make this change in Venom Status.`);
+}
+const changesTime = (fields: DetailField[]) => fields.includes("startsAt") || fields.includes("endsAt");
+/**
+ * The same rule for any event edit. The Calendar push sends the name, place, start and end together, so a new name or place
+ * can carry an earlier time change that never reached Team Calendar: the event is not 'synced', or (a repeating-meeting
+ * change that failed) its times differ from the open session's. An all-day entry's session has its own window.
+ */
+async function requireNoClockEffect(ctx: QueryCtx, event: Doc<"events">, changed: DetailField[]) {
+  if (changesTime(changed)) return await requireNotOpenInVenomTime(ctx, event);
+  const session = event.calendarChoice ? await openSessionForEvent(ctx, event) : null;
+  if (!session) return;
+  const newTime = (session.scheduledStart !== event.startsAt || session.scheduledEnd !== event.endsAt) && !(await ctx.db.get(session.occurrenceId))?.allDay;
+  if (event.calendarSyncState !== "synced" || newTime) throw new ConvexError(`${quoted(event.name)} is open in VenomTime now, and an earlier change to it hasn't reached Team Calendar yet. Changing it now could clock students out, so an assistant can't do that. A Coach can make this change in Venom Status.`);
+}
+/** After an allowed change, VenomTime's own entry follows at once (see alignUnopenedOccurrences). */
+const alignVenomTime = async (ctx: MutationCtx, eventId: Id<"events">) => await alignUnopenedOccurrences(ctx, (await ctx.db.get(eventId))!);
 /** The event's own state that every edit depends on: its edit revision and whether it is still current. */
 const eventState = (event: Doc<"events"> | null) => event ? [event.calendarRevision ?? 0, event.cancelled ?? false, event.archived, event.seasonId, event.enrollmentState ?? null] : null;
 async function names(ctx: QueryCtx, ids: Id<"students">[]) {
@@ -78,7 +102,9 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
       const studentNames = fields.audienceStudentIds?.length ? await names(ctx, fields.audienceStudentIds) : [];
       const audience = `${fields.mandatory ? "Required" : fields.signupMode === "approval" ? "Optional, each signup approved," : "Optional"} for ${fields.audienceKind === "students" ? studentsOrName(studentNames) : AUDIENCE_TEXT[String(args.audience)]}${fields.audienceSubteams?.length ? ` (${fields.audienceSubteams.join(", ")})` : ""}`;
       const fee = fields.feeCents ? `${fields.mandatory ? "They are signed up and each charged" : "Each student who signs up is charged"} ${dollars(fields.feeCents)}.` : fields.mandatory ? "They are signed up. No fee." : "No fee.";
-      const place = fields.onsite ? "On site (DSHS STEM Center)" : fields.destination || "not set";
+      // A typed place or transportation is quoted, so it can't pass for the STEM Center or for another line.
+      const place = fields.onsite ? "On site (DSHS STEM Center)" : fields.locationType === "virtual" ? VIRTUAL_PLACE : fields.destination.trim() ? quoted(fields.destination) : "not set";
+      const travel = typeof args.travel === "string" && args.travel.trim() ? quoted(args.travel) : fields.travel;
       return {
         summary: `Can I create the ${String(args.type)} event ${quoted(fields.name)} on ${when(fields.startsAt)}?`,
         note: [`${audience}. ${fee}`, "Students and Parents it is for are told. It is not added to Team Calendar."],
@@ -91,7 +117,7 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
           `Permission form: ${fields.permissionRequired && fields.locationType !== "virtual" ? "required" : "not required"}`,
           `FIRST registration: ${fields.firstRequired ? "required" : "not required"}`,
           ...(fields.overnight ? [`Overnight${fields.roomingEnabled ? ", students choose rooms" : ""}${fields.roomDeadline ? ` (room deadline ${when(fields.roomDeadline)})` : ""}`] : []),
-          ...(fields.locationType !== "virtual" && !fields.onsite ? [`Transportation: ${fields.travel}`] : []),
+          ...(fields.locationType !== "virtual" && !fields.onsite ? [`Transportation: ${travel}`] : []),
         ],
       };
     },
@@ -108,6 +134,7 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
       const event = await eventOrThrow(ctx, args.eventId as Id<"events">);
       const changed = changedDetails(event, args);
       if (!changed.length) throw nothingToChange(`Nothing to change: ${eventTitle(event)} already has these details.`);
+      await requireNoClockEffect(ctx, event, changed);
       const one = changed.length === 1 ? changed[0] : null;
       return {
         summary: one
@@ -122,9 +149,12 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
       const event = await eventOrThrow(ctx, args.eventId as Id<"events">);
       const changed = changedDetails(event, args);
       if (!changed.length) throw nothingToChange(`Nothing to change: ${eventTitle(event)} already has these details.`);
+      await requireNoClockEffect(ctx, event, changed);
       const update = { eventId: event._id, expectedRevision: event.calendarRevision ?? 0 };
       for (const field of changed) Object.assign(update, { [field]: args[field] });
       await updateEventDetailsFor(ctx, actor, update);
+      // After any change: the push also sends an earlier new time or cancellation that never reached Team Calendar.
+      await alignVenomTime(ctx, event._id);
       return { changed: true };
     },
   },
@@ -132,6 +162,7 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
     preview: async (ctx, _actor, args) => {
       const event = await eventOrThrow(ctx, args.eventId as Id<"events">);
       if (event.cancelled) throw nothingToChange(`Nothing to change: ${eventTitle(event)} is already canceled.`);
+      await requireNotOpenInVenomTime(ctx, event);
       const told = await studentsTold(ctx, event._id);
       return {
         summary: `Can I cancel ${eventTitle(event)}? ${told ? `${plural(told, "student")} and their Parents will be told.` : "Nobody is signed up yet."}`,
@@ -146,7 +177,9 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
     run: async (ctx, actor, args) => {
       const event = await eventOrThrow(ctx, args.eventId as Id<"events">);
       if (event.cancelled) throw nothingToChange(`Nothing to change: ${eventTitle(event)} is already canceled.`);
+      await requireNotOpenInVenomTime(ctx, event);
       await updateEventDetailsFor(ctx, actor, { eventId: event._id, expectedRevision: event.calendarRevision ?? 0, cancelled: true });
+      await alignVenomTime(ctx, event._id);
       return { cancelled: true };
     },
   },

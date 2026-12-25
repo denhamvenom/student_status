@@ -146,7 +146,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/assistantMcp.ts` | Hosted MCP endpoint (POST only; origin check) | http.ts:16-18; :104 |
 | `convex/assistantOAuth.ts`, `convex/assistantOAuthHttp.ts` | OAuth for the Claude connector: register, authorize/consent, token (`vsa_`/`vsr_`), revoke, redirect allow-list | http.ts:19-25; assistantOAuth.ts:40-41,69,102-426 |
 | `convex/assistantKeys.ts` | Coach key create/renew/revoke/pause, approval queue, `runRead`/`runWrite`/`executeApproved` | :155-809 |
-| `convex/lib/assistant*.ts` (Alerts, Audit, EventOps, FeesOps, FundsOps, History, KeyValidators, ListOps, OpKit, Operations, Refs, RosterOps, Run, Times) | Operation registry, scopes, audit, alerts; FeesOps/FundsOps touch money, RosterOps touches PII | - |
+| `convex/lib/assistant*.ts` (Alerts, Audit, ContactMask, EventOps, EventReadOps, FeesOps, FundsOps, History, KeyValidators, ListOps, OpKit, Operations, Refs, RosterOps, Run, SeriesOps, TimeclockOps, Times, VolunteerOps), `convex/lib/timeclockReads.ts` | Operation registry, scopes, audit, alerts; FeesOps/FundsOps touch money, RosterOps touches PII; EventReadOps sends typed signup answers (ContactMask hides phone numbers and emails); SeriesOps tells families and can cancel meetings; TimeclockOps starts VenomTime events and reads clock times (timeclockReads) | - |
 | `shared/assistant-keys.ts` | Contract: API prefix, `vsk_` format, categories, levels, sensitive categories, confirmation modes, limits | :58-144 |
 | `tools/assistant-mcp/` (all files) | Local stdio MCP client for the key API | client.ts:14-25 (https enforced) |
 | `src/features/assistant-keys/` | Coach UI for keys and approvals | - |

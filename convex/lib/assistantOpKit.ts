@@ -62,16 +62,20 @@ export function page<T, U>(result: Pick<PaginationResult<T>, "page" | "isDone" |
 }
 
 /**
+ * Invisible characters that could reorder or disguise a question on screen: bidirectional controls and zero-width characters.
+ * The zero-width joiner stays only where it joins two emoji into one (a family, a flag, a job).
+ */
+const UNSEEN = /[\u061C\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]|(?<!\p{Extended_Pictographic}|\p{Emoji_Modifier}|\uFE0F)\u200D|\u200D(?!\p{Extended_Pictographic})/gu;
+/**
  * Text the assistant typed (a fee label, an event or fundraiser name, an old or new value) as it appears in a question:
  * on one line, in curly quotes, with any quote marks inside it replaced so it can never close its own quotes.
  * Every operation's question uses this for typed text; student names come from the app's records and stay unquoted.
  */
 export function quoted(text: unknown) {
-  const clean = String(text ?? "").replace(/["“”„‟″‶❝❞〝-〟＂«»]/g, "'").replace(/\s+/g, " ").trim();
-  return `“${clean}”`;
+  return `“${oneLine(String(text ?? "")).replace(/["“”„‟″‶❝❞〝-〟＂«»]/g, "'")}”`;
 }
-/** A record's text on one line (no line breaks), for names the app shows unquoted. */
-export const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+/** A record's text on one line (no line breaks or invisible controls), for names the app shows unquoted. */
+export const oneLine = (text: string) => text.replace(UNSEEN, "").replace(/\s+/g, " ").trim();
 
 /** The name the app shows a Coach for a student (the roster's own rule), on one line. */
 export function nameOf(student: Doc<"students"> | null) {

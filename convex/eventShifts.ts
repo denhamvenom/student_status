@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { audit, ownStudent, studentAccess, viewer } from "./lib/access";
 import { requireEnrollmentComplete } from "./lib/eventEnrollmentState";
 import { requireStudentOrParentCanSeeEvent } from "./lib/eventVisibility";
@@ -54,26 +54,33 @@ export const roster = query({
     needsShifts: v.array(v.object({ studentId: v.id("students"), name: v.string(), shiftCount: v.number() })),
   }),
   handler: async (ctx, args) => {
-    const user = await viewer(ctx); requireEventStaff(user);
-    const event = await liveEvent(ctx, args.eventId);
-    const shifts = await activeShifts(ctx, event._id);
-    const places = await eventShiftSignups(ctx, event._id);
-    const participants = await ctx.db.query("participants").withIndex("by_eventId", q => q.eq("eventId", event._id)).take(501);
-    if (participants.length > 500) throw new ConvexError("This event has too many signups to show here. Contact a Coach.");
-    // Only active students get a name, so inactive students drop out of the roster and its counts.
-    const names = new Map<Id<"students">, string>();
-    for (const id of new Set([...places.map(p => p.studentId), ...participants.map(p => p.studentId)])) {
-      const student = await ctx.db.get(id);
-      if (student?.active) names.set(id, studentName(student));
-    }
-    const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
-    const min = Math.min(event.minShiftsPerStudent ?? 1, shifts.length);
-    return {
-      shifts: shifts.map(s => ({ shiftId: s._id, label: s.label ?? null, startsAt: s.startsAt, endsAt: s.endsAt, capacity: s.capacity ?? null, outsideEvent: s.startsAt < event.startsAt || s.endsAt > event.endsAt, students: places.filter(p => p.shiftId === s._id && names.has(p.studentId)).map(p => ({ studentId: p.studentId, name: names.get(p.studentId) ?? "Student" })).sort(byName) })),
-      needsShifts: !event.shiftsEnabled ? [] : participants.filter(p => (p.status === "confirmed" || p.status === "pending") && names.has(p.studentId)).map(p => ({ studentId: p.studentId, name: names.get(p.studentId) ?? "Student", shiftCount: places.filter(x => x.studentId === p.studentId && shifts.some(s => s._id === x.shiftId)).length })).filter(p => p.shiftCount < min).sort(byName),
-    };
+    const { shifts, needsShifts } = await rosterFor(ctx, await viewer(ctx), args);
+    return { shifts, needsShifts };
   },
 });
+
+/** The roster for this actor (the signed-in viewer, or an assistant key's Coach), with the event it belongs to. */
+export async function rosterFor(ctx: QueryCtx, user: Doc<"appUsers">, args: { eventId: Id<"events"> }) {
+  requireEventStaff(user);
+  const event = await liveEvent(ctx, args.eventId);
+  const shifts = await activeShifts(ctx, event._id);
+  const places = await eventShiftSignups(ctx, event._id);
+  const participants = await ctx.db.query("participants").withIndex("by_eventId", q => q.eq("eventId", event._id)).take(501);
+  if (participants.length > 500) throw new ConvexError("This event has too many signups to show here. Contact a Coach.");
+  // Only active students get a name, so inactive students drop out of the roster and its counts.
+  const names = new Map<Id<"students">, string>();
+  for (const id of new Set([...places.map(p => p.studentId), ...participants.map(p => p.studentId)])) {
+    const student = await ctx.db.get(id);
+    if (student?.active) names.set(id, studentName(student));
+  }
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  const min = Math.min(event.minShiftsPerStudent ?? 1, shifts.length);
+  return {
+    event,
+    shifts: shifts.map(s => ({ shiftId: s._id, label: s.label ?? null, startsAt: s.startsAt, endsAt: s.endsAt, capacity: s.capacity ?? null, outsideEvent: s.startsAt < event.startsAt || s.endsAt > event.endsAt, students: places.filter(p => p.shiftId === s._id && names.has(p.studentId)).map(p => ({ studentId: p.studentId, name: names.get(p.studentId) ?? "Student" })).sort(byName) })),
+    needsShifts: !event.shiftsEnabled ? [] : participants.filter(p => (p.status === "confirmed" || p.status === "pending") && names.has(p.studentId)).map(p => ({ studentId: p.studentId, name: names.get(p.studentId) ?? "Student", shiftCount: places.filter(x => x.studentId === p.studentId && shifts.some(s => s._id === x.shiftId)).length })).filter(p => p.shiftCount < min).sort(byName),
+  };
+}
 
 /** Create (no shiftId) or edit a shift. Times must fall inside the event; times lock once students chose the shift. */
 export const saveShift = mutation({

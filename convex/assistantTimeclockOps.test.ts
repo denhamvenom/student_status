@@ -1,0 +1,674 @@
+/// <reference types="vite/client" />
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import rateLimiter from "@convex-dev/rate-limiter/test";
+import { makeFunctionReference } from "convex/server";
+import schema from "./schema";
+import { createTest } from "../testUtils";
+import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { ASSISTANT_OPERATIONS, emptyAssistantScopes, type AssistantConfirmationMode, type AssistantScopes, type StoredAssistantScopes } from "../shared/assistant-keys";
+import { tokenHash } from "./lib/invitationIdentity";
+import { MAX_SESSIONS_FOR_UNSCHEDULED, MAX_UNSCHEDULED_PER_DAY } from "./lib/timeclock";
+
+const modules = import.meta.glob("./**/*.ts");
+
+const createKey = makeFunctionReference<"mutation", { name: string; scopes: StoredAssistantScopes; confirmationMode: AssistantConfirmationMode; expiry: "30d" | "90d" | "1y" }, { keyId: Id<"assistantKeys">; token: string }>("assistantKeys:createKey");
+const approve = makeFunctionReference<"mutation", { requestId: Id<"assistantRequests"> }, { status: "approved" | "failed" | "expired"; failureMessage: string | null }>("assistantKeys:approvePendingRequest");
+
+const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+// Tuesday November 10, 2026, 5 PM in Chicago. All data is synthetic.
+const NOW = Date.parse("2026-11-10T17:00:00-06:00");
+/** Text that must never leave through a VenomTime look-up: contact and health details, who ran the clock and why a time was corrected. */
+const PRIVATE = ["555-0100", "guardian@example.invalid", "Synthetic peanut allergy", "Synthetic correction reason", "synthetic-profile", "Synthetic Operator", "openedBy", "closedBy", "reason", "openCommandKey"];
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW); vi.stubEnv("ASSISTANT_KEYS_ENABLED", "true"); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
+
+type Body = { status?: string; error?: { code: string; message: string }; result?: unknown; requestId?: Id<"assistantRequests">; preview?: string; previewNote?: string[]; previewLines?: string[]; needsApproval?: boolean; repeat?: boolean };
+type Created = { sessionId: Id<"timeclockSessions">; title: string; state: string; scheduledStart: number; scheduledEnd: number };
+type EventResult = { event: Record<string, unknown>; items: { studentId: string; name: string; intervals: { inAt: number; outAt: number | null }[]; totalMinutes: number; adjustedByCoach: boolean }[]; nextCursor: string | null };
+
+/** A Coach, a second operator and five students of this season (Ann to Eli), with no VenomTime events yet. */
+async function fixture() {
+  const t = createTest(schema, modules);
+  rateLimiter.register(t);
+  const ids = await t.run(async ctx => {
+    const account = async (name: string, role: "coach" | "mentor") => {
+      const auth = await ctx.db.insert("users", { email: `${role}@example.invalid` });
+      return { auth, user: await ctx.db.insert("appUsers", { authUserId: auth, email: `${role}@example.invalid`, name, role, active: true, travelLead: false, financialEdit: false }) };
+    };
+    const coach = await account("Synthetic Coach", "coach"), operator = await account("Synthetic Operator", "mentor");
+    const season = await ctx.db.insert("seasons", { name: "Synthetic", year: 2027, status: "active", startsAt: Date.parse("2026-09-01T00:00:00-05:00"), permissionVersion: "test", createdBy: coach.user });
+    const oldSeason = await ctx.db.insert("seasons", { name: "Old", year: 2026, status: "archived", startsAt: 0, permissionVersion: "test", createdBy: coach.user });
+    const students: Id<"students">[] = [];
+    for (const name of ["Ann", "Ben", "Cam", "Dee", "Eli"]) students.push(await ctx.db.insert("students", {
+      seasonId: season, legalName: `${name} Synthetic`, preferredName: name, firstName: name, lastName: "Synthetic", structuredNameReviewed: true, email: `${name}@example.invalid`, subteam: "Build", active: true, travelTeam: false, roomCategoryLocked: false,
+      guardianPhone: "555-0100", guardianEmail: "guardian@example.invalid", allergies: { state: "reported", text: "Synthetic peanut allergy" }, medications: { state: "none" },
+    }));
+    return { coach, operator, season, oldSeason, students };
+  });
+  const coach = t.withIdentity({ subject: `${ids.coach.auth}|session` });
+  const operator = t.withIdentity({ subject: `${ids.operator.auth}|session` });
+  const newKey = async (scopes: Partial<AssistantScopes> = { attendance: "write" }, confirmationMode: AssistantConfirmationMode = "all") =>
+    await coach.mutation(createKey, { name: "Laptop", scopes: { ...emptyAssistantScopes(), ...scopes }, confirmationMode, expiry: "30d" });
+  const run = async (token: string, operation: string, args: Record<string, unknown> = {}, dryRun?: boolean) => {
+    const response = await t.fetch("/assistant/v1/run", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ operation, args, ...(dryRun === undefined ? {} : { dryRun }) }) });
+    return { status: response.status, body: await response.json() as Body };
+  };
+  const read = async <T>(token: string, operation: string, args: Record<string, unknown> = {}) => {
+    const { status, body } = await run(token, operation, args);
+    expect(status, JSON.stringify(body)).toBe(200);
+    return body.result as T;
+  };
+  /** An event made straight in the database, with one open or ended session. */
+  const session = async (title: string, start: number, end: number, over: { state?: "open" | "closed"; seasonId?: Id<"seasons"> } = {}) => await t.run(async ctx => {
+    const seasonId = over.seasonId ?? ids.season, state = over.state ?? "open";
+    const occurrenceId = await ctx.db.insert("timeclockOccurrences", { seasonId, source: "calendar", sourceKey: `synthetic-${title}-${start}`, title, allDay: false, scheduledStart: start, scheduledEnd: end, cancelled: false, observedAt: start, revision: 1, needsReview: false });
+    return await ctx.db.insert("timeclockSessions", { occurrenceId, seasonId, state, scheduledStart: start, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: start, openedBy: ids.operator.user, needsReview: false, ...(state === "closed" ? { closedAt: end } : {}) });
+  });
+  /** A clock-in, with its clock-out unless `outAt` is left out (then the student holds the lock, as after a real tap). */
+  const visit = async (sessionId: Id<"timeclockSessions">, studentId: Id<"students">, inAt: number, outAt?: number) => await t.run(async ctx => {
+    const intervalId = await ctx.db.insert("timeclockIntervals", { sessionId, studentId, inAt, outAt, openedBy: ids.operator.user, ...(outAt === undefined ? {} : { closedBy: ids.operator.user }), openCommandKey: `synthetic-${studentId}-${inAt}`, scheduleRevision: 1 });
+    if (outAt === undefined) await ctx.db.insert("timeclockStudentLocks", { studentId, sessionId, intervalId });
+    return intervalId;
+  });
+  /** Every session, visit and lock, whole rows. */
+  const clockRows = async () => await t.run(async ctx => ({ sessions: await ctx.db.query("timeclockSessions").collect(), intervals: await ctx.db.query("timeclockIntervals").collect(), locks: await ctx.db.query("timeclockStudentLocks").collect() }));
+  /** Rows `someoneClockedIn` made, which `events` leaves out: a test sees only what came after. */
+  const already = new Set<string>();
+  const events = async () => await t.run(async ctx => ({ sessions: (await ctx.db.query("timeclockSessions").collect()).filter(row => !already.has(row._id)), occurrences: (await ctx.db.query("timeclockOccurrences").collect()).filter(row => !already.has(row._id)) }));
+  /**
+   * A student clocked in to another open event. Returns a check that every session, visit and lock that was there is unchanged
+   * and that no visit or lock was added (a new event adds a session of its own).
+   */
+  const someoneClockedIn = async () => {
+    const sessionId = await session("Already open", NOW - HOUR, NOW + 10 * HOUR);
+    await visit(sessionId, ids.students[0], NOW - HOUR);
+    const before = await clockRows();
+    expect([before.sessions.length, before.intervals.length, before.locks.length]).toEqual([1, 1, 1]);
+    for (const row of before.sessions) { already.add(row._id); already.add(row.occurrenceId); }
+    return async () => {
+      const after = await clockRows();
+      expect({ ...after, sessions: after.sessions.filter(row => row._id === sessionId) }).toEqual(before);
+    };
+  };
+  const requests = async () => await t.run(ctx => ctx.db.query("assistantRequests").collect());
+  return { t, ids, coach, operator, newKey, run, read, session, visit, clockRows, events, someoneClockedIn, requests };
+}
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+const keysOf = (value: object) => Object.keys(value).sort();
+const noPrivateText = (value: unknown) => { const text = JSON.stringify(value); for (const secret of PRIVATE) expect(text).not.toContain(secret); };
+
+const READS = (sessionId: string): [string, Record<string, unknown>][] => [["timeclock.today", {}], ["timeclock.clockedIn", {}], ["timeclock.events", {}], ["timeclock.event", { sessionId }]];
+
+describe("assistant VenomTime look-ups", () => {
+  it("are refused without attendance access", async () => {
+    const f = await fixture();
+    const sessionId = await f.session("Build", NOW - HOUR, NOW + HOUR);
+    const { token } = await f.newKey({ events: "write", roster: "write" });
+    for (const [operation, args] of READS(sessionId)) {
+      const { status, body } = await f.run(token, operation, args);
+      expect(status, operation).toBe(403);
+      expect(body.error?.message).toContain("Attendance");
+    }
+  });
+
+  it("show today's events and who is clocked in now, field by field", async () => {
+    const f = await fixture();
+    const [ann, ben, cam, dee] = f.ids.students;
+    const open = await f.session("Build night", NOW - 2 * HOUR, NOW + HOUR);
+    const ended = await f.session("Morning work", NOW - 8 * HOUR, NOW - 6 * HOUR, { state: "closed" });
+    // Still marked open but past its effective end: nobody in it counts as clocked in.
+    const overdue = await f.session("Overdue", NOW - 5 * HOUR, NOW - MIN);
+    await f.visit(open, ben, NOW - 30 * MIN);
+    await f.visit(open, ann, NOW - HOUR);
+    await f.visit(open, cam, NOW - 2 * HOUR, NOW - HOUR);
+    await f.visit(overdue, dee, NOW - 4 * HOUR);
+    await f.visit(ended, dee, NOW - 8 * HOUR, NOW - 7 * HOUR);
+    const { token } = await f.newKey({ attendance: "read" });
+
+    const today = await f.read<{ items: Record<string, unknown>[] }>(token, "timeclock.today");
+    expect(keysOf(today)).toEqual(["items"]);
+    for (const item of today.items) expect(keysOf(item)).toEqual(["allDay", "clockedInCount", "effectiveEnd", "effectiveEndLocal", "scheduledEnd", "scheduledEndLocal", "scheduledStart", "scheduledStartLocal", "sessionId", "state", "title"]);
+    expect(today.items.map(item => [item.title, item.sessionId, item.state, item.clockedInCount])).toEqual([["Morning work", ended, "closed", 0], ["Overdue", overdue, "open", 0], ["Build night", open, "open", 2]]);
+
+    const now = await f.read<{ count: number; items: Record<string, unknown>[]; moreNotListed: boolean }>(token, "timeclock.clockedIn");
+    expect(keysOf(now)).toEqual(["count", "items", "moreNotListed"]);
+    for (const item of now.items) expect(keysOf(item)).toEqual(["clockedInAt", "clockedInAtLocal", "eventTitle", "name", "sessionId", "studentId"]);
+    expect(now).toMatchObject({ count: 2, moreNotListed: false });
+    expect(now.items.map(item => [item.studentId, item.name, item.eventTitle, item.sessionId, item.clockedInAt])).toEqual([[ann, "Ann Synthetic", "Build night", open, NOW - HOUR], [ben, "Ben Synthetic", "Build night", open, NOW - 30 * MIN]]);
+
+    // Someone who is no longer on the roster is left out.
+    await f.t.run(ctx => ctx.db.patch(ben, { active: false }));
+    expect((await f.read<{ count: number }>(token, "timeclock.clockedIn")).count).toBe(1);
+    noPrivateText([today, now]);
+  });
+
+  it("list this season's events newest first, a page at a time", async () => {
+    const f = await fixture();
+    const older = await f.session("Older", NOW - 3 * DAY, NOW - 3 * DAY + HOUR, { state: "closed" });
+    const newer = await f.session("Newer", NOW - DAY, NOW - DAY + HOUR, { state: "closed" });
+    await f.session("Last season", NOW - 2 * DAY, NOW - 2 * DAY + HOUR, { state: "closed", seasonId: f.ids.oldSeason });
+    const { token } = await f.newKey({ attendance: "read" });
+    const first = await f.read<{ items: Record<string, unknown>[]; nextCursor: string | null }>(token, "timeclock.events", { limit: 1 });
+    expect(keysOf(first)).toEqual(["items", "nextCursor"]);
+    expect(keysOf(first.items[0])).toEqual(["effectiveEnd", "effectiveEndLocal", "needsReview", "scheduledEnd", "scheduledEndLocal", "scheduledStart", "scheduledStartLocal", "sessionId", "state", "title"]);
+    expect(first.items[0]).toMatchObject({ sessionId: newer, title: "Newer", state: "closed", needsReview: false });
+    const second = await f.read<{ items: Record<string, unknown>[]; nextCursor: string | null }>(token, "timeclock.events", { limit: 1, cursor: first.nextCursor });
+    expect(second.items.map(item => item.sessionId)).toEqual([older]);
+  });
+
+  it("show each student's times with Coach corrections applied", async () => {
+    const f = await fixture();
+    const [ann, ben, cam] = f.ids.students;
+    const start = NOW - DAY, end = start + 3 * HOUR;
+    const sessionId = await f.session("Build", start, end, { state: "closed" });
+    const annVisit = await f.visit(sessionId, ann, start, start + HOUR);
+    await f.visit(sessionId, ann, start + 2 * HOUR, start + 2.5 * HOUR);
+    const benVisit = await f.visit(sessionId, ben, start, start + HOUR);
+    const correct = (studentId: Id<"students">, over: { kind: "add" | "replace" | "void"; originalIntervalId?: Id<"timeclockIntervals">; inAt?: number; outAt?: number }, key: string) =>
+      f.coach.mutation(api.timeclock.correctInterval, { sessionId, studentId, reason: "Synthetic correction reason", key: `synthetic-correct-${key}`, ...over });
+    const { token } = await f.newKey({ attendance: "read" });
+    const before = await f.read<EventResult>(token, "timeclock.event", { sessionId });
+    expect(before.items.map(item => [item.name, item.totalMinutes, item.adjustedByCoach])).toEqual([["Ann Synthetic", 90, false], ["Ben Synthetic", 60, false]]);
+
+    expect((await correct(ann, { kind: "replace", originalIntervalId: annVisit, inAt: start, outAt: start + 2 * HOUR }, "replace-ann")).ok).toBe(true);
+    expect((await correct(ben, { kind: "void", originalIntervalId: benVisit }, "void-ben")).ok).toBe(true);
+    // Cam never tapped in: the Coach added the whole visit.
+    expect((await correct(cam, { kind: "add", inAt: start + HOUR, outAt: end }, "add-cam")).ok).toBe(true);
+
+    const after = await f.read<EventResult>(token, "timeclock.event", { sessionId });
+    expect(keysOf(after)).toEqual(["event", "items", "nextCursor"]);
+    expect(keysOf(after.event)).toEqual(["effectiveEnd", "effectiveEndLocal", "needsReview", "scheduledEnd", "scheduledEndLocal", "scheduledStart", "scheduledStartLocal", "sessionId", "state", "title"]);
+    for (const item of after.items) {
+      expect(keysOf(item)).toEqual(["adjustedByCoach", "intervals", "name", "studentId", "totalMinutes"]);
+      for (const interval of item.intervals) expect(keysOf(interval)).toEqual(["inAt", "inAtLocal", "outAt", "outAtLocal"]);
+    }
+    expect(after.items.map(item => [item.studentId, item.intervals.map(x => [x.inAt, x.outAt]), item.totalMinutes, item.adjustedByCoach])).toEqual([
+      [ann, [[start, start + 2 * HOUR], [start + 2 * HOUR, start + 2.5 * HOUR]], 150, true],
+      [ben, [], 0, true],
+      [cam, [[start + HOUR, end]], 120, true],
+    ]);
+    expect(after.nextCursor).toBeNull();
+    noPrivateText(after);
+  });
+
+  it("show a visit still open with no clock-out, and the event's end once it has passed", async () => {
+    const f = await fixture();
+    const [ann] = f.ids.students;
+    const sessionId = await f.session("Build", NOW - HOUR, NOW + HOUR);
+    await f.visit(sessionId, ann, NOW - 45 * MIN);
+    const { token } = await f.newKey({ attendance: "read" });
+    const during = await f.read<EventResult>(token, "timeclock.event", { sessionId });
+    expect(during.items[0]).toMatchObject({ intervals: [{ inAt: NOW - 45 * MIN, outAt: null }], totalMinutes: 45, adjustedByCoach: false });
+    vi.setSystemTime(NOW + 2 * HOUR);
+    const later = await f.read<EventResult>(token, "timeclock.event", { sessionId });
+    expect(later.items[0]).toMatchObject({ intervals: [{ inAt: NOW - 45 * MIN, outAt: NOW + HOUR }], totalMinutes: 105 });
+  });
+
+  it("page through every student once, however many visits each has, and refuse another season's event", async () => {
+    const f = await fixture();
+    const [ann, ben, cam, dee, eli] = f.ids.students;
+    const start = NOW - DAY;
+    const sessionId = await f.session("Build", start, start + 3 * HOUR, { state: "closed" });
+    for (const studentId of [ann, cam, eli]) for (let i = 0; i < 3; i++) await f.visit(sessionId, studentId, start + i * HOUR, start + i * HOUR + 10 * MIN);
+    // Ben has only an added visit (first in the middle of the id order), Dee both a tap and an added visit.
+    await f.visit(sessionId, dee, start, start + 10 * MIN);
+    for (const studentId of [ben, dee]) expect((await f.coach.mutation(api.timeclock.correctInterval, { sessionId, studentId, kind: "add", inAt: start + HOUR, outAt: start + 2 * HOUR, reason: "Synthetic correction reason", key: `synthetic-add-${studentId.replace(/[^A-Za-z0-9]/g, "-")}` })).ok).toBe(true);
+    const { token } = await f.newKey({ attendance: "read" });
+    for (const limit of [1, 2, 5]) {
+      const seen: string[] = [];
+      let cursor: string | null = null, pages = 0;
+      do {
+        const result: EventResult = await f.read<EventResult>(token, "timeclock.event", { sessionId, limit, cursor });
+        expect(result.items.length).toBeLessThanOrEqual(limit);
+        seen.push(...result.items.map(item => item.studentId));
+        cursor = result.nextCursor;
+        pages++;
+      } while (cursor && pages < 10);
+      expect(seen).toEqual([...f.ids.students].sort());
+      expect(pages).toBe(Math.ceil(5 / limit));
+    }
+    expect((await f.run(token, "timeclock.event", { sessionId, cursor: "u:nobody" })).status).toBe(400);
+    const old = await f.session("Last season", start, start + HOUR, { state: "closed", seasonId: f.ids.oldSeason });
+    const refused = await f.run(token, "timeclock.event", { sessionId: old });
+    expect(refused.status).toBe(404);
+    expect(refused.body.error?.message).toBe("That VenomTime event isn't in the current season.");
+  });
+});
+
+const START = { title: "Saturday build", durationMinutes: 120, requestKey: "synthetic-request-1" };
+
+describe("assistant timeclock.createEvent", () => {
+  it("previews without changing anything", async () => {
+    const f = await fixture();
+    const unchanged = await f.someoneClockedIn();
+    const { token } = await f.newKey();
+    const { status, body } = await f.run(token, "timeclock.createEvent", START, true);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ status: "preview", needsApproval: true, preview: "Can I start the one-time VenomTime event “Saturday build” for 2 hours?", previewNote: ["It starts as soon as this is approved, and students can clock in then.", "Nobody is clocked in or out by this."], previewLines: [] });
+    expect(await f.events()).toEqual({ sessions: [], occurrences: [] });
+    expect(await f.requests()).toEqual([]);
+    expect(await f.t.run(ctx => ctx.db.query("timeclockCommands").collect())).toEqual([]);
+    await unchanged();
+  });
+
+  it("waits for the Coach, then one approval hours later starts it from the approval time", async () => {
+    const f = await fixture();
+    const unchanged = await f.someoneClockedIn();
+    const { token } = await f.newKey();
+    const asked = await f.run(token, "timeclock.createEvent", START);
+    expect(asked.body.status).toBe("pending");
+    expect(await f.events()).toEqual({ sessions: [], occurrences: [] });
+
+    vi.setSystemTime(NOW + 3 * HOUR);
+    expect(await f.coach.mutation(approve, { requestId: asked.body.requestId! })).toEqual({ status: "approved", failureMessage: null });
+    const { sessions, occurrences } = await f.events();
+    expect(occurrences).toMatchObject([{ source: "manual", title: "Saturday build", scheduledStart: NOW + 3 * HOUR, scheduledEnd: NOW + 5 * HOUR }]);
+    expect(sessions).toMatchObject([{ state: "open", openedBy: f.ids.coach.user, openedAt: NOW + 3 * HOUR, scheduledStart: NOW + 3 * HOUR, effectiveEnd: NOW + 5 * HOUR }]);
+    // Sending it again returns the first answer and makes nothing more.
+    const again = await f.run(token, "timeclock.createEvent", START);
+    expect(again.body).toMatchObject({ status: "done", repeat: true, result: { sessionId: sessions[0]._id, title: "Saturday build", state: "open", scheduledStart: NOW + 3 * HOUR, scheduledEnd: NOW + 5 * HOUR } });
+    expect((await f.events()).sessions).toHaveLength(1);
+    await unchanged();
+  });
+
+  it("runs at once when the Coach approves in the assistant, once per requestKey, whatever characters the key has", async () => {
+    const f = await fixture();
+    const unchanged = await f.someoneClockedIn();
+    const { token, keyId } = await f.newKey({ attendance: "write" }, "assistant");
+    const args = { title: "Drive practice", durationMinutes: 90, requestKey: "clé d’essai: samedi ☕ 1" };
+    const first = await f.run(token, "timeclock.createEvent", args);
+    expect(first.body.status, JSON.stringify(first.body)).toBe("done");
+    const result = first.body.result as Created;
+    expect(keysOf(result)).toEqual(["scheduledEnd", "scheduledEndLocal", "scheduledStart", "scheduledStartLocal", "sessionId", "state", "title"]);
+    expect(result).toMatchObject({ title: "Drive practice", state: "open", scheduledStart: NOW, scheduledEnd: NOW + 90 * MIN });
+    expect((await f.run(token, "timeclock.createEvent", args)).body).toMatchObject({ status: "done", repeat: true, result: { sessionId: result.sessionId } });
+    // Even without the assistant's own record of the request, the app's retry key finds the event instead of making another.
+    await f.t.run(async ctx => { for (const row of await ctx.db.query("assistantRequests").collect()) await ctx.db.delete(row._id); });
+    expect((await f.run(token, "timeclock.createEvent", args)).body).toMatchObject({ status: "done", result: { sessionId: result.sessionId } });
+    expect((await f.events()).sessions).toMatchObject([{ openedBy: f.ids.coach.user }]);
+    // Without that record, the same requestKey for something else is refused in words a Coach can read on the approval card.
+    await f.t.run(async ctx => { for (const row of await ctx.db.query("assistantRequests").collect()) await ctx.db.delete(row._id); });
+    expect((await f.run(token, "timeclock.createEvent", { ...args, title: "Another practice" })).body.error?.message).toBe("This request was already used for a different VenomTime event. Ask the assistant to send a new request.");
+    // The same requestKey from another key is another event.
+    const other = await f.newKey({ attendance: "write" }, "assistant");
+    expect((await f.run(other.token, "timeclock.createEvent", args)).body.status).toBe("done");
+    expect((await f.events()).sessions).toHaveLength(2);
+    const audit = await f.t.run(ctx => ctx.db.query("audit").collect());
+    expect(audit.filter(row => row.action === "assistantWrite")[0]).toMatchObject({ actorId: f.ids.coach.user, assistantKeyId: keyId });
+    await unchanged();
+  });
+
+  const refusals: [string, (f: Fixture) => Promise<unknown>, string][] = [
+    ["the day limit", async f => {
+      for (let i = 0; i < MAX_UNSCHEDULED_PER_DAY; i++) expect((await f.coach.mutation(api.timeclock.createUnscheduled, { title: "Extra", durationMs: HOUR, key: `synthetic-extra-${i}` })).ok).toBe(true);
+    }, `already created ${MAX_UNSCHEDULED_PER_DAY} unscheduled VenomTime events today`],
+    ["the month limit", async f => {
+      for (let i = 0; i < MAX_SESSIONS_FOR_UNSCHEDULED; i++) await f.session(`Seeded ${i}`, NOW - 2 * DAY + i * MIN, NOW - 2 * DAY + i * MIN + MIN, { state: "closed" });
+    }, "No more unscheduled VenomTime events can be created this month."],
+    ["a season change", async f => await f.t.run(ctx => ctx.db.insert("seasonTransitionPlans", { sourceSeasonId: f.ids.season, targetName: "Next", targetCompetitionYear: 2028, targetStartDate: "2027-09-01", targetEndDate: "2028-08-31", state: "draining", open: true, revision: 1, createdBy: f.ids.coach.user, updatedBy: f.ids.coach.user, createdAt: 0, updatedAt: 0, idempotencyKey: "synthetic-transition", requestHash: "test" })), "The season is being updated, so new VenomTime events are paused."],
+  ];
+  it.each(refusals)("says %s in plain words before anything waits for the Coach", async (_name, arrange, message) => {
+    const f = await fixture();
+    const unchanged = await f.someoneClockedIn();
+    await arrange(f);
+    const before = (await f.events()).sessions.length;
+    const { token } = await f.newKey();
+    for (const dryRun of [true, false]) {
+      const { status, body } = await f.run(token, "timeclock.createEvent", START, dryRun);
+      expect(status).toBe(422);
+      expect(body.error).toMatchObject({ code: "rejected", message: expect.stringContaining(message) });
+    }
+    expect((await f.events()).sessions).toHaveLength(before);
+    expect(await f.requests()).toEqual([]);
+    await unchanged();
+  });
+
+  it("is refused for a key that can only see Attendance, and for a length over 18 hours", async () => {
+    const f = await fixture();
+    const unchanged = await f.someoneClockedIn();
+    const reader = await f.newKey({ attendance: "read" }, "assistant");
+    for (const dryRun of [true, false]) expect((await f.run(reader.token, "timeclock.createEvent", START, dryRun)).status).toBe(403);
+    const writer = await f.newKey({ attendance: "write" }, "assistant");
+    expect((await f.run(writer.token, "timeclock.createEvent", { ...START, durationMinutes: 1081 })).status).toBe(400);
+    expect((await f.events()).sessions).toEqual([]);
+    await unchanged();
+  });
+
+  it("never clocks anyone in or out", async () => {
+    const f = await fixture();
+    const [ann] = f.ids.students;
+    const other = await f.session("Build night", NOW - HOUR, NOW + HOUR);
+    expect((await f.operator.mutation(api.timeclock.clockGroup, { sessionId: other, mode: "in", expectedRevision: 1, expected: [{ studentId: ann, intervalId: null }], key: "synthetic-clock-in-1" })).ok).toBe(true);
+    const before = await f.clockRows();
+    expect(before.intervals).toHaveLength(1);
+    expect(before.locks).toHaveLength(1);
+
+    const asking = await f.newKey();
+    const asked = await f.run(asking.token, "timeclock.createEvent", START);
+    expect(await f.coach.mutation(approve, { requestId: asked.body.requestId! })).toMatchObject({ status: "approved" });
+    const direct = await f.newKey({ attendance: "write" }, "assistant");
+    expect((await f.run(direct.token, "timeclock.createEvent", START)).body.status).toBe("done");
+    expect((await f.events()).sessions).toHaveLength(3);
+    // Two new events, each with a session of its own; the row that was there, every visit and every lock are identical.
+    const after = await f.clockRows();
+    expect({ ...after, sessions: after.sessions.filter(row => row._id === other) }).toEqual(before);
+
+    const writes = Object.entries(ASSISTANT_OPERATIONS).filter(([name, op]) => op.access === "write" && (op.category === "attendance" || name.startsWith("timeclock."))).map(([name]) => name);
+    expect(writes).toEqual(["timeclock.createEvent"]);
+    for (const operation of ["timeclock.clockIn", "timeclock.clockOut", "timeclock.clockOutAll", "timeclock.endEvent", "timeclock.extend", "timeclock.openEvent"]) {
+      const { status, body } = await f.run(direct.token, operation, { sessionId: other, studentId: ann, requestKey: "synthetic-request-2" });
+      expect(status, operation).toBe(404);
+      expect(body.error?.message).toContain(`no assistant operation called "${operation}"`);
+    }
+    expect(await f.clockRows()).toEqual(after);
+  });
+});
+
+const OPEN_IN_VENOMTIME = "“Build night” is open in VenomTime now. Canceling it or changing its time could clock students out or change when they are clocked out, so an assistant can't do that. A Coach can make this change in Venom Status.";
+const UNSENT_CHANGE = "“Build night” is open in VenomTime now, and an earlier change to it hasn't reached Team Calendar yet. Changing it now could clock students out, so an assistant can't do that. A Coach can make this change in Venom Status.";
+/** How an event is tied to its Team Calendar entry. "adding": Venom Status is still adding it and has not recorded the entry. */
+type CalendarLink = "both" | "event" | "claim" | "adding";
+
+/** An event on Team Calendar from an hour ago to two hours from now, and the VenomTime occurrence a Calendar update made for it. */
+async function calendarEvent(f: Fixture, link: CalendarLink = "both") {
+  return await f.t.run(async ctx => {
+    const eventId = await ctx.db.insert("events", {
+      seasonId: f.ids.season, name: "Build night", type: "Team", startsAt: NOW - HOUR, endsAt: NOW + 2 * HOUR, destination: "Synthetic Shop", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open",
+      allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false, calendarRevision: 1,
+      ...(link === "adding" ? { calendarChoice: "create" as const, calendarSyncState: "failed" as const } : { calendarChoice: "link" as const, calendarEtag: "synthetic-etag", calendarSyncState: "synced" as const, ...(link === "claim" ? {} : { calendarEventId: "synthetic-build-entry" }) }),
+    });
+    const entry = link === "adding" ? `ss${(await tokenHash(eventId)).slice(0, 40)}` : "synthetic-build-entry";
+    if (link === "both" || link === "claim") await ctx.db.insert("eventCalendarClaims", { calendarEventId: entry, eventId });
+    await ctx.db.insert("timeclockCalendarSync", { key: "team", calendarIdHash: "synthetic", timezone: "America/Chicago", generation: 1 });
+    const occurrenceId = await ctx.db.insert("timeclockOccurrences", { seasonId: f.ids.season, source: "calendar", sourceKey: entry, title: "Build night", allDay: false, scheduledStart: NOW - HOUR, scheduledEnd: NOW + 2 * HOUR, providerUpdatedAt: NOW - DAY, cancelled: false, observedAt: NOW - DAY, revision: 1, needsReview: false });
+    return { eventId, occurrenceId, entry };
+  });
+}
+type CalendarEvent = Awaited<ReturnType<typeof calendarEvent>>;
+
+/** An operator opens the event in VenomTime and clocks Ann in. */
+async function openInVenomTime(f: Fixture, { occurrenceId }: CalendarEvent) {
+  const opened = await f.operator.mutation(api.timeclock.openOccurrence, { occurrenceId, key: "synthetic-open-build" });
+  expect(opened.ok).toBe(true);
+  expect((await f.operator.mutation(api.timeclock.clockGroup, { sessionId: opened.sessionId!, mode: "in", expectedRevision: 1, expected: [{ studentId: f.ids.students[0], intervalId: null }], key: "synthetic-build-clock-in" })).ok).toBe(true);
+}
+
+/** What the next Team Calendar update tells VenomTime: the event as Venom Status now has it (the push sends it to Google). */
+async function calendarUpdate(f: Fixture, { eventId, entry }: CalendarEvent) {
+  const event = (await f.t.run(ctx => ctx.db.get(eventId)))!;
+  await f.t.mutation(internal.timeclock.applyCalendarOccurrence, { sourceKey: entry, title: event.name, allDay: false, scheduledStart: event.startsAt, scheduledEnd: event.endsAt, cancelled: event.cancelled ?? false, providerUpdatedAt: Date.now(), observedAt: Date.now(), generation: 1 });
+}
+
+const TIME_CHANGES: [string, "events.cancel" | "events.updateDetails", Record<string, unknown>, Record<string, unknown>][] = [
+  ["canceling", "events.cancel", {}, { cancelled: true }],
+  ["an earlier end", "events.updateDetails", { endsAt: NOW - 10 * MIN }, { endsAt: NOW - 10 * MIN }],
+  ["a later end", "events.updateDetails", { endsAt: NOW + 3 * HOUR }, { endsAt: NOW + 3 * HOUR }],
+  ["a new start", "events.updateDetails", { startsAt: NOW - 30 * MIN }, { startsAt: NOW - 30 * MIN }],
+];
+
+describe("assistant event changes while VenomTime has the event open", () => {
+  // Calendar pushes and event closes are scheduled; setTimeout is held too, so none runs behind a test's back.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] }); vi.setSystemTime(NOW); });
+
+  it.each(TIME_CHANGES)("refuses %s at preview and when approved in the assistant, so nobody is clocked out or moved", async (_name, operation, change) => {
+    const f = await fixture();
+    const event = await calendarEvent(f);
+    await openInVenomTime(f, event);
+    const before = await f.clockRows();
+    expect([before.sessions.length, before.intervals.length, before.locks.length]).toEqual([1, 1, 1]);
+    const asking = await f.newKey({ events: "write" }, "all"), direct = await f.newKey({ events: "write" }, "assistant");
+    const args = { eventId: event.eventId, ...change };
+    const answers = [];
+    for (const [key, dryRun] of [[asking, true], [asking, false], [direct, true], [direct, false]] as const) answers.push(await f.run(key.token, operation, args, dryRun));
+    // The harm first: after the next Calendar update every session, visit and lock is still the same.
+    await calendarUpdate(f, event);
+    expect(await f.clockRows()).toEqual(before);
+    for (const { status, body } of answers) {
+      expect(status).toBe(422);
+      expect(body.error).toMatchObject({ code: "rejected", message: OPEN_IN_VENOMTIME });
+    }
+    expect(await f.requests()).toEqual([]);
+    // The run step refuses on its own, not only the preview built before it.
+    await expect(f.t.mutation(internal.assistantKeys.trialWrite, { keyId: direct.keyId, operation, args })).rejects.toThrow("is open in VenomTime now");
+  });
+
+  it.each(TIME_CHANGES)("refuses %s at approval when VenomTime opened the event after the request", async (_name, operation, change) => {
+    const f = await fixture();
+    const event = await calendarEvent(f);
+    const { token } = await f.newKey({ events: "write" }, "all");
+    const asked = await f.run(token, operation, { eventId: event.eventId, ...change });
+    expect(asked.body.status, JSON.stringify(asked.body)).toBe("pending");
+    await openInVenomTime(f, event);
+    const before = await f.clockRows();
+    const decided = await f.coach.mutation(approve, { requestId: asked.body.requestId! });
+    await calendarUpdate(f, event);
+    expect(await f.clockRows()).toEqual(before);
+    expect(decided).toEqual({ status: "failed", failureMessage: OPEN_IN_VENOMTIME });
+  });
+
+  it.each(TIME_CHANGES)("still allows %s before VenomTime opens the event, with another event open", async (_name, operation, change, changed) => {
+    const f = await fixture();
+    const event = await calendarEvent(f);
+    const unchanged = await f.someoneClockedIn();
+    const { token } = await f.newKey({ events: "write" }, "assistant");
+    const { body } = await f.run(token, operation, { eventId: event.eventId, ...change });
+    expect(body.status, JSON.stringify(body)).toBe("done");
+    expect(await f.t.run(ctx => ctx.db.get(event.eventId))).toMatchObject(changed);
+    await calendarUpdate(f, event);
+    await unchanged();
+  });
+
+  it.each([["", false], [", also after VenomTime extended it", true]] as const)("still allows a new name and place while a synced event is open%s, and nobody's clock changes", async (_name, extended) => {
+    vi.stubEnv("TIMECLOCK_OPERATOR_PIN", "synthetic-test-pin-3190");
+    const f = await fixture();
+    const event = await calendarEvent(f);
+    await openInVenomTime(f, event);
+    if (extended) {
+      const [session] = (await f.clockRows()).sessions;
+      expect((await f.operator.mutation(api.timeclock.extend, { sessionId: session._id, halfHours: 2, expectedRevision: session.revision, pin: "synthetic-test-pin-3190", key: "synthetic-extend-build" })).ok).toBe(true);
+    }
+    const before = await f.clockRows();
+    const { token } = await f.newKey({ events: "write" }, "assistant");
+    const { body } = await f.run(token, "events.updateDetails", { eventId: event.eventId, name: "Build night (shop)", destination: "Synthetic Lab", startsAt: NOW - HOUR, endsAt: NOW + 2 * HOUR });
+    expect(body.status, JSON.stringify(body)).toBe("done");
+    expect(await f.t.run(ctx => ctx.db.get(event.eventId))).toMatchObject({ name: "Build night (shop)", destination: "Synthetic Lab" });
+    await calendarUpdate(f, event);
+    expect(await f.clockRows()).toEqual(before);
+  });
+
+  it("refuses a new name or place while an earlier time change has not reached Team Calendar", async () => {
+    const f = await fixture();
+    const event = await calendarEvent(f);
+    await openInVenomTime(f, event);
+    // A Coach ended it early and the push failed: VenomTime still has the old end.
+    await f.t.run(ctx => ctx.db.patch(event.eventId, { endsAt: NOW - 10 * MIN, calendarSyncState: "failed", calendarSyncError: "Synthetic push failure" }));
+    const before = await f.clockRows();
+    const asking = await f.newKey({ events: "write" }, "all"), direct = await f.newKey({ events: "write" }, "assistant");
+    const args = { eventId: event.eventId, name: "Build night (shop)" };
+    const answers = [];
+    for (const [key, dryRun] of [[asking, true], [asking, false], [direct, false]] as const) answers.push(await f.run(key.token, "events.updateDetails", args, dryRun));
+    // A rename would be pushed with the unsent end, and the next Calendar update would clock Ann out.
+    if ((await f.t.run(ctx => ctx.db.get(event.eventId)))!.name !== "Build night") await calendarUpdate(f, event);
+    expect(await f.clockRows()).toEqual(before);
+    for (const { status, body } of answers) {
+      expect(status).toBe(422);
+      expect(body.error).toMatchObject({ code: "rejected", message: UNSENT_CHANGE });
+    }
+    await expect(f.t.mutation(internal.assistantKeys.trialWrite, { keyId: direct.keyId, operation: "events.updateDetails", args })).rejects.toThrow("hasn't reached Team Calendar yet");
+  });
+
+  it("refuses a new name or place when a synced meeting's time differs from the open session's", async () => {
+    const f = await fixture();
+    const event = await calendarEvent(f);
+    await openInVenomTime(f, event);
+    // A repeating-meeting change moved the end, and it never reached Google: the meeting still says 'synced'.
+    await f.t.run(ctx => ctx.db.patch(event.eventId, { endsAt: NOW - 10 * MIN }));
+    const before = await f.clockRows();
+    const { token, keyId } = await f.newKey({ events: "write" }, "assistant");
+    const args = { eventId: event.eventId, destination: "Synthetic Lab" };
+    const answers = [await f.run(token, "events.updateDetails", args, true), await f.run(token, "events.updateDetails", args)];
+    if ((await f.t.run(ctx => ctx.db.get(event.eventId)))!.destination !== "Synthetic Shop") await calendarUpdate(f, event);
+    expect(await f.clockRows()).toEqual(before);
+    for (const { status, body } of answers) {
+      expect(status).toBe(422);
+      expect(body.error?.message).toBe(UNSENT_CHANGE);
+    }
+    await expect(f.t.mutation(internal.assistantKeys.trialWrite, { keyId, operation: "events.updateDetails", args })).rejects.toThrow("hasn't reached Team Calendar yet");
+  });
+
+  it("still allows a new name while an all-day entry is open with its own window", async () => {
+    const f = await fixture();
+    const event = await calendarEvent(f);
+    await openInVenomTime(f, event);
+    await f.t.run(async ctx => {
+      await ctx.db.patch(event.occurrenceId, { allDay: true });
+      const session = (await ctx.db.query("timeclockSessions").first())!;
+      await ctx.db.patch(session._id, { scheduledStart: NOW, scheduledEnd: NOW + 5 * HOUR, effectiveEnd: NOW + 5 * HOUR });
+    });
+    const before = await f.clockRows();
+    const { token } = await f.newKey({ events: "write" }, "assistant");
+    const { body } = await f.run(token, "events.updateDetails", { eventId: event.eventId, name: "Build night (shop)" });
+    expect(body.status, JSON.stringify(body)).toBe("done");
+    expect(await f.clockRows()).toEqual(before);
+  });
+
+  it.each<[string, CalendarLink]>([["only the event's own entry id", "event"], ["only a claim on the entry", "claim"], ["an entry Venom Status is still recording", "adding"]])("finds the open event through %s", async (_name, link) => {
+    const f = await fixture();
+    const event = await calendarEvent(f, link);
+    await openInVenomTime(f, event);
+    const { token } = await f.newKey({ events: "write" }, "all");
+    const { status, body } = await f.run(token, "events.cancel", { eventId: event.eventId }, true);
+    expect(status).toBe(422);
+    expect(body.error?.message).toBe(OPEN_IN_VENOMTIME);
+  });
+});
+
+/** VenomTime's entry for the event, and what was recorded about its schedule. */
+const entryRows = (f: Fixture, { occurrenceId }: CalendarEvent) => f.t.run(async ctx => ({ entry: (await ctx.db.get(occurrenceId))!, revisions: await ctx.db.query("timeclockScheduleRevisions").collect() }));
+
+describe("assistant event changes before VenomTime opens the event", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] }); vi.setSystemTime(NOW); });
+
+  // What opening the event gives right after the change: a refusal code, or the new window.
+  it.each<[string, "events.cancel" | "events.updateDetails", Record<string, unknown>, string | [number, number]]>([
+    ["canceling", "events.cancel", {}, "UNAVAILABLE"],
+    ["an end already past", "events.updateDetails", { endsAt: NOW - 10 * MIN }, "INVALID_WINDOW"],
+    ["an earlier end", "events.updateDetails", { endsAt: NOW + HOUR }, [NOW - HOUR, NOW + HOUR]],
+    ["a later end", "events.updateDetails", { endsAt: NOW + 3 * HOUR }, [NOW - HOUR, NOW + 3 * HOUR]],
+    ["a new start", "events.updateDetails", { startsAt: NOW - 30 * MIN }, [NOW - 30 * MIN, NOW + 2 * HOUR]],
+  ])("%s also updates VenomTime's entry, so the next Calendar update changes nobody's clock", async (_name, operation, change, opens) => {
+    const f = await fixture();
+    const event = await calendarEvent(f);
+    const { token } = await f.newKey({ events: "write" }, "assistant");
+    const { body } = await f.run(token, operation, { eventId: event.eventId, ...change });
+    expect(body.status, JSON.stringify(body)).toBe("done");
+    const changed = await entryRows(f, event);
+
+    // An operator opens the event before the next Calendar refresh, and clocks Ann in if that works.
+    const opened = await f.operator.mutation(api.timeclock.openOccurrence, { occurrenceId: event.occurrenceId, key: "synthetic-open-after" });
+    if (opened.ok) expect((await f.operator.mutation(api.timeclock.clockGroup, { sessionId: opened.sessionId!, mode: "in", expectedRevision: 1, expected: [{ studentId: f.ids.students[0], intervalId: null }], key: "synthetic-clock-in-after" })).ok).toBe(true);
+    const before = await f.clockRows();
+    await calendarUpdate(f, event);
+    // The harm first: the refresh finds nothing new, so it touches no session, visit or lock.
+    expect(await f.clockRows()).toEqual(before);
+
+    if (typeof opens === "string") {
+      expect(opened).toMatchObject({ ok: false, code: opens });
+      expect(before).toEqual({ sessions: [], intervals: [], locks: [] });
+    } else {
+      expect(opened.ok).toBe(true);
+      expect(before.sessions[0]).toMatchObject({ scheduledStart: opens[0], scheduledEnd: opens[1], effectiveEnd: opens[1] });
+      expect(before.intervals).toHaveLength(1);
+    }
+    const cause = operation === "events.cancel" ? "cancellation" : "calendar";
+    expect(changed.entry).toMatchObject({ revision: 2, cancelled: cause === "cancellation" });
+    expect(changed.revisions.map(row => [row.revision, row.cause, row.newStart, row.newEnd])).toEqual([[2, cause, changed.entry.scheduledStart, changed.entry.scheduledEnd]]);
+    expect((await entryRows(f, event)).revisions).toEqual(changed.revisions);
+  });
+
+  it.each<[string, { endsAt?: number; cancelled?: boolean }]>([
+    ["new time", { endsAt: NOW + HOUR }],
+    ["cancellation", { cancelled: true }],
+  ])("a rename also passes on an earlier %s that never reached Google", async (_name, unsent) => {
+    const f = await fixture();
+    const event = await calendarEvent(f);
+    await f.t.run(ctx => ctx.db.patch(event.eventId, { ...unsent, calendarSyncState: "failed", calendarSyncError: "Synthetic push failure" }));
+    const { token } = await f.newKey({ events: "write" }, "assistant");
+    const { body } = await f.run(token, "events.updateDetails", { eventId: event.eventId, name: "Build night (shop)" });
+    expect(body.status, JSON.stringify(body)).toBe("done");
+
+    // Opened before the next Calendar update, which now carries the earlier change too.
+    const opened = await f.operator.mutation(api.timeclock.openOccurrence, { occurrenceId: event.occurrenceId, key: "synthetic-open-after" });
+    if (opened.ok) expect((await f.operator.mutation(api.timeclock.clockGroup, { sessionId: opened.sessionId!, mode: "in", expectedRevision: 1, expected: [{ studentId: f.ids.students[0], intervalId: null }], key: "synthetic-clock-in-after" })).ok).toBe(true);
+    const before = await f.clockRows();
+    await calendarUpdate(f, event);
+    expect(await f.clockRows()).toEqual(before);
+    expect(opened.ok).toBe(!unsent.cancelled);
+  });
+
+  /**
+   * Someone edited the Google entry an hour ago (its description, say). An assistant then moved the event three hours later and
+   * the push stopped on a conflict. Staff open it at its new start and clock Ann in.
+   */
+  const movedThenOpened = async () => {
+    const f = await fixture();
+    const event = await calendarEvent(f);
+    const { token } = await f.newKey({ events: "write" }, "assistant");
+    const { body } = await f.run(token, "events.updateDetails", { eventId: event.eventId, startsAt: NOW + 3 * HOUR, endsAt: NOW + 6 * HOUR });
+    expect(body.status, JSON.stringify(body)).toBe("done");
+    await f.t.run(ctx => ctx.db.patch(event.eventId, { calendarSyncState: "conflict" }));
+    vi.setSystemTime(NOW + 3 * HOUR);
+    await openInVenomTime(f, event);
+    vi.setSystemTime(NOW + 5 * HOUR);
+    const before = await f.clockRows();
+    expect([before.sessions.length, before.intervals.length, before.locks.length]).toEqual([1, 1, 1]);
+    return { f, event, before };
+  };
+  /** The entry as Google has it: a refresh of `generation` reads it. */
+  const googleRead = (f: Fixture, { entry }: CalendarEvent, generation: number, providerUpdatedAt: number, start: number, end: number) =>
+    f.t.mutation(internal.timeclock.applyCalendarOccurrence, { sourceKey: entry, title: "Build night", allDay: false, scheduledStart: start, scheduledEnd: end, cancelled: false, providerUpdatedAt, observedAt: Date.now(), generation });
+
+  it("a refresh that reads the older Google version leaves the clock alone", async () => {
+    const { f, event, before } = await movedThenOpened();
+    await googleRead(f, event, 1, NOW - HOUR, NOW - HOUR, NOW + 2 * HOUR);
+    expect(await f.clockRows()).toEqual(before);
+  });
+
+  it("a full sync that reads the older Google version leaves the clock alone and keeps the entry", async () => {
+    const { f, event, before } = await movedThenOpened();
+    await f.t.run(async ctx => { await ctx.db.patch((await ctx.db.query("timeclockCalendarSync").first())!._id, { generation: 2 }); });
+    await googleRead(f, event, 2, NOW - HOUR, NOW - HOUR, NOW + 2 * HOUR);
+    await f.t.mutation(internal.timeclock.reconcileCalendarGeneration, { generation: 2, cursor: null, windowStart: Date.now() - 60 * DAY });
+    expect(await f.clockRows()).toEqual(before);
+    expect((await entryRows(f, event)).entry.cancelled).toBe(false);
+  });
+
+  it("a Google edit made after the assistant's change still applies", async () => {
+    const { f, event } = await movedThenOpened();
+    await googleRead(f, event, 1, NOW + HOUR, NOW + 3 * HOUR, NOW + 7 * HOUR);
+    expect((await f.clockRows()).sessions[0]).toMatchObject({ state: "open", scheduledEnd: NOW + 7 * HOUR, effectiveEnd: NOW + 7 * HOUR });
+    expect((await entryRows(f, event)).entry).toMatchObject({ scheduledEnd: NOW + 7 * HOUR, providerUpdatedAt: NOW + HOUR });
+  });
+
+  it.each<[string, (f: Fixture, event: CalendarEvent) => Promise<unknown>]>([
+    ["an all-day entry's days", (f, event) => f.t.run(ctx => ctx.db.patch(event.occurrenceId, { allDay: true, scheduledStart: undefined, scheduledEnd: undefined, allDayStartDate: "2026-11-10", allDayEndDate: "2026-11-11" }))],
+    ["an entry that was opened and has ended", async (f, event) => {
+      await openInVenomTime(f, event);
+      const sessionId = (await f.clockRows()).sessions[0]._id;
+      expect((await f.operator.mutation(api.timeclock.clockGroup, { sessionId, mode: "out", expectedRevision: 1, expected: [{ studentId: f.ids.students[0], intervalId: (await f.clockRows()).intervals[0]._id }], key: "synthetic-clock-out" })).ok).toBe(true);
+      await f.t.run(ctx => ctx.db.patch(sessionId, { state: "closed", closedAt: NOW }));
+    }],
+  ])("a new time leaves %s alone", async (_name, arrange) => {
+    const f = await fixture();
+    const event = await calendarEvent(f);
+    await arrange(f, event);
+    const before = { ...await entryRows(f, event), clock: await f.clockRows() };
+    const { token } = await f.newKey({ events: "write" }, "assistant");
+    const { body } = await f.run(token, "events.updateDetails", { eventId: event.eventId, endsAt: NOW + 3 * HOUR });
+    expect(body.status, JSON.stringify(body)).toBe("done");
+    expect({ ...await entryRows(f, event), clock: await f.clockRows() }).toEqual(before);
+  });
+});
