@@ -1,8 +1,8 @@
 # Release 2026-12-24: Venom Media M6 Compose and graphic templates
 
-**Status: implemented, reviewed and tested on development as described below. Not merged and not deployed ([draft PR #183](https://github.com/denhamvenom/student_status/pull/183)).** Those are three different things, and none of them means that people can use it. Media sign-in is off in production until M11, so nobody sees it there yet. Branch `feat/media-m6-compose`, with main at `ce6d6c5` merged in.
+**Status: merged and deployed to production on 2026-12-24 ([PR #183](https://github.com/denhamvenom/student_status/pull/183), merge commit `2ee4f23011dcd3b0be4aa7d0fd259a9be339c4bb`).** The owner approved the merge and the production deploy of #183 only. The deploy to `amicable-eel-413` ran from the clean release worktree on main at `2ee4f23`, 23:42:30 to 23:43:10 UTC. Media sign-in is off in production until M11, so nobody sees it there yet. Branch `feat/media-m6-compose`, with main at `ce6d6c5` merged in.
 
-Commits on the branch: `ca04fe1`, `689fd0b`, `8ecc64d`, `5b77e43`, `0c7a843`, `f5e6c24`, `82f58f8`, `52d29cf`, `19deff0`, `6019e62`, `6301cb2`, `4d21ce4`, `3984133`, `bc75dc4`, `7706482`, `3732157` (a cut-out photo is optional) and `28a9a8a` (Delete draft at the top of an opened draft), plus the merges of main `7915d44`, `db84520` and `9013a90`.
+Commits on the branch: `ca04fe1`, `689fd0b`, `8ecc64d`, `5b77e43`, `0c7a843`, `f5e6c24`, `82f58f8`, `52d29cf`, `19deff0`, `6019e62`, `6301cb2`, `4d21ce4`, `3984133`, `bc75dc4`, `7706482`, `3732157` (a cut-out photo is optional), `28a9a8a` (Delete draft at the top of an opened draft), `76dea1b` (release note) and `4fb9141` (real iPhone pictures), plus the merges of main `7915d44`, `db84520` and `9013a90`. The final head was `4fb9141`.
 
 | Item | Value |
 | --- | --- |
@@ -49,7 +49,7 @@ What fills the fields in a caption or on a graphic:
 - Only a person's own files or team Drive files can go in a post, for every role.
 - A post by a Student also stores that Student's subteam, taken from the roster, so it can be labeled later.
 - Student Editors see every event except Mentors-only ones, so they also see meetings whose name says "Mentor".
-- A photo that leaves the Drive after it was put in a post stays in the post as our own cleaned copy (`docs/security.md`).
+- A photo that leaves the Drive after it was put in a post stays in the post as our own cleaned copy (venom-media repo, `docs/security.md`, "Drive library previews (M5a)").
 - A video preview uses a temporary address that works for up to 14 minutes. Anyone who has the address during that time can open the video.
 
 ## Not changed
@@ -64,8 +64,8 @@ What fills the fields in a caption or on a graphic:
   - `graphicTemplates`: index `by_archived_and_nameKey`.
   - `graphicTemplateVersions`: index `by_templateId_and_version`.
 - **New optional fields on `mediaAssets`,** used by finished graphics: `madeFrom`, `graphicTemplateVersionId` and `countsFrom`. No index is added to an existing table.
-- **Functions:** 832 to 853. 21 are new (16 public and 5 internal) and none is removed. Read on December 24, 2026, 4:35 PM Central: production had 832, the same as main at `ce6d6c5`, and development had 853.
-- **Env names:** none new. **Scheduled jobs:** none new. **Migration:** none.
+- **Functions:** 832 before the deploy and 853 after it. 21 were added (16 public and 5 internal) and none removed. After the deploy, development and production have identical function lists, arguments and returns included.
+- **Env names:** none new. Production has 25, the same as before, and none starts with `MEDIA`. **Scheduled jobs:** none new. **Migration:** none.
 - **Hidden characters are checked more strictly** in Venom Media captions and in names copied from events, files and folders. Ordinary emoji still work.
 - Venom Status and VenomTime users see no change.
 
@@ -73,10 +73,11 @@ What fills the fields in a caption or on a graphic:
 
 | Check | Result |
 | --- | --- |
-| App tests | 764 passed, run by the lead on `28a9a8a`. With the iPhone pictures added: 774 passed |
-| Server and access tests, run by the lead on `7706482` (nothing in `convex/` changed after it) | 2,617 passed |
-| Lint, the type checks and the Media build, run by the lead on `28a9a8a` | Passed |
-| GitHub `check` on `7706482` (December 24, 2026, 4:46 PM Central). The result for the final head is on the pull request | Green |
+| App tests, run by the lead on the final head `4fb9141` | 774 passed |
+| Server and access tests, run by the lead on `4fb9141` | 2,617 passed |
+| Lint, the type checks and the Media build, run by the lead on `4fb9141` | Passed |
+| GitHub `check` on the final head `4fb9141` | Green (8 min 27 s) |
+| GitHub `check` on merged main `2ee4f23` | Green (6 min 9 s) |
 | Finished pictures, Chrome 159 | 20 of 20 passed |
 | Finished pictures, Firefox 162 | 20 of 20 passed |
 | Finished pictures, iPhone Safari 27.2 (the owner's iPhone, December 24, 2026) | 20 of 20 passed |
@@ -96,6 +97,7 @@ What fills the fields in a caption or on a graphic:
 - **Graphic templates:** correctness (Opus) 2 High, wording and layout (Sonnet) 6 High. All closed.
 - **App security (Opus Reviewer):** no High or Medium, 3 Low and 1 note. All closed. The last one, two taps on Sign out on a bad connection, was closed in `3984133` with a test that fails without the fix. No High or Medium security finding is open. One older Low is under Known limitations.
 - **Overall (Opus Reviewer, at `9013a90`):** ready after named fixes, no High. The named fixes are in (Undo when a file is removed, the starters and small layout points).
+- **S7, the strict check with real browser pictures:** closed by the Opus Reviewer on the files from the owner's iPhone (Safari 27.2), Chrome 159 and Firefox 162.
 - **Design score:** Modern 8, Avoids the AI-generic look 7, Judge-ready 7. The minimums are 8, 7 and 7.
 - **Student persona, phone-size screen (390x844), Haiku, real development app:**
   - First round on `7706482`: writing, saving, reloading, sending, editing, sending again, a caption template, a tag and Undo worked. Two things did not: the Student gave up on the Match day graphic because it asked for a cut-out photo, and could not find Delete draft. A Sonnet builder confirmed both by hand, and both are fixed.
@@ -127,30 +129,26 @@ Real Drive files, real Chrome, made-up accounts. No errors or warnings in the br
 ## Carried forward
 - **Right after M6:** the late sign-in renewal at sign-out (see Known limitations). The plan is to block the sign-in library's leave question during sign-out in `main.tsx`, clear the sign-in keys once more on `pagehide`, and end the ordinary sign-out with the same page load. It is Tier 3 and needs a real browser check.
 - **C2:** the checkpoint's Mentor and Coach tasks, and "Add from phone", come after M6a (`PERSONAS.md` in venom-media).
-- **M7 and M8:** review and publishing check the day words ("tomorrow", "in 9 days") and a graphic's day count against the real posting day. With no planned date they count from the day the post was sent.
+- **M7 and M9:** review and publishing check the day words ("tomorrow", "in 9 days") and a graphic's day count against the real posting day. With no planned date they count from the day the post was sent.
 - **M7:** approval belongs to the kept words and pictures of that send. `posts.get` still returns the caption a sent Story keeps, so review must show the kept copy. To settle: whether a Student may review a post about a Mentors-only event. Videos in review need a way to play for people who didn't write the post.
-- **M8:** a Facebook mix of photos and video, hashtags joined without a space, and reading the tag target again at publishing.
+- **M9:** hashtags joined without a space, and reading the tag target again at publishing.
+- **M10:** a Facebook mix of photos and video. Until then M9 must refuse or handle it.
 - **M11:** the production build of Media needs `MEDIA_R2_HOST` before it opens, or video previews stay empty.
 
-## Production checks after deploy
-- Dry run first from a clean `wt-release` equal to origin/main, per `docs/REPOSITORY.md` “Production releases”.
-- Before the deploy, read the production function count again (832 expected).
-- Confirm the four new tables and their six indexes were added and none were removed.
-- Confirm there are 853 functions and none was removed.
-- Confirm no new env name and no new scheduled job.
-- https://students.team8044.org and https://timeclock.team8044.org return 200, and sign-in on both still opens Google.
-
 ## Deploy receipt
-- PR and merge time:
-- Merge commit:
-- Final head:
-- Deployment and deploy time (UTC):
-- Dry run result:
-- Functions before and after:
-- Indexes added and removed:
-- Production log checked until:
-- Sites and sign-in checked:
-- Not checked:
+All times are on 2026-12-24, in UTC.
+- **PR and merge time:** #183 was opened as a draft at 22:37, marked ready at 23:28 and merged at 23:41:31. The owner approved the merge and the production deploy of #183 only.
+- **Merge commit:** `2ee4f23011dcd3b0be4aa7d0fd259a9be339c4bb`.
+- **Final head:** `4fb9141` (22 commits).
+- **Before the deploy:** main was `ce6d6c5` (Coach Home, PR #181) and production ran the same functions, so only M6 went out. The release worktree `wt-release` was clean, on main at `2ee4f23`, equal to origin/main. `bun install --frozen-lockfile` made no changes. Convex 1.48.0.
+- **Deployment and deploy time:** `amicable-eel-413`, 23:42:30 to 23:43:10, exit 0.
+- **Dry run result:** target `amicable-eel-413`; 6 new indexes on the four new tables, none deleted, no component change, schema validation complete and the usual blank Node line.
+- **Functions before and after:** 832 and 853. 21 added (16 public, 5 internal), none removed.
+- **Indexes added and removed:** the same 6 were added; none removed.
+- **Settings and jobs:** 25 env names, the same as before; none starts with `MEDIA`. No new scheduled job (M6 did not change `convex/crons.ts`).
+- **Production log checked until:** 23:48, with no failures after the deploy. `update media drive index` ran at 23:46:09 on the new version and succeeded in 33 ms.
+- **Sites and sign-in checked:** https://students.team8044.org and https://timeclock.team8044.org answered 200, and the Cloudflare builds of `2ee4f23` for both succeeded. Sign-in was not checked.
+- **Not checked:** a full sign-in on either site, the Convex dashboard and the scheduled jobs list. The nightly library job (09:15 UTC) had not had its first production run; the lead reads the log on December 25 after that time.
 
 ## Rollback
 Revert the merge commit on main and redeploy main from `wt-release`.
@@ -171,7 +169,7 @@ For the owner to overrule.
 - My posts is one simple list. The groups come with M7. There is no Instagram grid preview, and one platform is previewed at a time.
 - Delete draft is at the top when a saved draft is opened. While a new post is being written it stays at the end, so nothing jumps.
 - There is no Save button: the screen saves by itself and says so. A sent post is titled "Post", and its button says "Send again" (DESIGN said "Needs approval again").
-- A Facebook mix of photos and video, and hashtags joined without a space, are not stopped here. Both are carried to M8.
+- A Facebook mix of photos and video, and hashtags joined without a space, are not stopped here. The hashtags are carried to M9 and the mix to M10.
 - The four starters are part of the app, so they can't be deleted.
 - Only graphics that show when an event is start with the next event. A result starts with none.
 - A graphic that counts days remembers the day it counts from. New post shows it and warns when the post is planned for another day. It doesn't stop the post.
@@ -184,7 +182,7 @@ For the owner to overrule.
 - Making a picture on the page (see Known limitations) may go over the 200 ms rule with a very large photo (about 0.6 seconds measured that way on the owner's iPhone). This is accepted, because it is only the fallback: with pictures made in the background, the page on that iPhone never stopped for more than 9 ms.
 - Differences from the demo, on purpose:
   - The caption is a labeled box with a border, so it is easy to find and Insert field has a place (DESIGN section 5 says borderless).
-  - Reviewers and Admins also get "Send for review". Scheduling comes with M7 and M8.
+  - Reviewers and Admins also get "Send for review". Scheduling comes with M7 and M9.
   - Character counts show from 90% of the limit on.
   - The gallery of graphic templates and the editor are two screens. Undo replaces "Start over".
   - Photos are added in a dialog with the library's own search and folders.
