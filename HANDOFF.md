@@ -1,10 +1,11 @@
 # Handoff
 
-December 24, 2026 | main (#183)
+December 25, 2026 | main (#185)
 
 ## Student Status
 
-- Latest: December 24, Coach Home (#181, main `9ec7753`; production Convex deployed the same day): a Coach’s first page is now Home, and the roster is on Team. [Receipt](docs/releases/RELEASE_2026-12-24_COACH_HOME.md).
+- Latest: December 25, assistant meetings, Past events and VenomTime (#185, main `3b6d960`; production Convex deployed the same day): AI assistants can manage repeating meetings, read signups, Past events and VenomTime, and start a one-time VenomTime event; they can't clock anyone in or out. [Receipt](docs/releases/RELEASE_2026-12-25_ASSISTANT_MEETINGS.md), [decisions](docs/DECISIONS.md#assistant-meetings-past-events-and-venomtime-december-25-2026).
+- December 24, Coach Home (#181, main `9ec7753`; production Convex deployed the same day): a Coach’s first page is now Home, and the roster is on Team. [Receipt](docs/releases/RELEASE_2026-12-24_COACH_HOME.md).
 - December 24, the Convex library (which the apps and their server are built on) updated from 1.46.0 to 1.48.0 (PR #175): no change in how the apps work; production Convex is deployed from main right after that merge and the result is recorded on PR #175.
 - December 23, library updates (#174, main `6474512`): build, publishing and code-checking tools and one backend helper library refreshed, the `shadcn` package removed; the three built apps did not change.
 - December 23, update message (#170, main `efdc892`; no Convex deploy needed): "A new version is ready" with Refresh after every release that changes the app. Checked on the live site; not tried on a real iPhone or Android phone. [Decisions](docs/DECISIONS.md#update-message-december-23-2026).

@@ -297,7 +297,7 @@ Owner decisions (branch `feat/claude-connector`, not yet released), from watchin
 
 ## Assistant meetings, Past events and VenomTime (December 25, 2026)
 
-Branch `feat/assistant-meetings-timeclock`, not yet released. Code: `shared/assistant-keys.ts`, `convex/lib/assistantSeriesOps.ts`, `convex/lib/assistantEventReadOps.ts`, `convex/lib/assistantContactMask.ts`, `convex/lib/assistantTimeclockOps.ts`, `convex/lib/timeclockReads.ts`. Each runs the app's own rules as the Coach who owns the key.
+Branch `feat/assistant-meetings-timeclock`, released December 25, 2026 (PR #185, [receipt](releases/RELEASE_2026-12-25_ASSISTANT_MEETINGS.md)). Code: `shared/assistant-keys.ts`, `convex/lib/assistantSeriesOps.ts`, `convex/lib/assistantEventReadOps.ts`, `convex/lib/assistantContactMask.ts`, `convex/lib/assistantTimeclockOps.ts`, `convex/lib/timeclockReads.ts`. Each runs the app's own rules as the Coach who owns the key.
 
 - **What was added (owner).** An assistant can list, create, change and cancel repeating meetings and change when they end; read signup answers and shift signups; read Past events; read VenomTime (today's events, who is clocked in, this season's events and each student's times); and start a one-time VenomTime event.
 - **Never clocks anyone (owner).** No key can clock anyone in or out, open a Team Calendar event, extend or end an event, or correct attendance. None of those operations exist.
