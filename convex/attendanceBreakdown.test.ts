@@ -206,5 +206,63 @@ describe("attendance breakdown", () => {
     expect(await f.student.query(api.dashboardReports.attendanceBreakdown, { studentId: f.ids.sid })).toMatchObject({ state: "updating", required: { attended: 0, held: 0 } });
     expect(await f.student.query(api.dashboardReports.homeAttendance, { studentId: f.ids.sid })).toMatchObject({ state: "updating" });
     expect((await f.student.query(api.dashboardReports.attendanceSessions, { studentId: f.ids.sid, kind: "required", paginationOpts: paging })).page).toEqual([]);
+    expect(await f.student.query(api.dashboardReports.familyAttendance, { studentId: f.ids.sid, asOf: at("2027-02-01") })).toMatchObject({ state: "updating", verified: null });
+  });
+});
+
+describe("marking a held meeting Required or not", () => {
+  const asOf = at("2026-10-31");
+  /** Every place that counts Required meetings, read for one student. */
+  async function views(f: Fixture, studentId: Id<"students">) {
+    const home = await f.coach.query(api.dashboardReports.homeAttendance, { studentId });
+    const breakdown = await f.coach.query(api.dashboardReports.attendanceBreakdown, { studentId });
+    const month = await f.coach.query(api.attendanceReport.month, { studentId, year: 2026, month: 10 });
+    const family = await f.coach.query(api.dashboardReports.familyAttendance, { studentId, asOf });
+    const team = await f.coach.query(api.teamReports.list, { paginationOpts: paging, asOf });
+    const row = team.page.find(item => item.studentId === studentId)!.attendance!;
+    const card = (v: { tuesdayAttended: number; tuesdayHeld: number; tuesdayPercent: number | null; thursdayAttended: number }) => ({ attended: v.tuesdayAttended, held: v.tuesdayHeld, percent: v.tuesdayPercent, other: v.thursdayAttended });
+    return {
+      home: home.meetings, required: breakdown.required, other: breakdown.other,
+      month: { attended: month.summary.requiredAttended, held: month.summary.requiredHeld },
+      card: card(family.verified!), offseason: card(family.phases!.offseason),
+      team: { required: row.offTuesday, other: row.offThursday },
+    };
+  }
+  type Counts = { required: [number, number]; other: [number, number] };
+  /** What all of those views must show for [attended, held]. */
+  function agreeing({ required: [attended, held], other: [otherAttended, otherHeld] }: Counts) {
+    const card = { attended, held, percent: held ? Math.round(100 * attended / held) : null, other: otherAttended };
+    return { home: { attended, held }, required: { attended, held }, other: { attended: otherAttended, held: otherHeld }, month: { attended, held }, card, offseason: card, team: { required: attended, other: otherAttended } };
+  }
+  const original = { came: { required: [2, 3], other: [1, 1] } as Counts, missed: { required: [0, 3], other: [0, 1] } as Counts };
+
+  it.each<{ name: string; day: string; required: boolean; came: Counts; missed: Counts }>([
+    { name: "a Tuesday marked not Required leaves the required total for everyone, including who came", day: "2026-10-13", required: false, came: { required: [1, 2], other: [2, 2] }, missed: { required: [0, 2], other: [0, 2] } },
+    { name: "a Thursday marked Required counts everywhere", day: "2026-10-08", required: true, came: { required: [3, 4], other: [0, 0] }, missed: { required: [0, 4], other: [0, 0] } },
+  ])("$name, and undo restores it", async ({ day, required, came, missed }) => {
+    const f = await fixture();
+    const sessionIds = new Map<string, Id<"timeclockSessions">>();
+    // The first student comes on the 6th, 8th and 13th; the other student never does.
+    for (const date of ["2026-10-06", "2026-10-08", "2026-10-13", "2026-10-20"]) sessionIds.set(date, await meeting(f, { title: "Team meeting", at: at(date), attended: date !== "2026-10-20" }));
+    const target = sessionIds.get(day)!;
+    const clocked = () => f.t.run(async ctx => ({
+      intervals: await ctx.db.query("timeclockIntervals").take(20),
+      minutes: (await ctx.db.query("timeclockAttendanceSummaries").take(20)).map(row => [row.sessionId, row.studentId, row.totalMs]),
+    }));
+    const both = async () => ({ came: await views(f, f.ids.sid), missed: await views(f, f.ids.otherSid) });
+    const before = { came: agreeing(original.came), missed: agreeing(original.missed) };
+    const times = await clocked();
+    expect(await both()).toEqual(before);
+    async function mark(value: boolean) {
+      expect(await f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds: [target], required: value })).toEqual({ changedSessionIds: [target] });
+      await settle(f, target);
+      const { page } = await f.coach.query(api.attendanceOperations.sessions, { paginationOpts: paging });
+      expect(page.find(row => row.sessionId === target)?.required).toBe(value);
+      expect(await clocked()).toEqual(times);
+    }
+    await mark(required);
+    expect(await both()).toEqual({ came: agreeing(came), missed: agreeing(missed) });
+    await mark(!required);
+    expect(await both()).toEqual(before);
   });
 });

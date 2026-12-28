@@ -64,6 +64,11 @@
 .disclosureBody :global([data-slot=card]),.disclosureBody :global(.card){box-shadow:none}
 .root .disclosure{margin-bottom:0}
 @media(max-width:767px){.disclosure>summary{align-items:flex-start;flex-wrap:wrap;gap:2px 12px;padding:12px 14px}.disclosure>summary strong{flex-basis:calc(100% - 36px)}.disclosure>summary span{flex-basis:calc(100% - 36px);order:2}.disclosure>summary::after{position:relative;margin-top:-2px}.disclosureBody{padding:0 14px 14px}}
+/* Attendance page: the Required meetings list. The whole row is the checkbox's touch target. */
+.root .meetingList{display:flex;flex-direction:column;max-height:min(420px,60dvh);overflow-y:auto;list-style:none;margin:0 0 12px;padding:0}
+.root .meetingRow{display:flex;align-items:center;gap:14px;min-height:56px;margin:0;padding:8px 4px;border-top:1px solid var(--border-default);cursor:pointer}
+.meetingText{display:flex;flex:1 1 0;flex-direction:column;min-width:0;overflow-wrap:anywhere}
+.meetingActions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 /* Event page: section anchors as 44px chips, the "?" help toggle and the Team Calendar chip. */
 nav.navChips{gap:8px;padding:8px 0}
 nav.navChips a{min-height:44px;padding:8px 16px;border:1px solid var(--border-default);border-radius:22px;background:var(--surface-card);font-weight:600;text-decoration:none}

@@ -1,0 +1,138 @@
+// The Required meetings list: which meetings it may change, and that Undo sends back only what the server changed.
+// Synthetic data only. The dialog, checkbox and button are stand-ins; the mini DOM cannot run Base UI.
+import { act, createElement, type ReactNode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ConvexError } from 'convex/values'
+import { MAX_REQUIRED_CHANGES } from '../../../convex/attendanceOperations'
+import type { Id } from '../../../convex/_generated/dataModel'
+import { installMiniDom, type MiniNode } from '../events-list/miniDom'
+import { changeFor, listedMeetings, MAX_AT_ONCE, meetingDay, meetingsToChange, undoArgs, type ListedMeeting, type Meeting } from './required-meetings'
+
+const container = installMiniDom()
+const { createRoot } = await import('react-dom/client')
+
+const mocks = vi.hoisted(() => ({ setRequired: vi.fn(), success: vi.fn(), error: vi.fn() }))
+vi.mock('convex/react', () => ({ useMutation: () => mocks.setRequired }))
+vi.mock('sonner', () => ({ toast: { success: mocks.success, error: mocks.error } }))
+vi.mock('../../components/ui/button', async () => {
+  const react = await import('react')
+  return { Button: ({ variant: _variant, ...props }: Record<string, unknown>) => react.createElement('button', props) }
+})
+vi.mock('../../components/ui/checkbox', async () => {
+  const react = await import('react')
+  return { Checkbox: ({ checked, onCheckedChange, ...props }: { checked: boolean; onCheckedChange: (on: boolean) => void }) => react.createElement('button', { ...props, role: 'checkbox', onClick: () => onCheckedChange(!checked) }) }
+})
+vi.mock('../../components/ui/dialog', async () => {
+  const react = await import('react')
+  const box = ({ children }: { children?: ReactNode }) => react.createElement('div', null, children)
+  return { Dialog: ({ open, children }: { open: boolean; children?: ReactNode }) => open ? react.createElement('div', null, children) : null, DialogContent: box, DialogTitle: box, DialogDescription: box }
+})
+
+const { RequiredMeetings } = await import('./RequiredMeetings')
+
+const id = (name: string) => name as Id<'timeclockSessions'>
+// 6 PM Central on Tuesday, November 10, 2026.
+const TUESDAY = Date.parse('2026-11-11T00:00:00.000Z')
+const meeting = (name: string, over: Partial<Meeting> = {}): Meeting => ({ sessionId: id(name), title: name, state: 'closed', scheduledStart: TUESDAY, required: true, outreach: false, ...over })
+
+describe('Required meetings rules', () => {
+  it.each<[string, Meeting[], string[] | null]>([
+    ['no meetings yet hides the section', [], null],
+    ['an older backend without the marks hides the section', [meeting('a', { required: undefined, outreach: undefined })], null],
+    ['one row without a mark hides it too', [meeting('a'), meeting('b', { outreach: undefined })], null],
+    ['canceled meetings are left out', [meeting('a'), meeting('b', { state: 'cancelled' }), meeting('c', { state: 'open' })], ['a', 'c']],
+  ])('%s', (_name, rows, expected) => {
+    expect(listedMeetings(rows)?.map(row => row.sessionId) ?? null).toEqual(expected)
+  })
+
+  const listed = [meeting('required'), meeting('other', { required: false }), meeting('outreach', { required: false, outreach: true })] as ListedMeeting[]
+  const everything = new Set(['required', 'other', 'outreach', 'gone'])
+  it.each<[string, ReadonlySet<string>, boolean, string[]]>([
+    ['not required changes only the Required ones', everything, false, ['required']],
+    ['required changes only the others, never Outreach', everything, true, ['other']],
+    ['nothing chosen changes nothing', new Set(), true, []],
+  ])('%s', (_name, chosen, required, expected) => {
+    expect(meetingsToChange(listed, chosen, required).map(row => row.sessionId)).toEqual(expected)
+  })
+
+  it.each<[string, number, number, boolean]>([
+    ['10 to change is allowed', 10, 0, false],
+    ['11 to change is too many', 11, 0, true],
+    ['11 chosen where 4 would change is allowed', 4, 7, false],
+  ])('%s', (_name, differ, same, tooMany) => {
+    const rows = [...Array.from({ length: differ }, (_, n) => meeting(`d${n}`)), ...Array.from({ length: same }, (_, n) => meeting(`s${n}`, { required: false }))] as ListedMeeting[]
+    const change = changeFor(rows, new Set(rows.map(row => row.sessionId)), false)
+    expect([change.changes.length, change.tooMany]).toEqual([differ, tooMany])
+  })
+
+  it.each([
+    ['undoing Not required', [id('a')], false, { sessionIds: ['a'], required: true }],
+    ['undoing Required', [id('a'), id('b')], true, { sessionIds: ['a', 'b'], required: false }],
+    ['nothing changed, nothing to undo', [], true, null],
+  ])('%s', (_name, changed, required, expected) => {
+    expect(undoArgs(changed, required)).toEqual(expected)
+  })
+
+  it('offers no more at once than the server takes, and shows the Central Time day', () => {
+    expect(MAX_AT_ONCE).toBe(MAX_REQUIRED_CHANGES)
+    expect(meetingDay(TUESDAY)).toBe('Tue, Nov 10, 2026')
+  })
+})
+
+describe('Required meetings section', () => {
+  let root: ReturnType<typeof createRoot>
+  const mount = (sessions: Meeting[]) => act(async () => root.render(createElement(RequiredMeetings, { sessions, status: 'Exhausted', onShowMore: () => {} })))
+  const button = (name: string) => container.all('button').find(node => node.textContent === name || node.getAttribute('aria-label')?.startsWith(`${name},`))!
+  const props = (node: MiniNode) => (node as unknown as Record<string, { onClick: (event: unknown) => void; disabled?: boolean }>)[Object.keys(node).find(key => key.startsWith('__reactProps'))!]
+  const press = (name: string) => act(async () => props(button(name)).onClick({ currentTarget: button(name) }))
+
+  beforeEach(() => { vi.clearAllMocks(); root = createRoot(container as unknown as Element) })
+  afterEach(async () => { await act(async () => root.unmount()) })
+
+  it('saves what was confirmed, and Undo sets back only what the server changed', async () => {
+    mocks.setRequired.mockResolvedValueOnce({ changedSessionIds: ['b'] }).mockRejectedValueOnce(new ConvexError('That meeting was canceled.'))
+    await mount([meeting('a'), meeting('b'), meeting('c', { required: false })])
+    await press('a')
+    await press('b')
+    await press('c')
+    await press('Mark not required (2)')
+    expect(mocks.setRequired).not.toHaveBeenCalled()
+    await press('Mark not required')
+    expect(mocks.setRequired).toHaveBeenLastCalledWith({ sessionIds: ['a', 'b'], required: false })
+
+    const [message, options] = mocks.success.mock.calls[0]
+    expect(message).toContain('1 meeting marked Not required')
+    // The list as the server would now send it.
+    await mount(['a', 'b', 'c'].map(name => meeting(name, { required: false })))
+    await act(async () => options.action.onClick())
+    expect(mocks.setRequired).toHaveBeenLastCalledWith({ sessionIds: ['b'], required: true })
+    expect(container.textContent).toContain("The change wasn't undone. That meeting was canceled. Those meetings are chosen again.")
+    // Only what Undo was for is chosen again, so one press sends just that.
+    expect(button('Mark required (1)')).toBeDefined()
+  })
+
+  it('blocks only the button that would change more than 10', async () => {
+    const required = Array.from({ length: 11 }, (_, n) => meeting(`r${n}`))
+    await mount([...required, meeting('other', { required: false })])
+    for (const row of required) await press(row.title)
+    await press('other')
+    expect(container.textContent).toContain('Mark not required would change 11 meetings. Choose 10 or fewer at a time.')
+    expect(props(button('Mark not required (11)')).disabled).toBe(true)
+    expect(props(button('Mark required (1)')).disabled).toBe(false)
+  })
+
+  it('sends one request for a double press, keeping the button focusable while saving', async () => {
+    let finish!: (result: { changedSessionIds: string[] }) => void
+    mocks.setRequired.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    await mount([meeting('a', { state: 'open' })])
+    expect(container.textContent).toContain('In progress')
+    await press('a')
+    await press('Mark not required (1)')
+    const confirm = props(button('Mark not required'))
+    await act(async () => { confirm.onClick({}); confirm.onClick({}) })
+    expect(mocks.setRequired).toHaveBeenCalledTimes(1)
+    expect(props(button('Saving…'))).toMatchObject({ 'aria-disabled': true })
+    expect(props(button('Saving…')).disabled).toBeUndefined()
+    await act(async () => finish({ changedSessionIds: ['a'] }))
+  })
+})

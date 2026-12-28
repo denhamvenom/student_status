@@ -6,8 +6,10 @@ import schema from "./schema";
 import { createTest } from "../testUtils";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { ASSISTANT_OPERATIONS, emptyAssistantScopes, type AssistantConfirmationMode, type AssistantScopes, type StoredAssistantScopes } from "../shared/assistant-keys";
+import { ASSISTANT_LIMITS, ASSISTANT_OPERATIONS, emptyAssistantScopes, type AssistantConfirmationMode, type AssistantScopes, type StoredAssistantScopes } from "../shared/assistant-keys";
 import { tokenHash } from "./lib/invitationIdentity";
+import { MAX_REQUIRED_CHANGES } from "./attendanceOperations";
+import { ASSISTANT_CHANGED_SINCE } from "./assistantKeys";
 import { MAX_SESSIONS_FOR_UNSCHEDULED, MAX_UNSCHEDULED_PER_DAY } from "./lib/timeclock";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -153,8 +155,9 @@ describe("assistant VenomTime look-ups", () => {
     const { token } = await f.newKey({ attendance: "read" });
     const first = await f.read<{ items: Record<string, unknown>[]; nextCursor: string | null }>(token, "timeclock.events", { limit: 1 });
     expect(keysOf(first)).toEqual(["items", "nextCursor"]);
-    expect(keysOf(first.items[0])).toEqual(["effectiveEnd", "effectiveEndLocal", "needsReview", "scheduledEnd", "scheduledEndLocal", "scheduledStart", "scheduledStartLocal", "sessionId", "state", "title"]);
-    expect(first.items[0]).toMatchObject({ sessionId: newer, title: "Newer", state: "closed", needsReview: false });
+    expect(keysOf(first.items[0])).toEqual(["effectiveEnd", "effectiveEndLocal", "needsReview", "outreach", "required", "scheduledEnd", "scheduledEndLocal", "scheduledStart", "scheduledStartLocal", "sessionId", "state", "title"]);
+    // Monday and Saturday before kickoff: not Required by the weekday rule.
+    expect(first.items[0]).toMatchObject({ sessionId: newer, title: "Newer", state: "closed", needsReview: false, required: false, outreach: false });
     const second = await f.read<{ items: Record<string, unknown>[]; nextCursor: string | null }>(token, "timeclock.events", { limit: 1, cursor: first.nextCursor });
     expect(second.items.map(item => item.sessionId)).toEqual([older]);
   });
@@ -180,7 +183,7 @@ describe("assistant VenomTime look-ups", () => {
 
     const after = await f.read<EventResult>(token, "timeclock.event", { sessionId });
     expect(keysOf(after)).toEqual(["event", "items", "nextCursor"]);
-    expect(keysOf(after.event)).toEqual(["effectiveEnd", "effectiveEndLocal", "needsReview", "scheduledEnd", "scheduledEndLocal", "scheduledStart", "scheduledStartLocal", "sessionId", "state", "title"]);
+    expect(keysOf(after.event)).toEqual(["effectiveEnd", "effectiveEndLocal", "needsReview", "outreach", "required", "scheduledEnd", "scheduledEndLocal", "scheduledStart", "scheduledStartLocal", "sessionId", "state", "title"]);
     for (const item of after.items) {
       expect(keysOf(item)).toEqual(["adjustedByCoach", "intervals", "name", "studentId", "totalMinutes"]);
       for (const interval of item.intervals) expect(keysOf(interval)).toEqual(["inAt", "inAtLocal", "outAt", "outAtLocal"]);
@@ -357,13 +360,144 @@ describe("assistant timeclock.createEvent", () => {
     expect({ ...after, sessions: after.sessions.filter(row => row._id === other) }).toEqual(before);
 
     const writes = Object.entries(ASSISTANT_OPERATIONS).filter(([name, op]) => op.access === "write" && (op.category === "attendance" || name.startsWith("timeclock."))).map(([name]) => name);
-    expect(writes).toEqual(["timeclock.createEvent"]);
+    expect(writes).toEqual(["timeclock.createEvent", "attendance.setRequired"]);
     for (const operation of ["timeclock.clockIn", "timeclock.clockOut", "timeclock.clockOutAll", "timeclock.endEvent", "timeclock.extend", "timeclock.openEvent"]) {
       const { status, body } = await f.run(direct.token, operation, { sessionId: other, studentId: ann, requestKey: "synthetic-request-2" });
       expect(status, operation).toBe(404);
       expect(body.error?.message).toContain(`no assistant operation called "${operation}"`);
     }
     expect(await f.clockRows()).toEqual(after);
+  });
+});
+
+describe("assistant attendance.setRequired", () => {
+  // Closing report rebuilds are scheduled: setTimeout is held too, so a test runs them itself.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] }); vi.setSystemTime(NOW); });
+
+  /** Two held Tuesday meetings (Required by the weekday rule) and a Thursday one (not), with students' times in the first two. */
+  async function meetings(f: Fixture) {
+    const held = (title: string, daysAgo: number) => f.session(title, NOW - daysAgo * DAY, NOW - daysAgo * DAY + 2 * HOUR, { state: "closed" });
+    const first = await held("Team meeting", 14), second = await held("Snow day", 7), thursday = await held("Shop night", 5);
+    const [ann, ben] = f.ids.students;
+    await f.visit(first, ann, NOW - 14 * DAY, NOW - 14 * DAY + HOUR);
+    await f.visit(second, ben, NOW - 7 * DAY, NOW - 7 * DAY + HOUR);
+    return { first, second, thursday };
+  }
+  const overrides = async (f: Fixture, sessionIds: Id<"timeclockSessions">[]) => await f.t.run(async ctx => await Promise.all(sessionIds.map(async id => (await ctx.db.get(id))!.requiredOverride ?? null)));
+  /** Every clock row, without the one field this change may write. */
+  const clockTimes = async (f: Fixture) => {
+    const rows = await f.clockRows();
+    return { ...rows, sessions: rows.sessions.map(session => ({ ...session, requiredOverride: undefined })) };
+  };
+  const settle = (f: Fixture) => f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  const listed = async (f: Fixture, token: string) => Object.fromEntries((await f.read<{ items: { sessionId: string; required: boolean }[] }>(token, "timeclock.events")).items.map(item => [item.sessionId, item.required]));
+
+  it("asks one question without student names, changes nothing until approved, then only marks the meetings", async () => {
+    const f = await fixture();
+    const { first, second, thursday } = await meetings(f);
+    // Someone is clocked in right now, so there is a lock to leave alone too.
+    await f.visit(await f.session("Open now", NOW - HOUR, NOW + 10 * HOUR), f.ids.students[2], NOW - HOUR);
+    const before = await clockTimes(f);
+    const { token } = await f.newKey();
+    // Named out of order: the details list them oldest first.
+    const args = { sessionIds: [thursday, second, first], required: false };
+    const question = {
+      preview: "Can I mark 2 meetings Not required?",
+      previewNote: ["They will stop counting toward required attendance for every student, both those who came and those who missed, and become Other meetings.", "No clock-in or clock-out times change."],
+      previewLines: ["“Team meeting” · Tue, Oct 27, 2026: Required → Not required", "“Snow day” · Tue, Nov 3, 2026: Required → Not required", "“Shop night” · Thu, Nov 5, 2026: Not required, stays the same"],
+    };
+    const preview = await f.run(token, "attendance.setRequired", args, true);
+    expect(preview.body).toMatchObject({ status: "preview", needsApproval: true, ...question });
+    for (const name of ["Ann", "Ben", "Synthetic"]) expect(JSON.stringify(preview.body)).not.toContain(name);
+    expect(await f.requests()).toEqual([]);
+    expect(await overrides(f, [first, second, thursday])).toEqual([null, null, null]);
+
+    const asked = await f.run(token, "attendance.setRequired", args);
+    expect(asked.body).toMatchObject({ status: "pending", ...question });
+    expect(await overrides(f, [first, second, thursday])).toEqual([null, null, null]);
+    expect(await f.coach.mutation(approve, { requestId: asked.body.requestId! })).toEqual({ status: "approved", failureMessage: null });
+    await settle(f);
+    expect(await overrides(f, [first, second, thursday])).toEqual([false, false, null]);
+    expect(JSON.parse((await f.requests())[0].resultJson!)).toEqual({ changedSessionIds: [second, first] });
+    expect(await listed(f, token)).toMatchObject({ [first]: false, [second]: false, [thursday]: false });
+    expect(await clockTimes(f)).toEqual(before);
+    expect([before.intervals.length, before.locks.length]).toEqual([3, 1]);
+  });
+
+  it("runs at once when the Coach approves in the assistant, and marks a meeting Required again", async () => {
+    const f = await fixture();
+    const { second } = await meetings(f);
+    const before = await clockTimes(f);
+    const { token, keyId } = await f.newKey({ attendance: "write" }, "assistant");
+    const off = await f.run(token, "attendance.setRequired", { sessionIds: [second], required: false });
+    expect(off.body).toMatchObject({ status: "done", result: { changedSessionIds: [second] } });
+    await settle(f);
+    expect((await listed(f, token))[second]).toBe(false);
+    const on = await f.run(token, "attendance.setRequired", { sessionIds: [second], required: true }, true);
+    expect(on.body).toMatchObject({ needsApproval: false, preview: "Can I mark 1 meeting Required?", previewNote: ["It will count toward required attendance for every student: attended for those who came, missed for those who didn't.", "No clock-in or clock-out times change."] });
+    expect((await f.run(token, "attendance.setRequired", { sessionIds: [second], required: true })).body.status).toBe("done");
+    await settle(f);
+    expect(await overrides(f, [second])).toEqual([true]);
+    expect(await clockTimes(f)).toEqual(before);
+    const audit = await f.t.run(ctx => ctx.db.query("audit").collect());
+    expect(audit.filter(row => row.action === "setRequired")).toMatchObject([{ actorId: f.ids.coach.user, assistantKeyId: keyId }, { actorId: f.ids.coach.user, assistantKeyId: keyId }]);
+  });
+
+  it("waits for the Coach under Confirm sensitive changes only", async () => {
+    const f = await fixture();
+    const { second } = await meetings(f);
+    const { token } = await f.newKey({ attendance: "write" }, "sensitive");
+    expect((await f.run(token, "attendance.setRequired", { sessionIds: [second], required: false })).body.status).toBe("pending");
+    expect(await overrides(f, [second])).toEqual([null]);
+  });
+
+  type Meetings = Awaited<ReturnType<typeof meetings>>;
+  const refused: [string, (f: Fixture, rows: Meetings) => Promise<{ args: Record<string, unknown>; scopes?: Partial<AssistantScopes> }>, number, string][] = [
+    ["a key that can only see Attendance", async (_f, rows) => ({ args: { sessionIds: [rows.second], required: false }, scopes: { attendance: "read" } }), 403, "Attendance"],
+    ["a canceled meeting", async (f, rows) => { await f.t.run(ctx => ctx.db.patch(rows.second, { state: "cancelled" })); return { args: { sessionIds: [rows.first, rows.second], required: false } }; }, 422, '"Snow day" was canceled, so it never counts.'],
+    // Already not Required by the weekday rule: still refused for being canceled, not as nothing to change.
+    ["only a canceled meeting already Not required", async (f, rows) => { await f.t.run(ctx => ctx.db.patch(rows.thursday, { state: "cancelled" })); return { args: { sessionIds: [rows.thursday], required: false } }; }, 422, "was canceled"],
+    ["an Outreach meeting set to Required", async (f, rows) => ({ args: { sessionIds: [rows.first, await f.session("Library outreach", NOW - 3 * DAY, NOW - 3 * DAY + HOUR, { state: "closed" })], required: true } }), 422, "Outreach is never Required"],
+    ["another season's meeting", async (f, rows) => ({ args: { sessionIds: [rows.first, await f.session("Last season", NOW - 3 * DAY, NOW - 3 * DAY + HOUR, { state: "closed", seasonId: f.ids.oldSeason })], required: false } }), 404, "That VenomTime event isn't in the current season."],
+    ["a change that changes nothing", async (_f, rows) => ({ args: { sessionIds: [rows.first, rows.second], required: true } }), 422, "Nothing to change: those meetings are already Required."],
+    ["more meetings than one request takes", async (f, rows) => {
+      const sessionIds = [rows.first];
+      for (let i = 0; i < MAX_REQUIRED_CHANGES; i++) sessionIds.push(await f.session(`Extra ${i}`, NOW - DAY + i * MIN, NOW - DAY + (i + 1) * MIN, { state: "closed" }));
+      return { args: { sessionIds, required: false } };
+    }, 400, "sessionIds"],
+  ];
+  it.each(refused)("refuses %s before anything waits for the Coach", async (_name, arrange, status, message) => {
+    expect(ASSISTANT_LIMITS.requiredMeetings).toBe(MAX_REQUIRED_CHANGES);
+    const f = await fixture();
+    const rows = await meetings(f);
+    const { args, scopes } = await arrange(f, rows);
+    const before = await f.clockRows();
+    for (const mode of ["all", "assistant"] as const) {
+      const { token } = await f.newKey(scopes ?? { attendance: "write" }, mode);
+      for (const dryRun of [true, false]) {
+        const answer = await f.run(token, "attendance.setRequired", args, dryRun);
+        expect(answer.status, JSON.stringify(answer.body)).toBe(status);
+        expect(answer.body.error?.message).toContain(message);
+      }
+    }
+    expect(await f.requests()).toEqual([]);
+    expect(await f.clockRows()).toEqual(before);
+  });
+
+  it.each<[string, (f: Fixture, rows: Meetings) => Promise<unknown>]>([
+    ["a Coach changed one of the meetings", (f, rows) => f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds: [rows.second], required: false })],
+    // Not in the question or its lines: only the fingerprint sees it.
+    ["one of them was canceled", (f, rows) => f.t.run(ctx => ctx.db.patch(rows.second, { state: "cancelled" }))],
+  ])("refuses approval when %s after the request", async (_name, change) => {
+    const f = await fixture();
+    const rows = await meetings(f);
+    const { token } = await f.newKey();
+    const asked = await f.run(token, "attendance.setRequired", { sessionIds: [rows.first, rows.second], required: false });
+    expect(asked.body.status).toBe("pending");
+    await change(f, rows);
+    await settle(f);
+    expect(await f.coach.mutation(approve, { requestId: asked.body.requestId! })).toEqual({ status: "failed", failureMessage: ASSISTANT_CHANGED_SINCE });
+    expect(await overrides(f, [rows.first])).toEqual([null]);
   });
 });
 

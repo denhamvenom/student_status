@@ -19,7 +19,7 @@ async function fixture(state:"open"|"closed"="closed",studentsCount=1){
     const coach=await ctx.db.insert("appUsers",{authUserId:auth,email:"attendance-report-coach@example.invalid",name:"Synthetic Coach",role:"coach",travelLead:false,financialEdit:false,active:true});
     const familyAuth=await ctx.db.insert("users",{email:"attendance-report-family@example.invalid"});
     const family=await ctx.db.insert("appUsers",{authUserId:familyAuth,email:"attendance-report-family@example.invalid",name:"Synthetic Parent",role:"parent",travelLead:false,financialEdit:false,active:true});
-    const season=await ctx.db.insert("seasons",{name:"Synthetic",year:2026,status:"active",startsAt:0,permissionVersion:"DRAFT",createdBy:coach});
+    const season=await ctx.db.insert("seasons",{name:"Synthetic",year:2027,status:"active",startsAt:0,permissionVersion:"DRAFT",createdBy:coach});
     const students=[];
     for(let index=0;index<studentsCount;index++)students.push(await ctx.db.insert("students",{seasonId:season,legalName:`Synthetic ${index}`,preferredName:`Synthetic ${index}`,email:`attendance-${index}@example.invalid`,subteam:"Build",active:true,travelTeam:false,roomCategoryLocked:false,allergies:{state:"reported",text:"PRIVATE HEALTH"},medications:{state:"unknown"}}));
     await ctx.db.insert("familyLinks",{studentId:students[0],parentUserId:family,active:true,createdBy:coach});
@@ -124,7 +124,7 @@ describe("attendance projection maintenance",()=>{
       const source=await ctx.db.get(f.ids.session);
       for(let index=0;index<505;index++){
         const sessionId=await ctx.db.insert("timeclockSessions",{occurrenceId:f.ids.occurrenceId,seasonId:f.ids.season,state:"closed",scheduledStart:start-index-1,scheduledEnd:start+2*hour,effectiveEnd:start+2*hour,extensionMs:0,openedAt:start,openedBy:f.ids.coach,closedAt:start+2*hour,revision:1,needsReview:false});
-        const id=await ctx.db.insert("timeclockSessionReportStates",{buildDay:null,outreach:false,occurrenceTitle:"Synthetic session",sessionId,seasonId:f.ids.season,scheduledStart:start-index-1,weekday:"Tuesday",sessionState:"closed",needsReview:false,sessionRevision:1,reportGeneration:1,state:"ready",phase:"verify",cursor:null,processed:0,updatedAt:start+2*hour});
+        const id=await ctx.db.insert("timeclockSessionReportStates",{buildDay:null,outreach:false,required:true,occurrenceTitle:"Synthetic session",sessionId,seasonId:f.ids.season,scheduledStart:start-index-1,weekday:"Tuesday",sessionState:"closed",needsReview:false,sessionRevision:1,reportGeneration:1,state:"ready",phase:"verify",cursor:null,processed:0,updatedAt:start+2*hour});
         const row=await ctx.db.get(id);await updateSessionAggregate(ctx,null,row!);
       }
       expect(source?.state).toBe("closed");

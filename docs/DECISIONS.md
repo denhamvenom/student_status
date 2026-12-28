@@ -206,6 +206,7 @@ November 10, 2026 owner decisions, implemented on `feat/usability-audit` (not me
 
 - October 27–28 owner decisions. Required meetings are non-Outreach sessions on Tuesdays before Build Season kickoff and Mondays from kickoff (America/Chicago); they drive Home's ring and are worded "Required meetings". Other meetings are the remaining non-Outreach sessions, listed by date and title when provided.
 - Outreach is a calendar title match or the Outreach event flag; Coach and Travel Lead can set it, and an explicit unmark wins over the title. Stored flags let a Coach change what counts later (no UI yet).
+  - December 28, 2026: a Coach can now change it. See [Required meetings after the fact](#required-meetings-after-the-fact-december-28-2026).
 - Build hours show on Attendance like Home once Build Season starts, listing every Build day (Attended/Missed, minutes). A Weekday vs Weekend split is kept for Travel Team decisions (Weekend = Saturday + Sunday, Build Season only).
 - The earlier-records tables were empty and unused; the earlier records page is removed.
   - (Conflict noted 2026-12-17: [KNOWN_GAPS.md](KNOWN_GAPS.md) says a manual earlier-meetings entry screen remains (gap "Manual earlier-meetings entry screen remains"). Not resolved here; whether such a screen exists has not been checked.)
@@ -301,6 +302,7 @@ Branch `feat/assistant-meetings-timeclock`, released December 25, 2026 (PR #185,
 
 - **What was added (owner).** An assistant can list, create, change and cancel repeating meetings and change when they end; read signup answers and shift signups; read Past events; read VenomTime (today's events, who is clocked in, this season's events and each student's times); and start a one-time VenomTime event.
 - **Never clocks anyone (owner).** No key can clock anyone in or out, open a Team Calendar event, extend or end an event, or correct attendance. None of those operations exist.
+  - December 28, 2026: the owner added one thing, marking held meetings Required or Not required. See [Required meetings after the fact](#required-meetings-after-the-fact-december-28-2026).
 - **Events open in VenomTime (lead).** While VenomTime has an event open, an assistant can't cancel it or change its start or end, because the next Team Calendar refresh would clock students out. A Coach makes that change in Venom Status. A new name or place is refused too while an earlier change to the event has not reached Team Calendar, because the same update would send it. An allowed cancel or new time also updates VenomTime's own entry at once, so nobody can open the old entry before that refresh and be clocked out by it. A new time also wins over an older Google version until Google has a newer one. An assistant also can't change or cancel repeating meetings on Team Calendar, or end them earlier, when a meeting the request covers was moved to today.
 - **A one-time VenomTime event (lead).** It starts when the change is made (at approval, when it waits) and can't be scheduled for later. It counts toward the Coach's daily limit and the team's monthly limit ([event limits](#venomtime-event-limits-and-end-event-december-22-2026)). It is sensitive: it waits for the Coach under both asking choices.
 - **Attendance can now be See and change (lead).** Existing keys and connections keep the level stored on them. With See they gain the VenomTime look-ups; a Coach must turn on See and change before one can start an event. The Events area works the same way: a key that already has Events access gains the new Events look-ups, and one with See and change can also change repeating meetings (the four repeating-meeting changes are sensitive).
@@ -402,6 +404,13 @@ The owner asked for an efficiency score to benchmark against, and an audit of Ve
 - **Devices and roles (owner).** Phone and laptop count equally. Travel Leads keep their Home.
 - **Forms while signing is paused (lead; confirmed by the owner, December 24, 2026).** Needs you leaves permission forms out, because parents can't sign. Home also does not remind a Coach to review a signed form, or to record a paper one where the server allows signing; both are under Permission forms. The event rows still say the forms are not open yet. A “signed forms to review” row comes before signing is turned on.
 - Coaches see Volunteer needs on Home in place of the Home card in Parent volunteering D2; Travel Leads still see the card.
+
+## Required meetings after the fact (December 28, 2026)
+
+- **A Coach can change a held meeting (owner).** A Coach can mark meetings that were already held Required or Not required.
+- **Not required applies to everyone (owner).** A Not required meeting leaves the required total for every student, including students who came, and becomes an Other meeting.
+- **The Coach's assistant too (owner).** It can do the same under the key's approval setting. This is an owner-approved addition to the [December 25 rule](#assistant-meetings-past-events-and-venomtime-december-25-2026): an assistant still never clocks anyone and never changes clock times.
+- **One way of counting (owner).** The 80% card and Team Reports now count Required and Other meetings like Home does, instead of Tuesdays and Thursdays.
 
 ## Retention
 

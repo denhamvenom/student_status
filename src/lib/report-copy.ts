@@ -13,7 +13,7 @@ export const reportCopy = {
   buildSundaySeparate: (held:number)=>`${held} Sunday Build meeting${held===1?'':'s'} held. Sunday policy remains undecided; these are separate from weekday and Saturday totals.`,
   verified: 'Attendance from VenomTime', 
   verifiedNote: 'Completed meetings count after a full hour with no breaks during the scheduled time. Meetings still open or needing review are excluded from totals.',
-  tuesday: 'Tuesday meetings', thursday: 'Thursday meetings', outreach: 'Outreach', goal: '80% goal',
+  requiredMeetings: 'Required meetings', otherMeetings: 'Other meetings', outreach: 'Outreach', goal: '80% goal',
   attendedCount: (attended:number,held:number)=>`${attended} attended of ${held} held`, meetingsAttended: 'Meetings attended', goalReached: 'At or above the 80% goal', goalPending: 'Below the 80% goal',
   attended: 'Attended', held: 'Held', 
   

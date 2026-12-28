@@ -183,6 +183,23 @@ export const operationsCopy = {
     "recordCorrection": "Record correction",
     "recordedByAccount": "Recorded by account"
   },
+  // The Attendance page list where a Coach marks meetings Required or Not required, including past ones.
+  "requiredMeetings": {
+    "heading": "Required meetings",
+    "intro": "Only Required meetings count toward a student's required attendance and the 80% goal.",
+    "listName": "Meetings this season",
+    "noMeetings": "No meetings to show. Canceled meetings are left out.",
+    "required": "Required",
+    "notRequired": "Not required",
+    "outreach": "Outreach",
+    "outreachReason": "Outreach is never Required, so it can't be chosen.",
+    "inProgress": "In progress",
+    "cancel": "Cancel",
+    "saving": "Saving…",
+    "undo": "Undo",
+    "nothingChanged": "Nothing changed. Those meetings were already marked that way.",
+    "somethingWentWrong": "Something went wrong."
+  },
   "event": {
     "notSet": "Not set",
     "loadingEventOperations": "Loading event operations…",
@@ -407,6 +424,24 @@ export const operationsText = {
     addedTarget: (date: string) => `Added: ${date}`,
     originalInterval: (date: string) => `original interval at ${date}`,
     addedInterval: (date: string) => `added interval at ${date}`,
+  },
+  requiredMeetings: {
+    /** The two buttons, also used to confirm; the count shows how many would change. */
+    action: (required: boolean, count: number) => `${required ? 'Mark required' : 'Mark not required'}${count ? ` (${count})` : ''}`,
+    /** Shown under the list for a button that would change more than one call takes. */
+    tooMany: (required: boolean, count: number, most: number) => `${required ? 'Mark required' : 'Mark not required'} would change ${count} meetings. Choose ${most} or fewer at a time.`,
+    confirmTitle: (required: boolean, count: number) => `Mark ${count} meeting${count === 1 ? '' : 's'} ${required ? 'required' : 'not required'}?`,
+    effects: (required: boolean, count: number) => {
+      const it = count === 1 ? 'it' : 'them'
+      return required
+        ? [`Every student who wasn't there is marked down as missing ${it}.`, `Students who came get credit for ${it}.`, "Clock times and hours don't change."]
+        : [`Students who missed ${it} are no longer marked down.`, `Students who came no longer get credit for ${it}.`, "Clock times and hours don't change."]
+    },
+    saved: (required: boolean, count: number) => `${count} meeting${count === 1 ? '' : 's'} marked ${required ? 'Required' : 'Not required'}. Totals can take a moment to update.`,
+    undone: (required: boolean, count: number) => `Undone. ${count} meeting${count === 1 ? ' is' : 's are'} ${required ? 'Required' : 'Not required'} again. Totals can take a moment to update.`,
+    saveFailed: (required: boolean) => `That change was not saved. Select ${required ? 'Mark required' : 'Mark not required'} to try again. If it keeps happening, contact the person who set up Venom Status.`,
+    /** `required` is what the change being undone had set. */
+    undoFailed: (required: boolean, reason: string) => `The change wasn't undone. ${reason} Those meetings are chosen again. Select ${required ? 'Mark not required' : 'Mark required'} to undo it.`,
   },
   /** "Change end date" for a repeating series (convex/eventSeries.ts setEndDate). */
   seriesEnd: {
