@@ -1,10 +1,10 @@
 import { ConvexError } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { sessionRow, sessionsFor } from "../attendanceOperations";
+import { sessionRow, sessionsFor, setRequiredFor } from "../attendanceOperations";
 import { createUnscheduledFor, todayEventsFor } from "../timeclock";
 import { activeSeason, requireRole } from "./access";
-import { appRequestKey, assistantError, nameOf, page, pageOptions, plural, quoted, type Args, type RunMeta } from "./assistantOpKit";
+import { appRequestKey, assistantError, nameOf, nothingToChange, page, pageOptions, plural, quoted, type Args, type RunMeta } from "./assistantOpKit";
 import type { RegistryPart } from "./assistantOperations";
 import { intervalMinutes } from "./attendanceReportView";
 import { effectiveIntervalRows } from "./effectiveIntervals";
@@ -12,9 +12,10 @@ import { tokenHash } from "./invitationIdentity";
 import { clockedInNow, sessionStudentsPage } from "./timeclockReads";
 
 /**
- * VenomTime (Timeclock) for assistants: look-ups, and starting a one-time event. Nothing here may clock anyone in or out,
- * open, extend or end a calendar event, or correct attendance. Every result is built field by field: never who ran the
- * clock, correction reasons, PIN or console data.
+ * VenomTime (Timeclock) for assistants: look-ups, starting a one-time event, and marking held meetings Required or Not
+ * required. Nothing here may clock anyone in or out, open, extend or end a calendar event, or correct attendance (who was
+ * there, or any clock time). Every result is built field by field: never who ran the clock, correction reasons, PIN or
+ * console data.
  */
 
 /** A meeting of the active season only; VenomTime keeps earlier seasons out of its own lists. */
@@ -30,6 +31,34 @@ function studentAfter(ctx: QueryCtx, cursor: unknown): Id<"students"> | null {
   const id = typeof cursor === "string" && cursor.startsWith("u:") ? ctx.db.normalizeId("students", cursor.slice(2)) : null;
   if (!id) throw assistantError("bad_request", "That cursor isn't from this list.", "Start again without a cursor, then use the nextCursor each page returns.");
   return id;
+}
+
+/** The meetings one Required or Not required request names, oldest first; any of another season is not_found. */
+async function chosenMeetings(ctx: QueryCtx, args: Args) {
+  const rows = [];
+  for (const sessionId of args.sessionIds as Id<"timeclockSessions">[]) rows.push(await sessionRow(ctx, await currentSession(ctx, sessionId)));
+  return rows.sort((a, b) => a.scheduledStart - b.scheduledStart || a.sessionId.localeCompare(b.sessionId));
+}
+const requiredWords = (required: boolean) => required ? "Required" : "Not required";
+/** "Tue, Nov 10, 2026", in the team's time zone. */
+const meetingDay = (at: number) => new Date(at).toLocaleDateString("en-US", { timeZone: "America/Chicago", weekday: "short", year: "numeric", month: "short", day: "numeric" });
+
+/** "A", "A and B" or "A, B and C". */
+const andList = (items: string[]) => items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items[0] ?? "";
+
+/** The question the Coach answers names what changes: the one meeting, or the day of each. */
+function requiredQuestion(changes: { title: string; scheduledStart: number }[], required: boolean) {
+  return changes.length === 1
+    ? `Can I mark ${quoted(changes[0].title)} on ${meetingDay(changes[0].scheduledStart)} ${requiredWords(required)}?`
+    : `Can I mark ${plural(changes.length, "meeting")} ${requiredWords(required)}: ${andList(changes.map(meeting => meetingDay(meeting.scheduledStart)))}?`;
+}
+
+/** What a change to Required means for the students who came and those who didn't. */
+function requiredEffect(required: boolean, one: boolean) {
+  const they = one ? "It" : "They";
+  return required
+    ? `${they} will count toward required attendance for every student: attended for those who came, missed for those who didn't.`
+    : `${they} will stop counting toward required attendance for every student, both those who came and those who missed, and become ${one ? "an Other meeting" : "Other meetings"}.`;
 }
 
 const durationMs = (args: Args) => (args.durationMinutes as number) * 60_000;
@@ -60,7 +89,7 @@ function refusal(code: string | undefined, limit: number | undefined) {
 /** VenomTime's command key allows only letters, digits, - and _, so the app's retry key for this key's request is hashed. */
 const commandKey = async (args: Args, meta: RunMeta) => `assistant-${await tokenHash(appRequestKey(args, meta))}`;
 
-export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.clockedIn" | "timeclock.events" | "timeclock.event" | "timeclock.createEvent"> = {
+export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.clockedIn" | "timeclock.events" | "timeclock.event" | "timeclock.createEvent" | "attendance.setRequired"> = {
   "timeclock.today": {
     run: async ({ ctx, actor, now }) => {
       requireRole(actor, "coach");
@@ -87,6 +116,7 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
   "timeclock.events": {
     run: async ({ ctx, actor, args }) => page(await sessionsFor(ctx, actor, pageOptions(args)), row => ({
       sessionId: row.sessionId, title: row.title, state: row.state, scheduledStart: row.scheduledStart, scheduledEnd: row.scheduledEnd, effectiveEnd: row.effectiveEnd, needsReview: row.needsReview,
+      required: row.required, outreach: row.outreach,
     })),
   },
   "timeclock.event": {
@@ -128,5 +158,24 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
       const row = await sessionRow(ctx, session);
       return { sessionId: row.sessionId, title: row.title, state: row.state, scheduledStart: row.scheduledStart, scheduledEnd: row.scheduledEnd };
     },
+  },
+  "attendance.setRequired": {
+    preview: async (ctx, actor, args) => {
+      requireRole(actor, "coach");
+      const meetings = await chosenMeetings(ctx, args);
+      const required = args.required as boolean;
+      const changes = meetings.filter(meeting => meeting.required !== required);
+      // A canceled meeting goes on to `run`, so it is refused with the app's own reason, not "already Not required".
+      if (!changes.length && !meetings.some(meeting => meeting.state === "cancelled")) {
+        throw nothingToChange(`Nothing to change: ${meetings.length === 1 ? "that meeting is" : "those meetings are"} already ${requiredWords(required)}.`);
+      }
+      return {
+        summary: requiredQuestion(changes, required),
+        note: [requiredEffect(required, changes.length === 1), "No clock-in or clock-out times change."],
+        lines: meetings.map(meeting => `${quoted(meeting.title)} · ${meetingDay(meeting.scheduledStart)}${meeting.state === "open" ? ", in progress" : ""}: ${meeting.required === required ? `${requiredWords(required)}, stays the same` : `${requiredWords(meeting.required)} → ${requiredWords(required)}`}`),
+      };
+    },
+    fingerprint: async (ctx, args) => JSON.stringify([(await activeSeason(ctx))._id, (await chosenMeetings(ctx, args)).map(meeting => [meeting.sessionId, meeting.state, meeting.required, meeting.outreach])]),
+    run: async (ctx, actor, args) => await setRequiredFor(ctx, actor, { sessionIds: args.sessionIds as Id<"timeclockSessions">[], required: args.required as boolean }),
   },
 };

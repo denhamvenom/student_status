@@ -2,9 +2,13 @@
 import { describe, expect, it } from "vitest";
 import { makeFunctionReference } from "convex/server";
 import { createTest } from "../testUtils";
+import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { ensureFinancialAccount } from "./lib/financialSources";
 import { refreshStudentFinance } from "./lib/financeSummaries";
+import { invalidateAttendanceSession } from "./lib/attendanceReports";
+import { teamReportCsv } from "../src/lib/team-report-csv";
 
 const modules=import.meta.glob("./**/*.ts");
 const rows=makeFunctionReference<"query">("teamReports:list");
@@ -153,5 +157,68 @@ describe("bounded role-scoped team reports",()=>{
     });
     const result=await f.mentor.query(mentorList,{allSubteams:true});
     expect(result.rows.find((row:{studentId:string})=>row.studentId===f.ids.student)?.events).toEqual(["Newest trip"]);
+  });
+});
+describe("Required and Other meetings across kickoff",()=>{
+  // Competition year 2027: kickoff is Saturday, January 9, 2027. 23:00Z is late afternoon in Chicago.
+  const at=(day:string)=>Date.parse(`${day}T23:00:00Z`),asOf=at("2027-01-20"),hour=3600000;
+  type Fixture=Awaited<ReturnType<typeof fixture>>;
+  async function settle(f:Fixture,sessionId:Id<"timeclockSessions">){
+    for(let step=0;step<100;step++){
+      const row=await f.t.run(ctx=>ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId",q=>q.eq("sessionId",sessionId)).unique());
+      if(!row||row.state!=="rebuilding")return;
+      await f.t.mutation(internal.attendanceReportMaintenance.continueSession,{sessionId,expectedGeneration:row.reportGeneration,expectedSessionRevision:row.sessionRevision,expectedPhase:row.phase,expectedCursor:row.cursor});
+    }
+    throw new Error("Attendance report did not settle.");
+  }
+  async function meeting(f:Fixture,day:string,title:string,attended=true){
+    const start=at(day),end=start+2*hour;
+    const sessionId=await f.t.run(async ctx=>{
+      const occurrenceId=await ctx.db.insert("timeclockOccurrences",{seasonId:f.ids.season,source:"manual",sourceKey:day,title,allDay:false,cancelled:false,observedAt:start,revision:1,needsReview:false});
+      const id=await ctx.db.insert("timeclockSessions",{seasonId:f.ids.season,occurrenceId,state:"closed",scheduledStart:start,scheduledEnd:end,effectiveEnd:end,extensionMs:0,revision:1,openedAt:start,openedBy:f.ids.coach.id,closedAt:end,needsReview:false});
+      if(attended)await ctx.db.insert("timeclockIntervals",{sessionId:id,studentId:f.ids.student,inAt:start,outAt:end,openedBy:f.ids.coach.id,openCommandKey:day,scheduleRevision:1});
+      await invalidateAttendanceSession(ctx,id);
+      return id;
+    });
+    await settle(f,sessionId);
+    return sessionId;
+  }
+  /** Home, Team Reports, its CSV file and the Coach's student record, for the one student. */
+  async function read(f:Fixture){
+    const studentId=f.ids.student;
+    const home=await f.coach.query(api.dashboardReports.homeAttendance,{studentId});
+    const family=await f.coach.query(api.dashboardReports.familyAttendance,{studentId,asOf,includeHistory:false});
+    const team=await f.coach.query(api.teamReports.list,{paginationOpts:args.paginationOpts,asOf});
+    const csv=teamReportCsv(team.page,{seasonId:"synthetic",asOf,selectedEvent:null,selectedEventAt:null,subteam:"",outstandingOnly:false,loadedCount:1,filteredCount:1,hasMore:false,attendanceState:team.attendance.state,eventsCoverage:"complete"});
+    const lines=csv.split("\r\n"),headerAt=lines.findIndex(line=>line.startsWith('"Student",'));
+    const [header,values]=[lines[headerAt],lines[headerAt+1]].map(line=>line.slice(1,-1).split('","'));
+    const file=Object.fromEntries(header.map((name,index)=>[name,values[index]]));
+    const phase=(v:{tuesdayAttended:number;tuesdayHeld:number;thursdayAttended:number;buildWeekdayAttended:number})=>({required:[v.tuesdayAttended,v.tuesdayHeld],other:v.thursdayAttended,buildWeekday:v.buildWeekdayAttended});
+    const row=team.page[0].attendance!;
+    return {
+      home:[home.meetings.attended,home.meetings.held],
+      team:{required:row.offTuesday,other:row.offThursday,buildWeekday:row.buildWeekday},
+      file:[file["Required meetings"],file["Other meetings"],file["Build weekday"]],
+      offseason:phase(family.phases!.offseason),
+      buildSeason:phase(family.phases!.buildSeason),
+    };
+  }
+  it("shows the same numbers as Home before and after kickoff, and moves a meeting marked Not required to Other",async()=>{
+    const f=await fixture();
+    await f.t.run(ctx=>ctx.db.insert("attendanceReportBackfills",{seasonId:f.ids.season,state:"complete",cursor:null,processed:0,updatedAt:1}));
+    await meeting(f,"2026-10-13","Team meeting");
+    await meeting(f,"2026-10-15","Team meeting");
+    await meeting(f,"2026-10-20","Team meeting",false);
+    const offseason={required:[1,2],other:1,buildWeekday:0};
+    expect(await read(f)).toEqual({home:[1,2],team:{required:1,other:1,buildWeekday:0},file:["1","1","0"],offseason,buildSeason:{required:[0,0],other:0,buildWeekday:0}});
+
+    const monday=await meeting(f,"2027-01-11","Team meeting");
+    await meeting(f,"2027-01-18","Build meeting");
+    // The Build Monday counts once in Required and once in Weekday Build.
+    expect(await read(f)).toEqual({home:[3,4],team:{required:3,other:1,buildWeekday:1},file:["3","1","1"],offseason,buildSeason:{required:[2,2],other:0,buildWeekday:1}});
+
+    await f.coach.mutation(api.attendanceOperations.setRequired,{sessionIds:[monday],required:false});
+    await settle(f,monday);
+    expect(await read(f)).toEqual({home:[2,3],team:{required:2,other:2,buildWeekday:1},file:["2","2","1"],offseason,buildSeason:{required:[1,1],other:1,buildWeekday:1}});
   });
 });

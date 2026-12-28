@@ -40,7 +40,7 @@ async function fixture() {
     await ctx.db.insert("ledgerEntries", { studentId: other, kind: "fundraiser", amountCents: 300, originEntryId: fundraiser, previousCents: 0, newCents: 300, recordedBy: coach.id, recordedAt: 4, idempotencyKey: "incoming" });
     await ctx.db.insert("ledgerEntries", { studentId: sid, kind: "transferOut", amountCents: 300, sourceEntryId: fundraiser, sourceKind: "fundraiser", previousCents: 2000, newCents: 1700, recordedBy: coach.id, recordedAt: 4, idempotencyKey: "outgoing" });
     const occurrenceId = await ctx.db.insert("timeclockOccurrences", { seasonId: season, source: "manual", sourceKey: "session", title: "Synthetic Tuesday", allDay: false, cancelled: false, observedAt: start, revision: 1, needsReview: false });
-    const session = await ctx.db.insert("timeclockSessions", { seasonId: season, occurrenceId, state: "closed", scheduledStart: start, scheduledEnd: start + 2 * hour, effectiveEnd: start + 3 * hour, extensionMs: hour, revision: 1, openedAt: start, openedBy: coach.id, closedAt: start + 3 * hour, needsReview: false });
+    const session = await ctx.db.insert("timeclockSessions", { seasonId: season, occurrenceId, state: "closed", scheduledStart: start, scheduledEnd: start + 2 * hour, effectiveEnd: start + 3 * hour, extensionMs: hour, revision: 1, openedAt: start, openedBy: coach.id, closedAt: start + 3 * hour, needsReview: false, requiredOverride: true });
     const interval = await ctx.db.insert("timeclockIntervals", { sessionId: session, studentId: sid, inAt: start, outAt: start + hour / 2, openedBy: coach.id, openCommandKey: "original", scheduleRevision: 1 });
     await ctx.db.insert("timeclockCorrections", { sessionId: session, studentId: sid, originalIntervalId: interval, kind: "replace", inAt: start - hour / 2, outAt: start + hour, reason: "PRIVATE CORRECTION REASON", actorId: coach.id, at: start + 3 * hour, commandKey: "correct" });
     await ctx.db.insert("financeSummaryBackfills", { seasonId: season, state: "complete", cursor: null, processed: 2, updatedAt: 4 });
@@ -115,7 +115,7 @@ describe("role-scoped dashboard reports", () => {
     await f.t.run(async ctx=>{const student=await ctx.db.get(f.ids.sid);await ctx.db.patch(student!.seasonId,{year:2027});const session=await ctx.db.get(f.ids.session);await ctx.db.patch(session!.occurrenceId,{title:"Synthetic OUTREACH BUILD Tuesday"});await invalidateAttendanceSession(ctx,f.ids.session);});
     await settleSession(f.t,f.ids.session);
     const split=await f.parent.query(attendanceRef,{studentId:f.ids.sid,asOf:start+4*hour});
-    expect(split.phases?.offseason).toMatchObject({tuesdayHeld:1,tuesdayAttended:1,outreachAttended:1,buildWeekdayHeld:1,buildWeekdayAttended:1,buildSaturdayHeld:0,buildSundayHeld:0});
+    expect(split.phases?.offseason).toMatchObject({tuesdayHeld:0,tuesdayAttended:0,outreachAttended:1,buildWeekdayHeld:1,buildWeekdayAttended:1,buildSaturdayHeld:0,buildSundayHeld:0});
     expect(split.phases?.buildSeason).toMatchObject({sessionsHeld:0,sessionsAttended:0,tuesdayPercent:null,outreachAttended:0});
     await f.t.run(async ctx=>{const state=await ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId",q=>q.eq("sessionId",f.ids.session)).unique();await ctx.db.patch(state!._id,{outreach:undefined});});
     expect(await f.parent.query(attendanceRef,{studentId:f.ids.sid,asOf:start+4*hour})).toMatchObject({state:"updating",verified:null,phases:null});

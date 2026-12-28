@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { createTest as convexTest } from "../testUtils";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -63,7 +64,7 @@ describe("Coach attendance workspace selectors", () => {
     expect(sessions.page.map(session => session.sessionId)).toEqual([f.ids.newer, f.ids.older]);
     expect(sessions.page.map(session => session.title)).toEqual(["Active newer event", "Active older event"]);
     expect(Object.keys(students[0]).sort()).toEqual(["active", "name", "studentId"]);
-    expect(Object.keys(sessions.page[0]).sort()).toEqual(["effectiveEnd", "needsReview", "scheduledEnd", "scheduledStart", "sessionId", "state", "title"]);
+    expect(Object.keys(sessions.page[0]).sort()).toEqual(["effectiveEnd", "needsReview", "outreach", "required", "scheduledEnd", "scheduledStart", "sessionId", "state", "title"]);
     const text = JSON.stringify({ students, sessions });
     expect(text).not.toContain("PRIVATE HEALTH");
     expect(text).not.toContain("Private Subteam");
@@ -125,5 +126,96 @@ describe("Coach attendance workspace selectors", () => {
     expect(firstPageDocs).toBeGreaterThan(0);
     expect(new Set(seen).size).toBe(520);
     expect(seen).toEqual(expected);
+  });
+});
+
+describe("marking meetings Required", () => {
+  type Fixture = Awaited<ReturnType<typeof fixture>>;
+  const written = (f: Fixture) => f.t.run(async ctx => ({
+    sessions: await ctx.db.query("timeclockSessions").take(50),
+    reports: await ctx.db.query("timeclockSessionReportStates").take(50),
+    audits: await ctx.db.query("audit").take(50),
+  }));
+
+  it("marks an open meeting once, records who did it, and leaves its times and revision alone", async () => {
+    const f = await fixture();
+    const before = await f.t.run(ctx => ctx.db.get(f.ids.older));
+    const result = await f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds: [f.ids.older, f.ids.older], required: true });
+    expect(result).toEqual({ changedSessionIds: [f.ids.older] });
+    expect(await f.t.run(ctx => ctx.db.get(f.ids.older))).toEqual({ ...before, requiredOverride: true });
+    const { audits } = await written(f);
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ actorId: f.ids.coach.id, entity: "timeclockSession", entityId: f.ids.older, action: "setRequired", beforeJson: '{"required":false}', afterJson: '{"required":true}' });
+    const { page } = await f.coach.query(api.attendanceOperations.sessions, { paginationOpts: firstPage });
+    expect(page.map(row => [row.sessionId, row.required, row.outreach])).toEqual([[f.ids.newer, false, false], [f.ids.older, true, false]]);
+  });
+
+  it.each([
+    { name: "a meeting that is already not Required", patch: {}, required: false },
+    { name: "a meeting that is already Required", patch: { requiredOverride: true }, required: true },
+    { name: "an Outreach meeting marked not Required", patch: { outreachOverride: true }, required: false },
+  ])("changes nothing for $name", async ({ patch, required }) => {
+    const f = await fixture();
+    await f.t.run(ctx => ctx.db.patch(f.ids.older, patch));
+    const before = await written(f);
+    expect(await f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds: [f.ids.older], required })).toEqual({ changedSessionIds: [] });
+    expect(await written(f)).toEqual(before);
+  });
+
+  type Refusal = {
+    name: string;
+    message: string;
+    as?: (f: Fixture) => Fixture["coach"];
+    arrange?: (f: Fixture) => Promise<unknown>;
+    ids?: (f: Fixture) => Id<"timeclockSessions">[] | Promise<Id<"timeclockSessions">[]>;
+  };
+  const meetingsUpTo = (f: Fixture, count: number) => f.t.run(async ctx => {
+    const source = (await ctx.db.get(f.ids.older))!;
+    const { _id, _creationTime, ...row } = source;
+    void _creationTime;
+    const ids = [_id, f.ids.newer];
+    while (ids.length < count) ids.push(await ctx.db.insert("timeclockSessions", row));
+    return ids;
+  });
+
+  it("takes 7 meetings in one change", async () => {
+    const f = await fixture();
+    const sessionIds = await meetingsUpTo(f, 7);
+    expect(await f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds, required: true })).toEqual({ changedSessionIds: sessionIds });
+  });
+
+  it.each([
+    { kind: "canceled", patch: { state: "cancelled" as const }, rest: "was canceled, so it never counts." },
+    { kind: "Outreach", patch: { outreachOverride: true }, rest: "is an Outreach meeting, and Outreach is never Required." },
+  ])("keeps a $kind meeting's calendar title inside its quotes and on one line", async ({ patch, rest }) => {
+    const f = await fixture();
+    await f.t.run(async ctx => {
+      await ctx.db.patch((await ctx.db.get(f.ids.older))!.occurrenceId, { title: 'Snow "day".\nAll meetings were' });
+      await ctx.db.patch(f.ids.older, patch);
+    });
+    await expect(f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds: [f.ids.older], required: true })).rejects.toThrow(`“Snow 'day'. All meetings were” ${rest}`);
+  });
+
+  it.each<Refusal>([
+    { name: "a Mentor", as: f => f.mentor, message: "permission" },
+    { name: "a Travel Lead", as: f => f.lead, message: "permission" },
+    { name: "a Student", as: f => f.student, message: "permission" },
+    { name: "a Parent", as: f => f.parent, message: "permission" },
+    { name: "another season's meeting", ids: f => [f.ids.archivedSession], message: "isn't in this season" },
+    { name: "a list with one meeting from another season", ids: f => [f.ids.newer, f.ids.older, f.ids.archivedSession], message: "isn't in this season" },
+    { name: "a list with one meeting that no longer exists", arrange: f => f.t.run(ctx => ctx.db.delete(f.ids.older)), ids: f => [f.ids.newer, f.ids.older], message: "isn't in this season" },
+    { name: "a list with one canceled meeting", arrange: f => f.t.run(ctx => ctx.db.patch(f.ids.older, { state: "cancelled" })), ids: f => [f.ids.newer, f.ids.older], message: "was canceled" },
+    { name: "a list with one Outreach meeting", arrange: f => f.t.run(ctx => ctx.db.patch(f.ids.older, { outreachOverride: true })), ids: f => [f.ids.newer, f.ids.older], message: "Outreach is never Required" },
+    { name: "an empty list", ids: () => [], message: "Choose at least one meeting" },
+    { name: "8 meetings", ids: f => meetingsUpTo(f, 8), message: "Choose up to 7" },
+    { name: "a meeting that lost its event details", arrange: f => f.t.run(async ctx => ctx.db.delete((await ctx.db.get(f.ids.older))!.occurrenceId)), message: 'The meeting shown as "Unavailable event" has lost its event details, so nothing was changed. Leave it out and try again.' },
+    { name: "a season change", arrange: f => f.t.run(ctx => ctx.db.insert("seasonTransitionPlans", { sourceSeasonId: f.ids.season, targetName: "Next", targetCompetitionYear: 2027, targetStartDate: "2027-01-01", targetEndDate: "2027-12-31", state: "draining", open: true, revision: 1, createdBy: f.ids.coach.id, updatedBy: f.ids.coach.id, createdAt: 1, updatedAt: 1, idempotencyKey: "synthetic-transition", requestHash: "test" })), message: "The season is being updated, so attendance and calendar changes are paused. Clock-out still works. Try again after the season change is finished." },
+  ])("refuses $name and writes nothing", async ({ as, arrange, ids, message }) => {
+    const f = await fixture();
+    await arrange?.(f);
+    const sessionIds = ids ? await ids(f) : [f.ids.older];
+    const before = await written(f);
+    await expect((as?.(f) ?? f.coach).mutation(api.attendanceOperations.setRequired, { sessionIds, required: true })).rejects.toThrow(message);
+    expect(await written(f)).toEqual(before);
   });
 });

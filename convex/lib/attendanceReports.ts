@@ -11,12 +11,12 @@ export const outreachForSession = (session: Doc<"timeclockSessions">, title: str
 
 /** The Required weekday rule lives in requiredMeetingDay.ts, shared with the app's Team Calendar defaults. */
 export { requiredFromSchedule };
-/** A Coach's requiredOverride wins; Outreach is never Required. */
-export async function requiredForSession(ctx: QueryCtx | MutationCtx, session: Doc<"timeclockSessions">, outreach: boolean): Promise<boolean> {
+/** A Coach's requiredOverride wins; Outreach is never Required. A caller that already read the meeting's season can pass it; any other season is ignored. */
+export async function requiredForSession(ctx: QueryCtx | MutationCtx, session: Doc<"timeclockSessions">, outreach: boolean, season?: Doc<"seasons">): Promise<boolean> {
   if (outreach) return false;
   if (session.requiredOverride !== undefined) return session.requiredOverride;
-  const season = await ctx.db.get(session.seasonId);
-  return requiredFromSchedule(session.scheduledStart, outreach, verifiedKickoffAt(season ? season.year : null));
+  const own = season?._id === session.seasonId ? season : await ctx.db.get(session.seasonId);
+  return requiredFromSchedule(session.scheduledStart, outreach, verifiedKickoffAt(own ? own.year : null));
 }
 
 export function buildDayFromTitle(title: string, scheduledStart: number): "weekday" | "saturday" | "sunday" | null {

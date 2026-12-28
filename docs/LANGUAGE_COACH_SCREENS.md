@@ -94,6 +94,22 @@ Coach and Travel Lead Team reports page, `src/TeamReports.tsx`. The report keeps
 | Time under the title (Chicago time) | As of {Mon D, h:mm a}, for example "As of Dec 20, 3:42 PM" | As of {date} only (a same-day reload would not show) |
 | Button that fetches fresh numbers | Reload report | Refresh (clashes with the app-update Refresh) |
 
+## Required meetings (December 28)
+
+Coach only, on the Attendance page, above Meeting review. Also the two attendance card titles on a student's record and two Team report CSV column headings. Strings live in `src/lib/operations-copy.ts` (`requiredMeetings`), `src/lib/report-copy.ts` and `src/lib/team-report-csv.ts`. Canceled meetings are not listed, and the section stays hidden while there are no meetings.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Heading and intro | Required meetings; Only Required meetings count toward a student's required attendance and the 80% goal. To change a meeting, even a past one, choose it, then select Mark not required or Mark required. | session, override, projection, Tuesday meetings |
+| List (name read aloud: Meetings this season) | Each meeting: title, {Tue, Nov 10, 2026} (Central Time), and Required / Not required / Outreach; In progress (a meeting still open; it can be chosen); Outreach is never Required, so it can't be chosen.; No meetings to show. Canceled meetings are left out.; Show more meetings; Loading more meetings… | Excluded, Optional (as the mark) |
+| Buttons | Mark not required; Mark required (each with "({n})" when {n} chosen meetings would change). A button that would change more than 7 is off, with: Mark not required would change {n} meetings. Choose 7 or fewer at a time. / Mark required would change {n} meetings. Choose 7 or fewer at a time. | Exclude, Include, Save |
+| Confirm | Mark {n} meeting(s) Not required? / Required?; the meetings, each as title, day; then, for Not required, one meeting: Students who missed it are no longer marked down. Students who came no longer get required attendance credit for it. It moves to Other meetings. Clock times and hours don't change. Several: Students who missed them are no longer marked down. Students who came no longer get required attendance credit for them. They move to Other meetings. Clock times and hours don't change. For Required: Every student who wasn't there is marked down as missing it / them. Students who came get credit for it / them. Clock times and hours don't change. Buttons: Mark not required / Mark required; Cancel; Saving… | Are you sure? |
+| After saving | {n} meeting(s) marked Required / Not required. Totals can take a moment to update. (button: Undo); Nothing changed. Those meetings were already marked that way. | |
+| After Undo | Undone. {n} meeting(s) is / are Required / Not required again. Totals can take a moment to update. | |
+| It didn't work | That change was not saved. Select Mark required / Mark not required to try again. If it keeps happening, contact the person who set up Venom Status. A reason from the server replaces this. Undo: The change wasn't undone. {reason, or Something went wrong.} To change it back, choose the meeting, then select Mark required / Mark not required. (several: To change them back, choose the meetings you want, then select Mark required / Mark not required.) The same meetings are chosen again. | |
+| Student record attendance cards | Required meetings; Other meetings | Tuesday meetings, Thursday meetings |
+| Team report CSV headings | Required meetings; Other meetings | Offseason Tuesday, Offseason Thursday, Offseason required meetings, Offseason other meetings |
+
 ## Coach Home (December 24)
 
 The Coach's first page (`/`); the roster is on Team (`/team`). Strings live in `src/copy/coach-home-copy.ts`. Laptop tabs: Home, Team, Events, Money, Admin. Phone bar: Home, Team, Events, Money, More. A count that stopped at its limit reads "100+", and the words after a "+" count are always plural ("1+ join requests").
