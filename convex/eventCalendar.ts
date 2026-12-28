@@ -9,7 +9,11 @@ import { hashId, serviceToken } from "./lib/calendarAuth";
 import { chicagoDate, chicagoMidnight } from "./lib/calendarDates";
 import { timeclockTransitionLocked } from "./lib/timeclockTransition";
 import { eventLocation } from "./lib/transportation";
-import { notifyEventScheduleChange } from "./lib/notificationTriggers";
+import { notifyEventScheduleChange, notifyScheduleAudience } from "./lib/notificationTriggers";
+import { volunteerEventChanged } from "./lib/volunteerNotices";
+import { chicagoDateKey, chicagoParts } from "./lib/reminderSchedule";
+import { outsideCalendarYears } from "./lib/calendarNormalize";
+import { zonedWallTimeToUtc } from "../shared/chicago-time";
 
 const calendarBase = "https://www.googleapis.com/calendar/v3/calendars/";
 const mediaMarker = "Media Support Requested";
@@ -36,11 +40,77 @@ export type DeferredSeriesNotice = typeof deferredNotice.type;
  * already saved and visible in the app, with permission coverage reset by applyObserved.
  */
 export async function notifySeriesRepresentative(ctx: MutationCtx, befores: Doc<"events">[]) {
-  if (!befores.length) return;
+  if (befores.length) await notifyEventScheduleChange(ctx, representative(befores));
+}
+function representative(befores: Doc<"events">[]) {
   const now = Date.now();
   const ordered = [...befores].sort((a, b) => (a.seriesOccurrenceKey ?? "").localeCompare(b.seriesOccurrenceKey ?? "") || a.startsAt - b.startsAt);
-  await notifyEventScheduleChange(ctx, ordered.find(row => row.endsAt >= now) ?? ordered[0]);
+  return ordered.find(row => row.endsAt >= now) ?? ordered[0];
 }
+
+type Schedule = Pick<Doc<"events">, "startsAt" | "endsAt" | "destination" | "cancelled">;
+/** Whether notifyEventScheduleChange has something to say about the difference. */
+const scheduleDiffers = (a: Schedule, b: Schedule) => (a.cancelled ?? false) !== (b.cancelled ?? false) || a.startsAt !== b.startsAt || a.endsAt !== b.endsAt || a.destination !== b.destination;
+
+const GOOGLE_NOTICE_GAP_MS = 60 * 60_000;
+const MAX_HELD_CHANGES = 200;
+/** `ms`, or 6 AM Central when `ms` is at night (10 PM to 6 AM). */
+function outsideNight(ms: number) {
+  const { hour } = chicagoParts(ms);
+  return hour >= 6 && hour < 22 ? ms : zonedWallTimeToUtc(chicagoDateKey(ms, hour >= 22 ? 1 : 0), "06:00");
+}
+
+/**
+ * Tells people about changes found on Team Calendar, which is checked every 15 minutes: at most one notice an hour per `key`
+ * (the series, or the event without one) and none at night. Until then the changes wait in googleNotices, and one notice then
+ * gives the final details, or none is sent if nothing is different any more. A meeting that starts before the notice would go
+ * out is told at once. Volunteers don't wait: their time slots move here, and their pushes already wait for the 5 PM summary.
+ * `found`: the changed meetings as they were before this check; none when a scheduled sendHeldNotice looks again.
+ */
+async function noticeGoogleChanges(ctx: MutationCtx, key: string, found: Doc<"events">[]) {
+  if (found.length) {
+    const before = representative(found), after = await ctx.db.get(before._id);
+    if (after) await volunteerEventChanged(ctx, before, after);
+  }
+  const now = Date.now();
+  const row = await ctx.db.query("googleNotices").withIndex("by_key", q => q.eq("key", key)).unique();
+  const held = row?.held ?? [], known = new Set(held.map(item => item.eventId));
+  const changes: { before: Doc<"events">; after: Doc<"events"> }[] = [];
+  for (const { eventId, destination, startsAt, endsAt, cancelled } of [...held, ...found.filter(item => !known.has(item._id)).map(item => ({ ...item, eventId: item._id }))]) {
+    const after = await ctx.db.get(eventId);
+    if (!after || after.archived || after.endsAt < now) continue;
+    const before = { ...after, destination, startsAt, endsAt, cancelled };
+    if (scheduleDiffers(before, after)) changes.push({ before, after });
+  }
+  const nextAt = row?.lastSentAt === undefined ? now : row.lastSentAt + GOOGLE_NOTICE_GAP_MS;
+  if (!changes.length) {
+    if (row && now >= nextAt) await ctx.db.delete(row._id);
+    else if (row && held.length) await ctx.db.patch(row._id, { held: [], dueAt: undefined });
+    return;
+  }
+  const save = async (fields: Omit<Doc<"googleNotices">, "_id" | "_creationTime" | "key">) => {
+    if (row) await ctx.db.patch(row._id, fields); else await ctx.db.insert("googleNotices", { key, ...fields });
+  };
+  const dueAt = outsideNight(Math.max(now, nextAt));
+  const soon = changes.filter(({ before, after }) => after.startsAt < dueAt || (before.startsAt < dueAt && before.endsAt >= now));
+  if (dueAt > now && !soon.length) {
+    const waiting = changes.sort((a, b) => a.after.startsAt - b.after.startsAt).slice(0, MAX_HELD_CHANGES);
+    await save({ dueAt, lastSentAt: row?.lastSentAt, held: waiting.map(({ before }) => ({ eventId: before._id, destination: before.destination, startsAt: before.startsAt, endsAt: before.endsAt, cancelled: before.cancelled ?? false })) });
+    if (row?.dueAt !== dueAt) await ctx.scheduler.runAt(dueAt, internal.eventCalendar.sendHeldNotice, { key });
+    return;
+  }
+  await save({ dueAt: undefined, lastSentAt: now, held: [] });
+  // Looks again in an hour, to delete the row.
+  await ctx.scheduler.runAt(now + GOOGLE_NOTICE_GAP_MS, internal.eventCalendar.sendHeldNotice, { key });
+  const told = soon.length ? soon : changes, first = representative(told.map(change => change.before));
+  await notifyScheduleAudience(ctx, first, told.find(change => change.before === first)!.after);
+}
+
+/** Sends a held Team Calendar notice that is due, and deletes a row that is no longer needed (see noticeGoogleChanges). */
+export const sendHeldNotice = internalMutation({ args: { key: v.string() }, returns: v.null(), handler: async (ctx, args) => {
+  await noticeGoogleChanges(ctx, args.key, []);
+  return null;
+} });
 
 /** Collects deferred series notices across one sync (an action) and sends them once per series at the end. */
 export function seriesNoticeCollector() {
@@ -519,7 +589,9 @@ async function reconcileOne_(ctx: ActionCtx, calendarEventId: string, notices: S
     return null;
   }
   if (!response.ok) throw new Error(calendarError(response.status));
-  const detail = googleDetails(await response.json());
+  const raw: unknown = await response.json();
+  if (outsideCalendarYears(raw)) return null;
+  const detail = googleDetails(raw);
   notices.add(await ctx.runMutation(internal.eventCalendar.applyObserved, { deferSeriesNotice: true, eventId: calendarEventId, title: detail.title, location: detail.location, start: detail.startsAt ?? undefined, end: detail.endsAt ?? undefined, allDay: detail.allDay, allDayStartDate: detail.startDate ?? undefined, allDayEndDate: detail.endDate ?? undefined, recurring: detail.recurring, cancelled: detail.cancelled, etag: detail.etag, providerUpdatedAt: detail.updatedAt, authoritativeGone: detail.cancelled && detail.updatedAt === undefined, expectedRevision, description: detail.description }));
   return null;
 }
@@ -548,7 +620,9 @@ async function reconcileLinked_(ctx: ActionCtx, notices: SeriesNoticeCollector, 
         continue;
       }
       if (!response.ok) throw new Error(calendarError(response.status));
-      const detail = googleDetails(await response.json());
+      const raw: unknown = await response.json();
+      if (outsideCalendarYears(raw)) continue;
+      const detail = googleDetails(raw);
       notices.add(await ctx.runMutation(internal.eventCalendar.applyObserved, { deferSeriesNotice: true, eventId: id, title: detail.title, location: detail.location, start: detail.startsAt ?? undefined, end: detail.endsAt ?? undefined, allDay: detail.allDay, allDayStartDate: detail.startDate ?? undefined, allDayEndDate: detail.endDate ?? undefined, recurring: detail.recurring, cancelled: detail.cancelled, etag: detail.etag, providerUpdatedAt: detail.updatedAt, authoritativeGone: detail.cancelled && detail.updatedAt === undefined, expectedRevision, description: detail.description }));
     }
     if (batch.done) return null;
@@ -581,14 +655,14 @@ export const applyObserved = internalMutation({ args: observedArgs, returns: v.u
   if (args.suppressNotice) return null;
   if (args.deferSeriesNotice && event.seriesId) {
     const after = await ctx.db.get(event._id);
-    const changed = !!after && ((after.cancelled ?? false) !== (event.cancelled ?? false) || after.startsAt !== event.startsAt || after.endsAt !== event.endsAt || after.destination !== event.destination);
+    const changed = !!after && scheduleDiffers(event, after);
     return changed ? { seriesId: event.seriesId, eventId: event._id, key: event.seriesOccurrenceKey ?? "", name: event.name, destination: event.destination, startsAt: event.startsAt, endsAt: event.endsAt, cancelled: event.cancelled ?? false } : null;
   }
-  await notifyEventScheduleChange(ctx, event);
+  await noticeGoogleChanges(ctx, event.seriesId ?? event._id, [event]);
   return null;
 } });
 
-/** One notice per series for the meetings a main Calendar sync changed (see notifySeriesRepresentative). */
+/** One notice per series for the meetings a main Calendar sync changed (see noticeGoogleChanges). */
 export const sendDeferredSeriesNotices = internalMutation({ args: { items: v.array(deferredNotice) }, returns: v.null(), handler: async (ctx, args) => {
   const bySeries = new Map<Id<"eventSeries">, Doc<"events">[]>();
   for (const item of args.items) {
@@ -601,6 +675,6 @@ export const sendDeferredSeriesNotices = internalMutation({ args: { items: v.arr
     if (!group.some(row => row._id === before._id)) group.push(before);
     bySeries.set(item.seriesId, group);
   }
-  for (const befores of bySeries.values()) await notifySeriesRepresentative(ctx, befores);
+  for (const [seriesId, befores] of bySeries) await noticeGoogleChanges(ctx, seriesId, befores);
   return null;
 } });

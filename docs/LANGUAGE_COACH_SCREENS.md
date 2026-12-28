@@ -134,10 +134,11 @@ The Coach's first page (`/`); the roster is on Team (`/team`). Strings live in `
 
 ## Meeting still running notices (December 28)
 
-In source, not yet released. Sent to every active Coach, urgent, when Team Calendar removes a meeting, or changes its time, while VenomTime has it open. A later end that applies sends nothing. It opens the Attendance page. Strings live in `convex/lib/notificationTriggers.ts` (`notifyMeetingStillRunning`). {title} is the calendar title on one line, in curly quotes (quotes inside it become '), cut at 160 characters; {time} is the meeting's end in Central time.
+In source, not yet released. Sent to every active Coach, urgent, when Team Calendar removes a meeting, or changes its time, while VenomTime has it open. A later end that applies sends nothing, unless the entry's start changed too: then the Time changed notice is sent. It opens the Attendance page. Strings live in `convex/lib/notificationTriggers.ts` (`notifyMeetingStillRunning`). {title} is the calendar title on one line, in curly quotes (quotes inside it become '), cut at 160 characters; {time} is the meeting's end in Central time. For a meeting opened before its start and not yet started, the last sentence ends “once it starts at {start}.”, with its start in Central time.
 
 | Place | Words | Avoid |
 |---|---|---|
 | Title (both) | Meeting still running | |
-| Entry removed | “{title}” was removed from Team Calendar while it was running. Clocks keep running until {time}. To stop it sooner, select End event in VenomTime. | session, sync, occurrence |
-| Time changed | The time of “{title}” changed on Team Calendar while it was running. Clocks keep running until {time}. To stop it sooner, select End event in VenomTime. | session, sync, occurrence |
+| Entry removed | “{title}” was removed from Team Calendar while it was running. Clocks keep running until {time}. To stop it sooner, open VenomTime and select End event. | session, sync, occurrence |
+| Time changed | The time of “{title}” changed on Team Calendar while it was running. Clocks keep running until {time}. To stop it sooner, open VenomTime and select End event. | session, sync, occurrence |
+| Either one, before the meeting's start | … To stop it sooner, open VenomTime and select End event once it starts at {start}. | session, sync, occurrence |

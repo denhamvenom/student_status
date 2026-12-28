@@ -290,7 +290,7 @@ describe("timeclock transactions", () => {
       await ctx.db.insert("timeclockCalendarSync", { key: "team", calendarIdHash: "synthetic-hash", timezone: "America/Chicago", generation: 3 });
       const session = await ctx.db.get(f.ids.sessionA);
       await ctx.db.patch(session!.occurrenceId, { source: "calendar", sourceKey: "synthetic-future-revision", providerUpdatedAt: now });
-      await ctx.db.patch(f.ids.sessionA, { extensionMs: 30 * 60_000, effectiveEnd: session!.scheduledEnd + 30 * 60_000 });
+      await ctx.db.patch(f.ids.sessionA, { openedAt: session!.scheduledStart + 60_000, extensionMs: 30 * 60_000, effectiveEnd: session!.scheduledEnd + 30 * 60_000 });
       return session!;
     });
     const nextEnd = original.scheduledEnd + 20 * 60_000;

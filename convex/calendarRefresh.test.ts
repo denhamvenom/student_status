@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTest as convexTest } from "../testUtils";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import crons from "./crons";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -172,6 +173,7 @@ describe("Calendar refresh", () => {
   const entry = (id: string, over: Record<string, unknown> = {}) => ({ id, summary: `Synthetic ${id}`, status: "confirmed", start: { dateTime: new Date(base + day).toISOString() }, end: { dateTime: new Date(base + day + 3_600_000).toISOString() }, ...over });
   const UNREADABLE: [string, Record<string, unknown>][] = [
     ["a blank title", { summary: "  " }], ["no time", { start: undefined, end: undefined }], ["an end before its start", { end: { dateTime: new Date(base).toISOString() } }],
+    ["a date long ago", { start: { date: "0001-01-01" }, end: { date: "0001-01-02" } }], ["a date after 2100", { start: { date: "2101-01-01" }, end: { date: "2101-01-02" } }], ["a time long ago", { start: { dateTime: "1026-11-10T17:00:00Z" } }],
   ];
 
   it.each(UNREADABLE)("skips and reports an entry with %s, in a full and an incremental refresh, until it is fixed", async (_name, broken) => {
@@ -195,6 +197,33 @@ describe("Calendar refresh", () => {
     const fixed = await status();
     expect(fixed).toMatchObject({ stale: false, error: null });
     expect(fixed).not.toHaveProperty("skippedEntries");
+  });
+
+  it("a linked event whose entry has a date long ago doesn't stop a full refresh", async () => {
+    const { f, run } = await refresher();
+    const eventId = await f.t.run(async ctx => {
+      const id = await ctx.db.insert("events", { seasonId: f.ids.seasonId, name: "Synthetic linked event", type: "Team", startsAt: base + day, endsAt: base + 2 * day, destination: "Synthetic", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: false, permissionRequired: false, firstRequired: false, archived: false, calendarEventId: "bad", calendarChoice: "link", calendarSyncState: "synced", calendarRevision: 0, calendarActorId: f.ids.coach });
+      await ctx.db.insert("eventCalendarClaims", { calendarEventId: "bad", eventId: id });
+      return id;
+    });
+    // The full list leaves the entry out, so it is read on its own.
+    const list = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => String(input).endsWith("/events/bad") ? new Response(JSON.stringify(entry("bad", { start: { date: "0001-01-01" }, end: { date: "0001-01-02" } }))) : await list(input));
+    expect((await run([], "token-1")).sync).toMatchObject({ syncToken: "token-1", lastSuccessAt: Date.now() });
+    expect(await f.t.run(ctx => ctx.db.get(eventId))).toMatchObject({ startsAt: base + day, calendarSyncState: "synced" });
+  });
+
+  it("keeps 50 of a flood of unreadable entries, and still succeeds", async () => {
+    const { run, status } = await refresher();
+    await run([], "token-1");
+    const { sync } = await run(Array.from({ length: 8_200 }, (_, i) => entry(`bad${i}`, { summary: " " })), "token-2");
+    expect(sync).toMatchObject({ syncToken: "token-2", lastSuccessAt: Date.now() });
+    expect(await status()).toMatchObject({ stale: false, skippedEntries: 50 });
+  });
+
+  it("is scheduled every 15 minutes, never on the quarter hour, when meetings end", () => {
+    const { schedule } = (crons as unknown as { crons: Record<string, { schedule: { type: string; cron: string } }> }).crons["refresh team calendar"];
+    expect(schedule).toEqual({ type: "cron", cron: "10,25,40,55 * * * *" });
   });
 
   it("a failed refresh is stale and keeps the skipped entries for the next success", async () => {

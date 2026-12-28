@@ -250,7 +250,7 @@ describe("assistant timeclock.createEvent", () => {
     const { token } = await f.newKey();
     const { status, body } = await f.run(token, "timeclock.createEvent", START, true);
     expect(status).toBe(200);
-    expect(body).toMatchObject({ status: "preview", needsApproval: true, preview: "Can I start the one-time VenomTime event “Saturday build” for 2 hours?", previewNote: ["It starts as soon as this is approved, and students can clock in then.", "Nobody is clocked in or out by this."], previewLines: [] });
+    expect(body).toMatchObject({ status: "preview", needsApproval: true, preview: "Can I start the one-time VenomTime event “Saturday build” for 2 hours?", previewNote: ["It starts as soon as this is approved, and students can clock in then. It starts as Not required.", "Nobody is clocked in or out by this."], previewLines: [] });
     expect(await f.events()).toEqual({ sessions: [], occurrences: [] });
     expect(await f.requests()).toEqual([]);
     expect(await f.t.run(ctx => ctx.db.query("timeclockCommands").collect())).toEqual([]);
@@ -784,7 +784,7 @@ describe("assistant event changes before VenomTime opens the event", () => {
     const { body } = await f.run(token, "events.updateDetails", { eventId: event.eventId, startsAt: NOW + 3 * HOUR, endsAt: NOW + 6 * HOUR });
     expect(body.status, JSON.stringify(body)).toBe("done");
     await f.t.run(ctx => ctx.db.patch(event.eventId, { calendarSyncState: "conflict" }));
-    vi.setSystemTime(NOW + 3 * HOUR);
+    vi.setSystemTime(NOW + 3 * HOUR + MIN);
     await openInVenomTime(f, event);
     vi.setSystemTime(NOW + 5 * HOUR);
     const before = await f.clockRows();

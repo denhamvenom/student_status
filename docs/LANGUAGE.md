@@ -129,6 +129,9 @@ In source, not yet released. Strings are on the VenomTime screen (`apps/timecloc
 
 | Place | Words | Avoid |
 |---|---|---|
-| Line beside Refresh Calendar | Calendar updates every 15 minutes. | 6 AM and 3 PM |
-| Banner, one entry skipped | 1 entry on Team Calendar was skipped because it couldn't be read. Everything else is up to date. In Google Calendar, check that it has a title and ends after it starts. | sync, occurrence, error |
-| Banner, more than one | {n} entries on Team Calendar were skipped because they couldn't be read. Everything else is up to date. In Google Calendar, check that each one has a title and ends after it starts. | sync, occurrence, error |
+| Line beside Refresh Calendar (hidden while the calendar is not configured) | Calendar updates every 15 minutes. | 6 AM and 3 PM |
+| Banner, updates delayed | Calendar updates are delayed. Last updated {time}. (or No successful update yet.) Open events may use the last confirmed schedule. Select Refresh Calendar to try again. | sync, occurrence, error |
+| Banner, not configured | Calendar is not configured. Last updated {time}. (or No successful update yet.) Open events may use the last confirmed schedule. | Select Refresh Calendar |
+| Banner, one entry skipped | 1 entry on Team Calendar was skipped because it couldn't be read. Everything else is up to date. In Google Calendar, make sure it has a title and ends after it starts. Then select Refresh Calendar. | sync, occurrence, error |
+| Banner, more than one | {n} entries on Team Calendar were skipped because they couldn't be read. Everything else is up to date. In Google Calendar, make sure each one has a title and ends after it starts. Then select Refresh Calendar. | sync, occurrence, error |
+| Create unscheduled event dialog, note | Starts as Not required. A Coach can change this in Venom Status, under Attendance. | optional, override |

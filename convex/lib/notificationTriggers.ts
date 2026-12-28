@@ -133,6 +133,11 @@ export async function notifyEventScheduleChange(ctx: MutationCtx, before: Event)
   if (!after) return;
   // Volunteer jobs first: time slots move with the event (whatever its state), and volunteers are told of a time or place change.
   await volunteerEventChanged(ctx, before, after);
+  await notifyScheduleAudience(ctx, before, after);
+}
+
+/** The notice part of notifyEventScheduleChange. eventCalendar.noticeGoogleChanges calls it alone, because it may hold the notice. */
+export async function notifyScheduleAudience(ctx: MutationCtx, before: Event, after: Event): Promise<void> {
   if (after.cancelled && !before.cancelled) return notifyEventCancelled(ctx, { eventId: after._id, urgent: await scheduleChangeIsUrgent(ctx) });
   if (after.cancelled) return;
   if (before.cancelled) { await notifyEventVolunteersRestored(ctx, after); return notifyEventRestored(ctx, { eventId: after._id }); }
@@ -313,9 +318,12 @@ export async function notifyMeetingStillRunning(ctx: MutationCtx, args: { sessio
   // Typed in Google: on one line, in quotes, and short enough that the rest of the notice always fits.
   const title = quoted(Array.from(args.title).slice(0, 160).join(""));
   const what = args.change === "removed" ? `${title} was removed from Team Calendar while it was running.` : `The time of ${title} changed on Team Calendar while it was running.`;
+  // End event is refused before the start, for a meeting opened early.
+  const { scheduledStart, effectiveEnd } = args.session;
+  const once = scheduledStart > Date.now() ? ` once it starts at ${formatChicagoTime(scheduledStart)}` : "";
   await notifyUsers(ctx, {
     userIds, category: "staff", urgent: true, url: "/attendance", dedupeKey: `calendar-${args.change}:${args.session._id}`, title: "Meeting still running",
-    body: `${what} Clocks keep running until ${formatChicagoTime(args.session.effectiveEnd)}. To stop it sooner, select End event in VenomTime.`,
+    body: `${what} Clocks keep running until ${formatChicagoTime(effectiveEnd)}. To stop it sooner, open VenomTime and select End event${once}.`,
   });
 }
 

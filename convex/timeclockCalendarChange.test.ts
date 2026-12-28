@@ -90,8 +90,8 @@ const CHANGES: Change[] = [
   ["an all-day entry instead", f => google(f, { days: ["2026-11-10", "2026-11-11"] }), "changed", { cancelled: false, allDay: true }],
 ];
 const NOTICE = {
-  removed: "“Synthetic 'shop' night” was removed from Team Calendar while it was running. Clocks keep running until 7:00 PM. To stop it sooner, select End event in VenomTime.",
-  changed: "The time of “Synthetic 'shop' night” changed on Team Calendar while it was running. Clocks keep running until 7:00 PM. To stop it sooner, select End event in VenomTime.",
+  removed: "“Synthetic 'shop' night” was removed from Team Calendar while it was running. Clocks keep running until 7:00 PM. To stop it sooner, open VenomTime and select End event.",
+  changed: "The time of “Synthetic 'shop' night” changed on Team Calendar while it was running. Clocks keep running until 7:00 PM. To stop it sooner, open VenomTime and select End event.",
 };
 
 describe("a Team Calendar change while the meeting runs", () => {
@@ -160,15 +160,40 @@ describe("a Team Calendar change while the meeting runs", () => {
     expect(await session(f, sessionId)).toMatchObject({ state: "closed", closedAt: END + 90 * MIN, needsReview: false });
   });
 
-  it.each([["now", START], ["a start that also moved, still before now", START + 10 * MIN]])("still follows a later end from %s, with its extension and without a notice", async (_name, start) => {
+  it.each([["the same start, without a notice", START, 0], ["a start that also moved, still before now, and says the new end", START + 10 * MIN, 2], ["a start moved to the day before", START - 20 * HOUR_MS, 2]])("follows a later end with its extension and keeps its own start: %s", async (_name, start, told) => {
     const f = await fixture();
     const { sessionId } = await running(f);
     await f.mentor.mutation(api.timeclock.extend, { sessionId, halfHours: 1, expectedRevision: 1, pin: PIN, key: "synthetic-extend-03" });
     await google(f, { start, end: END + HOUR_MS });
-    expect(await session(f, sessionId)).toMatchObject({ state: "open", scheduledStart: start, scheduledEnd: END + HOUR_MS, effectiveEnd: END + 90 * MIN, revision: 3 });
-    expect(await notices(f)).toEqual([]);
+    expect(await session(f, sessionId)).toMatchObject({ state: "open", scheduledStart: START, scheduledEnd: END + HOUR_MS, effectiveEnd: END + 90 * MIN, revision: 3 });
+    const sent = await notices(f);
+    expect(sent).toHaveLength(told);
+    for (const row of sent) expect(plain(row.body)).toBe(NOTICE.changed.replace("7:00 PM", "8:30 PM"));
     await f.t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(await session(f, sessionId)).toMatchObject({ state: "closed", closedAt: END + 90 * MIN });
+  });
+
+  it("measures the longest event from the meeting's own start, however the entry's start moves", async () => {
+    const f = await fixture();
+    const { sessionId } = await running(f);
+    await google(f, { start: START + 20 * MIN, end: START + MAX_EVENT_MS + MIN });
+    expect(await session(f, sessionId)).toMatchObject({ scheduledStart: START, scheduledEnd: END, effectiveEnd: END });
+    await google(f, { start: START + 20 * MIN, end: START + MAX_EVENT_MS });
+    expect(await session(f, sessionId)).toMatchObject({ scheduledStart: START, effectiveEnd: START + MAX_EVENT_MS });
+  });
+
+  it.each<[string, (f: Fixture) => Promise<unknown>, string]>([
+    ["removed", tombstone, "was removed from Team Calendar while it was running."], ["changed", f => google(f, { start: START, end: END - 30 * MIN }), "changed on Team Calendar while it was running."],
+  ])("says End event works once a meeting opened early has started: %s", async (_name, apply, what) => {
+    const f = await fixture();
+    vi.setSystemTime(START - 15 * MIN);
+    const occurrenceId = await google(f, { start: START, end: END });
+    await f.mentor.mutation(api.timeclock.openOccurrence, { occurrenceId, key: "synthetic-open-early" });
+    await apply(f);
+    const sent = await notices(f);
+    expect(sent).toHaveLength(2);
+    expect(plain(sent[0].body)).toContain(what);
+    expect(plain(sent[0].body)).toMatch(/until 7:00 PM\. To stop it sooner, open VenomTime and select End event once it starts at 5:00 PM\.$/);
   });
 
   it("follows a later end for a meeting opened before its start", async () => {
@@ -186,6 +211,8 @@ describe("a Team Calendar change while the meeting runs", () => {
     ["missing from a full refresh", missing, 2],
     ["dates that no longer cover today", f => google(f, { days: ["2026-11-12", "2026-11-13"] }), 2],
     ["one more day", f => google(f, { days: ["2026-11-10", "2026-11-12"] }), 0],
+    ["a time, then a later end", async f => { await google(f, { start: START, end: END }); await google(f, { start: START, end: END + HOUR_MS }); }, 2],
+    ["a time, all day again, then a later end", async f => { await google(f, { start: START, end: END }); await google(f, { days: ["2026-11-10", "2026-11-11"] }); await google(f, { start: START, end: END + HOUR_MS }); }, 2],
   ])("an all-day entry's meeting keeps the window its operator chose: %s", async (_name, apply, told) => {
     const f = await fixture();
     const { sessionId } = await running(f, { days: ["2026-11-10", "2026-11-11"] });
@@ -205,6 +232,29 @@ describe("a Team Calendar change while the meeting runs", () => {
     await apply(f);
     expect(await session(f, sessionId)).toMatchObject({ state: "closed", closeReason: "effective_end", closedAt: END, needsReview: false });
     expect(await notices(f)).toEqual([]);
+  });
+
+  it.each<[string, Entry, number]>([
+    ["a timed meeting only on the day it was held", { start: START, end: END }, 0],
+    ["one opened from an all-day entry on that entry's days", { days: ["2026-11-10", "2026-11-11"] }, 1],
+  ])("after its entry becomes all-day on a later day, lists %s", async (_name, entry, later) => {
+    const f = await fixture();
+    const { sessionId } = await running(f, entry);
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    await google(f, { days: ["2026-11-11", "2026-11-12"] });
+    expect(await today(f, END + MIN)).toEqual([expect.objectContaining({ sessionId, state: "closed" })]);
+    expect(await today(f, END + DAY)).toHaveLength(later);
+  });
+
+  it("an outdated refresh can't mark an unreadable entry as seen", async () => {
+    const f = await fixture();
+    const occurrenceId = await google(f, { start: START, end: END });
+    await f.t.run(async ctx => { await ctx.db.patch((await ctx.db.query("timeclockCalendarSync").first())!._id, { generation: 2 }); });
+    const keep = (generation: number) => f.t.mutation(internal.timeclock.keepUnreadableOccurrence, { sourceKey: KEY, generation });
+    await expect(keep(1)).rejects.toThrow("superseded");
+    expect((await f.t.run(ctx => ctx.db.get(occurrenceId)))?.lastSeenGeneration).toBe(1);
+    await keep(2);
+    expect((await f.t.run(ctx => ctx.db.get(occurrenceId)))?.lastSeenGeneration).toBe(2);
   });
 
   it("lists a meeting once when its entry moved to another month", async () => {

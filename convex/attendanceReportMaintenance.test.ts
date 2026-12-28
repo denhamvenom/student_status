@@ -197,7 +197,7 @@ describe("attendance projection maintenance",()=>{
     vi.useFakeTimers();vi.setSystemTime(start+hour);
     try{
       const f=await fixture("open");await initialize(f);
-      await f.t.run(async ctx=>{await ctx.db.patch(f.ids.occurrenceId,{source:"calendar",scheduledStart:start,scheduledEnd:start+2*hour});await ctx.db.insert("timeclockCalendarSync",{key:"team",calendarIdHash:"synthetic-calendar",timezone:"America/Chicago",generation:1})});
+      await f.t.run(async ctx=>{await ctx.db.patch(f.ids.session,{openedAt:start+60_000});await ctx.db.patch(f.ids.occurrenceId,{source:"calendar",scheduledStart:start,scheduledEnd:start+2*hour});await ctx.db.insert("timeclockCalendarSync",{key:"team",calendarIdHash:"synthetic-calendar",timezone:"America/Chicago",generation:1})});
       const change={sourceKey:"synthetic-session",title:"Synthetic changed calendar",allDay:false,scheduledStart:start,scheduledEnd:start+3*hour,cancelled:false,observedAt:start+hour,generation:1};
       await f.t.mutation(internal.timeclock.applyCalendarOccurrence,change);
       const report=await f.t.run(ctx=>ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId",q=>q.eq("sessionId",f.ids.session)).unique());

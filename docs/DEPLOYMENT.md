@@ -75,7 +75,7 @@ Zeffy scheduling uses UTC triggers plus an America/Chicago slot guard, for 7 AM/
 | Job | Schedule (UTC unless noted) | Target |
 | --- | --- | --- |
 | `archive past events` | hourly (safety net; each event also has its own end-time timer) | `eventArchive.sweep` |
-| `refresh team calendar` | `*/15 * * * *` | `calendar.refresh`, every 15 minutes, all day (in source, not yet released) |
+| `refresh team calendar` | `10,25,40,55 * * * *` | `calendar.refresh`, every 15 minutes, all day, five minutes before each quarter hour so a later end arrives before a meeting ending then closes (in source, not yet released) |
 | `sync Zeffy donations` | `0 0,1,12,13 * * *` | `zeffyActions.scheduledRun`, gated to 7 AM/7 PM Chicago |
 | `extend recurring meetings` | `15 10 * * *` | `eventSeries.tick` |
 | `delete old notifications` / `delete old adult invitation upload records` | `30 9 * * *` / `45 9 * * *` | 30-day purge for the second |

@@ -143,7 +143,7 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
       requireRole(actor, "coach");
       return {
         summary: `Can I start the one-time VenomTime event ${quoted(args.title)} for ${lasts(args.durationMinutes as number)}?`,
-        note: ["It starts as soon as this is approved, and students can clock in then.", "Nobody is clocked in or out by this."],
+        note: ["It starts as soon as this is approved, and students can clock in then. It starts as Not required.", "Nobody is clocked in or out by this."],
         lines: [],
       };
     },

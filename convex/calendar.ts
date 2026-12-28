@@ -4,6 +4,7 @@ import type { Id } from "./_generated/dataModel";
 import { normalizeCalendarEvent } from "./lib/calendarNormalize";
 import { chicagoMidnight } from "./lib/calendarDates";
 import { hashId, serviceToken } from "./lib/calendarAuth";
+import { MAX_UNREADABLE_ENTRIES } from "./calendarState";
 import { googleFetch, reconcileLinkedNow, reconcileOneNow, seriesNoticeCollector } from "./eventCalendar";
 import { v } from "convex/values";
 
@@ -87,7 +88,8 @@ async function refreshCalendar(ctx: ActionCtx): Promise<"refreshed" | "skipped" 
         await reconcileLinkedNow(ctx, notices, unreadable);
       }
       await notices.flush(ctx);
-      await ctx.runMutation(internal.calendarState.finish, { generation: state.generation, now: Date.now(), syncToken, unreadableEntries: [...unreadable] });
+      // Cut here too: a flood of them would be more than one Convex argument can hold.
+      await ctx.runMutation(internal.calendarState.finish, { generation: state.generation, now: Date.now(), syncToken, unreadableEntries: [...unreadable].slice(0, MAX_UNREADABLE_ENTRIES) });
       return "refreshed";
     } catch (error) {
       const message = error instanceof Error && /^(Calendar (?:token request failed|events request failed|events response was invalid|events list was invalid|event was invalid|did not return a sync token|sync exceeded its page limit|reconciliation exceeded its batch limit))/.test(error.message)

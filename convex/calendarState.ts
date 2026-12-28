@@ -18,7 +18,7 @@ export const requireOperator = internalQuery({
 const stateResult = v.union(v.null(), v.object({ syncToken: v.optional(v.string()), generation: v.number(), unreadableEntries: v.optional(v.array(v.string())) }));
 
 /** Entry ids kept while they can't be read. The count stops here; a full refresh starts the list again. */
-const MAX_UNREADABLE_ENTRIES = 50;
+export const MAX_UNREADABLE_ENTRIES = 50;
 
 export const begin = internalMutation({
   args: { calendarIdHash: v.string(), now: v.number() }, returns: stateResult,

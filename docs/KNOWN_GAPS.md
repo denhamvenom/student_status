@@ -21,6 +21,8 @@ Accepted gaps, consult only when asked. Owner decision (October 28, 2026): do no
 | Full-suite runs time out under load in `feeBulk`, `bulkInvites`, `financeExport`, `wholeTeam` and others; each file passes alone. | Tests | Accepted known issue by the owner (November 4, 2026). | Raise per-test timeouts or split slow fixtures; never weaken assertions. | November 4, 2026 | Open |
 | If a running meeting's calendar entry is moved to another day, that entry can't be opened in VenomTime on the new day, so staff start a meeting on the tablet instead. It was already this way before this release. | Calendar sync and VenomTime | Not yet decided. | Let a moved entry open a new meeting on its new day. | December 28, 2026 | Open |
 | A second change of the same kind to a running meeting's calendar entry sends no new notice. | Calendar sync (in source, not yet released) | One notice for each kind of change (DECISIONS). | Send another notice if the owner wants one. | December 28, 2026 | Open |
+| Adding "outreach" to a finished meeting's Google title makes it Not required, even when a Coach marked it Required. It was already so before this release. | Attendance and calendar sync | Not yet decided. | Save the Outreach mark when the meeting opens. | December 28, 2026 | Open |
+| Coach Home recalculates twice at each calendar check, because it reads the calendar's update record. | Coach Home (in source, not yet released, for the 15-minute checks) | Not yet decided. | Keep the fields it needs in their own record. | December 28, 2026 | Open |
 
 ## Status annotations (2026-12-17)
 

@@ -33,11 +33,11 @@ describe('Timeclock stable live-query clock', () => {
 });
 
 describe('Timeclock skipped Calendar entries', () => {
-  const several = "3 entries on Team Calendar were skipped because they couldn't be read. Everything else is up to date. In Google Calendar, check that each one has a title and ends after it starts.";
+  const several = "3 entries on Team Calendar were skipped because they couldn't be read. Everything else is up to date. In Google Calendar, make sure each one has a title and ends after it starts. Then select Refresh Calendar.";
   it.each([
     ['none', { skippedEntries: 0 }, false, null],
     ['a backend without the field', {}, false, null],
-    ['one', { skippedEntries: 1 }, false, "1 entry on Team Calendar was skipped because it couldn't be read. Everything else is up to date. In Google Calendar, check that it has a title and ends after it starts."],
+    ['one', { skippedEntries: 1 }, false, "1 entry on Team Calendar was skipped because it couldn't be read. Everything else is up to date. In Google Calendar, make sure it has a title and ends after it starts. Then select Refresh Calendar."],
     ['several', { skippedEntries: 3 }, false, several],
     ['one while updates are late', { skippedEntries: 1 }, true, null],
   ])('words the notice for %s', (_case, calendar, late, notice) => {
