@@ -409,6 +409,8 @@ The owner asked for an efficiency score to benchmark against, and an audit of Ve
 
 ## Required meetings after the fact (December 28, 2026)
 
+Released December 28, 2026 (PR #187, [receipt](releases/RELEASE_2026-12-28_REQUIRED_MEETINGS.md)).
+
 - **A Coach can change a held meeting (owner).** A Coach can mark meetings that were already held Required or Not required.
 - **Not required applies to everyone (owner).** A Not required meeting leaves the required total for every student, including students who came, and becomes an Other meeting.
 - **The Coach's assistant too (owner).** It can do the same under the key's approval setting. This is an owner-approved addition to the [December 25 rule](#assistant-meetings-past-events-and-venomtime-december-25-2026): an assistant still never clocks anyone and never changes clock times. Keys that already have Attendance "See and change" gain this without a new yes, and each key's approval setting still applies.
