@@ -169,13 +169,31 @@ describe("marking meetings Required", () => {
     arrange?: (f: Fixture) => Promise<unknown>;
     ids?: (f: Fixture) => Id<"timeclockSessions">[] | Promise<Id<"timeclockSessions">[]>;
   };
-  const elevenMeetings = (f: Fixture) => f.t.run(async ctx => {
+  const meetingsUpTo = (f: Fixture, count: number) => f.t.run(async ctx => {
     const source = (await ctx.db.get(f.ids.older))!;
     const { _id, _creationTime, ...row } = source;
     void _creationTime;
     const ids = [_id, f.ids.newer];
-    while (ids.length < 11) ids.push(await ctx.db.insert("timeclockSessions", row));
+    while (ids.length < count) ids.push(await ctx.db.insert("timeclockSessions", row));
     return ids;
+  });
+
+  it("takes 7 meetings in one change", async () => {
+    const f = await fixture();
+    const sessionIds = await meetingsUpTo(f, 7);
+    expect(await f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds, required: true })).toEqual({ changedSessionIds: sessionIds });
+  });
+
+  it.each([
+    { kind: "canceled", patch: { state: "cancelled" as const }, rest: "was canceled, so it never counts." },
+    { kind: "Outreach", patch: { outreachOverride: true }, rest: "is an Outreach meeting, and Outreach is never Required." },
+  ])("keeps a $kind meeting's calendar title inside its quotes and on one line", async ({ patch, rest }) => {
+    const f = await fixture();
+    await f.t.run(async ctx => {
+      await ctx.db.patch((await ctx.db.get(f.ids.older))!.occurrenceId, { title: 'Snow "day".\nAll meetings were' });
+      await ctx.db.patch(f.ids.older, patch);
+    });
+    await expect(f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds: [f.ids.older], required: true })).rejects.toThrow(`“Snow 'day'. All meetings were” ${rest}`);
   });
 
   it.each<Refusal>([
@@ -189,8 +207,9 @@ describe("marking meetings Required", () => {
     { name: "a list with one canceled meeting", arrange: f => f.t.run(ctx => ctx.db.patch(f.ids.older, { state: "cancelled" })), ids: f => [f.ids.newer, f.ids.older], message: "was canceled" },
     { name: "a list with one Outreach meeting", arrange: f => f.t.run(ctx => ctx.db.patch(f.ids.older, { outreachOverride: true })), ids: f => [f.ids.newer, f.ids.older], message: "Outreach is never Required" },
     { name: "an empty list", ids: () => [], message: "Choose at least one meeting" },
-    { name: "11 meetings", ids: elevenMeetings, message: "Choose up to 10" },
-    { name: "a season change", arrange: f => f.t.run(ctx => ctx.db.insert("seasonTransitionPlans", { sourceSeasonId: f.ids.season, targetName: "Next", targetCompetitionYear: 2027, targetStartDate: "2027-01-01", targetEndDate: "2027-12-31", state: "draining", open: true, revision: 1, createdBy: f.ids.coach.id, updatedBy: f.ids.coach.id, createdAt: 1, updatedAt: 1, idempotencyKey: "synthetic-transition", requestHash: "test" })), message: "Season transition" },
+    { name: "8 meetings", ids: f => meetingsUpTo(f, 8), message: "Choose up to 7" },
+    { name: "a meeting that lost its event details", arrange: f => f.t.run(async ctx => ctx.db.delete((await ctx.db.get(f.ids.older))!.occurrenceId)), message: 'The meeting shown as "Unavailable event" has lost its event details, so nothing was changed. Leave it out and try again.' },
+    { name: "a season change", arrange: f => f.t.run(ctx => ctx.db.insert("seasonTransitionPlans", { sourceSeasonId: f.ids.season, targetName: "Next", targetCompetitionYear: 2027, targetStartDate: "2027-01-01", targetEndDate: "2027-12-31", state: "draining", open: true, revision: 1, createdBy: f.ids.coach.id, updatedBy: f.ids.coach.id, createdAt: 1, updatedAt: 1, idempotencyKey: "synthetic-transition", requestHash: "test" })), message: "The season is being updated, so attendance and calendar changes are paused. Clock-out still works. Try again after the season change is finished." },
   ])("refuses $name and writes nothing", async ({ as, arrange, ids, message }) => {
     const f = await fixture();
     await arrange?.(f);

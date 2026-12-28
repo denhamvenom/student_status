@@ -402,7 +402,7 @@ describe("assistant attendance.setRequired", () => {
     // Named out of order: the details list them oldest first.
     const args = { sessionIds: [thursday, second, first], required: false };
     const question = {
-      preview: "Can I mark 2 meetings Not required?",
+      preview: "Can I mark 2 meetings Not required: Tue, Oct 27, 2026 and Tue, Nov 3, 2026?",
       previewNote: ["They will stop counting toward required attendance for every student, both those who came and those who missed, and become Other meetings.", "No clock-in or clock-out times change."],
       previewLines: ["“Team meeting” · Tue, Oct 27, 2026: Required → Not required", "“Snow day” · Tue, Nov 3, 2026: Required → Not required", "“Shop night” · Thu, Nov 5, 2026: Not required, stays the same"],
     };
@@ -434,13 +434,37 @@ describe("assistant attendance.setRequired", () => {
     await settle(f);
     expect((await listed(f, token))[second]).toBe(false);
     const on = await f.run(token, "attendance.setRequired", { sessionIds: [second], required: true }, true);
-    expect(on.body).toMatchObject({ needsApproval: false, preview: "Can I mark 1 meeting Required?", previewNote: ["It will count toward required attendance for every student: attended for those who came, missed for those who didn't.", "No clock-in or clock-out times change."] });
+    expect(on.body).toMatchObject({ needsApproval: false, preview: "Can I mark “Snow day” on Tue, Nov 3, 2026 Required?", previewNote: ["It will count toward required attendance for every student: attended for those who came, missed for those who didn't.", "No clock-in or clock-out times change."] });
     expect((await f.run(token, "attendance.setRequired", { sessionIds: [second], required: true })).body.status).toBe("done");
     await settle(f);
     expect(await overrides(f, [second])).toEqual([true]);
     expect(await clockTimes(f)).toEqual(before);
     const audit = await f.t.run(ctx => ctx.db.query("audit").collect());
     expect(audit.filter(row => row.action === "setRequired")).toMatchObject([{ actorId: f.ids.coach.user, assistantKeyId: keyId }, { actorId: f.ids.coach.user, assistantKeyId: keyId }]);
+  });
+
+  /** `count` more held meetings, all on Monday, November 9 (not Required by the weekday rule), one minute apart. */
+  async function extras(f: Fixture, count: number) {
+    const ids = [];
+    for (let i = 0; i < count; i++) ids.push(await f.session(`Extra ${i}`, NOW - DAY + i * MIN, NOW - DAY + (i + 1) * MIN, { state: "closed" }));
+    return ids;
+  }
+
+  it("says a meeting is in progress, and takes and names 7 at once", async () => {
+    const f = await fixture();
+    const open = await f.session("Open now", NOW - HOUR, NOW + 10 * HOUR);
+    const sessionIds = [open, ...await extras(f, 6)];
+    const { token } = await f.newKey();
+    const one = await f.run(token, "attendance.setRequired", { sessionIds: [open], required: false }, true);
+    expect(one.body.preview).toBe("Can I mark “Open now” on Tue, Nov 10, 2026 Not required?");
+    expect(one.body.previewLines).toEqual(["“Open now” · Tue, Nov 10, 2026, in progress: Required → Not required"]);
+
+    await f.t.run(ctx => ctx.db.patch(open, { requiredOverride: false }));
+    const seven = await f.run(token, "attendance.setRequired", { sessionIds, required: true });
+    expect(seven.body.preview).toBe(`Can I mark 7 meetings Required: ${"Mon, Nov 9, 2026, ".repeat(5)}Mon, Nov 9, 2026 and Tue, Nov 10, 2026?`);
+    expect(await f.coach.mutation(approve, { requestId: seven.body.requestId! })).toEqual({ status: "approved", failureMessage: null });
+    await settle(f);
+    expect(await overrides(f, sessionIds)).toEqual(Array(7).fill(true));
   });
 
   it("waits for the Coach under Confirm sensitive changes only", async () => {
@@ -454,16 +478,14 @@ describe("assistant attendance.setRequired", () => {
   type Meetings = Awaited<ReturnType<typeof meetings>>;
   const refused: [string, (f: Fixture, rows: Meetings) => Promise<{ args: Record<string, unknown>; scopes?: Partial<AssistantScopes> }>, number, string][] = [
     ["a key that can only see Attendance", async (_f, rows) => ({ args: { sessionIds: [rows.second], required: false }, scopes: { attendance: "read" } }), 403, "Attendance"],
-    ["a canceled meeting", async (f, rows) => { await f.t.run(ctx => ctx.db.patch(rows.second, { state: "cancelled" })); return { args: { sessionIds: [rows.first, rows.second], required: false } }; }, 422, '"Snow day" was canceled, so it never counts.'],
+    ["a canceled meeting", async (f, rows) => { await f.t.run(ctx => ctx.db.patch(rows.second, { state: "cancelled" })); return { args: { sessionIds: [rows.first, rows.second], required: false } }; }, 422, "“Snow day” was canceled, so it never counts."],
     // Already not Required by the weekday rule: still refused for being canceled, not as nothing to change.
     ["only a canceled meeting already Not required", async (f, rows) => { await f.t.run(ctx => ctx.db.patch(rows.thursday, { state: "cancelled" })); return { args: { sessionIds: [rows.thursday], required: false } }; }, 422, "was canceled"],
     ["an Outreach meeting set to Required", async (f, rows) => ({ args: { sessionIds: [rows.first, await f.session("Library outreach", NOW - 3 * DAY, NOW - 3 * DAY + HOUR, { state: "closed" })], required: true } }), 422, "Outreach is never Required"],
     ["another season's meeting", async (f, rows) => ({ args: { sessionIds: [rows.first, await f.session("Last season", NOW - 3 * DAY, NOW - 3 * DAY + HOUR, { state: "closed", seasonId: f.ids.oldSeason })], required: false } }), 404, "That VenomTime event isn't in the current season."],
     ["a change that changes nothing", async (_f, rows) => ({ args: { sessionIds: [rows.first, rows.second], required: true } }), 422, "Nothing to change: those meetings are already Required."],
     ["more meetings than one request takes", async (f, rows) => {
-      const sessionIds = [rows.first];
-      for (let i = 0; i < MAX_REQUIRED_CHANGES; i++) sessionIds.push(await f.session(`Extra ${i}`, NOW - DAY + i * MIN, NOW - DAY + (i + 1) * MIN, { state: "closed" }));
-      return { args: { sessionIds, required: false } };
+      return { args: { sessionIds: [rows.first, ...await extras(f, MAX_REQUIRED_CHANGES)], required: false } };
     }, 400, "sessionIds"],
   ];
   it.each(refused)("refuses %s before anything waits for the Coach", async (_name, arrange, status, message) => {

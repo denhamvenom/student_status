@@ -186,7 +186,7 @@ export const operationsCopy = {
   // The Attendance page list where a Coach marks meetings Required or Not required, including past ones.
   "requiredMeetings": {
     "heading": "Required meetings",
-    "intro": "Only Required meetings count toward a student's required attendance and the 80% goal.",
+    "intro": "Only Required meetings count toward a student's required attendance and the 80% goal. To change a meeting, even a past one, choose it, then select Mark not required or Mark required.",
     "listName": "Meetings this season",
     "noMeetings": "No meetings to show. Canceled meetings are left out.",
     "required": "Required",
@@ -430,18 +430,18 @@ export const operationsText = {
     action: (required: boolean, count: number) => `${required ? 'Mark required' : 'Mark not required'}${count ? ` (${count})` : ''}`,
     /** Shown under the list for a button that would change more than one call takes. */
     tooMany: (required: boolean, count: number, most: number) => `${required ? 'Mark required' : 'Mark not required'} would change ${count} meetings. Choose ${most} or fewer at a time.`,
-    confirmTitle: (required: boolean, count: number) => `Mark ${count} meeting${count === 1 ? '' : 's'} ${required ? 'required' : 'not required'}?`,
+    confirmTitle: (required: boolean, count: number) => `Mark ${count} meeting${count === 1 ? '' : 's'} ${required ? 'Required' : 'Not required'}?`,
     effects: (required: boolean, count: number) => {
       const it = count === 1 ? 'it' : 'them'
       return required
         ? [`Every student who wasn't there is marked down as missing ${it}.`, `Students who came get credit for ${it}.`, "Clock times and hours don't change."]
-        : [`Students who missed ${it} are no longer marked down.`, `Students who came no longer get credit for ${it}.`, "Clock times and hours don't change."]
+        : [`Students who missed ${it} are no longer marked down.`, `Students who came no longer get required attendance credit for ${it}. ${count === 1 ? 'It moves' : 'They move'} to Other meetings.`, "Clock times and hours don't change."]
     },
     saved: (required: boolean, count: number) => `${count} meeting${count === 1 ? '' : 's'} marked ${required ? 'Required' : 'Not required'}. Totals can take a moment to update.`,
     undone: (required: boolean, count: number) => `Undone. ${count} meeting${count === 1 ? ' is' : 's are'} ${required ? 'Required' : 'Not required'} again. Totals can take a moment to update.`,
     saveFailed: (required: boolean) => `That change was not saved. Select ${required ? 'Mark required' : 'Mark not required'} to try again. If it keeps happening, contact the person who set up Venom Status.`,
     /** `required` is what the change being undone had set. */
-    undoFailed: (required: boolean, reason: string) => `The change wasn't undone. ${reason} Those meetings are chosen again. Select ${required ? 'Mark not required' : 'Mark required'} to undo it.`,
+    undoFailed: (required: boolean, count: number, reason: string) => `The change wasn't undone. ${reason} To change ${count === 1 ? 'it back, choose the meeting' : 'them back, choose the meetings you want'}, then select ${required ? 'Mark not required' : 'Mark required'}.`,
   },
   /** "Change end date" for a repeating series (convex/eventSeries.ts setEndDate). */
   seriesEnd: {

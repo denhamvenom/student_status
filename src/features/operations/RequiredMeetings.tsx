@@ -51,7 +51,7 @@ export function RequiredMeetings({ sessions, status, onShowMore }: { sessions: r
     } catch (cause) {
       // Choose them again, so one press undoes it.
       setChosen(new Set(changed))
-      const message = text.undoFailed(required, userFacingError(cause, copy.somethingWentWrong))
+      const message = text.undoFailed(required, changed.length, userFacingError(cause, copy.somethingWentWrong))
       setUndoError(message)
       toast.error(message)
     } finally { setBusy(false) }

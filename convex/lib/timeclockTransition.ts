@@ -11,7 +11,7 @@ export async function timeclockTransitionLocked(ctx: QueryCtx | MutationCtx, sea
 }
 
 export async function requireTimeclockSeasonWritable(ctx: QueryCtx | MutationCtx, seasonId: Id<"seasons">) {
-  if (await timeclockTransitionLocked(ctx, seasonId)) throw new ConvexError("Season transition is in progress. New attendance and calendar changes are paused; clock-out remains available.");
+  if (await timeclockTransitionLocked(ctx, seasonId)) throw new ConvexError("The season is being updated, so attendance and calendar changes are paused. Clock-out still works. Try again after the season change is finished.");
 }
 
 /** Move prefetched future occurrences, never an occurrence with attendance history. */

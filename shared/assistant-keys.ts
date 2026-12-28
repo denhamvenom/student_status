@@ -244,8 +244,11 @@ export const ASSISTANT_LIMITS = {
   audienceStudents: 200,
   /** Payments one Record payments request carries. */
   paymentRows: 50,
-  /** Meetings one Required or Not required request changes (the app's own limit, MAX_REQUIRED_CHANGES). */
-  requiredMeetings: 10,
+  /**
+   * Meetings one Required or Not required request changes: the app's own limit, MAX_REQUIRED_CHANGES. Each meeting makes up to
+   * 8 calls into the totals component, so 7 stay under the 60 a recount step makes and Convex's 4,096 queries per transaction.
+   */
+  requiredMeetings: 7,
 } as const;
 
 /** Day names a repeating meeting takes. A name's position is the app's weekday number (0 = Sunday … 6 = Saturday). */
@@ -405,7 +408,7 @@ export const ASSISTANT_OPERATIONS = {
   "timeclock.events": { category: "attendance", access: "read", label: "VenomTime events", description: "This season's VenomTime events, newest first, each with its sessionId, required (true: it is a Required meeting and counts toward required attendance) and outreach (true: it is an Outreach meeting, which is never Required). A canceled one never counts.", args: { ...PAGE_ARGS } },
   "timeclock.event": { category: "attendance", access: "read", label: "One VenomTime event", description: "One VenomTime event: each student's clock-in and clock-out times and total time.", args: { sessionId: { kind: "id", table: "timeclockSessions", description: "The event's sessionId (from timeclock.events or timeclock.today)." }, ...PAGE_ARGS } },
   "timeclock.createEvent": { category: "attendance", access: "write", sensitive: true, label: "Start a VenomTime event", description: "Start a one-time VenomTime event at once, as soon as the change is made; it can't be scheduled for later. It never clocks anyone in or out.", args: { title: { kind: "string", minLength: 1, maxLength: 160, description: "Event name." }, durationMinutes: { kind: "number", integer: true, min: 1, max: 1080, description: "How long it runs, in minutes (1 to 1080)." }, ...REQUEST_KEY } },
-  "attendance.setRequired": { category: "attendance", access: "write", sensitive: true, label: "Mark meetings Required or Not required", description: `Mark 1 to ${ASSISTANT_LIMITS.requiredMeetings} held VenomTime meetings Required or Not required, for example one that should not have counted. This changes which held meetings count toward required attendance for every student: a Not required meeting becomes an Other meeting, also for students who came. It never changes clock times and never clocks anyone in or out. Find the meetings with timeclock.events. Canceled meetings are refused, and so is marking an Outreach meeting Required.`, args: { sessionIds: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.requiredMeetings, uniqueBy: "self", description: "The meetings to mark.", item: { kind: "id", table: "timeclockSessions", description: "A meeting's sessionId (from timeclock.events)." } }, required: { kind: "boolean", description: "true: Required; false: Not required." } } },
+  "attendance.setRequired": { category: "attendance", access: "write", sensitive: true, label: "Mark meetings Required or Not required", description: `Mark 1 to ${ASSISTANT_LIMITS.requiredMeetings} held or in-progress VenomTime meetings Required or Not required, for example one that should not have counted. This changes which meetings count toward required attendance for every student: a Not required meeting becomes an Other meeting, also for students who came. It never changes clock times and never clocks anyone in or out. Find the meetings with timeclock.events. Canceled meetings are refused, and so is marking an Outreach meeting Required.`, args: { sessionIds: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.requiredMeetings, uniqueBy: "self", description: "The meetings to mark.", item: { kind: "id", table: "timeclockSessions", description: "A meeting's sessionId (from timeclock.events)." } }, required: { kind: "boolean", description: "true: Required; false: Not required." } } },
 } as const satisfies Record<string, OperationDefinition>;
 
 export type AssistantOperationName = keyof typeof ASSISTANT_OPERATIONS;

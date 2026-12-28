@@ -10,6 +10,7 @@ export const reportCopy = {
   attendanceEvidenceAvailable: 'Meeting details and earlier checkmark records are below.',
   buildWeekday: 'Weekday Build meetings', buildSaturday: 'Saturday Build meetings',
   buildNamedEvents: 'Build meetings have Build in the title. Weekday or Saturday comes from the scheduled start in Central Time.',
+  buildAlsoRequired: 'A Build meeting can also count as a Required meeting.',
   buildSundaySeparate: (held:number)=>`${held} Sunday Build meeting${held===1?'':'s'} held. Sunday policy remains undecided; these are separate from weekday and Saturday totals.`,
   verified: 'Attendance from VenomTime', 
   verifiedNote: 'Completed meetings count after a full hour with no breaks during the scheduled time. Meetings still open or needing review are excluded from totals.',

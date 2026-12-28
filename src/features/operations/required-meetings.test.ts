@@ -56,8 +56,8 @@ describe('Required meetings rules', () => {
   })
 
   it.each<[string, number, number, boolean]>([
-    ['10 to change is allowed', 10, 0, false],
-    ['11 to change is too many', 11, 0, true],
+    ['7 to change is allowed', 7, 0, false],
+    ['8 to change is too many', 8, 0, true],
     ['11 chosen where 4 would change is allowed', 4, 7, false],
   ])('%s', (_name, differ, same, tooMany) => {
     const rows = [...Array.from({ length: differ }, (_, n) => meeting(`d${n}`)), ...Array.from({ length: same }, (_, n) => meeting(`s${n}`, { required: false }))] as ListedMeeting[]
@@ -106,18 +106,18 @@ describe('Required meetings section', () => {
     await mount(['a', 'b', 'c'].map(name => meeting(name, { required: false })))
     await act(async () => options.action.onClick())
     expect(mocks.setRequired).toHaveBeenLastCalledWith({ sessionIds: ['b'], required: true })
-    expect(container.textContent).toContain("The change wasn't undone. That meeting was canceled. Those meetings are chosen again.")
+    expect(container.textContent).toContain("The change wasn't undone. That meeting was canceled. To change it back, choose the meeting, then select Mark required.")
     // Only what Undo was for is chosen again, so one press sends just that.
     expect(button('Mark required (1)')).toBeDefined()
   })
 
-  it('blocks only the button that would change more than 10', async () => {
-    const required = Array.from({ length: 11 }, (_, n) => meeting(`r${n}`))
+  it('blocks only the button that would change more than 7', async () => {
+    const required = Array.from({ length: 8 }, (_, n) => meeting(`r${n}`))
     await mount([...required, meeting('other', { required: false })])
     for (const row of required) await press(row.title)
     await press('other')
-    expect(container.textContent).toContain('Mark not required would change 11 meetings. Choose 10 or fewer at a time.')
-    expect(props(button('Mark not required (11)')).disabled).toBe(true)
+    expect(container.textContent).toContain('Mark not required would change 8 meetings. Choose 7 or fewer at a time.')
+    expect(props(button('Mark not required (8)')).disabled).toBe(true)
     expect(props(button('Mark required (1)')).disabled).toBe(false)
   })
 

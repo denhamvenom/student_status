@@ -3,6 +3,7 @@ import { paginationOptsValidator, paginationResultValidator, type PaginationOpti
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { activeSeason, audit, requireRole, viewer, type AppUser } from "./lib/access";
+import { quoted } from "./lib/assistantOpKit";
 import { invalidateAttendanceSession, outreachForSession, requiredForSession } from "./lib/attendanceReports";
 import { requireTimeclockSeasonWritable } from "./lib/timeclockTransition";
 
@@ -44,8 +45,9 @@ export const sessions = query({
   handler: async (ctx, args) => await sessionsFor(ctx, await viewer(ctx), args.paginationOpts),
 });
 
-// Each change rewrites several report aggregate entries and Convex allows 4,096 queries per transaction, so one call takes only a few meetings.
-export const MAX_REQUIRED_CHANGES = 10;
+// Each meeting changed makes up to 8 calls into the totals component. Seven meetings (56) stay under the 60 a recount step
+// makes (STUDENTS_PER_STEP in attendanceReportMaintenance.ts) and well within Convex's 4,096 queries per transaction.
+export const MAX_REQUIRED_CHANGES = 7;
 
 /**
  * Mark meetings Required or not Required as this actor (the signed-in viewer, or an assistant key's Coach). Every meeting is
@@ -63,10 +65,10 @@ export async function setRequiredFor(ctx: MutationCtx, actor: AppUser, args: { s
     const session = await ctx.db.get(sessionId);
     if (!session || session.seasonId !== season._id) throw new ConvexError("One of those meetings isn't in this season, so nothing was changed. Reload the page and choose again.");
     const title = (await ctx.db.get(session.occurrenceId))?.title;
-    if (title === undefined) throw new ConvexError("One of those meetings has lost its event details, so nothing was changed. Leave it out and try again.");
-    if (session.state === "cancelled") throw new ConvexError(`"${title}" was canceled, so it never counts. Nothing was changed. Leave it out and try again.`);
+    if (title === undefined) throw new ConvexError('The meeting shown as "Unavailable event" has lost its event details, so nothing was changed. Leave it out and try again.');
+    if (session.state === "cancelled") throw new ConvexError(`${quoted(title)} was canceled, so it never counts. Nothing was changed. Leave it out and try again.`);
     const outreach = outreachForSession(session, title);
-    if (args.required && outreach) throw new ConvexError(`"${title}" is an Outreach meeting, and Outreach is never Required. Nothing was changed. Leave it out and try again. If it isn't really Outreach, unmark Outreach on its event first.`);
+    if (args.required && outreach) throw new ConvexError(`${quoted(title)} is an Outreach meeting, and Outreach is never Required. Nothing was changed. Leave it out and try again. If it isn't really Outreach, unmark Outreach on its event first.`);
     if (await requiredForSession(ctx, session, outreach, season) !== args.required) changes.push(sessionId);
   }
   for (const sessionId of changes) {

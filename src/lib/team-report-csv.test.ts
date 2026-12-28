@@ -5,6 +5,7 @@ describe('loaded team report CSV',()=>{
   it('states partial scope, keeps unknown distinct from zero, and escapes spreadsheet formulas',()=>{
     const csv=teamReportCsv([{name:'=HYPERLINK("bad")',subteam:'Mechanical',travelTeam:true,fundraiserConnected:true,finance:{chargedCents:0,paidCents:null,dueCents:null,raisedCents:null,travelAccountCents:0},attendance:null,eventsCount:null,selectedEvent:{state:'unknown',outstanding:['+private requirement']}}],{seasonId:'synthetic',asOf:0,selectedEvent:'Synthetic event',selectedEventAt:3600000,subteam:'',outstandingOnly:false,loadedCount:1,filteredCount:1,hasMore:true,attendanceState:'updating',eventsCoverage:'unknown'})
     expect(csv).toContain('"Students currently shown after filters"')
+    expect(csv).toContain('"Available funds ($)","Required meetings","Other meetings","Offseason Outreach","Build weekday"')
     expect(csv).toContain('"Fundraiser Link"')
     expect(csv).toContain('"Connected"')
     expect(csv).toContain('"Report status","Draft"')

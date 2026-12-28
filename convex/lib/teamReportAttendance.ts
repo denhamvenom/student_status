@@ -21,10 +21,10 @@ export async function teamReportAttendanceGate(ctx: QueryCtx, seasonId: Id<"seas
 export async function teamReportAttendanceRow(ctx: QueryCtx, seasonId: Id<"seasons">, studentId: Id<"students">, kickoffAt: number) {
   const offseason = { upper: { key: kickoffAt, inclusive: false } };
   const buildSeason = { lower: { key: kickoffAt, inclusive: true } };
-  // offTuesday counts Required meetings and offThursday counts Other meetings; the old names stay for open copies of the app.
+  // offTuesday counts Required meetings and offThursday counts Other meetings, both over the whole season like Home; the old names stay for open copies of the app.
   const [offTuesday,offThursday,offOutreach,buildWeekday,buildSaturday,buildSunday,buildOutreach] = await Promise.all([
-    reportAggregate.count(ctx,{namespace:studentAttendanceNamespace(seasonId,studentId,"Required"),bounds:offseason}),
-    reportAggregate.count(ctx,{namespace:studentAttendanceNamespace(seasonId,studentId,"Other"),bounds:offseason}),
+    reportAggregate.count(ctx,{namespace:studentAttendanceNamespace(seasonId,studentId,"Required")}),
+    reportAggregate.count(ctx,{namespace:studentAttendanceNamespace(seasonId,studentId,"Other")}),
     reportAggregate.count(ctx,{namespace:studentAttendanceNamespace(seasonId,studentId,"Outreach"),bounds:offseason}),
     reportAggregate.count(ctx,{namespace:studentAttendanceNamespace(seasonId,studentId,"BuildWeekday"),bounds:buildSeason}),
     reportAggregate.count(ctx,{namespace:studentAttendanceNamespace(seasonId,studentId,"BuildSaturday"),bounds:buildSeason}),

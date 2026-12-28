@@ -43,6 +43,16 @@ const requiredWords = (required: boolean) => required ? "Required" : "Not requir
 /** "Tue, Nov 10, 2026", in the team's time zone. */
 const meetingDay = (at: number) => new Date(at).toLocaleDateString("en-US", { timeZone: "America/Chicago", weekday: "short", year: "numeric", month: "short", day: "numeric" });
 
+/** "A", "A and B" or "A, B and C". */
+const andList = (items: string[]) => items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items[0] ?? "";
+
+/** The question the Coach answers names what changes: the one meeting, or the day of each. */
+function requiredQuestion(changes: { title: string; scheduledStart: number }[], required: boolean) {
+  return changes.length === 1
+    ? `Can I mark ${quoted(changes[0].title)} on ${meetingDay(changes[0].scheduledStart)} ${requiredWords(required)}?`
+    : `Can I mark ${plural(changes.length, "meeting")} ${requiredWords(required)}: ${andList(changes.map(meeting => meetingDay(meeting.scheduledStart)))}?`;
+}
+
 /** What a change to Required means for the students who came and those who didn't. */
 function requiredEffect(required: boolean, one: boolean) {
   const they = one ? "It" : "They";
@@ -154,15 +164,15 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
       requireRole(actor, "coach");
       const meetings = await chosenMeetings(ctx, args);
       const required = args.required as boolean;
-      const changing = meetings.filter(meeting => meeting.required !== required).length;
+      const changes = meetings.filter(meeting => meeting.required !== required);
       // A canceled meeting goes on to `run`, so it is refused with the app's own reason, not "already Not required".
-      if (!changing && !meetings.some(meeting => meeting.state === "cancelled")) {
+      if (!changes.length && !meetings.some(meeting => meeting.state === "cancelled")) {
         throw nothingToChange(`Nothing to change: ${meetings.length === 1 ? "that meeting is" : "those meetings are"} already ${requiredWords(required)}.`);
       }
       return {
-        summary: `Can I mark ${plural(changing, "meeting")} ${requiredWords(required)}?`,
-        note: [requiredEffect(required, changing === 1), "No clock-in or clock-out times change."],
-        lines: meetings.map(meeting => `${quoted(meeting.title)} · ${meetingDay(meeting.scheduledStart)}: ${meeting.required === required ? `${requiredWords(required)}, stays the same` : `${requiredWords(meeting.required)} → ${requiredWords(required)}`}`),
+        summary: requiredQuestion(changes, required),
+        note: [requiredEffect(required, changes.length === 1), "No clock-in or clock-out times change."],
+        lines: meetings.map(meeting => `${quoted(meeting.title)} · ${meetingDay(meeting.scheduledStart)}${meeting.state === "open" ? ", in progress" : ""}: ${meeting.required === required ? `${requiredWords(required)}, stays the same` : `${requiredWords(meeting.required)} → ${requiredWords(required)}`}`),
       };
     },
     fingerprint: async (ctx, args) => JSON.stringify([(await activeSeason(ctx))._id, (await chosenMeetings(ctx, args)).map(meeting => [meeting.sessionId, meeting.state, meeting.required, meeting.outreach])]),

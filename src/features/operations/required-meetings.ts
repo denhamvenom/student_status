@@ -2,7 +2,7 @@
 import type { Id } from '../../../convex/_generated/dataModel'
 
 /** The server takes no more than this in one call (MAX_REQUIRED_CHANGES in convex/attendanceOperations.ts). */
-export const MAX_AT_ONCE = 10
+export const MAX_AT_ONCE = 7
 
 export type Meeting = {
   sessionId: Id<'timeclockSessions'>
