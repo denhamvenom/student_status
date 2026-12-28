@@ -94,6 +94,14 @@ export async function notifyEventRestored(ctx: MutationCtx, args: { eventId: Id<
   await notifyUsers(ctx, { userIds, category: "schedule", urgent: false, url: eventUrl(event._id), dedupeKey: `restored:${event._id}`, title: `Back on: ${event.name}`, body: `${event.name} is back on for ${when(event.startsAt)}. Open the event for details.` });
 }
 
+/** The event's students whose permission form must be signed again, asked for at `since` or later. */
+export async function resetFormStudentIds(ctx: MutationCtx, event: Event, since = 0): Promise<Id<"students">[]> {
+  if (!event.permissionRequired) return [];
+  const rows = await ctx.db.query("permissionCoverage").withIndex("by_seasonId_and_eventId", q => q.eq("seasonId", event.seasonId).eq("eventId", event._id)).take(1000);
+  const onEvent = new Set(await eventParticipantStudentIds(ctx, event._id));
+  return rows.filter(row => onEvent.has(row.studentId) && row.state === "required" && row.signatureRequestedAt !== undefined && row.signatureRequestedAt >= since).map(row => row.studentId);
+}
+
 /**
  * Students on the event, their Parents and the meeting's Mentors (M1): time or place changed. When the change reset permission coverage, Parents of
  * students whose form must be signed again are sent to Forms instead of the event page.
@@ -111,10 +119,7 @@ export async function notifyEventChanged(ctx: MutationCtx, args: { eventId: Id<"
   const base = { category: "schedule" as const, urgent: true, title, dedupeKey };
   const taken = new Set<Id<"appUsers">>();
   if (args.coverageReset && event.permissionRequired) {
-    const rows = await ctx.db.query("permissionCoverage").withIndex("by_seasonId_and_eventId", q => q.eq("seasonId", event.seasonId).eq("eventId", event._id)).take(1000);
-    const onEvent = new Set(studentIds);
-    const resign = rows.filter(row => onEvent.has(row.studentId) && row.state === "required" && row.signatureRequestedAt !== undefined).map(row => row.studentId);
-    const parents = claim(await parentUserIdsForStudents(ctx, resign), taken);
+    const parents = claim(await parentUserIdsForStudents(ctx, await resetFormStudentIds(ctx, event)), taken);
     if (parents.length) await notifyUsers(ctx, { ...base, userIds: parents, url: "/forms", body: `Now ${when(event.startsAt)}${place ? ` at ${place}` : ""}. A permission form needs a new signature.` });
   }
   const { students, parents } = await studentsAndParents(ctx, studentIds);
@@ -156,6 +161,12 @@ export async function notifyPermissionNeedsAttention(ctx: MutationCtx, args: { s
   const userIds = await parentUserIdsForStudents(ctx, [args.studentId]);
   if (!userIds.length) return;
   await notifyUsers(ctx, { userIds, category: "forms", url: "/forms", dedupeKey: `permission:${args.dedupeKey}`, title: "Permission form needs attention", body: PERMISSION_TEXT[args.reason] });
+}
+
+/** Parents of these students, one notice each: a Team Calendar change that was undone before anyone was told had reset their forms. Urgent, as a change notice is. */
+export async function notifyFormsReset(ctx: MutationCtx, studentIds: Id<"students">[]): Promise<void> {
+  const userIds = await parentUserIdsForStudents(ctx, studentIds);
+  if (userIds.length) await notifyUsers(ctx, { userIds, category: "forms", urgent: true, url: "/forms", title: "Permission form needs attention", body: PERMISSION_TEXT.newSignature });
 }
 
 // ---------- Events ----------

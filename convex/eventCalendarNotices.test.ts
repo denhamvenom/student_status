@@ -34,17 +34,21 @@ async function fixture(over: Partial<Doc<"events">> = {}) {
   const eventId = await addEvent("synthetic");
   let version = 1;
   /** One check of Team Calendar that finds `change`. */
-  const google = async (change: { place?: string; start?: number; cancelled?: boolean }, calendarEventId = "synthetic") => {
+  const google = async (change: { place?: string; start?: number; end?: number; cancelled?: boolean }, calendarEventId = "synthetic") => {
     const event = (await t.run(ctx => ctx.db.query("events").withIndex("by_calendarEventId", q => q.eq("calendarEventId", calendarEventId)).unique()))!;
     const start = change.start ?? event.startsAt, cancelled = change.cancelled ?? false;
-    const item = await t.mutation(internal.eventCalendar.applyObserved, { deferSeriesNotice: true, eventId: calendarEventId, title: event.name, location: change.place ?? event.destination, ...(cancelled ? {} : { start, end: start + 2 * HOUR }), allDay: false, recurring: false, cancelled, etag: `e${++version}`, providerUpdatedAt: version, description: "" });
+    const item = await t.mutation(internal.eventCalendar.applyObserved, { deferSeriesNotice: true, eventId: calendarEventId, title: event.name, location: change.place ?? event.destination, ...(cancelled ? {} : { start, end: change.end ?? start + 2 * HOUR }), allDay: false, recurring: false, cancelled, etag: `e${++version}`, providerUpdatedAt: version, description: "" });
     if (item) await t.mutation(internal.eventCalendar.sendDeferredSeriesNotices, { items: [item] });
   };
   /** Moves the clock, running what was scheduled on the way. */
   const until = async (ms: number) => { vi.advanceTimersByTime(ms - Date.now()); await t.finishInProgressScheduledFunctions(); };
-  const sent = async () => (await t.run(ctx => ctx.db.query("notifications").take(100))).filter(row => row.userId === ids.parent);
+  const sent = async (user = ids.parent) => (await t.run(ctx => ctx.db.query("notifications").take(1000))).filter(row => row.userId === user);
   const rows = () => t.run(ctx => ctx.db.query("googleNotices").take(10));
-  return { t, ids, eventId, addEvent, google, until, sent, rows };
+  const jobs = () => t.run(async ctx => (await ctx.db.system.query("_scheduled_functions").collect()).filter(job => job.name.includes("sendHeldNotice") && job.state.kind === "pending").length);
+  const addSeries = () => t.run(ctx => ctx.db.insert("eventSeries", { seasonId: ids.season, createdBy: ids.coach, createdAt: 1, name: "Synthetic series", status: "active", origin: "created", template: { type: "Team", destination: "Lab", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false }, localStartTime: "09:00", durationMinutes: 120, weekdays: [6], intervalWeeks: 1, startDate: "2026-11-14", timeZone: "America/Chicago", templateRevision: 1 }));
+  /** The student's form, signed and accepted. */
+  const signedForm = (event = eventId) => t.run(ctx => ctx.db.insert("permissionCoverage", { seasonId: ids.season, studentId: ids.student, eventId: event, state: "accepted", revision: 1, updatedAt: 1, updatedBy: ids.coach }));
+  return { jobs, addSeries, signedForm, t, ids, eventId, addEvent, google, until, sent, rows };
 }
 const noon = (minutes: number) => NOON + minutes * MIN;
 
@@ -57,6 +61,7 @@ describe("notices for changes found on Team Calendar", () => {
     await f.until(noon(30)); await f.google({ start: START + HOUR });
     await f.until(noon(59));
     expect(await f.sent()).toHaveLength(1);
+    expect(await f.jobs()).toBeGreaterThan(0);
     expect((await f.rows())).toMatchObject([{ dueAt: noon(60), held: [{ destination: "Gym", startsAt: START }] }]);
     await f.until(noon(60));
     expect(await f.sent()).toMatchObject([{}, { title: "Schedule changed: Synthetic trip", body: expect.stringMatching(/10:00.AM at Library\./) }]);
@@ -156,10 +161,8 @@ describe("notices for changes found on Team Calendar", () => {
 
   it("counts a series as one, and tells the first of its meetings that still differs", async () => {
     const f = await fixture();
-    const [first, second] = await (async () => {
-      const seriesId = await f.t.run(ctx => ctx.db.insert("eventSeries", { seasonId: f.ids.season, createdBy: f.ids.coach, createdAt: 1, name: "Synthetic series", status: "active", origin: "created", template: { type: "Team", destination: "Lab", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false }, localStartTime: "09:00", durationMinutes: 120, weekdays: [6], intervalWeeks: 1, startDate: "2026-11-14", timeZone: "America/Chicago", templateRevision: 1 }));
-      return [await f.addEvent("meeting1", { seriesId, seriesOccurrenceKey: "2026-11-14" }), await f.addEvent("meeting2", { seriesId, seriesOccurrenceKey: "2026-11-21", startsAt: START + 7 * DAY, endsAt: START + 7 * DAY + 2 * HOUR })];
-    })();
+    const seriesId = await f.addSeries();
+    const first = await f.addEvent("meeting1", { seriesId, seriesOccurrenceKey: "2026-11-14" }), second = await f.addEvent("meeting2", { seriesId, seriesOccurrenceKey: "2026-11-21", startsAt: START + 7 * DAY, endsAt: START + 7 * DAY + 2 * HOUR });
     await f.google({ place: "Gym" }, "meeting2");
     await f.until(noon(15)); await f.google({ place: "Gym" }, "meeting1");
     await f.until(noon(30)); await f.google({ place: "Library" }, "meeting2");
@@ -167,5 +170,120 @@ describe("notices for changes found on Team Calendar", () => {
     await f.google({ place: "Gym" });
     await f.until(noon(60));
     expect((await f.sent()).map(row => row.url)).toEqual([second, f.eventId, first].map(id => `/events/${id}`));
+  });
+
+  const isNight = (ms: number) => { const hour = Number(new Date(ms).toLocaleString("en-US", { timeZone: "America/Chicago", hour: "numeric", hourCycle: "h23" })); return hour < 6 || hour >= 22; };
+  type Google = Awaited<ReturnType<typeof fixture>>["google"];
+  const flip = (google: Google, i: number) => google({ start: i % 2 ? START : Date.now() + 30 * MIN });
+  const TEN_PM = at("22:00");
+  it.each<[string, number, Partial<Doc<"events">>, (google: Google, i: number) => Promise<void>, number, number]>([
+    // Noon, three at once, then each hour from 1:45 PM to 9:45 PM and from 6 AM to 11 AM.
+    ["a time moved in and out of the next hour, from noon", NOON, {}, flip, 19, 0],
+    // Three at once from 10 PM, then each hour from 6 AM to 9 PM.
+    ["a time moved in and out of the next hour, from 10 PM", TEN_PM, {}, flip, 19, 3],
+    // Each hour from noon to 9 PM and from 6 AM to 11 AM.
+    ["the place of a trip already under way", NOON, { startsAt: NOON - DAY, endsAt: NOON + 3 * DAY }, (google, i) => google({ place: `Place ${i}`, end: NOON + 3 * DAY }), 16, 0],
+  ])("a change at every check for 24 hours: %s", async (_name, from, over, change, total, night) => {
+    const f = await fixture(over);
+    vi.setSystemTime(from);
+    for (let i = 0; i < 96; i++) {
+      await f.until(from + i * 15 * MIN);
+      await change(f.google, i);
+    }
+    await f.until(from + DAY - 1);
+    for (const person of [f.ids.parent, f.ids.user]) {
+      const times = (await f.sent(person)).map(row => row.createdAt);
+      expect([times.length, times.filter(isNight).length]).toEqual([total, night]);
+    }
+    for (let hour = 0; hour <= 48; hour++) await f.until(from + DAY + hour * HOUR);
+    expect([await f.rows(), await f.jobs()]).toEqual([[], 0]);
+  });
+
+  it("counts immediate notices over 24 hours, past the hourly clean-up", async () => {
+    const f = await fixture({ startsAt: ELEVEN_PM + HOUR, endsAt: ELEVEN_PM + 3 * HOUR });
+    const wait = async (ms: number) => { for (const until = Date.now() + ms; Date.now() < until;) await f.until(Date.now() + 15 * MIN); };
+    vi.setSystemTime(ELEVEN_PM);
+    const soon = () => f.google({ start: Date.now() + 30 * MIN });
+    for (let i = 0; i < 3; i++) { await soon(); await wait(90 * MIN); }
+    expect(await f.sent()).toHaveLength(3);
+    expect(await f.rows()).toMatchObject([{ held: [], soonAt: [ELEVEN_PM, ELEVEN_PM + 90 * MIN, ELEVEN_PM + 180 * MIN] }]);
+    await soon();
+    expect(await f.sent()).toHaveLength(3);
+    // The first one is over 24 hours old.
+    await wait(ELEVEN_PM + DAY - Date.now());
+    const before = (await f.sent()).length;
+    await soon();
+    expect(await f.sent()).toHaveLength(before + 1);
+    await wait(2 * DAY);
+    expect([await f.rows(), await f.jobs()]).toEqual([[], 0]);
+  });
+
+  it.each<[string, Partial<Doc<"events">>, "accepted" | "pending" | null, number]>([
+    ["asks Parents once to sign the reset form", { permissionRequired: true }, null, 1],
+    ["sends nothing when it was signed again before 6 AM", { permissionRequired: true }, "pending", 0],
+    ["sends nothing when no form is needed", {}, null, 0],
+  ])("a change undone overnight: %s", async (_name, over, signedAgain, told) => {
+    const f = await fixture(over);
+    const form = await f.signedForm();
+    vi.setSystemTime(TEN_PM + 10 * MIN);
+    await f.google({ place: "Gym" });
+    await f.until(TEN_PM + 25 * MIN);
+    await f.google({ place: "Lab" });
+    if (signedAgain) await f.t.run(ctx => ctx.db.patch(form, { state: signedAgain, signatureRequestedAt: undefined }));
+    await f.until(SIX_AM - 1);
+    expect(await f.sent()).toEqual([]);
+    await f.until(SIX_AM);
+    expect(await f.sent()).toMatchObject(Array(told).fill({ title: "Permission form needs attention", body: "A permission form needs a new signature. Open Forms for details.", url: "/forms" }));
+    expect(await f.sent()).toHaveLength(told);
+    expect(await f.sent(f.ids.user)).toEqual([]);
+    await f.until(SIX_AM + HOUR);
+    expect([await f.rows(), await f.jobs()]).toEqual([[], 0]);
+  });
+
+  it("tells a series' reset form an hour after a schedule notice, and not a form reset by a change already told", async () => {
+    const f = await fixture({ permissionRequired: true });
+    const seriesId = await f.addSeries();
+    const undone = await f.addEvent("meeting1", { seriesId, seriesOccurrenceKey: "2026-11-14" });
+    await f.addEvent("meeting2", { seriesId, seriesOccurrenceKey: "2026-11-21", startsAt: START + 7 * DAY, endsAt: START + 7 * DAY + 2 * HOUR });
+    await f.signedForm(undone);
+    vi.setSystemTime(ELEVEN_PM);
+    await f.google({ place: "Gym" }, "meeting1"); await f.google({ place: "Lab" }, "meeting1"); await f.google({ place: "Gym" }, "meeting2");
+    await f.until(SIX_AM);
+    expect((await f.sent()).map(row => row.title)).toEqual(["Schedule changed: Synthetic trip"]);
+    await f.until(SIX_AM + HOUR);
+    expect((await f.sent()).map(row => row.url).slice(1)).toEqual(["/forms"]);
+    // The form is still unsigned, but its Parents were told.
+    await f.until(SIX_AM + 90 * MIN); await f.google({ place: "Gym" }, "meeting1"); await f.google({ place: "Lab" }, "meeting1");
+    await f.until(SIX_AM + 3 * HOUR);
+    expect(await f.sent()).toHaveLength(2);
+    expect([await f.rows(), await f.jobs()]).toEqual([[], 0]);
+  });
+
+  it("keeps a series' other held changes when one of its meetings is told at once", async () => {
+    const f = await fixture();
+    const seriesId = await f.addSeries();
+    const early = await f.addEvent("meeting1", { seriesId, seriesOccurrenceKey: "2026-11-12", startsAt: SIX_AM - HOUR, endsAt: SIX_AM + HOUR });
+    const later = await f.addEvent("meeting2", { seriesId, seriesOccurrenceKey: "2026-11-14" });
+    vi.setSystemTime(ELEVEN_PM);
+    await f.google({ place: "Gym" }, "meeting2");
+    await f.until(ELEVEN_PM + 15 * MIN); await f.google({ place: "Library" }, "meeting2");
+    await f.until(SIX_AM - 90 * MIN); await f.google({ place: "Gym" }, "meeting1");
+    expect((await f.sent()).map(row => row.url)).toEqual([`/events/${early}`]);
+    expect(await f.rows()).toMatchObject([{ dueAt: SIX_AM, held: [{ eventId: later, destination: "Lab" }] }]);
+    await f.until(SIX_AM);
+    expect(await f.sent()).toMatchObject([{}, { url: `/events/${later}`, body: expect.stringContaining("at Library.") }]);
+  });
+
+  it("sends no held notice once another season is active", async () => {
+    const f = await fixture();
+    vi.setSystemTime(ELEVEN_PM);
+    await f.google({ place: "Gym" });
+    await f.t.run(async ctx => {
+      await ctx.db.patch(f.ids.season, { status: "archived" });
+      await ctx.db.insert("seasons", { name: "Synthetic next", year: 2028, status: "active", startsAt: 0, permissionVersion: "test", createdBy: f.ids.coach });
+    });
+    await f.until(SIX_AM);
+    expect(await f.sent()).toEqual([]);
+    expect([await f.rows(), await f.jobs()]).toEqual([[], 0]);
   });
 });
