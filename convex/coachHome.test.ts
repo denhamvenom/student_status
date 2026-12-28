@@ -351,13 +351,14 @@ describe("Needs you counts", () => {
     expect((await f.summary()).needsYou.calendarSyncProblems).toEqual({ count: 3, more: false });
   });
 
-  it.each([
+  it.each<[string, boolean, { lastSuccessAt: number; lastError?: string; unreadableEntries?: string[] } | null, boolean]>([
     ["not set up", false, null, false],
     ["set up, never refreshed", true, null, true],
-    ["refreshed after today's 6 AM run", true, { lastSuccessAt: NOW - 5 * HOUR }, false],
-    ["last refreshed yesterday", true, { lastSuccessAt: NOW - DAY }, true],
-    ["refreshed, then an error", true, { lastSuccessAt: NOW - HOUR, lastError: "Synthetic" }, true],
-  ] as const)("VenomTime calendar %s", async (_name, configured, row, stale) => {
+    ["refreshed 59 minutes ago", true, { lastSuccessAt: NOW - HOUR + 60_000 }, false],
+    ["last refreshed an hour ago", true, { lastSuccessAt: NOW - HOUR }, true],
+    ["refreshed, then an error", true, { lastSuccessAt: NOW - 60_000, lastError: "Synthetic" }, true],
+    ["refreshed, with an entry skipped", true, { lastSuccessAt: NOW - 60_000, unreadableEntries: ["bad"] }, false],
+  ])("VenomTime calendar %s", async (_name, configured, row, stale) => {
     const f = await fixture();
     if (configured) calendarSettings();
     if (row) await f.t.run(ctx => ctx.db.insert("timeclockCalendarSync", { key: "team", calendarIdHash: "h", timezone: "America/Chicago", generation: 1, ...row }));
@@ -625,9 +626,9 @@ describe("nextChangeAt", () => {
       await f.t.run(ctx => ctx.db.insert("timeclockCalendarSync", { key: "team", calendarIdHash: "h", timezone: "America/Chicago", generation: 1, lastSuccessAt: NOW - HOUR }));
       await f.add.event({ calendarChoice: "create", calendarSyncState: "failed", startsAt: NOW - HOUR, endsAt: NOW + HOUR });
     }],
-    ["the VenomTime calendar misses its 3 PM refresh", Date.parse("2026-12-17T21:05:00Z"), async f => {
+    ["the VenomTime calendar goes an hour without a refresh", NOW + 50 * 60_000, async f => {
       calendarSettings();
-      await f.t.run(ctx => ctx.db.insert("timeclockCalendarSync", { key: "team", calendarIdHash: "h", timezone: "America/Chicago", generation: 1, lastSuccessAt: NOW - HOUR }));
+      await f.t.run(ctx => ctx.db.insert("timeclockCalendarSync", { key: "team", calendarIdHash: "h", timezone: "America/Chicago", generation: 1, lastSuccessAt: NOW - 10 * 60_000 }));
     }],
     ["the day changes and an event enters the forms window", TONIGHT, async f => f.add.crowd(await f.add.event({ permissionRequired: true, startsAt: Date.parse("2027-01-01T20:00:00Z") }), 1)],
   ];

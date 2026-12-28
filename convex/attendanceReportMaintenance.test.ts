@@ -193,7 +193,7 @@ describe("attendance projection maintenance",()=>{
       expect(await reportState()).toBeNull();
     }finally{vi.useRealTimers();if(oldPin===undefined)delete process.env.TIMECLOCK_OPERATOR_PIN;else process.env.TIMECLOCK_OPERATOR_PIN=oldPin}
   });
-  it("invalidates actual calendar schedule updates and cancellation with revision fencing",async()=>{
+  it("invalidates actual calendar schedule updates, and a meeting canceled while it runs still counts once it closes",async()=>{
     vi.useFakeTimers();vi.setSystemTime(start+hour);
     try{
       const f=await fixture("open");await initialize(f);
@@ -203,9 +203,12 @@ describe("attendance projection maintenance",()=>{
       const report=await f.t.run(ctx=>ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId",q=>q.eq("sessionId",f.ids.session)).unique());
       expect(report).toMatchObject({state:"ready",sessionRevision:2,reportGeneration:2,sessionState:"open"});
       await f.t.mutation(internal.timeclock.applyCalendarOccurrence,{...change,cancelled:true});
-      expect(await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+hour})).toMatchObject({state:"updating",verified:null});
+      expect(await f.t.run(ctx=>ctx.db.get(f.ids.session))).toMatchObject({state:"open",revision:2,needsReview:false});
+      vi.setSystemTime(start+3*hour);
+      await f.t.mutation(internal.timeclock.scheduledClose,{sessionId:f.ids.session,expectedRevision:2,expectedEnd:start+3*hour});
+      expect(await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour})).toMatchObject({state:"updating",verified:null});
       await settle(f.t,f.ids.session);
-      expect(await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+hour})).toMatchObject({state:"ready",verified:{sessionsHeld:0,sessionsAttended:0}});
+      expect(await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour})).toMatchObject({state:"ready",verified:{sessionsHeld:1,sessionsAttended:1}});
     }finally{vi.useRealTimers()}
   });
 });

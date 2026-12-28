@@ -19,6 +19,8 @@ Accepted gaps, consult only when asked. Owner decision (October 28, 2026): do no
 | No roster bulk edit; CAD and Leadership cannot be assigned from the roster subteam dropdown. | Roster | Deferred. | Add bulk edit and CAD/Leadership choices to the roster. | November 4, 2026 | Open |
 | Student Home wording: the Highlights carousel, FIRST registration and Consent & Release jargon, and open signups shown with a doubled "optional" label. | Student Home | Deferred wording pass. | Plain-language rewrite per LANGUAGE.md; show "optional" once. | November 4, 2026 | Open |
 | Full-suite runs time out under load in `feeBulk`, `bulkInvites`, `financeExport`, `wholeTeam` and others; each file passes alone. | Tests | Accepted known issue by the owner (November 4, 2026). | Raise per-test timeouts or split slow fixtures; never weaken assertions. | November 4, 2026 | Open |
+| If a running meeting's calendar entry is moved to another day, that entry can't be opened in VenomTime on the new day, so staff start a meeting on the tablet instead. It was already this way before this release. | Calendar sync and VenomTime | Not yet decided. | Let a moved entry open a new meeting on its new day. | December 28, 2026 | Open |
+| A second change of the same kind to a running meeting's calendar entry sends no new notice. | Calendar sync (in source, not yet released) | One notice for each kind of change (DECISIONS). | Send another notice if the owner wants one. | December 28, 2026 | Open |
 
 ## Status annotations (2026-12-17)
 

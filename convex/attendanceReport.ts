@@ -109,6 +109,8 @@ export async function attendanceMonthFor(ctx: QueryCtx, user: AppUser, args: { s
     const canSee = unheld.length ? await familyEventVisibility(ctx, user, student) : null;
     for (const occurrence of unheld) {
       if (occurrence.scheduledStart === undefined || occurrence.scheduledEnd === undefined || !canSee || !await canSee(occurrence)) continue;
+      // Held in another month, before its Calendar entry moved into this one: it is listed where it was held.
+      if (await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", occurrence._id)).first()) continue;
       const outreach = outreachFromTitle(occurrence.title);
       const build = buildDayFromTitle(occurrence.title, occurrence.scheduledStart) !== null;
       const required = requiredFromSchedule(occurrence.scheduledStart, outreach, kickoffAt);

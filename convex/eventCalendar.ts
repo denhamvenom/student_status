@@ -525,12 +525,12 @@ async function reconcileOne_(ctx: ActionCtx, calendarEventId: string, notices: S
 }
 export const reconcileOne = internalAction({ args: { calendarEventId: v.string() }, returns: v.null(), handler: (ctx, args) => reconcileOneNow(ctx, args.calendarEventId) });
 
-/** Full-token resets can miss old linked events; fetch every claimed event directly. */
-export async function reconcileLinkedNow(ctx: ActionCtx, notices?: SeriesNoticeCollector): Promise<null> {
+/** Full-token resets can miss old linked events; fetch every claimed event directly, except entries the refresh couldn't read. */
+export async function reconcileLinkedNow(ctx: ActionCtx, notices?: SeriesNoticeCollector, unreadable?: ReadonlySet<string>): Promise<null> {
   const own = notices ? null : seriesNoticeCollector();
-  try { return await reconcileLinked_(ctx, notices ?? own!); } finally { if (own) await own.flush(ctx); }
+  try { return await reconcileLinked_(ctx, notices ?? own!, unreadable); } finally { if (own) await own.flush(ctx); }
 }
-async function reconcileLinked_(ctx: ActionCtx, notices: SeriesNoticeCollector): Promise<null> {
+async function reconcileLinked_(ctx: ActionCtx, notices: SeriesNoticeCollector, unreadable?: ReadonlySet<string>): Promise<null> {
   if (!configured()) return null;
   if (!await boundCalendar(ctx)) throw new Error("Shared Calendar source changed before linked event reconciliation.");
   const auth = `Bearer ${await token(false)}`;
@@ -539,7 +539,7 @@ async function reconcileLinked_(ctx: ActionCtx, notices: SeriesNoticeCollector):
   for (let page = 0; page < 100; page++) {
     const batch: { ids: string[]; cursor: string | null; done: boolean } = await ctx.runQuery(internal.eventCalendar.linkedPage, { cursor });
     for (const id of batch.ids) {
-      if (!validCalendarEventId(id)) continue;
+      if (!validCalendarEventId(id) || unreadable?.has(id)) continue;
       const expectedRevision = await ctx.runQuery(internal.eventCalendar.observationRevision, { calendarEventId: id });
       if (expectedRevision === null) continue;
       const response = await googleFetch(eventUrl(id), { headers: { authorization: auth } });

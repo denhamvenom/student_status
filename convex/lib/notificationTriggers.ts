@@ -10,6 +10,7 @@ import { eventCreatorId, isMentorCapable, listMeetingMentors, MAX_MEETING_MENTOR
 import { MEETING_ACTIVITY, queueMentorDigestItem, type MeetingActivity } from "./notificationDigestRules";
 import { coachAndTravelLeadUserIds, notifyUsers, parentUserIdsForStudents, studentUserIds } from "./notify";
 import { chicagoDate } from "./calendarDates";
+import { quoted } from "./assistantOpKit";
 import { formatChicagoDay, formatChicagoTime } from "./reminderSchedule";
 import { notifyEventVolunteersCancelled, notifyEventVolunteersRestored, volunteerEventChanged } from "./volunteerNotices";
 
@@ -298,6 +299,24 @@ export async function notifyRoomUpdate(ctx: MutationCtx, args: { eventId: Id<"ev
  */
 export async function notifyJoinApproved(ctx: MutationCtx, args: { userId: Id<"appUsers">; requestId: Id<"joinRequests"> }): Promise<void> {
   await notifyUsers(ctx, { userIds: [args.userId], category: "announcements", url: "/setup", dedupeKey: `join:${args.requestId}`, title: "Welcome to the team", body: "A Coach approved your request to join. Open Venom Status to finish setting up." });
+}
+
+// ---------- VenomTime (Coaches) ----------
+
+/**
+ * Team Calendar removed or changed a meeting that VenomTime has open: every active Coach hears that its clocks keep running.
+ * Once per meeting and kind of change. Urgent, because a push held for school hours could arrive after the meeting.
+ */
+export async function notifyMeetingStillRunning(ctx: MutationCtx, args: { session: Doc<"timeclockSessions">; title: string; change: "removed" | "changed" }): Promise<void> {
+  const userIds: Id<"appUsers">[] = [];
+  for await (const user of ctx.db.query("appUsers").withIndex("by_role", q => q.eq("role", "coach"))) if (user.active) userIds.push(user._id);
+  // Typed in Google: on one line, in quotes, and short enough that the rest of the notice always fits.
+  const title = quoted(Array.from(args.title).slice(0, 160).join(""));
+  const what = args.change === "removed" ? `${title} was removed from Team Calendar while it was running.` : `The time of ${title} changed on Team Calendar while it was running.`;
+  await notifyUsers(ctx, {
+    userIds, category: "staff", urgent: true, url: "/attendance", dedupeKey: `calendar-${args.change}:${args.session._id}`, title: "Meeting still running",
+    body: `${what} Clocks keep running until ${formatChicagoTime(args.session.effectiveEnd)}. To stop it sooner, select End event in VenomTime.`,
+  });
 }
 
 // ---------- D3: staff to-do digest (inbox now, one push with the daily digest) ----------

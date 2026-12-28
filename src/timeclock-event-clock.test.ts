@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { eventQueryTime, eventAvailableAt, calendarStaleAt } from '../apps/timeclock/src/eventClock';
+import { eventQueryTime, eventAvailableAt, calendarStaleAt, skippedEntriesNotice } from '../apps/timeclock/src/eventClock';
 
 describe('Timeclock stable live-query clock', () => {
   it('reduces 240 different query arguments to one during a quiet hour', () => {
@@ -24,11 +24,23 @@ describe('Timeclock stable live-query clock', () => {
     expect(eventAvailableAt({...event, state: 'closed'}, 999)).toBe(false);
     expect(eventAvailableAt({...event, state: 'open', effectiveEnd: 2000}, 1999)).toBe(true);
     expect(eventAvailableAt({...event, state: 'open', effectiveEnd: 2000}, 2000)).toBe(false);
-    const success = Date.parse('2026-10-21T11:00:00Z'); // 6 AM CDT
+    const success = Date.parse('2026-10-21T11:00:00Z');
     const calendar = { configured: true, error: null, lastSuccessAt: success };
-    expect(calendarStaleAt(calendar, Date.parse('2026-10-21T19:59:00Z'))).toBe(false);
-    expect(calendarStaleAt(calendar, Date.parse('2026-10-21T20:05:00Z'))).toBe(true);
-    expect(calendarStaleAt({...calendar,lastSuccessAt:Date.parse('2026-10-21T20:00:00Z')},Date.parse('2026-10-21T20:05:00Z'))).toBe(false);
+    expect(calendarStaleAt(calendar, success + 60 * 60_000 - 1)).toBe(false);
+    expect(calendarStaleAt(calendar, success + 60 * 60_000)).toBe(true);
     expect(calendarStaleAt({...calendar,error:'sync failed'},success)).toBe(true);
+  });
+});
+
+describe('Timeclock skipped Calendar entries', () => {
+  const several = "3 entries on Team Calendar were skipped because they couldn't be read. Everything else is up to date. In Google Calendar, check that each one has a title and ends after it starts.";
+  it.each([
+    ['none', { skippedEntries: 0 }, false, null],
+    ['a backend without the field', {}, false, null],
+    ['one', { skippedEntries: 1 }, false, "1 entry on Team Calendar was skipped because it couldn't be read. Everything else is up to date. In Google Calendar, check that it has a title and ends after it starts."],
+    ['several', { skippedEntries: 3 }, false, several],
+    ['one while updates are late', { skippedEntries: 1 }, true, null],
+  ])('words the notice for %s', (_case, calendar, late, notice) => {
+    expect(skippedEntriesNotice(calendar, late)).toBe(notice);
   });
 });

@@ -78,7 +78,7 @@ describe("Calendar refresh", () => {
     expect(result.sync?.syncToken).toBe("fresh-token");
     expect(result.sync?.lastError).toBeUndefined();
     expect(result.stale?.cancelled).toBe(true);
-    expect(result.session?.state).toBe("cancelled");
+    expect(result.session?.state).toBe("open");
     expect(result.fresh?.cancelled).toBe(false);
   });
 
@@ -141,19 +141,104 @@ describe("Calendar refresh", () => {
     expect(JSON.stringify(status)).not.toContain("private internal");
   });
 
-  it("does no database or network work outside scheduled Chicago slots", async () => {
-    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-03-08T12:00:00Z"));
-    const t = convexTest(schema, modules); // No season: reaching begin would throw.
+  /** Refreshes against a stubbed Google whose next answer is `page`; each run comes 15 minutes after the last. */
+  async function refresher() {
     process.env.TIMECLOCK_CALENDAR_ID = calendarId;
     process.env.TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_EMAIL = accountEmail;
-    process.env.TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_PRIVATE_KEY = "synthetic-unused";
-    const fetchSpy = vi.fn(); vi.stubGlobal("fetch", fetchSpy);
-    expect(await t.action(internal.calendar.scheduledRefresh, {})).toBeNull();
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(await t.run(ctx => ctx.db.query("timeclockCalendarSync").take(1))).toEqual([]);
+    process.env.TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_PRIVATE_KEY = await syntheticPrivateKey();
+    const f = await fixture();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const asked: URL[] = [];
+    let answer: { items: unknown[]; nextSyncToken?: string } = { items: [] };
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.origin === "https://oauth2.googleapis.com") return new Response(JSON.stringify({ access_token: "synthetic-token" }));
+      asked.push(url);
+      return new Response(JSON.stringify(answer));
+    });
+    const run = async (items: unknown[], nextSyncToken?: string) => {
+      vi.setSystemTime(Date.now() + 15 * 60_000);
+      answer = { items, nextSyncToken };
+      await f.t.action(internal.calendar.refresh, {});
+      return await f.t.run(async ctx => ({
+        sync: (await ctx.db.query("timeclockCalendarSync").withIndex("by_key", q => q.eq("key", "team")).unique())!,
+        rows: Object.fromEntries((await ctx.db.query("timeclockOccurrences").take(20)).map(row => [row.sourceKey, row])),
+      }));
+    };
+    const status = () => f.t.withIdentity({ subject: `${f.ids.auth}|test` }).query(api.calendarState.status, { now: Date.now() });
+    return { f, run, status, asked };
+  }
+  const day = 86_400_000, base = Date.now();
+  const entry = (id: string, over: Record<string, unknown> = {}) => ({ id, summary: `Synthetic ${id}`, status: "confirmed", start: { dateTime: new Date(base + day).toISOString() }, end: { dateTime: new Date(base + day + 3_600_000).toISOString() }, ...over });
+  const UNREADABLE: [string, Record<string, unknown>][] = [
+    ["a blank title", { summary: "  " }], ["no time", { start: undefined, end: undefined }], ["an end before its start", { end: { dateTime: new Date(base).toISOString() } }],
+  ];
+
+  it.each(UNREADABLE)("skips and reports an entry with %s, in a full and an incremental refresh, until it is fixed", async (_name, broken) => {
+    const { run, status, asked } = await refresher();
+    await run([entry("steady"), entry("bad")], "token-1");
+    // Incremental: the rest still goes on, and the token is saved.
+    let after = await run([entry("bad", { ...broken, description: "Synthetic private text" }), entry("new")], "token-2");
+    expect(asked.at(-1)!.searchParams.get("syncToken")).toBe("token-1");
+    expect(after.sync).toMatchObject({ syncToken: "token-2", lastSuccessAt: Date.now(), unreadableEntries: ["bad"] });
+    expect(after.rows.new.cancelled).toBe(false);
+    expect(after.rows.bad).toMatchObject({ title: "Synthetic bad", cancelled: false, revision: 1 });
+    // Still counted after a run with nothing new, without the entry's text, and never as a failed update.
+    after = await run([], "token-3");
+    expect(after.sync.lastError).toBeUndefined();
+    const shown = await status();
+    expect(shown).toMatchObject({ stale: false, lastSuccessAt: Date.now(), error: null, skippedEntries: 1 });
+    expect(JSON.stringify(shown)).not.toMatch(/Synthetic|private/);
+    // Fixed in Google.
+    after = await run([entry("bad")], "token-4");
+    expect(after.sync.unreadableEntries).toBeUndefined();
+    const fixed = await status();
+    expect(fixed).toMatchObject({ stale: false, error: null });
+    expect(fixed).not.toHaveProperty("skippedEntries");
   });
 
-  it("full refresh with three seasons of history reconciles only the active season and still closes its missing meetings", async () => {
+  it("a failed refresh is stale and keeps the skipped entries for the next success", async () => {
+    const { run, status } = await refresher();
+    await run([entry("bad", { summary: " " })], "token-1");
+    const succeededAt = Date.now();
+    // Google leaves out the sync token, so the run fails.
+    const failed = await run([entry("other", { summary: " " })], undefined);
+    expect(failed.sync).toMatchObject({ syncToken: "token-1", unreadableEntries: ["bad"] });
+    expect(await status()).toMatchObject({ stale: true, lastSuccessAt: succeededAt, error: expect.any(String), skippedEntries: 1 });
+    await run([], "token-2");
+    expect(await status()).toMatchObject({ stale: false, lastSuccessAt: Date.now(), error: null, skippedEntries: 1 });
+  });
+
+  it.each(UNREADABLE)("a full refresh keeps the occurrence of an entry with %s and cancels only what is missing", async (_name, broken) => {
+    const { f, run } = await refresher();
+    await run([entry("bad"), entry("gone")], "token-1");
+    await f.t.run(async ctx => { await ctx.db.patch((await ctx.db.query("timeclockCalendarSync").first())!._id, { syncToken: undefined, unreadableEntries: ["long-gone"] }); });
+    const { sync, rows } = await run([entry("bad", broken)], "token-2");
+    expect(rows.bad).toMatchObject({ title: "Synthetic bad", cancelled: false, revision: 1 });
+    expect(rows.gone.cancelled).toBe(true);
+    expect(sync).toMatchObject({ syncToken: "token-2", unreadableEntries: ["bad"] });
+  });
+
+  it("does not rename a linked event to an unreadable entry's blank title", async () => {
+    const { f, run } = await refresher();
+    const eventId = await f.t.run(async ctx => {
+      const id = await ctx.db.insert("events", { seasonId: f.ids.seasonId, name: "Synthetic linked event", type: "Team", startsAt: base + day, endsAt: base + day + 3_600_000, destination: "Synthetic", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: false, permissionRequired: false, firstRequired: false, archived: false, calendarEventId: "bad", calendarChoice: "link", calendarSyncState: "synced", calendarRevision: 0, calendarActorId: f.ids.coach });
+      await ctx.db.insert("eventCalendarClaims", { calendarEventId: "bad", eventId: id });
+      return id;
+    });
+    expect((await run([entry("bad", { summary: " " })], "token-1")).sync.syncToken).toBe("token-1");
+    expect(await f.t.run(ctx => ctx.db.get(eventId))).toMatchObject({ name: "Synthetic linked event", calendarSyncState: "synced" });
+  });
+
+  it.each<[string, unknown[], string | undefined]>([["an entry without an id", [entry("new"), { summary: "Synthetic" }], "token-2"], ["no sync token", [entry("new")], undefined]])("a broken page (%s) fails the refresh and keeps the old token", async (_name, items, token) => {
+    const { run } = await refresher();
+    await run([], "token-1");
+    const { sync } = await run(items, token);
+    expect(sync.syncToken).toBe("token-1");
+    expect(sync.lastError).toBeDefined();
+  });
+
+  it("full refresh with three seasons of history reconciles only the active season and still cancels its missing meetings", async () => {
     process.env.TIMECLOCK_CALENDAR_ID = calendarId;
     process.env.TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_EMAIL = accountEmail;
     process.env.TIMECLOCK_CALENDAR_SERVICE_ACCOUNT_PRIVATE_KEY = await syntheticPrivateKey();
@@ -221,8 +306,8 @@ describe("Calendar refresh", () => {
     // A current-season meeting missing from Google is cancelled for review; a meeting Google still lists is kept.
     expect(result.missing).toMatchObject({ cancelled: true, needsReview: true, revision: 2 });
     expect(result.kept?.cancelled).toBe(false);
-    // An open session closes: cancelled now while running, at its own end once that has passed.
-    expect(result.runningSession).toMatchObject({ state: "cancelled", closeReason: "calendar_missing_on_full_refresh" });
+    // A running session stays open; one past its own end closes at that end.
+    expect(result.runningSession).toMatchObject({ state: "open", effectiveEnd: now + hour, needsReview: false });
     expect(result.endedSession).toMatchObject({ state: "closed", closeReason: "effective_end", closedAt: now - 2 * hour });
     expect(result.running?.cancelled).toBe(true);
     expect(result.ended?.cancelled).toBe(true);

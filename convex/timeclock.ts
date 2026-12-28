@@ -9,6 +9,7 @@ import { requireTimeclockSeasonWritable, timeclockTransitionLocked } from "./lib
 import { invalidateAttendanceSession, invalidateAttendanceSessionAfterTap } from "./lib/attendanceReports";
 import { effectiveIntervals } from "./lib/effectiveIntervals";
 import { eventOccurrences } from "./lib/timeclockReads";
+import { notifyMeetingStillRunning } from "./lib/notificationTriggers";
 
 const occurrenceId = v.id("timeclockOccurrences");
 const sessionId = v.id("timeclockSessions");
@@ -102,6 +103,8 @@ async function closeInterval(ctx: MutationCtx, interval: Doc<"timeclockIntervals
  * batch stays "open" (so liveSession keeps refusing clock-ins past its effective end) while continueClose runs the
  * next batch with the same `at`; it is marked closed only in the batch that leaves no open interval. `actor` is
  * recorded on the intervals closed here when a person closed the session; it covers the first batch only.
+ * Nothing cancels a running session any more (Calendar changes leave it open): `cancelled` only lets a large close that an
+ * earlier version had already scheduled finish as it started.
  */
 async function closeSession(ctx: MutationCtx, session: Doc<"timeclockSessions">, at: number, reason: string, cancelled = false, actor?: Id<"appUsers">) {
   if (session.state !== "open") return;
@@ -151,6 +154,14 @@ export const continueClose = internalMutation({
   },
 });
 
+/**
+ * Whether a running session takes on its Calendar entry's new time: only when the entry now ends later, within the longest
+ * event allowed, and starts by now (or keeps the start of a session opened early). Anything else leaves the clocks alone.
+ */
+function followsLaterEnd(session: Doc<"timeclockSessions">, start: number, end: number, now: number) {
+  return end > session.scheduledEnd && end - start <= MAX_EVENT_MS && (start <= now || start === session.scheduledStart);
+}
+
 const calendarArgs = {
   sourceKey: v.string(), title: v.string(), allDay: v.boolean(), scheduledStart: v.optional(v.number()), scheduledEnd: v.optional(v.number()), allDayStartDate: v.optional(v.string()), allDayEndDate: v.optional(v.string()), recurringEventId: v.optional(v.string()), originalStartTime: v.optional(v.string()), providerVersion: v.optional(v.string()), providerUpdatedAt: v.optional(v.number()), cancelled: v.boolean(), observedAt: v.number(), generation: v.number(),
 };
@@ -166,7 +177,7 @@ export const applyCalendarOccurrence = internalMutation({
     const existing = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "calendar").eq("sourceKey", args.sourceKey)).unique();
     if (existing && existing.seasonId !== season._id) return existing._id;
     if (existing?.providerUpdatedAt !== undefined && args.providerUpdatedAt !== undefined && args.providerUpdatedAt < existing.providerUpdatedAt) {
-      // Still seen: otherwise a full sync's reconcileCalendarGeneration would treat the entry as gone and close its session.
+      // Still seen: otherwise a full sync's reconcileCalendarGeneration would treat the entry as gone.
       await ctx.db.patch(existing._id, { lastSeenGeneration: args.generation });
       return existing._id;
     }
@@ -183,33 +194,51 @@ export const applyCalendarOccurrence = internalMutation({
     const nextTitle = args.cancelled && args.scheduledStart === undefined ? existing.title : args.title.trim();
     const titleChanged = nextTitle !== existing.title;
     await ctx.db.patch(existing._id, { title: nextTitle, allDay: nextAllDay, scheduledStart: nextStart, scheduledEnd: nextEnd, allDayStartDate: args.allDayStartDate ?? existing.allDayStartDate, allDayEndDate: args.allDayEndDate ?? existing.allDayEndDate, recurringEventId: args.recurringEventId ?? existing.recurringEventId, originalStartTime: args.originalStartTime ?? existing.originalStartTime, providerVersion: args.providerVersion, providerUpdatedAt: args.providerUpdatedAt, cancelled: args.cancelled, observedAt: args.observedAt, revision, lastSeenGeneration: args.generation });
-    if (titleChanged && session && (!changed || session.state !== 'open' || now >= session.effectiveEnd)) await invalidateAttendanceSession(ctx, session._id);
-    if (!changed) return existing._id;
-    await ctx.db.insert("timeclockScheduleRevisions", { occurrenceId: existing._id, sessionId: session?._id, revision, observedAt: args.observedAt, previousStart: existing.scheduledStart, previousEnd: existing.scheduledEnd, newStart: nextStart, newEnd: nextEnd, cause: args.cancelled ? "cancellation" : "calendar" });
-    if (!session || session.state !== "open" || now >= session.effectiveEnd) return existing._id;
-    if (args.cancelled) {
-      await closeSession(ctx, session, now, "calendar_cancelled", true);
-    } else if (session && existing.allDay) {
-      // Once opened, the all-day operator-selected window is shared and fixed.
-      await ctx.db.patch(session._id, { needsReview: true });
-        await invalidateAttendanceSession(ctx, session._id);
-    } else if (!args.allDay && args.scheduledStart !== undefined && args.scheduledEnd !== undefined) {
-      const effectiveEnd = args.scheduledEnd + session.extensionMs;
-      if (existing.scheduledEnd !== args.scheduledEnd && args.scheduledEnd <= now) await closeSession(ctx, session, now, "calendar_end_moved_into_past");
-      else {
-        const nextRevision = session.revision + 1;
-        await ctx.db.patch(session._id, { scheduledStart: args.scheduledStart, scheduledEnd: args.scheduledEnd, effectiveEnd, revision: nextRevision });
-        await invalidateAttendanceSession(ctx, session._id);
-        await scheduleClose(ctx, session, effectiveEnd, nextRevision);
-      }
+    if (!changed) {
+      if (titleChanged && session) await invalidateAttendanceSession(ctx, session._id);
+      return existing._id;
     }
+    await ctx.db.insert("timeclockScheduleRevisions", { occurrenceId: existing._id, sessionId: session?._id, revision, observedAt: args.observedAt, previousStart: existing.scheduledStart, previousEnd: existing.scheduledEnd, newStart: nextStart, newEnd: nextEnd, cause: args.cancelled ? "cancellation" : "calendar" });
+    const running = session?.state === "open" && now < session.effectiveEnd ? session : null;
+    // A session opened from an all-day entry has the window its operator chose, so the entry's own time never moves it.
+    if (running && !args.cancelled && !existing.allDay && !nextAllDay && nextStart !== undefined && nextEnd !== undefined && followsLaterEnd(running, nextStart, nextEnd, now)) {
+      const effectiveEnd = nextEnd + running.extensionMs, nextRevision = running.revision + 1;
+      await ctx.db.patch(running._id, { scheduledStart: nextStart, scheduledEnd: nextEnd, effectiveEnd, revision: nextRevision });
+      await invalidateAttendanceSession(ctx, running._id);
+      await scheduleClose(ctx, running, effectiveEnd, nextRevision);
+      return existing._id;
+    }
+    if (titleChanged && session) await invalidateAttendanceSession(ctx, session._id);
+    if (!running) return existing._id;
+    // A Calendar change never ends or shortens a running meeting: its session closes at its planned end, as any other does.
+    const today = chicagoDateKey(now);
+    const agrees = existing.allDay && nextAllDay
+      ? today >= (args.allDayStartDate ?? existing.allDayStartDate ?? "") && today < (args.allDayEndDate ?? existing.allDayEndDate ?? "")
+      : !nextAllDay && nextStart === running.scheduledStart && nextEnd === running.scheduledEnd;
+    if (args.cancelled) await notifyMeetingStillRunning(ctx, { session: running, title: nextTitle, change: "removed" });
+    else if (!agrees) await notifyMeetingStillRunning(ctx, { session: running, title: nextTitle, change: "changed" });
     return existing._id;
   },
 });
 
 /**
+ * An entry the refresh could not read is still on Team Calendar, so a full refresh must not take its occurrence for missing.
+ * Nothing else about the occurrence changes.
+ */
+export const keepUnreadableOccurrence = internalMutation({
+  args: { sourceKey: v.string(), generation: v.number() }, returns: v.null(),
+  handler: async (ctx, args) => {
+    const sync = await ctx.db.query("timeclockCalendarSync").withIndex("by_key", q => q.eq("key", "team")).unique();
+    if (!sync || sync.generation !== args.generation) throw new Error("Calendar refresh was superseded.");
+    const existing = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "calendar").eq("sourceKey", args.sourceKey)).unique();
+    if (existing) await ctx.db.patch(existing._id, { lastSeenGeneration: args.generation });
+    return null;
+  },
+});
+
+/**
  * For a cancellation or a new time that is on its way to Team Calendar: brings VenomTime's own entry for the event into line
- * at once, so nobody can open the old one before the next Calendar refresh (which would then clock them out). Only an entry
+ * at once, so nobody can open the old one before the next Calendar refresh. Only an entry
  * nobody has opened changes, and no session, visit or lock is written. Recorded as applyCalendarOccurrence records it, which
  * then finds nothing new.
  */
@@ -241,7 +270,7 @@ export const reconcileCalendarGeneration = internalMutation({
     const currentSeason = await activeSeason(ctx);
     if (args.seasonId !== undefined && args.seasonId !== currentSeason._id) throw new Error("Calendar refresh was superseded.");
     await requireTimeclockSeasonWritable(ctx, currentSeason._id);
-    // Only the active season's not-yet-cancelled rows can be closed here, so older seasons are never read.
+    // Only the active season's not-yet-cancelled rows can be cancelled here, so older seasons are never read.
     // Rows cancelled below leave this index range; the cursor still continues after the last row read.
     const page = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_seasonId_and_cancelled", q => q.eq("source", "calendar").eq("seasonId", currentSeason._id).eq("cancelled", false)).paginate({ cursor: args.cursor, numItems: CALENDAR_RECONCILE_BATCH });
     const now = Date.now();
@@ -254,7 +283,7 @@ export const reconcileCalendarGeneration = internalMutation({
       await ctx.db.insert("timeclockScheduleRevisions", { occurrenceId: occurrence._id, sessionId: session?._id, revision: occurrence.revision + 1, observedAt: now, previousStart: occurrence.scheduledStart, previousEnd: occurrence.scheduledEnd, newStart: occurrence.scheduledStart, newEnd: occurrence.scheduledEnd, cause: "cancellation" });
       if (session?.state === "open") {
         if (now >= session.effectiveEnd) await closeSession(ctx, session, session.effectiveEnd, "effective_end");
-        else await closeSession(ctx, session, now, "calendar_missing_on_full_refresh", true);
+        else await notifyMeetingStillRunning(ctx, { session, title: occurrence.title, change: "removed" });
       }
     }
     return { continueCursor: page.continueCursor, isDone: page.isDone, seasonId: currentSeason._id };
@@ -269,12 +298,15 @@ export const openOccurrence = mutation({
     return await command(ctx, actor, args.key, JSON.stringify(["open", args.occurrenceId, args.allDayEnd]), async () => {
       const occurrence = await ctx.db.get(args.occurrenceId);
       const season = await activeSeason(ctx);
-      if (!occurrence || occurrence.seasonId !== season._id || occurrence.cancelled) return fail("UNAVAILABLE");
+      if (!occurrence || occurrence.seasonId !== season._id) return fail("UNAVAILABLE");
       const existing = await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", occurrence._id)).unique();
       if (existing) {
         const checked = await liveSession(ctx, existing._id, now);
-        return checked.session ? good({ sessionId: existing._id, existing: true }) : fail("FINISHED");
+        // A running meeting can be joined even after its entry left Team Calendar.
+        if (checked.session) return good({ sessionId: existing._id, existing: true });
+        return fail(occurrence.cancelled ? "UNAVAILABLE" : "FINISHED");
       }
+      if (occurrence.cancelled) return fail("UNAVAILABLE");
       if (occurrence.allDay) {
         const today = chicagoDateKey(now);
         if (!occurrence.allDayStartDate || !occurrence.allDayEndDate || today < occurrence.allDayStartDate || today >= occurrence.allDayEndDate) return fail("FINISHED");
@@ -329,7 +361,8 @@ export async function createUnscheduledFor(ctx: MutationCtx, actor: AppUser, arg
     if (limited) return limited;
     const end = now + args.durationMs;
     const occurrence = await ctx.db.insert("timeclockOccurrences", { seasonId: season._id, source: "manual", sourceKey: args.key, title, allDay: false, scheduledStart: now, scheduledEnd: end, cancelled: false, observedAt: now, revision: 1, needsReview: false });
-    const session = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence, seasonId: season._id, state: "open", scheduledStart: now, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false });
+    // Not required whatever the weekday (owner, December 28, 2026). A Coach can mark it Required (attendanceOperations.setRequired).
+    const session = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence, seasonId: season._id, state: "open", scheduledStart: now, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false, requiredOverride: false });
     await invalidateAttendanceSession(ctx, session);
     await ctx.scheduler.runAt(end, internal.timeclock.scheduledClose, { sessionId: session, expectedRevision: 1, expectedEnd: end });
     return good({ occurrenceId: occurrence, sessionId: session });
@@ -414,21 +447,26 @@ export async function todayEventsFor(ctx: QueryCtx, asOf: number) {
   // All-day events that start today or within the all-day window before it; newest first.
   const allDay = await ctx.db.query("timeclockOccurrences").withIndex("by_seasonId_and_allDayStartDate", q => q.eq("seasonId", season._id).gte("allDayStartDate", addDaysToDateKey(dateKey, -MAX_ALL_DAY_SPAN_DAYS)).lte("allDayStartDate", dateKey)).order("desc").take(TODAY_READ_LIMIT + 1);
   const openSessions = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_state", q => q.eq("seasonId", season._id).eq("state", "open")).take(TODAY_OPEN_SESSION_LIMIT + 1);
-  if (startingToday.length > TODAY_READ_LIMIT || carriedIn.length > TODAY_READ_LIMIT || allDay.length > TODAY_READ_LIMIT || openSessions.length > TODAY_OPEN_SESSION_LIMIT) {
-    console.warn(`todayEvents read cap reached: startingToday=${startingToday.length} carriedIn=${carriedIn.length} allDay=${allDay.length} openSessions=${openSessions.length}`);
+  // Meetings held today, whatever day their Calendar entry has since moved to.
+  const heldToday = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id).gte("scheduledStart", day.start - MAX_CARRY_IN_MS).lt("scheduledStart", day.end)).order("desc").take(TODAY_READ_LIMIT + 1);
+  if (startingToday.length > TODAY_READ_LIMIT || carriedIn.length > TODAY_READ_LIMIT || allDay.length > TODAY_READ_LIMIT || heldToday.length > TODAY_READ_LIMIT || openSessions.length > TODAY_OPEN_SESSION_LIMIT) {
+    console.warn(`todayEvents read cap reached: startingToday=${startingToday.length} carriedIn=${carriedIn.length} allDay=${allDay.length} heldToday=${heldToday.length} openSessions=${openSessions.length}`);
   }
   const byId = new Map<Id<"timeclockOccurrences">, Doc<"timeclockOccurrences">>();
   for (const occurrence of [...startingToday.slice(0, TODAY_READ_LIMIT), ...carriedIn.slice(0, TODAY_READ_LIMIT)]) if (!occurrence.allDay && (occurrence.scheduledEnd ?? Number.NEGATIVE_INFINITY) > day.start && (occurrence.scheduledStart ?? Number.POSITIVE_INFINITY) < day.end) byId.set(occurrence._id, occurrence);
   for (const occurrence of allDay.slice(0, TODAY_READ_LIMIT)) if (occurrence.allDay && (occurrence.allDayEndDate ?? "") > dateKey) byId.set(occurrence._id, occurrence);
-  for (const session of openSessions.slice(0, TODAY_OPEN_SESSION_LIMIT)) {
+  for (const session of [...openSessions.slice(0, TODAY_OPEN_SESSION_LIMIT), ...heldToday.slice(0, TODAY_READ_LIMIT).filter(session => session.scheduledEnd > day.start)]) {
+    if (byId.has(session.occurrenceId)) continue;
     const occurrence = await ctx.db.get(session.occurrenceId);
     if (occurrence) byId.set(occurrence._id, occurrence);
   }
   const rows = [];
   for (const occurrence of byId.values()) {
     const session = await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", occurrence._id)).unique();
+    // Held on another day, before its Calendar entry moved here: it is listed on the day it was held.
+    if (session && session.state !== "open" && !occurrence.allDay && (session.scheduledStart >= day.end || session.effectiveEnd <= day.start)) continue;
     const state: "open" | "closed" | "cancelled" | "unopened" = session?.state ?? (occurrence.cancelled ? "cancelled" : "unopened");
-    rows.push({ occurrenceId: occurrence._id, title: occurrence.title, allDay: occurrence.allDay, scheduledStart: session?.scheduledStart ?? occurrence.scheduledStart ?? null, scheduledEnd: session?.scheduledEnd ?? occurrence.scheduledEnd ?? null, effectiveEnd: session?.effectiveEnd ?? null, sessionId: session?._id ?? null, state, available: !occurrence.cancelled && (session?.state === "open" ? asOf < session.effectiveEnd : !session && (occurrence.allDay || (occurrence.scheduledEnd ?? 0) > asOf)), revision: session?.revision ?? occurrence.revision, needsReview: session?.needsReview ?? occurrence.needsReview });
+    rows.push({ occurrenceId: occurrence._id, title: occurrence.title, allDay: occurrence.allDay, scheduledStart: session?.scheduledStart ?? occurrence.scheduledStart ?? null, scheduledEnd: session?.scheduledEnd ?? occurrence.scheduledEnd ?? null, effectiveEnd: session?.effectiveEnd ?? null, sessionId: session?._id ?? null, state, available: session?.state === "open" ? asOf < session.effectiveEnd : !occurrence.cancelled && !session && (occurrence.allDay || (occurrence.scheduledEnd ?? 0) > asOf), revision: session?.revision ?? occurrence.revision, needsReview: session?.needsReview ?? occurrence.needsReview });
   }
   return rows.sort((a, b) => (a.scheduledStart ?? 0) - (b.scheduledStart ?? 0) || a.title.localeCompare(b.title));
 }

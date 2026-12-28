@@ -368,6 +368,14 @@ describe("assistant timeclock.createEvent", () => {
     }
     expect(await f.clockRows()).toEqual(after);
   });
+
+  it("starts the event as Not required, whatever the weekday", async () => {
+    const f = await fixture();
+    const { token } = await f.newKey({ attendance: "write" }, "assistant");
+    const { body } = await f.run(token, "timeclock.createEvent", START);
+    expect(body.status, JSON.stringify(body)).toBe("done");
+    expect((await f.clockRows()).sessions).toEqual([expect.objectContaining({ requiredOverride: false })]);
+  });
 });
 
 describe("assistant attendance.setRequired", () => {

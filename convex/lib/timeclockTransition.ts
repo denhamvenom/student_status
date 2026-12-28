@@ -35,5 +35,5 @@ export async function finalizeTimeclockSeasonBoundary(ctx: MutationCtx, sourceSe
   const open = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_state", q => q.eq("seasonId", sourceSeasonId).eq("state", "open")).first();
   if (open) throw new ConvexError("Close all source-season Timeclock sessions before activation.");
   const sync = await ctx.db.query("timeclockCalendarSync").withIndex("by_key", q => q.eq("key", "team")).unique();
-  if (sync) await ctx.db.patch(sync._id, { generation: sync.generation + 1, syncToken: undefined, lastAttemptAt: undefined, lastSuccessAt: undefined, lastError: undefined });
+  if (sync) await ctx.db.patch(sync._id, { generation: sync.generation + 1, syncToken: undefined, lastAttemptAt: undefined, lastSuccessAt: undefined, lastError: undefined, unreadableEntries: undefined });
 }

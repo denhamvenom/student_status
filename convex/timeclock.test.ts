@@ -207,7 +207,7 @@ describe("timeclock transactions", () => {
     } finally { if (oldPin === undefined) delete process.env.TIMECLOCK_OPERATOR_PIN; else process.env.TIMECLOCK_OPERATOR_PIN = oldPin; }
   });
 
-  it("cancels a live calendar session at detection and rejects stale generation updates", async () => {
+  it("leaves a live calendar session open when its entry is canceled and rejects stale generation updates", async () => {
     const f = await fixture();
     const now = Date.now();
     await f.t.run(async ctx => {
@@ -217,15 +217,11 @@ describe("timeclock transactions", () => {
     });
     await f.coach.mutation(api.timeclock.clockGroup, { sessionId: f.ids.sessionA, mode: "in", expectedRevision: 1, expected: [{ studentId: f.ids.student, intervalId: null }], key: "cancel-seed-00001" });
     await expect(f.t.mutation(internal.timeclock.applyCalendarOccurrence, { sourceKey: "synthetic-calendar-cancel", title: "A", allDay: false, cancelled: true, observedAt: now, generation: 1 })).rejects.toThrow("superseded");
-    const before = Date.now();
     await f.t.mutation(internal.timeclock.applyCalendarOccurrence, { sourceKey: "synthetic-calendar-cancel", title: "Untitled event", allDay: false, cancelled: true, observedAt: now, generation: 2 });
-    const after = Date.now();
     const session = await f.t.run(ctx => ctx.db.get(f.ids.sessionA));
-    expect(session?.state).toBe("cancelled");
-    expect(session?.closedAt).toBeGreaterThanOrEqual(before);
-    expect(session?.closedAt).toBeLessThanOrEqual(after);
+    expect(session).toMatchObject({ state: "open", needsReview: false });
     const interval = await f.t.run(ctx => ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", f.ids.sessionA).eq("studentId", f.ids.student)).unique());
-    expect(interval?.outAt).toBe(session?.closedAt);
+    expect(interval?.outAt).toBeUndefined();
   });
 
   it("shares one all-day opening across concurrent devices", async () => {
@@ -271,7 +267,7 @@ describe("timeclock transactions", () => {
     expect(events.some(x => x.occurrenceId === ids.future)).toBe(false);
   });
 
-  it("closes a moved calendar end at detection and keeps closed schedule frozen", async () => {
+  it("leaves the clocks alone when a calendar end moves into the past", async () => {
     const f = await fixture();
     const now = Date.now();
     await f.t.run(async ctx => {
@@ -281,14 +277,9 @@ describe("timeclock transactions", () => {
       await ctx.db.patch(f.ids.sessionA, { extensionMs: 30 * 60_000, effectiveEnd: now + 3 * 60 * 60_000 });
     });
     await f.coach.mutation(api.timeclock.clockGroup, { sessionId: f.ids.sessionA, mode: "in", expectedRevision: 1, expected: [{ studentId: f.ids.student, intervalId: null }], key: "calendar-clock-001" });
-    const before = Date.now();
     await f.t.mutation(internal.timeclock.applyCalendarOccurrence, { sourceKey: "synthetic-calendar-a", title: "A", allDay: false, scheduledStart: now - 10 * 60_000, scheduledEnd: now - 60_000, cancelled: false, observedAt: now, generation: 1, providerUpdatedAt: now + 1 });
-    const after = Date.now();
     const session = await f.t.run(ctx => ctx.db.get(f.ids.sessionA));
-    expect(session?.state).toBe("closed");
-    expect(session?.closedAt).toBeGreaterThanOrEqual(before);
-    expect(session?.closedAt).toBeLessThanOrEqual(after);
-    expect(session?.needsReview).toBe(true);
+    expect(session).toMatchObject({ state: "open", needsReview: false, effectiveEnd: now + 3 * 60 * 60_000 });
     expect(session?.scheduledEnd).toBeGreaterThan(now);
   });
 

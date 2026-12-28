@@ -70,12 +70,12 @@ Google production: project `denham-venom-production` (development uses `student-
 
 ## Scheduled work
 
-Calendar and Zeffy scheduling use UTC triggers plus America/Chicago slot guards. Calendar is intended for 6 AM/3 PM Central plus manual refresh; Zeffy for 7 AM/7 PM Central when enabled. Check deployed settings and execution evidence rather than inferring operation from source (VERIFY). Crons in `convex/crons.ts` (no receipt proves a new cron ran on production except Calendar and Zeffy):
+Zeffy scheduling uses UTC triggers plus an America/Chicago slot guard, for 7 AM/7 PM Central when enabled. Team Calendar is checked every 15 minutes plus manual Refresh (December 28, 2026, in source, not yet released; released code still runs 6 AM/3 PM Central). Check deployed settings and execution evidence rather than inferring operation from source (VERIFY). Crons in `convex/crons.ts` (no receipt proves a new cron ran on production except Calendar and Zeffy):
 
 | Job | Schedule (UTC unless noted) | Target |
 | --- | --- | --- |
 | `archive past events` | hourly (safety net; each event also has its own end-time timer) | `eventArchive.sweep` |
-| `refresh team calendar` | `0 11,12,20,21 * * *` | 6 AM/3 PM Central across DST |
+| `refresh team calendar` | `*/15 * * * *` | `calendar.refresh`, every 15 minutes, all day (in source, not yet released) |
 | `sync Zeffy donations` | `0 0,1,12,13 * * *` | `zeffyActions.scheduledRun`, gated to 7 AM/7 PM Chicago |
 | `extend recurring meetings` | `15 10 * * *` | `eventSeries.tick` |
 | `delete old notifications` / `delete old adult invitation upload records` | `30 9 * * *` / `45 9 * * *` | 30-day purge for the second |
@@ -84,7 +84,7 @@ Calendar and Zeffy scheduling use UTC triggers plus America/Chicago slot guards.
 | `update media drive index` / `rebuild media drive index` | every 10 minutes / `15 9 * * *` | `media.driveIndex.poll` / `nightly`: the index of the team Drive folder for Venom Media; while the `MEDIA_DRIVE_*` settings are missing both do nothing, except that an index made before is hidden and its previews are deleted |
 | `assistant key expiry reminders`, `expire assistant requests`, `check assistant key use`, `clean up connected app sign-ins` | `0 15 * * *`, `20 * * * *`, `40 * * * *`, `50 * * * *` | requests waiting over 24 hours expire |
 
-A cron run delayed past its intended local hour is skipped; Refresh recovers. Calendar automatic attempts fell from 1,440 to 2 a day (four UTC candidates for DST); provider edits can wait until the next sync. Spreadsheet manual presses are limited to 5 per 10 minutes per person and 10 access checks per 10 minutes per Coach.
+A cron run delayed past its intended local hour is skipped. The calendar refresh has no local-hour guard: it makes 96 automatic attempts a day, so provider edits can wait about 15 minutes, and Refresh is faster. Spreadsheet manual presses are limited to 5 per 10 minutes per person and 10 access checks per 10 minutes per Coach.
 
 ## Rollouts and commands
 

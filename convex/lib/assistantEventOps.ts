@@ -23,8 +23,9 @@ async function eventOrThrow(ctx: QueryCtx, eventId: Id<"events">) {
 }
 const eventTitle = (event: Doc<"events">) => `${quoted(event.name)} on ${day(event.startsAt)}`;
 /**
- * An assistant never clocks anyone out. The next Calendar update passes a cancellation or a new time on to the event VenomTime
- * has open, which clocks students out or moves when they are, so both are refused while it is open (in preview and in run).
+ * An assistant never clocks anyone out or moves when they are. The next Calendar update can pass a later end on to the event
+ * VenomTime has open, and tells Coaches about any other change, so canceling it or changing its time is refused while it is
+ * open (in preview and in run).
  */
 async function requireNotOpenInVenomTime(ctx: QueryCtx, event: Doc<"events">) {
   if (await openSessionForEvent(ctx, event)) throw new ConvexError(`${quoted(event.name)} is open in VenomTime now. Canceling it or changing its time could clock students out or change when they are clocked out, so an assistant can't do that. A Coach can make this change in Venom Status.`);

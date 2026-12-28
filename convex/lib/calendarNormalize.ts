@@ -12,15 +12,23 @@ function dateField(value: unknown): DateField {
   return value && typeof value === "object" && !Array.isArray(value) ? value as DateField : undefined;
 }
 
-/** Google all-day end dates are exclusive; preserve their date form for Chicago UI. */
+/** The longest entry id VenomTime stores (timeclock.applyCalendarOccurrence). */
+const MAX_SOURCE_KEY = 512;
+
+/**
+ * One Google entry as VenomTime stores it, or null when it can't be read: no usable id, a blank title, or no valid start and
+ * end. A canceled entry needs only its id. Google all-day end dates are exclusive; preserve their date form for Chicago UI.
+ */
 export function normalizeCalendarEvent(event: GoogleEvent, observedAt: number, generation: number): CalendarOccurrence | null {
-  if (typeof event.id !== "string" || !event.id) return null;
+  if (typeof event.id !== "string" || !event.id || event.id.length > MAX_SOURCE_KEY) return null;
   const start = dateField(event.start);
   const end = dateField(event.end);
   const cancelled = event.status === "cancelled";
   const allDay = typeof start?.date === "string";
+  const blankTitle = typeof event.summary === "string" && !event.summary.trim();
+  if (blankTitle && !cancelled) return null;
   const out: CalendarOccurrence = {
-    sourceKey: event.id, title: typeof event.summary === "string" ? event.summary : "Untitled event",
+    sourceKey: event.id, title: typeof event.summary === "string" && !blankTitle ? event.summary : "Untitled event",
     allDay, cancelled, observedAt, generation,
   };
   if (typeof event.etag === "string") out.providerVersion = event.etag;

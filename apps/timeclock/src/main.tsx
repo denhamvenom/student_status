@@ -8,7 +8,7 @@ import type { FunctionReturnType } from "convex/server";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { api } from "../../../convex/_generated/api";
 import { hasElapsedSession, isEarlyClockOut, startVisibleClock } from "./visibleClock";
-import { eventQueryTime, eventAvailableAt, calendarStaleAt } from "./eventClock";
+import { eventQueryTime, eventAvailableAt, calendarStaleAt, skippedEntriesNotice } from "./eventClock";
 import { createRosterSnapshot, rosterSnapshotScope } from "./rosterSnapshot";
 import { prepareTypography } from "./prepare-typography";
 import { clockRowFor, clockSingle, previewAgain, singleTapRequest } from "./tapFlow";
@@ -155,6 +155,8 @@ function Timeclock({ role }: { role: "coach" | "mentor" }) {
   const queryTime = eventQueryTime(now);
   const calendarRow = useQuery(api.calendarState.status, { now: queryTime });
   const calendar = calendarRow && { ...calendarRow, stale: calendarStaleAt(calendarRow, now) };
+  const calendarLate = !!calendar && (!calendar.configured || calendar.stale || !!calendar.error);
+  const skippedNotice = calendar && skippedEntriesNotice(calendar, calendarLate);
   const consoleState = useQuery(api.timeclock.consoleStatus, profileId ? { profileId } : "skip");
   const sessionId = consoleState?.selectedSessionId ?? null;
   const rosterScope = rosterSnapshotScope(sessionId, now);
@@ -353,12 +355,13 @@ function Timeclock({ role }: { role: "coach" | "mentor" }) {
   const themeSwitch = <button type="button" className="tc-theme-switch" role="switch" aria-checked={resolvedTheme === "dark"} aria-label="Dark mode" onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z" /></svg><span className="tc-theme-track"><span /></span></button>;
   return <div className={`tc-shell ${active ? "tc-shell-active" : ""}`}>
     {!active && <div className="tc-toolbar"><span className="tc-status">Connected as {role === "coach" ? "Coach" : "Mentor"}</span><div className="tc-actions">{themeSwitch}<Button disabled={commandLocked} onClick={() => { setPin(""); setDialog("signOut"); }}>Sign out</Button></div></div>}
-    <div className="tc-actions"><Button disabled={calendarRefreshing || !connection.isWebSocketConnected} onClick={() => void refreshCalendar()}>{calendarRefreshing ? 'Refreshing Calendar…' : 'Refresh Calendar'}</Button><span className="tc-meta">Calendar updates at 6 AM and 3 PM Chicago time.</span></div>
+    <div className="tc-actions"><Button disabled={calendarRefreshing || !connection.isWebSocketConnected} onClick={() => void refreshCalendar()}>{calendarRefreshing ? 'Refreshing Calendar…' : 'Refresh Calendar'}</Button><span className="tc-meta">Calendar updates every 15 minutes.</span></div>
     {calendarMessage && <p className="tc-banner" role={calendarFailed ? 'alert' : 'status'}>{calendarMessage}</p>}
     {rosterError && <div className="tc-banner" role="alert">The student roster could not load. <Button disabled={rosterSnapshot.pending || !connection.isWebSocketConnected} onClick={() => void rosterStore.load(rosterScope)}>Retry roster</Button></div>}
     {warning && <p className="tc-banner" role="alert">{warning}</p>}
     {!connection.isWebSocketConnected && <p className="tc-banner" role="status">Connection interrupted. Clocking is paused until the connection returns. Any submitted request may still be completing.</p>}
-    {calendar && (!calendar.configured || calendar.stale || calendar.error) && <p className="tc-banner" role="status">Calendar {calendar.configured ? "updates are delayed" : "is not configured"}. {calendar.lastSuccessAt ? `Last updated ${dateTime(calendar.lastSuccessAt)}.` : "No successful update yet."} Open events may use the last confirmed schedule.</p>}
+    {calendar && calendarLate && <p className="tc-banner" role="status">Calendar {calendar.configured ? "updates are delayed" : "is not configured"}. {calendar.lastSuccessAt ? `Last updated ${dateTime(calendar.lastSuccessAt)}.` : "No successful update yet."} Open events may use the last confirmed schedule.</p>}
+    {skippedNotice && <p className="tc-banner" role="status">{skippedNotice}</p>}
     {error && !dialogOpen && <p className="tc-banner" role="alert">{error}</p>}{notice && <p className="tc-banner" role="status">{notice}</p>}
     {retry && !dialogOpen && <div className="tc-banner">The last request may have reached the server. <Button disabled={busy || !connection.isWebSocketConnected} onClick={() => void retry.execute()}>Retry same {retry.label.toLowerCase()} request</Button></div>}
     {!profileId || !consoleState ? <section className="tc-panel"><p>Loading your event selection…</p></section> : !active ? <section className="tc-panel"><div className="tc-title"><div><p className="eyebrow">Event selection</p><h2>Today's events</h2></div><Button primary disabled={commandLocked} onClick={() => { setTitle(""); setDuration(60); setDialog("unscheduled"); }}>Create unscheduled event</Button></div>

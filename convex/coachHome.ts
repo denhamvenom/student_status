@@ -5,7 +5,7 @@ import { query, type QueryCtx } from "./_generated/server";
 import { configured as timeclockCalendarConfigured, writeEnabled as teamCalendarWriteEnabled } from "./eventCalendar";
 import { firstState } from "./firstRegistration";
 import { activeSeason, requireRole, viewer } from "./lib/access";
-import { CALENDAR_REFRESH_GRACE_MS, calendarSyncStale, isCalendarRefreshSlot } from "./lib/calendarSchedule";
+import { CALENDAR_STALE_MS, calendarSyncStale } from "./lib/calendarSchedule";
 import { enrollmentPending } from "./lib/eventEnrollmentState";
 import { plausibleAsOf } from "./lib/mentorMeetings";
 import { nextChicagoMidnightAfter } from "./lib/nextChange";
@@ -88,7 +88,7 @@ const MAX_EVENT_VEHICLES = 200;
  */
 const RESERVE_DOCUMENTS = COACH_HOME_COMING_UP * (2 * (MAX_EVENT_PARTICIPANTS + 1) + MAX_COVERAGE_ROWS + 1 + MAX_ROOM_GROUPS + 1);
 const RESERVE_CALLS = 50, RESERVE_BYTES = 4 * 2 ** 20;
-const MINUTE = 60_000, HOUR = 60 * MINUTE;
+const MINUTE = 60_000;
 /** JavaScript dates end at 8.64e15 ms; a clock past this gets the plain message, not a date error. */
 const LATEST_AS_OF = 8e15;
 /** Open Timeclock sessions read (as mentorClockedIn). */
@@ -343,13 +343,6 @@ function nextChange(now: number, times: readonly number[]): number {
   return next;
 }
 
-/** When a calendar that is up to date now becomes stale if no refresh succeeds: the first refresh slot after the last success, plus the grace. */
-function calendarStaleAt(lastSuccessAt: number): number {
-  let slot = Math.floor(lastSuccessAt / HOUR) * HOUR + HOUR;
-  while (!isCalendarRefreshSlot(slot)) slot += HOUR;
-  return slot + CALENDAR_REFRESH_GRACE_MS;
-}
-
 /** Generational suffixes that can end a legal name but are never a family name (as studentHome). */
 const NAME_SUFFIX = /^(jr|sr|ii|iii|iv|v|vi|2nd|3rd|4th)[.,]?$/i;
 
@@ -566,7 +559,7 @@ export const summary = query({
     const calendarConfigured = timeclockCalendarConfigured();
     const calendarRow = await ctx.db.query("timeclockCalendarSync").withIndex("by_key", q => q.eq("key", "team")).unique();
     const timeclockCalendarStale = calendarConfigured && calendarSyncStale({ now, configured: calendarConfigured, lastSuccessAt: calendarRow?.lastSuccessAt, error: calendarRow?.lastError });
-    if (calendarConfigured && !timeclockCalendarStale && calendarRow?.lastSuccessAt !== undefined) changesAt.push(calendarStaleAt(calendarRow.lastSuccessAt));
+    if (calendarConfigured && !timeclockCalendarStale && calendarRow?.lastSuccessAt !== undefined) changesAt.push(calendarRow.lastSuccessAt + CALENDAR_STALE_MS);
 
     // ----- Season reminders -----
     const backfill = await ctx.db.query("attendanceReportBackfills").withIndex("by_seasonId", q => q.eq("seasonId", season._id)).unique();
