@@ -5,7 +5,7 @@ import { assistantRefs } from "./lib/assistantRefs";
 const crons = cronJobs();
 // Hourly safety net: every event already has its own end-time timer (eventArchive.scheduleEventArchive -> atEnd). The sweep only catches a lost timer and un-archives an event whose end a schedule change moved later. Two index probes, 100-row batches.
 crons.interval("archive past events", { hours: 1 }, internal.eventArchive.sweep, {});
-// Every 15 minutes, all day (owner, December 28, 2026). It asks Google only for what changed, so a run with nothing new writes just its own sync record twice.
+// Every 15 minutes, all day (December 28, 2026). It asks Google only for what changed, so a run with nothing new writes just its own sync record twice.
 crons.cron("refresh team calendar", "*/15 * * * *", internal.calendar.refresh, {});
 crons.cron("sync Zeffy donations", "0 0,1,12,13 * * *", internal.zeffyActions.scheduledRun, {});
 crons.cron("extend recurring meetings", "15 10 * * *", internal.eventSeries.tick, { cursor: null });

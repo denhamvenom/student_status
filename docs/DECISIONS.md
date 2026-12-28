@@ -418,14 +418,14 @@ Released December 28, 2026 (PR #187, [receipt](releases/RELEASE_2026-12-28_REQUI
 
 ## Team Calendar and running meetings (December 28, 2026)
 
-Owner decisions of December 28, 2026, in source, not yet released. Code: `convex/timeclock.ts`, `convex/calendar.ts`, `convex/calendarState.ts`, `convex/crons.ts`, `convex/lib/notificationTriggers.ts`. The notices are quoted in [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md#meeting-still-running-notices-december-28).
+Owner decisions of December 28, 2026 unless marked lead; in source, not yet released. Code: `convex/timeclock.ts`, `convex/calendar.ts`, `convex/calendarState.ts`, `convex/crons.ts`, `convex/lib/notificationTriggers.ts`. The notices are quoted in [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md#meeting-still-running-notices-december-28).
 
 - **A calendar change never ends or shortens a running meeting (owner).** If its Team Calendar entry is deleted or shortened while the meeting is running in VenomTime, clocks keep running until the planned end, and Coaches get one notification. A later end still applies. This replaces the earlier rules that a cancellation closed a running meeting and that an end moved into the past stopped it.
   - As built: a later end applies when the meeting stays within 18 hours and its start is unchanged or already past. Any other change of time, such as a later start or another day, leaves the clocks alone and also sends a notice. A change of title alone sends nothing. A meeting opened from an all-day entry keeps the window chosen when it was opened.
   - As built: each active Coach gets at most one notice per meeting for a removed entry and one for a changed time. A change first seen after the planned end closes the meeting at that end, with no notice. An extension stays on top of the planned end.
 - **A tablet or assistant meeting starts as Not required (owner).** A meeting started on the VenomTime tablet, or by an assistant, starts as Not required, whatever the weekday. A Coach can switch it. Meetings from the calendar on the regular day still start as Required. Meetings created before the release keep their marks.
-- **Team Calendar is checked every 15 minutes (owner).** This replaces the October 21, 2026 decision to check at 6 AM and 3 PM Central. Refresh still works. The delayed warning shows after an hour without a successful check, or when the last check failed.
-- **One entry that can't be read is skipped (owner).** The rest of the refresh goes on. A skipped entry does not make the calendar count as late; VenomTime says how many were skipped.
+- **Team Calendar is checked every 15 minutes (lead, told to the owner).** This replaces the October 21, 2026 decision to check at 6 AM and 3 PM Central. Refresh still works. The delayed warning shows after an hour without a successful check, or when the last check failed.
+- **One entry that can't be read is skipped (lead, told to the owner).** The rest of the refresh goes on. A skipped entry does not make the calendar count as late; VenomTime says how many were skipped.
 
 ## Retention
 

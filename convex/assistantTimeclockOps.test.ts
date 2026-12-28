@@ -531,8 +531,8 @@ describe("assistant attendance.setRequired", () => {
   });
 });
 
-const OPEN_IN_VENOMTIME = "“Build night” is open in VenomTime now. Canceling it or changing its time could clock students out or change when they are clocked out, so an assistant can't do that. A Coach can make this change in Venom Status.";
-const UNSENT_CHANGE = "“Build night” is open in VenomTime now, and an earlier change to it hasn't reached Team Calendar yet. Changing it now could clock students out, so an assistant can't do that. A Coach can make this change in Venom Status.";
+const OPEN_IN_VENOMTIME = "“Build night” is open in VenomTime now, so an assistant can't cancel it or change its time. A Coach can make this change in Venom Status.";
+const UNSENT_CHANGE = "“Build night” is open in VenomTime now, and an earlier change to it hasn't reached Team Calendar yet, so an assistant can't change it now. A Coach can make this change in Venom Status.";
 /** How an event is tied to its Team Calendar entry. "adding": Venom Status is still adding it and has not recorded the entry. */
 type CalendarLink = "both" | "event" | "claim" | "adding";
 
