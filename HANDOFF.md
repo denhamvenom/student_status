@@ -18,7 +18,7 @@ December 28, 2026 | main (#187)
 ## Timeclock
 
 - December 23, VenomTime event limits and End event (#168, main `47ee8ab`; production Convex deployed the same day; 790 functions): at most 10 unscheduled events per person per Chicago day, no new ones once the month holds 100 VenomTime sessions, 18 hours at most for unscheduled and all-day events, and a Coach can end an open event early with the operator PIN. [Decisions](docs/DECISIONS.md#venomtime-event-limits-and-end-event-december-22-2026).
-- Clocking, PIN controls, automatic closing, fixed event roster and historical import are implemented; rollout reached 100% (shown as VenomTime since the brand alignment). Calendar checks run at 6 AM/3 PM Central plus manual refresh. Coaches, Mentors and Travel Leads sign in; Group clock-in asks for the PIN ([receipt](docs/releases/RELEASE_2026-11-08_TIMECLOCK_ACCESS_GROUP_PIN.md)). Group clock-in needs `TIMECLOCK_OPERATOR_PIN` on production (VERIFY; no receipt records it).
+- Clocking, PIN controls, automatic closing, fixed event roster and historical import are implemented; rollout reached 100% (shown as VenomTime since the brand alignment). Calendar checks run at 6 AM/3 PM Central plus manual refresh; every 15 minutes once the next release is live (in source, not yet released). Coaches, Mentors and Travel Leads sign in; Group clock-in asks for the PIN ([receipt](docs/releases/RELEASE_2026-11-08_TIMECLOCK_ACCESS_GROUP_PIN.md)). Group clock-in needs `TIMECLOCK_OPERATOR_PIN` on production (VERIFY; no receipt records it).
 
 ## Venom Media
 

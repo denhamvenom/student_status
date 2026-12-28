@@ -14,7 +14,7 @@ This file holds the global rules, Roles, Terms and the wordmark. Screen-by-scree
 | Assistant keys (November 13) | [LANGUAGE_ASSISTANT_KEYS.md](LANGUAGE_ASSISTANT_KEYS.md) |
 | Student Home (October 27); Attendance page (October 27) | [LANGUAGE_STUDENT_SCREENS.md](LANGUAGE_STUDENT_SCREENS.md) |
 | Team spreadsheets card, Connecting Google Drive, Drive states, file names and contents (were listed under "Attendance page"); Team spreadsheets — sheet names and headers | [LANGUAGE_SPREADSHEETS.md](LANGUAGE_SPREADSHEETS.md) |
-| Edit students on an event (November 30); Bulk adult invitations (November 30); Venom Media access (December 15); Coach Home (December 24) | [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md) |
+| Edit students on an event (November 30); Bulk adult invitations (November 30); Venom Media access (December 15); Coach Home (December 24); Meeting still running notices (December 28) | [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md) |
 | Volunteering (December 16): intro, Spot and slot, Words used everywhere (Parent side), Notices, Parent Home: Help needed and Your volunteer spots, Parent sign-up steps | [LANGUAGE_VOLUNTEERING.md](LANGUAGE_VOLUNTEERING.md) |
 | Volunteering (December 16), staff side: Words used everywhere (staff), Volunteer lists page and wizard, list detail, the Volunteers section of an event, the New event step, Refusals from the server; Open spots, Home card and Events list counts (December 17) | [LANGUAGE_VOLUNTEER_STAFF.md](LANGUAGE_VOLUNTEER_STAFF.md) |
 | Error standard (see Writing rules, the two lines on errors) and the mechanism behind it | [ACTIONABLE_ERRORS.md](ACTIONABLE_ERRORS.md) |
@@ -122,3 +122,16 @@ Owner-approved with the brand alignment. Strings live in `src/lib/ui-copy.ts`, `
 Still to change (needs a backend sync): strings returned from `convex/` that say "Timeclock" (errors, the Event spreadsheet note "more than one Timeclock session"). Not yet changed in the app because they are outside the brand-alignment scope: the About, Privacy and Terms sentences in `src/PublicPages.tsx`, and `src/features/attendance-report/copy.ts`.
 
 (Stale as of 2026-12-17: `src/features/attendance-report/copy.ts` now holds "Timeclock" only in a code comment (line 3), so that item looks done; `src/PublicPages.tsx` (lines 45 and 81) still prints `VENOM STATUS &amp; TIMECLOCK`, so the rest is still open.)
+
+### VenomTime calendar lines (December 28)
+
+In source, not yet released. Strings are on the VenomTime screen (`apps/timeclock/src/main.tsx`). The skipped-entry banner is not the delayed-updates warning: everything else is up to date.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Line beside Refresh Calendar (hidden while the calendar is not configured) | Calendar updates every 15 minutes. | 6 AM and 3 PM |
+| Banner, updates delayed | Calendar updates are delayed. Last updated {time}. (or No successful update yet.) Open events may use the last confirmed schedule. Select Refresh Calendar to try again. | sync, occurrence, error |
+| Banner, not configured | Calendar is not configured. Last updated {time}. (or No successful update yet.) Open events may use the last confirmed schedule. | Select Refresh Calendar |
+| Banner, one entry skipped | 1 entry on Team Calendar was skipped because it couldn't be read. Everything else is up to date. In Google Calendar, make sure it has a title and ends after it starts. Then select Refresh Calendar. | sync, occurrence, error |
+| Banner, more than one | {n} entries on Team Calendar were skipped because they couldn't be read. Everything else is up to date. In Google Calendar, make sure each one has a title and ends after it starts. Then select Refresh Calendar. | sync, occurrence, error |
+| Create unscheduled event dialog, note | Starts as Not required. A Coach can change this in Venom Status, under Attendance. | optional, override |

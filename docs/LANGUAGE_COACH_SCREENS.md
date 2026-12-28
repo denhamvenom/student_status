@@ -131,3 +131,14 @@ The Coach's first page (`/`); the roster is on Team (`/team`). Strings live in `
 | Season reminders | Open Season; Only Coaches see these; Recalculate attendance before kickoff (no kickoff ahead: Recalculate attendance); Before {date} · On Attendance / On Attendance; Attendance is recalculating, Check back in a few minutes.; Attendance recalculation didn’t finish, Open Attendance, then More options, to try again; Review returning students for next season, Starts {date}; Plan next season; No season reminders right now. | |
 | Loading | Checking what needs you…; Loading events…; Loading volunteer needs…; Loading team numbers…; Checking who’s here…; Loading team money…; Loading announcements…; Loading season reminders… | |
 | Did not load | This list didn’t load. (under Needs you) / Events didn’t load. / Volunteer needs didn’t load. / Team numbers didn’t load. / The clock-in list didn’t load. / Team money didn’t load. / Announcements didn’t load. / Season reminders didn’t load. Each ends: Try again, or reload the page. Button: Try again (spoken: Try again: {block heading}) | Couldn’t load coming up. |
+
+## Meeting still running notices (December 28)
+
+In source, not yet released. Sent to every active Coach, urgent, when Team Calendar removes a meeting, or changes its time, while VenomTime has it open. A later end that applies sends nothing, unless the entry's start changed too: then the Time changed notice is sent. It opens the Attendance page. Strings live in `convex/lib/notificationTriggers.ts` (`notifyMeetingStillRunning`). {title} is the calendar title on one line, in curly quotes (quotes inside it become '), cut at 160 characters; {time} is the meeting's end in Central time. For a meeting opened before its start and not yet started, the last sentence ends “once it starts at {start}.”, with its start in Central time.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Title (both) | Meeting still running | |
+| Entry removed | “{title}” was removed from Team Calendar while it was running. Clocks keep running until {time}. To stop it sooner, open VenomTime and select End event. | session, sync, occurrence |
+| Time changed | The time of “{title}” changed on Team Calendar while it was running. Clocks keep running until {time}. To stop it sooner, open VenomTime and select End event. | session, sync, occurrence |
+| Either one, before the meeting's start | … To stop it sooner, open VenomTime and select End event once it starts at {start}. | session, sync, occurrence |

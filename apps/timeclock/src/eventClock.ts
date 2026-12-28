@@ -13,3 +13,10 @@ export function eventAvailableAt(event: { available: boolean; state: string; all
 export function calendarStaleAt(calendar: { configured: boolean; error: string | null; lastSuccessAt: number | null }, now: number) {
   return calendarSyncStale({ ...calendar, now });
 }
+
+/** Nothing while updates are late: that has its own banner, and "Everything else is up to date" would be untrue. */
+export function skippedEntriesNotice({ skippedEntries }: { skippedEntries?: number }, late: boolean) {
+  if (late || !skippedEntries) return null;
+  const one = skippedEntries === 1;
+  return `${one ? "1 entry on Team Calendar was skipped because it couldn't be read." : `${skippedEntries} entries on Team Calendar were skipped because they couldn't be read.`} Everything else is up to date. In Google Calendar, make sure ${one ? 'it' : 'each one'} has a title and ends after it starts. Then select Refresh Calendar.`;
+}

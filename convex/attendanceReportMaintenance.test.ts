@@ -193,19 +193,22 @@ describe("attendance projection maintenance",()=>{
       expect(await reportState()).toBeNull();
     }finally{vi.useRealTimers();if(oldPin===undefined)delete process.env.TIMECLOCK_OPERATOR_PIN;else process.env.TIMECLOCK_OPERATOR_PIN=oldPin}
   });
-  it("invalidates actual calendar schedule updates and cancellation with revision fencing",async()=>{
+  it("invalidates actual calendar schedule updates, and a meeting canceled while it runs still counts once it closes",async()=>{
     vi.useFakeTimers();vi.setSystemTime(start+hour);
     try{
       const f=await fixture("open");await initialize(f);
-      await f.t.run(async ctx=>{await ctx.db.patch(f.ids.occurrenceId,{source:"calendar",scheduledStart:start,scheduledEnd:start+2*hour});await ctx.db.insert("timeclockCalendarSync",{key:"team",calendarIdHash:"synthetic-calendar",timezone:"America/Chicago",generation:1})});
+      await f.t.run(async ctx=>{await ctx.db.patch(f.ids.session,{openedAt:start+60_000});await ctx.db.patch(f.ids.occurrenceId,{source:"calendar",scheduledStart:start,scheduledEnd:start+2*hour});await ctx.db.insert("timeclockCalendarSync",{key:"team",calendarIdHash:"synthetic-calendar",timezone:"America/Chicago",generation:1})});
       const change={sourceKey:"synthetic-session",title:"Synthetic changed calendar",allDay:false,scheduledStart:start,scheduledEnd:start+3*hour,cancelled:false,observedAt:start+hour,generation:1};
       await f.t.mutation(internal.timeclock.applyCalendarOccurrence,change);
       const report=await f.t.run(ctx=>ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId",q=>q.eq("sessionId",f.ids.session)).unique());
       expect(report).toMatchObject({state:"ready",sessionRevision:2,reportGeneration:2,sessionState:"open"});
       await f.t.mutation(internal.timeclock.applyCalendarOccurrence,{...change,cancelled:true});
-      expect(await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+hour})).toMatchObject({state:"updating",verified:null});
+      expect(await f.t.run(ctx=>ctx.db.get(f.ids.session))).toMatchObject({state:"open",revision:2,needsReview:false});
+      vi.setSystemTime(start+3*hour);
+      await f.t.mutation(internal.timeclock.scheduledClose,{sessionId:f.ids.session,expectedRevision:2,expectedEnd:start+3*hour});
+      expect(await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour})).toMatchObject({state:"updating",verified:null});
       await settle(f.t,f.ids.session);
-      expect(await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+hour})).toMatchObject({state:"ready",verified:{sessionsHeld:0,sessionsAttended:0}});
+      expect(await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour})).toMatchObject({state:"ready",verified:{sessionsHeld:1,sessionsAttended:1}});
     }finally{vi.useRealTimers()}
   });
 });

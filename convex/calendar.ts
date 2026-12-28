@@ -4,9 +4,9 @@ import type { Id } from "./_generated/dataModel";
 import { normalizeCalendarEvent } from "./lib/calendarNormalize";
 import { chicagoMidnight } from "./lib/calendarDates";
 import { hashId, serviceToken } from "./lib/calendarAuth";
+import { MAX_UNREADABLE_ENTRIES } from "./calendarState";
 import { googleFetch, reconcileLinkedNow, reconcileOneNow, seriesNoticeCollector } from "./eventCalendar";
 import { v } from "convex/values";
-import { isCalendarRefreshSlot } from "./lib/calendarSchedule";
 
 const RECONCILE_BATCH_LIMIT = 1_000;
 
@@ -20,6 +20,10 @@ async function refreshCalendar(ctx: ActionCtx): Promise<"refreshed" | "skipped" 
     if (!state) return "skipped";
     // Series meetings changed by this sync (e.g. a Google "all events" edit) get one notice per series, sent at the end.
     const notices = seriesNoticeCollector();
+    // Entries skipped because they can't be read. Google sends an entry again only once it changes, so the ones skipped by
+    // earlier runs stay listed until a later version of them is read; a full refresh sees every entry and starts afresh.
+    const unreadable = new Set(state.unreadableEntries);
+    if (!state.syncToken) unreadable.clear();
     try {
       const token = await serviceToken(email, privateKey);
       let pageToken: string | undefined;
@@ -37,7 +41,7 @@ async function refreshCalendar(ctx: ActionCtx): Promise<"refreshed" | "skipped" 
         if (pageToken) url.searchParams.set("pageToken", pageToken);
         const response = await googleFetch(url, { headers: { authorization: `Bearer ${token}` } });
         if (response.status === 410 && priorToken && !attemptedFullRetry) {
-          priorToken = undefined; pageToken = undefined; attemptedFullRetry = true; pages = 0; continue;
+          priorToken = undefined; pageToken = undefined; attemptedFullRetry = true; pages = 0; unreadable.clear(); continue;
         }
         if (!response.ok) throw new Error(`Calendar events request failed (${response.status})`);
         const data: unknown = await response.json();
@@ -47,8 +51,17 @@ async function refreshCalendar(ctx: ActionCtx): Promise<"refreshed" | "skipped" 
         if (!Array.isArray(items)) throw new Error("Calendar events list was invalid");
         for (const item of items) {
           if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Calendar event was invalid");
+          // Without an id nobody can tell which entry this is, so the page itself is broken.
+          const id = (item as Record<string, unknown>).id;
+          if (typeof id !== "string" || !id) throw new Error("Calendar event was invalid");
           const event = normalizeCalendarEvent(item as Record<string, unknown>, now, state.generation);
-          if (!event) throw new Error("Calendar event was invalid");
+          if (!event) {
+            unreadable.add(id);
+            // Only a full refresh looks for missing entries.
+            if (!priorToken) await ctx.runMutation(internal.timeclock.keepUnreadableOccurrence, { sourceKey: id, generation: state.generation });
+            continue;
+          }
+          unreadable.delete(id);
           await ctx.runMutation(internal.timeclock.applyCalendarOccurrence, event);
           if (event.cancelled && event.providerUpdatedAt === undefined) await reconcileOneNow(ctx, event.sourceKey, notices);
           else notices.add(await ctx.runMutation(internal.eventCalendar.applyObserved, { deferSeriesNotice: true, eventId: event.sourceKey, title: event.title, location: typeof (item as Record<string, unknown>).location === "string" ? (item as Record<string, unknown>).location as string : "", start: event.scheduledStart ?? (event.allDayStartDate ? chicagoMidnight(event.allDayStartDate) : undefined), end: event.scheduledEnd ?? (event.allDayEndDate ? chicagoMidnight(event.allDayEndDate) : undefined), allDay: event.allDay, allDayStartDate: event.allDayStartDate, allDayEndDate: event.allDayEndDate, recurring: !!event.recurringEventId, cancelled: event.cancelled, etag: event.providerVersion, providerUpdatedAt: event.providerUpdatedAt, description: typeof (item as Record<string, unknown>).description === "string" ? (item as Record<string, unknown>).description as string : "" }));
@@ -72,10 +85,11 @@ async function refreshCalendar(ctx: ActionCtx): Promise<"refreshed" | "skipped" 
           cursor = progress.continueCursor;
           seasonId = progress.seasonId;
         }
-        await reconcileLinkedNow(ctx, notices);
+        await reconcileLinkedNow(ctx, notices, unreadable);
       }
       await notices.flush(ctx);
-      await ctx.runMutation(internal.calendarState.finish, { generation: state.generation, now: Date.now(), syncToken });
+      // Cut here too: a flood of them would be more than one Convex argument can hold.
+      await ctx.runMutation(internal.calendarState.finish, { generation: state.generation, now: Date.now(), syncToken, unreadableEntries: [...unreadable].slice(0, MAX_UNREADABLE_ENTRIES) });
       return "refreshed";
     } catch (error) {
       const message = error instanceof Error && /^(Calendar (?:token request failed|events request failed|events response was invalid|events list was invalid|event was invalid|did not return a sync token|sync exceeded its page limit|reconciliation exceeded its batch limit))/.test(error.message)
@@ -90,15 +104,6 @@ async function refreshCalendar(ctx: ActionCtx): Promise<"refreshed" | "skipped" 
 export const refresh = internalAction({
   args: {}, returns: v.null(),
   handler: async ctx => { await refreshCalendar(ctx); return null; },
-});
-
-export const scheduledRefresh = internalAction({
-  args: {}, returns: v.null(),
-  handler: async ctx => {
-    // UTC candidate invocations outside the Chicago slot do no database or IO work.
-    if (isCalendarRefreshSlot(Date.now())) await refreshCalendar(ctx);
-    return null;
-  },
 });
 
 export const refreshNow = action({

@@ -250,7 +250,7 @@ describe("assistant timeclock.createEvent", () => {
     const { token } = await f.newKey();
     const { status, body } = await f.run(token, "timeclock.createEvent", START, true);
     expect(status).toBe(200);
-    expect(body).toMatchObject({ status: "preview", needsApproval: true, preview: "Can I start the one-time VenomTime event “Saturday build” for 2 hours?", previewNote: ["It starts as soon as this is approved, and students can clock in then.", "Nobody is clocked in or out by this."], previewLines: [] });
+    expect(body).toMatchObject({ status: "preview", needsApproval: true, preview: "Can I start the one-time VenomTime event “Saturday build” for 2 hours?", previewNote: ["It starts as soon as this is approved, and students can clock in then. It starts as Not required.", "Nobody is clocked in or out by this."], previewLines: [] });
     expect(await f.events()).toEqual({ sessions: [], occurrences: [] });
     expect(await f.requests()).toEqual([]);
     expect(await f.t.run(ctx => ctx.db.query("timeclockCommands").collect())).toEqual([]);
@@ -367,6 +367,14 @@ describe("assistant timeclock.createEvent", () => {
       expect(body.error?.message).toContain(`no assistant operation called "${operation}"`);
     }
     expect(await f.clockRows()).toEqual(after);
+  });
+
+  it("starts the event as Not required, whatever the weekday", async () => {
+    const f = await fixture();
+    const { token } = await f.newKey({ attendance: "write" }, "assistant");
+    const { body } = await f.run(token, "timeclock.createEvent", START);
+    expect(body.status, JSON.stringify(body)).toBe("done");
+    expect((await f.clockRows()).sessions).toEqual([expect.objectContaining({ requiredOverride: false })]);
   });
 });
 
@@ -523,8 +531,8 @@ describe("assistant attendance.setRequired", () => {
   });
 });
 
-const OPEN_IN_VENOMTIME = "“Build night” is open in VenomTime now. Canceling it or changing its time could clock students out or change when they are clocked out, so an assistant can't do that. A Coach can make this change in Venom Status.";
-const UNSENT_CHANGE = "“Build night” is open in VenomTime now, and an earlier change to it hasn't reached Team Calendar yet. Changing it now could clock students out, so an assistant can't do that. A Coach can make this change in Venom Status.";
+const OPEN_IN_VENOMTIME = "“Build night” is open in VenomTime now, so an assistant can't cancel it or change its time. A Coach can make this change in Venom Status.";
+const UNSENT_CHANGE = "“Build night” is open in VenomTime now, and an earlier change to it hasn't reached Team Calendar yet, so an assistant can't change it now. A Coach can make this change in Venom Status.";
 /** How an event is tied to its Team Calendar entry. "adding": Venom Status is still adding it and has not recorded the entry. */
 type CalendarLink = "both" | "event" | "claim" | "adding";
 
@@ -776,7 +784,7 @@ describe("assistant event changes before VenomTime opens the event", () => {
     const { body } = await f.run(token, "events.updateDetails", { eventId: event.eventId, startsAt: NOW + 3 * HOUR, endsAt: NOW + 6 * HOUR });
     expect(body.status, JSON.stringify(body)).toBe("done");
     await f.t.run(ctx => ctx.db.patch(event.eventId, { calendarSyncState: "conflict" }));
-    vi.setSystemTime(NOW + 3 * HOUR);
+    vi.setSystemTime(NOW + 3 * HOUR + MIN);
     await openInVenomTime(f, event);
     vi.setSystemTime(NOW + 5 * HOUR);
     const before = await f.clockRows();

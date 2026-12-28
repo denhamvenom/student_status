@@ -10,6 +10,7 @@ import { eventCreatorId, isMentorCapable, listMeetingMentors, MAX_MEETING_MENTOR
 import { MEETING_ACTIVITY, queueMentorDigestItem, type MeetingActivity } from "./notificationDigestRules";
 import { coachAndTravelLeadUserIds, notifyUsers, parentUserIdsForStudents, studentUserIds } from "./notify";
 import { chicagoDate } from "./calendarDates";
+import { quoted } from "./assistantOpKit";
 import { formatChicagoDay, formatChicagoTime } from "./reminderSchedule";
 import { notifyEventVolunteersCancelled, notifyEventVolunteersRestored, volunteerEventChanged } from "./volunteerNotices";
 
@@ -93,6 +94,14 @@ export async function notifyEventRestored(ctx: MutationCtx, args: { eventId: Id<
   await notifyUsers(ctx, { userIds, category: "schedule", urgent: false, url: eventUrl(event._id), dedupeKey: `restored:${event._id}`, title: `Back on: ${event.name}`, body: `${event.name} is back on for ${when(event.startsAt)}. Open the event for details.` });
 }
 
+/** The event's students whose permission form must be signed again, asked for at `since` or later. */
+export async function resetFormStudentIds(ctx: MutationCtx, event: Event, since = 0): Promise<Id<"students">[]> {
+  if (!event.permissionRequired) return [];
+  const rows = await ctx.db.query("permissionCoverage").withIndex("by_seasonId_and_eventId", q => q.eq("seasonId", event.seasonId).eq("eventId", event._id)).take(1000);
+  const onEvent = new Set(await eventParticipantStudentIds(ctx, event._id));
+  return rows.filter(row => onEvent.has(row.studentId) && row.state === "required" && row.signatureRequestedAt !== undefined && row.signatureRequestedAt >= since).map(row => row.studentId);
+}
+
 /**
  * Students on the event, their Parents and the meeting's Mentors (M1): time or place changed. When the change reset permission coverage, Parents of
  * students whose form must be signed again are sent to Forms instead of the event page.
@@ -110,10 +119,7 @@ export async function notifyEventChanged(ctx: MutationCtx, args: { eventId: Id<"
   const base = { category: "schedule" as const, urgent: true, title, dedupeKey };
   const taken = new Set<Id<"appUsers">>();
   if (args.coverageReset && event.permissionRequired) {
-    const rows = await ctx.db.query("permissionCoverage").withIndex("by_seasonId_and_eventId", q => q.eq("seasonId", event.seasonId).eq("eventId", event._id)).take(1000);
-    const onEvent = new Set(studentIds);
-    const resign = rows.filter(row => onEvent.has(row.studentId) && row.state === "required" && row.signatureRequestedAt !== undefined).map(row => row.studentId);
-    const parents = claim(await parentUserIdsForStudents(ctx, resign), taken);
+    const parents = claim(await parentUserIdsForStudents(ctx, await resetFormStudentIds(ctx, event)), taken);
     if (parents.length) await notifyUsers(ctx, { ...base, userIds: parents, url: "/forms", body: `Now ${when(event.startsAt)}${place ? ` at ${place}` : ""}. A permission form needs a new signature.` });
   }
   const { students, parents } = await studentsAndParents(ctx, studentIds);
@@ -132,6 +138,11 @@ export async function notifyEventScheduleChange(ctx: MutationCtx, before: Event)
   if (!after) return;
   // Volunteer jobs first: time slots move with the event (whatever its state), and volunteers are told of a time or place change.
   await volunteerEventChanged(ctx, before, after);
+  await notifyScheduleAudience(ctx, before, after);
+}
+
+/** The notice part of notifyEventScheduleChange. eventCalendar.noticeGoogleChanges calls it alone, because it may hold the notice. */
+export async function notifyScheduleAudience(ctx: MutationCtx, before: Event, after: Event): Promise<void> {
   if (after.cancelled && !before.cancelled) return notifyEventCancelled(ctx, { eventId: after._id, urgent: await scheduleChangeIsUrgent(ctx) });
   if (after.cancelled) return;
   if (before.cancelled) { await notifyEventVolunteersRestored(ctx, after); return notifyEventRestored(ctx, { eventId: after._id }); }
@@ -150,6 +161,12 @@ export async function notifyPermissionNeedsAttention(ctx: MutationCtx, args: { s
   const userIds = await parentUserIdsForStudents(ctx, [args.studentId]);
   if (!userIds.length) return;
   await notifyUsers(ctx, { userIds, category: "forms", url: "/forms", dedupeKey: `permission:${args.dedupeKey}`, title: "Permission form needs attention", body: PERMISSION_TEXT[args.reason] });
+}
+
+/** Parents of these students, one notice each: a Team Calendar change that was undone before anyone was told had reset their forms. Urgent, as a change notice is. */
+export async function notifyFormsReset(ctx: MutationCtx, studentIds: Id<"students">[]): Promise<void> {
+  const userIds = await parentUserIdsForStudents(ctx, studentIds);
+  if (userIds.length) await notifyUsers(ctx, { userIds, category: "forms", urgent: true, url: "/forms", title: "Permission form needs attention", body: PERMISSION_TEXT.newSignature });
 }
 
 // ---------- Events ----------
@@ -298,6 +315,27 @@ export async function notifyRoomUpdate(ctx: MutationCtx, args: { eventId: Id<"ev
  */
 export async function notifyJoinApproved(ctx: MutationCtx, args: { userId: Id<"appUsers">; requestId: Id<"joinRequests"> }): Promise<void> {
   await notifyUsers(ctx, { userIds: [args.userId], category: "announcements", url: "/setup", dedupeKey: `join:${args.requestId}`, title: "Welcome to the team", body: "A Coach approved your request to join. Open Venom Status to finish setting up." });
+}
+
+// ---------- VenomTime (Coaches) ----------
+
+/**
+ * Team Calendar removed or changed a meeting that VenomTime has open: every active Coach hears that its clocks keep running.
+ * Once per meeting and kind of change. Urgent, because a push held for school hours could arrive after the meeting.
+ */
+export async function notifyMeetingStillRunning(ctx: MutationCtx, args: { session: Doc<"timeclockSessions">; title: string; change: "removed" | "changed" }): Promise<void> {
+  const userIds: Id<"appUsers">[] = [];
+  for await (const user of ctx.db.query("appUsers").withIndex("by_role", q => q.eq("role", "coach"))) if (user.active) userIds.push(user._id);
+  // Typed in Google: on one line, in quotes, and short enough that the rest of the notice always fits.
+  const title = quoted(Array.from(args.title).slice(0, 160).join(""));
+  const what = args.change === "removed" ? `${title} was removed from Team Calendar while it was running.` : `The time of ${title} changed on Team Calendar while it was running.`;
+  // End event is refused before the start, for a meeting opened early.
+  const { scheduledStart, effectiveEnd } = args.session;
+  const once = scheduledStart > Date.now() ? ` once it starts at ${formatChicagoTime(scheduledStart)}` : "";
+  await notifyUsers(ctx, {
+    userIds, category: "staff", urgent: true, url: "/attendance", dedupeKey: `calendar-${args.change}:${args.session._id}`, title: "Meeting still running",
+    body: `${what} Clocks keep running until ${formatChicagoTime(effectiveEnd)}. To stop it sooner, open VenomTime and select End event${once}.`,
+  });
 }
 
 // ---------- D3: staff to-do digest (inbox now, one push with the daily digest) ----------

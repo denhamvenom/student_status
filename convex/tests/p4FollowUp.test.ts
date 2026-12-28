@@ -4,7 +4,7 @@ import { createTest } from "../../testUtils";
 import { api, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import schema from "../schema";
-import { chicagoDate } from "../lib/calendarDates";
+import { chicagoDate, chicagoMidnight } from "../lib/calendarDates";
 import { addDays, weekdayOf } from "../lib/seriesRecurrence";
 
 /**
@@ -87,6 +87,8 @@ async function linkedSeries(f: Fixture) {
   const { seriesId } = await f.coach.mutation(api.eventSeries.create, { name: "Build night", ...template, audienceKind: "students", audienceStudentIds: listed, mandatory: true, rule: weeklyFrom(1) });
   await f.drain();
   vi.useRealTimers();
+  // Noon: a change found on Team Calendar at night is told in the morning.
+  vi.useFakeTimers({ toFake: ["Date"], now: chicagoMidnight(today()) + DAY / 2 });
   const rows = (await seriesRows(f, seriesId)).slice(0, 4);
   const single = await insertEvent(f, "Competition", { calendarChoice: "link", calendarEventId: "singlecal1", calendarEtag: "e0", calendarSyncState: "synced", calendarRevision: 1, calendarActorId: f.ids.coach.id });
   await participate(f, single, f.ids.students[0].id);
