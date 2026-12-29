@@ -1,10 +1,11 @@
 # Handoff
 
-December 28, 2026 | main (#187)
+December 28, 2026 | main (#189)
 
 ## Student Status
 
-- Latest: December 28, Required meetings after the fact (#187, main `9b6b7a7`; production Convex deployed the same day): a Coach, or the Coach's assistant, can mark held meetings Required or Not required, and every attendance number counts them the same way. [Receipt](docs/releases/RELEASE_2026-12-28_REQUIRED_MEETINGS.md), [decisions](docs/DECISIONS.md#required-meetings-after-the-fact-december-28-2026).
+- Latest: December 28, running meetings and Team Calendar (#189, main `81ee398`; production Convex deployed the same day): a calendar change no longer ends or shortens a running meeting, Team Calendar is checked every 15 minutes, and one-time VenomTime events start as Not required. [Receipt](docs/releases/RELEASE_2026-12-28_RUNNING_MEETINGS.md), [decisions](docs/DECISIONS.md#team-calendar-and-running-meetings-december-28-2026).
+- December 28, Required meetings after the fact (#187, main `9b6b7a7`; production Convex deployed the same day): a Coach, or the Coach's assistant, can mark held meetings Required or Not required, and every attendance number counts them the same way. [Receipt](docs/releases/RELEASE_2026-12-28_REQUIRED_MEETINGS.md), [decisions](docs/DECISIONS.md#required-meetings-after-the-fact-december-28-2026).
 - December 25, assistant meetings, Past events and VenomTime (#185, main `3b6d960`; production Convex deployed the same day): AI assistants can manage repeating meetings, read signups, Past events and VenomTime, and start a one-time VenomTime event; they can't clock anyone in or out. [Receipt](docs/releases/RELEASE_2026-12-25_ASSISTANT_MEETINGS.md), [decisions](docs/DECISIONS.md#assistant-meetings-past-events-and-venomtime-december-25-2026).
 - December 24, Coach Home (#181, main `9ec7753`; production Convex deployed the same day): a Coach’s first page is now Home, and the roster is on Team. [Receipt](docs/releases/RELEASE_2026-12-24_COACH_HOME.md).
 - December 24, the Convex library (which the apps and their server are built on) updated from 1.46.0 to 1.48.0 (PR #175): no change in how the apps work; production Convex is deployed from main right after that merge and the result is recorded on PR #175.
@@ -18,7 +19,7 @@ December 28, 2026 | main (#187)
 ## Timeclock
 
 - December 23, VenomTime event limits and End event (#168, main `47ee8ab`; production Convex deployed the same day; 790 functions): at most 10 unscheduled events per person per Chicago day, no new ones once the month holds 100 VenomTime sessions, 18 hours at most for unscheduled and all-day events, and a Coach can end an open event early with the operator PIN. [Decisions](docs/DECISIONS.md#venomtime-event-limits-and-end-event-december-22-2026).
-- Clocking, PIN controls, automatic closing, fixed event roster and historical import are implemented; rollout reached 100% (shown as VenomTime since the brand alignment). Calendar checks run at 6 AM/3 PM Central plus manual refresh; every 15 minutes once the next release is live (in source, not yet released). Coaches, Mentors and Travel Leads sign in; Group clock-in asks for the PIN ([receipt](docs/releases/RELEASE_2026-11-08_TIMECLOCK_ACCESS_GROUP_PIN.md)). Group clock-in needs `TIMECLOCK_OPERATOR_PIN` on production (VERIFY; no receipt records it).
+- Clocking, PIN controls, automatic closing, fixed event roster and historical import are implemented; rollout reached 100% (shown as VenomTime since the brand alignment). Calendar checks run every 15 minutes plus manual refresh (released December 28, 2026; before that 6 AM/3 PM Central). Coaches, Mentors and Travel Leads sign in; Group clock-in asks for the PIN ([receipt](docs/releases/RELEASE_2026-11-08_TIMECLOCK_ACCESS_GROUP_PIN.md)). Group clock-in needs `TIMECLOCK_OPERATOR_PIN` on production (VERIFY; no receipt records it).
 
 ## Venom Media
 
