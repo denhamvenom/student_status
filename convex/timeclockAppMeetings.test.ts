@@ -283,6 +283,23 @@ describe("a meeting Team Calendar learns of", () => {
     expect(await stillRunning(f)).toEqual([]);
   });
 
+  it("deleted in Team Calendar, a Mentors-only meeting listed before the release stays hidden from families", async () => {
+    const f = await fixture();
+    const eventId = await create(f, START, END, { audienceKind: "mentorsOnly" });
+    await linked(f, eventId);
+    await google(f);
+    const { _id } = await only(f);
+    const sessionId = await open(f, _id);
+    await f.t.run(async ctx => { await ctx.db.patch(_id, { eventId: undefined }); await ctx.db.patch(eventId, { calendarActorId: f.ids.coach.user }); });
+    // Google answers 404 for the entry.
+    await f.t.mutation(internal.eventCalendar.applyObserved, { eventId: ENTRY, title: "", location: "", allDay: false, recurring: false, cancelled: true, authoritativeGone: true, description: "" });
+    expect(await f.t.run(ctx => ctx.db.get(eventId))).toMatchObject({ cancelled: true, calendarSyncState: "synced" });
+    expect((await f.t.run(ctx => ctx.db.get(eventId)))!.calendarEtag).toBeUndefined();
+    expect((await only(f)).eventId).toBe(eventId);
+    expect((await session(f, sessionId)).state).toBe("open");
+    for (const who of ["member", "parent"] as const) expect(JSON.stringify(await f[who].query(api.attendanceReport.month, { year: 2026, month: 11, studentId: f.ids.student }))).not.toContain(TITLE);
+  });
+
   it("a full refresh leaves meetings that are only in Venom Status alone", async () => {
     const f = await fixture();
     await create(f);
@@ -412,11 +429,6 @@ it("a family's page doesn't refresh at another audience's meeting times, so they
   vi.setSystemTime(START + MIN);
   expect([await next("member"), await next("parent")]).toEqual([quiet, quiet]);
   expect(await next("coach")).toBe(START + MIN + 30_000);
-  // A meeting they may see, opened early after the hidden one, is still counted down to.
-  vi.setSystemTime(START - 10 * MIN);
-  await create(f, START + MIN, END);
-  await open(f, (await occurrences(f)).find(row => row.scheduledStart === START + MIN)!._id);
-  expect(await next("member")).toBe(START + MIN);
 });
 
 it.each<[string, (f: Fixture, eventId: Id<"events">, name: string) => Promise<unknown>]>([

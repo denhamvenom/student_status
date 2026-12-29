@@ -762,6 +762,32 @@ describe("assistant event changes while VenomTime has the event open", () => {
     expect(await f.clockRows()).toEqual(before);
   });
 
+  it.each<[string, "events.cancel" | "events.updateDetails", Record<string, unknown>]>([
+    ["canceling", "events.cancel", {}], ["a new name", "events.updateDetails", { name: "Synthetic new name" }], ["a new place", "events.updateDetails", { destination: "Synthetic Lab" }], ["a later end", "events.updateDetails", { endsAt: NOW + 3 * HOUR }],
+  ])("refuses %s while the event is still being connected to a Team Calendar entry, open or not", async (_name, operation, change) => {
+    const refusal = "“Build night” isn't connected to Team Calendar yet, so an assistant can't change it now. A Coach can make this change in Venom Status.";
+    for (const opened of [true, false]) {
+      const f = await fixture();
+      const event = await calendarEvent(f);
+      if (opened) await openInVenomTime(f, event);
+      const asking = await f.newKey({ events: "write" }, "all"), direct = await f.newKey({ events: "write" }, "assistant");
+      const args = { eventId: event.eventId, ...change };
+      // Asked for while the event was connected; at approval it no longer is.
+      const asked = opened ? null : await f.run(asking.token, operation, args);
+      await f.t.run(ctx => ctx.db.patch(event.eventId, { calendarEtag: undefined, calendarSyncState: "pending" }));
+      const before = await f.t.run(ctx => ctx.db.get(event.eventId)), clock = await f.clockRows();
+      for (const [key, dryRun] of [[asking, true], [direct, true], [direct, false]] as const) {
+        const { status, body } = await f.run(key.token, operation, args, dryRun);
+        expect(status).toBe(422);
+        expect(body.error).toMatchObject({ code: "rejected", message: refusal });
+      }
+      await expect(f.t.mutation(internal.assistantKeys.trialWrite, { keyId: direct.keyId, operation, args })).rejects.toThrow("isn't connected to Team Calendar yet");
+      if (asked) expect(await f.coach.mutation(approve, { requestId: asked.body.requestId! })).toEqual({ status: "failed", failureMessage: refusal });
+      expect(await f.t.run(ctx => ctx.db.get(event.eventId))).toEqual(before);
+      expect(await f.clockRows()).toEqual(clock);
+    }
+  });
+
   it.each<[string, CalendarLink]>([["only the event's own entry id", "event"], ["only a claim on the entry", "claim"], ["an entry Venom Status is still recording", "adding"]])("finds the open event through %s", async (_name, link) => {
     const f = await fixture();
     const event = await calendarEvent(f, link);

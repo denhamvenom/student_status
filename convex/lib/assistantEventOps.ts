@@ -8,7 +8,7 @@ import { updateShiftSettingsFor } from "../eventShifts";
 import { recordRequirementFor } from "../participation";
 import { day, dollars, nothingToChange, oneLine, plural, quoted, studentName, studentsOrName, when, type Args } from "./assistantOpKit";
 import type { RegistryPart } from "./assistantOperations";
-import { openSessionForEvent } from "./timeclockReads";
+import { connecting, openSessionForEvent } from "./timeclockReads";
 
 /** Events: New event, event details and cancel, Edit students, shift settings and requirement check-offs. */
 
@@ -22,11 +22,19 @@ async function eventOrThrow(ctx: QueryCtx, eventId: Id<"events">) {
 }
 const eventTitle = (event: Doc<"events">) => `${quoted(event.name)} on ${day(event.startsAt)}`;
 /**
+ * Until Google confirms the Team Calendar entry chosen for an event, the push of a change could reach an entry whose meeting is
+ * running and that VenomTime doesn't know as this event's. So no assistant changes the event until then (in preview and in run).
+ */
+export function requireConnected(event: Doc<"events">) {
+  if (connecting(event)) throw new ConvexError(`${quoted(event.name)} isn't connected to Team Calendar yet, so an assistant can't change it now. A Coach can make this change in Venom Status.`);
+}
+/**
  * An assistant never clocks anyone out or moves when they are. A later end is passed on to the meeting VenomTime has open, and
  * Coaches are told about any other change, so canceling it or changing its time is refused while it is open, on Team Calendar or
  * not (in preview and in run).
  */
 async function requireNotOpenInVenomTime(ctx: QueryCtx, event: Doc<"events">) {
+  requireConnected(event);
   if (await openSessionForEvent(ctx, event)) throw new ConvexError(`${quoted(event.name)} is open in VenomTime now, so an assistant can't cancel it or change its time. A Coach can make this change in Venom Status.`);
 }
 const changesTime = (fields: DetailField[]) => fields.includes("startsAt") || fields.includes("endsAt");
@@ -37,6 +45,7 @@ const changesTime = (fields: DetailField[]) => fields.includes("startsAt") || fi
  * not on Team Calendar has no push, and its earlier changes reached VenomTime when they were saved.
  */
 async function requireNoClockEffect(ctx: QueryCtx, event: Doc<"events">, changed: DetailField[]) {
+  requireConnected(event);
   if (changesTime(changed)) return await requireNotOpenInVenomTime(ctx, event);
   const session = event.calendarChoice ? await openSessionForEvent(ctx, event) : null;
   if (!session) return;

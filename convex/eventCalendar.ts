@@ -1,6 +1,6 @@
 import { scheduleEventArchive } from "./eventArchive";
 import { alignEventOccurrence } from "./timeclock";
-import { calendarEntryTaken } from "./lib/timeclockReads";
+import { calendarEntryTaken, eventOccurrences } from "./lib/timeclockReads";
 import { ConvexError, v } from "convex/values";
 import { action, env, internalMutation, internalQuery, internalAction, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -687,6 +687,8 @@ export const applyObserved = internalMutation({ args: observedArgs, returns: v.u
   const location = args.cancelled || event.onsite ? event.destination : args.location;
   const material = title !== event.name || location !== event.destination || (!args.cancelled && (args.start !== event.startsAt || args.end !== event.endsAt)) || args.cancelled !== (event.cancelled ?? false);
   if (material) await invalidatePermissionCoverage(ctx, event, event.calendarActorId!);
+  // A deleted entry has no etag, and without one the link no longer shows whose meeting it was (timeclockReads.connecting).
+  if (!args.etag) for (const row of await eventOccurrences(ctx, event)) if (row.eventId !== event._id) await ctx.db.patch(row._id, { eventId: event._id });
   await ctx.db.patch(event._id, { name: title, destination: location, startsAt: args.start ?? event.startsAt, endsAt: args.end ?? event.endsAt, ...safeDeadlines(event, args.start ?? event.startsAt), cancelled: args.cancelled, mediaSupportRequested: args.cancelled ? event.mediaSupportRequested : args.description.split(/\r?\n/).some(line => line.trim() === mediaMarker), calendarAllDayStartDate: args.cancelled ? event.calendarAllDayStartDate : args.allDayStartDate, calendarAllDayEndDate: args.cancelled ? event.calendarAllDayEndDate : args.allDayEndDate, calendarRecurring: args.cancelled ? event.calendarRecurring : args.recurring, ...(event.seriesId && material ? { seriesDetached: true } : {}), calendarEtag: args.etag, calendarProviderUpdatedAt: args.providerUpdatedAt ?? event.calendarProviderUpdatedAt, calendarRevision: (event.calendarRevision ?? 0) + 1, calendarSyncError: undefined });
   if (args.end !== undefined && args.end !== event.endsAt) await scheduleEventArchive(ctx, event._id);
   await alignEventOccurrence(ctx, event._id, { from: "google" });

@@ -77,6 +77,8 @@ export const familyAttendance=query({
     if(args.paginationOpts?.maximumRowsRead!==undefined&&(!Number.isSafeInteger(args.paginationOpts.maximumRowsRead)||args.paginationOpts.maximumRowsRead<1))throw new ConvexError("Attendance could not load. Reload the page and try again.");
     const user=await viewer(ctx);requireRole(user,"student","parent","coach");const student=await studentAccess(ctx,user,args.studentId);
     const season=await ctx.db.get(student.seasonId);if(!season)throw new ConvexError("This student's season could not be found. Reload the page, or contact a Coach if it keeps happening.");
+    // Coaches only: a page boundary near a chosen asOf would show a family the start of a meeting it may not see. The app never asks for it.
+    const history=user.role==="coach"&&args.includeHistory!==false;
     const kickoff=kickoffBoundaryForCompetitionYear(season.year);
     const phaseBoundary=kickoff.state==="verified"?{state:"verified" as const,competitionYear:season.year,kickoffDate:kickoff.kickoffDate,kickoffAt:kickoff.kickoffAt,currentPhase:args.asOf<kickoff.kickoffAt?"offseason" as const:"buildSeason" as const}:kickoff;
     const backfill=await ctx.db.query("attendanceReportBackfills").withIndex("by_seasonId",q=>q.eq("seasonId",student.seasonId)).unique();
@@ -87,11 +89,11 @@ export const familyAttendance=query({
     // Keep native endCursor/id/byte budgets; enforce a server row budget even when
     // an adaptive native page grows past its originally requested numItems.
     const paginationOpts=args.paginationOpts??{numItems:10,cursor:null};
-    const stored=args.includeHistory===false?{page:[],isDone:true,continueCursor:""}:await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart",q=>q.eq("seasonId",student.seasonId).lte("scheduledStart",args.asOf)).order("desc").paginate({...paginationOpts,maximumRowsRead:Math.min(paginationOpts.maximumRowsRead??11,11)});
+    const stored=!history?{page:[],isDone:true,continueCursor:""}:await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart",q=>q.eq("seasonId",student.seasonId).lte("scheduledStart",args.asOf)).order("desc").paginate({...paginationOpts,maximumRowsRead:Math.min(paginationOpts.maximumRowsRead??11,11)});
     if(stored.page.length>10)throw new ConvexError("Too many meetings to show at once. Reload the meeting list to see them 10 at a time; none were skipped.");
     const boundaries:number[]=[];
     if(kickoff.state==="verified"&&kickoff.kickoffAt>args.asOf)boundaries.push(kickoff.kickoffAt);
-    if(args.includeHistory!==false){
+    if(history){
       // Opened ahead of their start, so there are few. Only a meeting this viewer may see says when to look again.
       const upcoming=await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart",q=>q.eq("seasonId",student.seasonId).gt("scheduledStart",args.asOf)).take(10);
       let nextSession=null;
@@ -112,8 +114,8 @@ export const familyAttendance=query({
       const math=session.state==="open"?await attendanceEvidence(ctx,session,student._id,args.asOf):fresh?row??{totalMs:0,earlyMs:0,scheduledMs:0,extendedMs:0,longestScheduledMs:0,qualifies:false}:null;
       sessions.push({sessionId:session._id,title:occurrence?.title??"Unavailable event",scheduledStart:session.scheduledStart,state:session.state,totalMs:math?.totalMs??null,scheduledMs:math?.scheduledMs??null,earlyMs:math?.earlyMs??null,extendedMs:math?.extendedMs??null,longestScheduledMs:math?.longestScheduledMs??null,qualifies:math?.qualifies??null,needsReview:session.needsReview,provisional:session.state==="open",reportState:session.state==="open"||fresh?"ready" as const:report?.state==="failed"?"failed" as const:"updating" as const});
     }
-    const meetings=args.includeHistory===false?[]:await ctx.db.query("attendanceMeetings").withIndex("by_seasonId_and_startsAt",q=>q.eq("seasonId",student.seasonId).lte("startsAt",args.asOf)).take(501);
-    const records=args.includeHistory===false?[]:await ctx.db.query("attendanceRecords").withIndex("by_studentId",q=>q.eq("studentId",student._id)).take(501);
+    const meetings=!history?[]:await ctx.db.query("attendanceMeetings").withIndex("by_seasonId_and_startsAt",q=>q.eq("seasonId",student.seasonId).lte("startsAt",args.asOf)).take(501);
+    const records=!history?[]:await ctx.db.query("attendanceRecords").withIndex("by_studentId",q=>q.eq("studentId",student._id)).take(501);
     if(meetings.length>500||records.length>500)throw new ConvexError("Too many older attendance records to total here. Contact a Coach to review this student's attendance.");
     const present=new Set(records.filter(r=>r.present).map(r=>r.meetingId));const held=meetings.filter(m=>!m.cancelled);const tuesdays=held.filter(m=>m.kind==="Tuesday");const attended=tuesdays.filter(m=>present.has(m._id)).length;
     const legacy={tuesdayHeld:tuesdays.length,tuesdayAttended:attended,tuesdayPercent:tuesdays.length?Math.round(100*attended/tuesdays.length):null,thursdayAttended:held.filter(m=>m.kind==="Thursday"&&present.has(m._id)).length,outreachAttended:held.filter(m=>m.kind==="Outreach"&&present.has(m._id)).length};

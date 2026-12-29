@@ -47,7 +47,7 @@ export const addedEntryId = async (eventId: Id<"events">) => `ss${(await tokenHa
  * Someone chose a Team Calendar entry for this event, but Google hasn't confirmed it: the first push that succeeds saves the
  * entry's etag. Until then the claim proves nothing, and the entry and its meeting are Team Calendar's own.
  */
-const connecting = (event: Doc<"events">) => event.calendarChoice === "link" && !event.calendarEtag;
+export const connecting = (event: Doc<"events">) => event.calendarChoice === "link" && !event.calendarEtag;
 
 /** The event that claimed this Team Calendar entry (null while it is still connecting), or undefined when none has. */
 export async function claimingEvent(ctx: QueryCtx, sourceKey: string) {

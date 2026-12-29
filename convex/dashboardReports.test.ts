@@ -107,7 +107,7 @@ describe("role-scoped dashboard reports", () => {
   });
   it("uses corrected uninterrupted scheduled time and keeps legacy separate and evidence minimized", async () => {
     const f = await fixture();
-    const report = await f.parent.query(attendanceRef, { studentId: f.ids.sid, asOf: start + 4 * hour });
+    const report = await f.coach.query(attendanceRef, { studentId: f.ids.sid, asOf: start + 4 * hour });
     expect(report.verified).toMatchObject({ sessionsHeld: 1, sessionsAttended: 1, tuesdayHeld: 1, tuesdayAttended: 1, tuesdayPercent: 100, outreachAttended: 0 });
     expect(report.sessions[0]).toMatchObject({ totalMs: 1.5 * hour, earlyMs: hour / 2, scheduledMs: hour, qualifies: true, provisional: false });
     expect(report.legacy.tuesdayHeld).toBe(0);
@@ -131,8 +131,8 @@ describe("role-scoped dashboard reports", () => {
     for(const id of weekend)await settleSession(f.t,id);
     const weekendReport=await f.parent.query(attendanceRef,{studentId:f.ids.sid,asOf:Date.parse("2026-10-19T00:00:00Z")});
     expect(weekendReport.phases?.buildSeason).toMatchObject({buildWeekdayHeld:1,buildWeekdayAttended:1,buildSaturdayHeld:1,buildSaturdayAttended:1,buildSundayHeld:1});
-    expect(JSON.stringify(report)).not.toContain("PRIVATE CORRECTION REASON");
-    expect(JSON.stringify(report)).not.toContain("SECRET HEALTH");
+    expect(JSON.stringify([report,weekendReport])).not.toContain("PRIVATE CORRECTION REASON");
+    expect(JSON.stringify([report,weekendReport])).not.toContain("SECRET HEALTH");
     await f.t.run(async ctx => {await ctx.db.patch(f.ids.session, { needsReview: true });await invalidateAttendanceSession(ctx,f.ids.session)});
     await settleSession(f.t,f.ids.session);
     expect((await f.student.query(attendanceRef, { studentId: f.ids.sid, asOf: start + 4 * hour })).verified?.sessionsHeld).toBe(2);
@@ -146,7 +146,7 @@ describe("role-scoped dashboard reports", () => {
       await invalidateAttendanceSession(ctx,f.ids.session);
     });
     await settleSession(f.t,f.ids.session);
-    const result = await f.student.query(attendanceRef, { studentId: f.ids.sid, asOf: start + 4 * hour });
+    const result = await f.coach.query(attendanceRef, { studentId: f.ids.sid, asOf: start + 4 * hour });
     expect(result.sessions[0]).toMatchObject({ scheduledMs: hour, longestScheduledMs: hour / 2, qualifies: false });
     expect(result.verified?.sessionsAttended).toBe(0);
     await f.t.run(async ctx => {await ctx.db.patch(f.ids.session, { state: "cancelled", closedAt: start + 3 * hour });await invalidateAttendanceSession(ctx,f.ids.session)});
@@ -182,7 +182,7 @@ describe("role-scoped dashboard reports", () => {
 describe("attendance subscription work",()=>{
   it("skips history for summary callers and measures saved reads",async()=>{
     const f=await fixture();
-    async function measure(includeHistory:boolean){return f.parent.run(async ctx=>{
+    async function measure(includeHistory:boolean){return f.coach.run(async ctx=>{
       const result=await ctx.runQuery(attendanceRef,{studentId:f.ids.sid,asOf:start+4*hour,includeHistory});
       const metrics=await ctx.meta.getTransactionMetrics();
       return {result,documentsRead:metrics.documentsRead.used,bytesRead:metrics.bytesRead.used,databaseQueries:metrics.databaseQueries.used};
@@ -197,15 +197,26 @@ describe("attendance subscription work",()=>{
     console.info("attendance synthetic history",{documentsRead:full.documentsRead,bytesRead:full.bytesRead,databaseQueries:full.databaseQueries});
     console.info("attendance synthetic summary",{documentsRead:summary.documentsRead,bytesRead:summary.bytesRead,databaseQueries:summary.databaseQueries});
   });
+  it("gives Students and Parents no meeting history, whatever they ask for, and Coaches all of it",async()=>{
+    const f=await fixture();
+    const asOf=start+4*hour,one={numItems:1,cursor:null};
+    for(const who of ["student","parent"] as const){
+      const summary=await f[who].query(attendanceRef,{studentId:f.ids.sid,asOf,includeHistory:false});
+      for(const ask of [{},{includeHistory:true},{paginationOpts:one},{includeHistory:true,paginationOpts:one}])expect(await f[who].query(attendanceRef,{studentId:f.ids.sid,asOf,...ask})).toEqual(summary);
+      // Just before a meeting's start, neither a cursor nor a refresh time gives it away.
+      expect(await f[who].query(attendanceRef,{studentId:f.ids.sid,asOf:start-1,paginationOpts:one})).toMatchObject({sessions:[],isDone:true,continueCursor:"",nextRefreshAt:null});
+    }
+    expect((await f.coach.query(attendanceRef,{studentId:f.ids.sid,asOf,paginationOpts:one})).sessions).toHaveLength(1);
+  });
   it("returns the exact future session boundary and preserves live source changes",async()=>{
     const f=await fixture();
-    const before=await f.parent.query(attendanceRef,{studentId:f.ids.sid,asOf:start-1});
+    const before=await f.coach.query(attendanceRef,{studentId:f.ids.sid,asOf:start-1});
     expect(before.sessions).toEqual([]);
     expect(before.nextRefreshAt).toBe(start);
-    const at=await f.parent.query(attendanceRef,{studentId:f.ids.sid,asOf:start});
+    const at=await f.coach.query(attendanceRef,{studentId:f.ids.sid,asOf:start});
     expect(at.sessions).toHaveLength(1);
     await f.t.run(ctx=>ctx.db.patch(f.ids.session,{state:"open",closedAt:undefined}));
-    const open=await f.parent.query(attendanceRef,{studentId:f.ids.sid,asOf:start+2*hour-1});
+    const open=await f.coach.query(attendanceRef,{studentId:f.ids.sid,asOf:start+2*hour-1});
     expect(open.nextRefreshAt).toBe(start+2*hour);
     expect(open.sessions[0].provisional).toBe(true);
   });

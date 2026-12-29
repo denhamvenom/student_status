@@ -702,6 +702,26 @@ describe("assistant repeating meetings: fees, typed places and VenomTime", { tim
     expect(await f.snapshot()).toBe(before);
   });
 
+  it.each([
+    ["events.changeSeries", { fromDate: MONDAYS[2], startTime: "19:00" }],
+    ["events.cancelSeries", { fromDate: MONDAYS[2] }],
+    ["events.changeSeriesEnd", { endDate: MONDAYS[2] }],
+  ] as const)("%s is refused while one of its meetings is still being connected to a Team Calendar entry", async (operation, args) => {
+    const f = await fixture();
+    const row = await f.rowOn(MONDAYS[3]);
+    await f.coach.mutation(api.eventCalendar.connect, { eventId: row._id, calendarChoice: { kind: "link", eventId: "syntheticentry01" } });
+    const token = await f.newKey({ events: "write" }, "assistant");
+    const keyId = (await f.t.run(ctx => ctx.db.query("assistantKeys").first()))!._id;
+    const before = await f.snapshot(), request = { seriesId: f.seriesId, ...args };
+    for (const dryRun of [true, false]) {
+      const { http, body } = await f.runOp(token, operation, request, dryRun);
+      expect(body.error?.message).toBe("“Build night” isn't connected to Team Calendar yet, so an assistant can't change it now. A Coach can make this change in Venom Status.");
+      expect(http).toBe(422);
+    }
+    await expect(f.t.mutation(internal.assistantKeys.trialWrite, { keyId, operation, args: request })).rejects.toThrow("isn't connected to Team Calendar yet");
+    expect(await f.snapshot()).toBe(before);
+  });
+
   /** A Team Calendar series whose meeting of MONDAYS[3] now takes place at `startsAt`, not yet open in VenomTime. */
   const movedMeeting = async (f: Fixture, { startsAt = NOW.getTime() + 6 * 3_600_000, cancelled = false, calendar = true } = {}) => {
     if (calendar) await onTeamCalendar(f);
