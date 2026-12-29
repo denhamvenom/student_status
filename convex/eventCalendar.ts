@@ -1,6 +1,6 @@
 import { scheduleEventArchive } from "./eventArchive";
 import { alignEventOccurrence } from "./timeclock";
-import { eventOccurrences } from "./lib/timeclockReads";
+import { calendarEntryTaken } from "./lib/timeclockReads";
 import { ConvexError, v } from "convex/values";
 import { action, env, internalMutation, internalQuery, internalAction, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -42,7 +42,13 @@ export type DeferredSeriesNotice = typeof deferredNotice.type;
  * already saved and visible in the app, with permission coverage reset by applyObserved.
  */
 export async function notifySeriesRepresentative(ctx: MutationCtx, befores: Doc<"events">[]) {
-  if (befores.length) await notifyEventScheduleChange(ctx, representative(befores));
+  if (!befores.length) return;
+  const told = representative(befores);
+  await notifyEventScheduleChange(ctx, told, await restoredAmong(ctx, befores.filter(before => before !== told)));
+}
+/** The other meetings one notice covers that were canceled before, as saved now: their Parents may have to sign again. */
+async function restoredAmong(ctx: MutationCtx, befores: Doc<"events">[]) {
+  return (await Promise.all(befores.filter(before => before.cancelled).map(before => ctx.db.get(before._id)))).filter(event => event !== null);
 }
 function representative(befores: Doc<"events">[]) {
   const now = Date.now();
@@ -91,7 +97,7 @@ async function noticeGoogleChanges(ctx: MutationCtx, key: string, found: Doc<"ev
     const before = { ...after, destination, startsAt, endsAt, cancelled };
     if (scheduleDiffers(before, after)) { changes.push({ before, after, since }); continue; }
     // A change of the title alone is never told.
-    const studentIds = known.has(eventId) && !after.cancelled ? await resetFormStudentIds(ctx, after, since) : [];
+    const studentIds = known.has(eventId) && !after.cancelled ? await resetFormStudentIds(ctx, after, since, true) : [];
     if (studentIds.length) changes.push({ before, after, since, studentIds });
   }
   const soonAt = (row?.soonAt ?? []).filter(at => at > now - SOON_WINDOW_MS);
@@ -121,14 +127,14 @@ async function noticeGoogleChanges(ctx: MutationCtx, key: string, found: Doc<"ev
     // Looks again to delete the row, once the hour and the 24 hours are over.
     await wakeAt(now + GOOGLE_NOTICE_GAP_MS);
     await wakeAt(now + SOON_WINDOW_MS);
-    return await notifyScheduleAudience(ctx, told.before, told.after);
+    return await notifyScheduleAudience(ctx, told.before, told.after, await restoredAmong(ctx, changes.filter(change => change !== told && !known.has(change.after._id)).map(change => change.before)));
   }
   // Reset forms wait for the next notice when this one is about a schedule.
   await save(differing.length ? changes.filter(change => change.studentIds) : [], outsideNight(now + GOOGLE_NOTICE_GAP_MS), { lastSentAt: now, soonAt });
   await wakeAt(now + GOOGLE_NOTICE_GAP_MS);
   if (!differing.length) return await notifyFormsReset(ctx, changes.map(change => ({ event: change.after, studentIds: change.studentIds ?? [] })));
   const told = first(differing);
-  await notifyScheduleAudience(ctx, told.before, told.after);
+  await notifyScheduleAudience(ctx, told.before, told.after, await restoredAmong(ctx, differing.filter(change => change !== told).map(change => change.before)));
 }
 /** The change a series notice is about (see representative). */
 function first<T extends { before: Doc<"events"> }>(changes: T[]): T {
@@ -355,26 +361,19 @@ export const connect = mutation({
     if (args.calendarChoice.kind === "link" && !validCalendarEventId(args.calendarChoice.eventId)) throw new ConvexError("Choose a Team Calendar event from the list, then try again.");
     const replacing = event.calendarChoice === "link" && event.calendarSyncState === "failed" && !!event.calendarLinkReplaceable && !event.calendarEtag;
     if (event.calendarChoice && !replacing) throw new ConvexError("This event is already connected to Team Calendar. Reload to see it.");
-    const known: Doc<"timeclockOccurrences">[] = [];
     if (replacing) {
-      // The entry was never connected, so unless someone opened its meeting it goes back to being Team Calendar's own.
-      for (const row of (await eventOccurrences(ctx, event)).filter(row => row.source === "calendar")) {
-        if (await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", row._id)).first()) known.push(row);
-        else await ctx.db.patch(row._id, { eventId: undefined });
-      }
       const oldClaim = await ctx.db.query("eventCalendarClaims").withIndex("by_eventId", q => q.eq("eventId", event._id)).unique();
       if (oldClaim) await ctx.db.delete(oldClaim._id);
     }
     if (args.calendarChoice.kind === "link" && (!args.calendarChoice.eventId || args.calendarChoice.eventId.length > 512)) throw new ConvexError("Choose a Calendar entry from the list, then try again.");
     if (args.calendarChoice.kind === "link") {
       const selectedId = args.calendarChoice.eventId;
-      const existing = await ctx.db.query("eventCalendarClaims").withIndex("by_calendarEventId", q => q.eq("calendarEventId", selectedId)).unique();
-      if (existing) throw new ConvexError("This Calendar entry is already connected to another event. Choose a different entry.");
+      if (await calendarEntryTaken(ctx, selectedId, event._id)) throw new ConvexError("This Calendar entry is already connected to another event. Choose a different entry.");
       await ctx.db.insert("eventCalendarClaims", { calendarEventId: args.calendarChoice.eventId, eventId: event._id });
     }
     const revision = (event.calendarRevision ?? 0) + 1;
     await ctx.db.patch(event._id, { calendarChoice: args.calendarChoice.kind, calendarEventId: args.calendarChoice.kind === "link" ? args.calendarChoice.eventId : undefined, calendarSyncState: "pending", calendarSyncError: undefined, calendarLinkReplaceable: undefined, calendarRevision: revision, calendarActorId: actor._id });
-    await alignEventOccurrence(ctx, event._id, { known });
+    await alignEventOccurrence(ctx, event._id);
     await ctx.scheduler.runAfter(0, internal.eventCalendar.push, { eventId: event._id, revision });
     await audit(ctx, actor, "events", event._id, "connectCalendar", null, args.calendarChoice);
     return null;

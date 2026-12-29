@@ -6,7 +6,7 @@ import { resolveAudience } from "./lib/eventAudienceRules";
 import { eventVisibleFor, familySeesMeeting, onEventFor, parentLinkedStudentsOrNull } from "./lib/eventVisibility";
 import { buildDayFromTitle, correctedIntervals, outreachForSession, outreachFromTitle, requiredForSession, requiredFromSchedule } from "./lib/attendanceReports";
 import { kickoffBoundaryForCompetitionYear } from "./lib/seasonCalendar";
-import { chicagoMonthBounds, classifiedTime, MAX_CLOCK_INS_PER_STUDENT, MAX_CORRECTIONS_PER_STUDENT, MAX_SESSIONS_PER_MONTH } from "./lib/timeclock";
+import { chicagoMonthBounds, chicagoMonthBoundsAt, classifiedTime, MAX_CLOCK_INS_PER_STUDENT, MAX_CORRECTIONS_PER_STUDENT, MAX_SESSIONS_PER_MONTH } from "./lib/timeclock";
 import { teamReportAttendanceGate } from "./lib/teamReportAttendance";
 import { eventForOccurrence, startsNotRequired } from "./lib/timeclockReads";
 import { eventKind, eventStatus, intervalMinutes, validMonth, type ReportInterval } from "./lib/attendanceReportView";
@@ -134,7 +134,8 @@ export async function attendanceMonthFor(ctx: QueryCtx, user: AppUser, args: { s
       startsAt,
       endsAt,
       seasonStartsAt: season.startsAt,
-      firstActivityAt: firstSession?.scheduledStart ?? null,
+      // Only the month: it may be the start of a meeting this family can't see.
+      firstActivityAt: firstSession ? chicagoMonthBoundsAt(firstSession.scheduledStart).start : null,
       reportsUpdating: gate.state === "updating" || gate.state === "failed",
       summary: {
         requiredAttended: required.filter(event => event.countsAsAttended).length,

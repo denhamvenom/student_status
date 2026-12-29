@@ -112,14 +112,15 @@ async function markResetTold(ctx: MutationCtx, eventId: Id<"events">, studentIds
 
 /**
  * Students on the event, their Parents and the meeting's Mentors (M1): time or place changed. When the change reset permission coverage, Parents of
- * students whose form must be signed again are sent to Forms instead of the event page.
+ * students whose form must be signed again are sent to Forms instead of the event page; those Parents are returned.
  */
-export async function notifyEventChanged(ctx: MutationCtx, args: { eventId: Id<"events">; coverageReset: boolean }): Promise<void> {
+export async function notifyEventChanged(ctx: MutationCtx, args: { eventId: Id<"events">; coverageReset: boolean }): Promise<Id<"appUsers">[]> {
   const event = await ctx.db.get(args.eventId);
-  if (!event || event.cancelled || ended(event)) return;
+  let toForms: Id<"appUsers">[] = [];
+  if (!event || event.cancelled || ended(event)) return toForms;
   const studentIds = await eventParticipantStudentIds(ctx, event._id);
   const mentors = await meetingMentorIds(ctx, event._id);
-  if (!studentIds.length && !mentors.length) return;
+  if (!studentIds.length && !mentors.length) return toForms;
   const place = event.destination.trim();
   const body = `Now ${when(event.startsAt)}${place ? ` at ${place}` : ""}. Open the event for details.`;
   const title = `Schedule changed: ${event.name}`;
@@ -128,13 +129,14 @@ export async function notifyEventChanged(ctx: MutationCtx, args: { eventId: Id<"
   const taken = new Set<Id<"appUsers">>();
   if (args.coverageReset && event.permissionRequired) {
     const reset = await resetFormStudentIds(ctx, event);
-    const parents = claim(await parentUserIdsForStudents(ctx, reset), taken);
+    toForms = claim(await parentUserIdsForStudents(ctx, reset), taken);
     await markResetTold(ctx, event._id, reset);
-    if (parents.length) await notifyUsers(ctx, { ...base, userIds: parents, url: "/forms", body: `Now ${when(event.startsAt)}${place ? ` at ${place}` : ""}. A permission form needs a new signature.` });
+    if (toForms.length) await notifyUsers(ctx, { ...base, userIds: toForms, url: "/forms", body: `Now ${when(event.startsAt)}${place ? ` at ${place}` : ""}. A permission form needs a new signature.` });
   }
   const { students, parents } = await studentsAndParents(ctx, studentIds);
   const rest = claim([...students, ...parents, ...mentors], taken);
   if (rest.length) await notifyUsers(ctx, { ...base, userIds: rest, url: eventUrl(event._id), body });
+  return toForms;
 }
 
 /**
@@ -142,27 +144,36 @@ export async function notifyEventChanged(ctx: MutationCtx, args: { eventId: Id<"
  * was before the write; this reads the saved event and sends a cancellation or a change notice when one is due.
  * Every one of those paths resets permission coverage for any time or place change (eventCalendar.invalidatePermissionCoverage),
  * so a change notice always tells Parents with a reset form to sign again.
+ * `restored`: see notifyScheduleAudience.
  */
-export async function notifyEventScheduleChange(ctx: MutationCtx, before: Event): Promise<void> {
+export async function notifyEventScheduleChange(ctx: MutationCtx, before: Event, restored: Event[] = []): Promise<void> {
   const after = await ctx.db.get(before._id);
   if (!after) return;
   // Volunteer jobs first: time slots move with the event (whatever its state), and volunteers are told of a time or place change.
   await volunteerEventChanged(ctx, before, after);
-  await notifyScheduleAudience(ctx, before, after);
+  await notifyScheduleAudience(ctx, before, after, restored);
 }
 
-/** The notice part of notifyEventScheduleChange. eventCalendar.noticeGoogleChanges calls it alone, because it may hold the notice. */
-export async function notifyScheduleAudience(ctx: MutationCtx, before: Event, after: Event): Promise<void> {
-  if (after.cancelled && !before.cancelled) return notifyEventCancelled(ctx, { eventId: after._id, urgent: await scheduleChangeIsUrgent(ctx) });
-  if (after.cancelled) return;
-  if (before.cancelled) {
+/**
+ * The notice part of notifyEventScheduleChange. eventCalendar.noticeGoogleChanges calls it alone, because it may hold the notice.
+ * `restored`: other meetings of the series this one notice covers that are back on. Their Parents still hear about their forms.
+ */
+export async function notifyScheduleAudience(ctx: MutationCtx, before: Event, after: Event, restored: Event[] = []): Promise<void> {
+  const toForms = await notifySchedule(ctx, before, after);
+  // A cancellation reset the forms; its notice didn't say so, because a canceled event needs none.
+  const resets = [];
+  for (const event of [...(before.cancelled ? [after] : []), ...restored]) if (!event.cancelled && !ended(event)) resets.push({ event, studentIds: await resetFormStudentIds(ctx, event, 0, true) });
+  if (resets.length) await notifyFormsReset(ctx, resets, toForms);
+}
+
+/** Returns the Parents its notice already sent to Forms. */
+async function notifySchedule(ctx: MutationCtx, before: Event, after: Event): Promise<Id<"appUsers">[]> {
+  if (after.cancelled && !before.cancelled) await notifyEventCancelled(ctx, { eventId: after._id, urgent: await scheduleChangeIsUrgent(ctx) });
+  else if (!after.cancelled && before.cancelled) {
     await notifyEventVolunteersRestored(ctx, after);
     await notifyEventRestored(ctx, { eventId: after._id });
-    // The cancellation reset the forms; its notice doesn't say so, because a canceled event needs none.
-    if (!ended(after)) await notifyFormsReset(ctx, [{ event: after, studentIds: await resetFormStudentIds(ctx, after, 0, true) }]);
-    return;
-  }
-  if (after.startsAt !== before.startsAt || after.endsAt !== before.endsAt || after.destination !== before.destination) await notifyEventChanged(ctx, { eventId: after._id, coverageReset: true });
+  } else if (!after.cancelled && (after.startsAt !== before.startsAt || after.endsAt !== before.endsAt || after.destination !== before.destination)) return await notifyEventChanged(ctx, { eventId: after._id, coverageReset: true });
+  return [];
 }
 
 // ---------- Forms ----------
@@ -179,9 +190,9 @@ export async function notifyPermissionNeedsAttention(ctx: MutationCtx, args: { s
   await notifyUsers(ctx, { userIds, category: "forms", url: "/forms", dedupeKey: `permission:${args.dedupeKey}`, title: "Permission form needs attention", body: PERMISSION_TEXT[args.reason] });
 }
 
-/** Parents of these students, one notice each: a Team Calendar change that was undone before anyone was told, or a cancellation since restored, had reset their forms. Urgent, as a change notice is. */
-export async function notifyFormsReset(ctx: MutationCtx, resets: { event: Event; studentIds: Id<"students">[] }[]): Promise<void> {
-  const userIds = await parentUserIdsForStudents(ctx, [...new Set(resets.flatMap(reset => reset.studentIds))]);
+/** Parents of these students, one notice each: a Team Calendar change that was undone before anyone was told, or a cancellation since restored, had reset their forms. Urgent, as a change notice is. `toForms`: Parents just sent to Forms by another notice. */
+export async function notifyFormsReset(ctx: MutationCtx, resets: { event: Event; studentIds: Id<"students">[] }[], toForms: Id<"appUsers">[] = []): Promise<void> {
+  const userIds = (await parentUserIdsForStudents(ctx, [...new Set(resets.flatMap(reset => reset.studentIds))])).filter(id => !toForms.includes(id));
   for (const { event, studentIds } of resets) await markResetTold(ctx, event._id, studentIds);
   if (userIds.length) await notifyUsers(ctx, { userIds, category: "forms", urgent: true, url: "/forms", title: "Permission form needs attention", body: PERMISSION_TEXT.newSignature });
 }

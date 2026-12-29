@@ -106,8 +106,12 @@ describe("synthetic versioned permission workflow", () => {
   it("requires a fresh signature after an explicit request and rejects stale or hidden review scope", async () => {
     const f = await fixture(); const a = await sign(f, [f.ids.events[0]]); await review(f, a.submissionId);
     const view = await f.coach.query(api.permissions.workspace, {studentId: f.ids.student}); const row = view.coverage.find(row => row.eventId === f.ids.events[0])!;
+    const coverage = () => f.t.run(async ctx => (await ctx.db.query("permissionCoverage").take(20)).find(item => item.eventId === row.eventId)!);
+    await f.t.run(async ctx => {await ctx.db.patch((await ctx.db.query("permissionCoverage").take(20)).find(item => item.eventId === row.eventId)!._id, {resetNoticeDue: true})});
     await f.coach.mutation(api.permissions.requestNewSignature, {studentId: f.ids.student, eventIds: [f.ids.events[0]], expectedCoverage: [{eventId: row.eventId, revision: row.revision}], reason: "New wording needed"});
     expect(await accepted(f)).toBe(false);
+    // Parents are told now, so a later restored event doesn't ask them again.
+    expect((await coverage()).resetNoticeDue).toBeUndefined();
     await expect(review(f, a.submissionId)).rejects.toThrow("no longer covers an event that can be reviewed");
     const b = await sign(f, [f.ids.events[0]]); await review(f, b.submissionId); expect(await accepted(f)).toBe(true);
     const c = await sign(f); const receipt = await f.coach.query(api.permissions.receipt, {submissionId: c.submissionId});

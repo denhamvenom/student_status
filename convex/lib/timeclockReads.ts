@@ -44,10 +44,32 @@ export async function clockedInNow(ctx: QueryCtx, seasonId: Id<"seasons">, now: 
 export const addedEntryId = async (eventId: Id<"events">) => `ss${(await tokenHash(eventId)).slice(0, 40)}`;
 
 /**
+ * Someone chose a Team Calendar entry for this event, but Google hasn't confirmed it: the first push that succeeds saves the
+ * entry's etag. Until then the claim proves nothing, and the entry and its meeting are Team Calendar's own.
+ */
+const connecting = (event: Doc<"events">) => event.calendarChoice === "link" && !event.calendarEtag;
+
+/** The event that claimed this Team Calendar entry (null while it is still connecting), or undefined when none has. */
+export async function claimingEvent(ctx: QueryCtx, sourceKey: string) {
+  const claim = await ctx.db.query("eventCalendarClaims").withIndex("by_calendarEventId", q => q.eq("calendarEventId", sourceKey)).unique();
+  if (!claim) return undefined;
+  const event = await ctx.db.get(claim.eventId);
+  return event && !connecting(event) ? event : null;
+}
+
+/** Whether an event other than `eventId` has this Team Calendar entry: it claimed the entry, or the entry's VenomTime row is its. */
+export async function calendarEntryTaken(ctx: QueryCtx, sourceKey: string, eventId: Id<"events">) {
+  if (await ctx.db.query("eventCalendarClaims").withIndex("by_calendarEventId", q => q.eq("calendarEventId", sourceKey)).unique()) return true;
+  const row = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "calendar").eq("sourceKey", sourceKey)).unique();
+  return row?.eventId !== undefined && row.eventId !== eventId;
+}
+
+/**
  * The event's Team Calendar entries: the one on the event, any it has claimed, or, for an event Venom Status is still adding to
- * Team Calendar, the id the push gives it, in case the entry exists there before the event has recorded it.
+ * Team Calendar, the id the push gives it, in case the entry exists there before the event has recorded it. None while connecting.
  */
 export async function eventCalendarIds(ctx: QueryCtx, event: Doc<"events">) {
+  if (connecting(event)) return new Set<string>();
   const entries = new Set<string>(event.calendarEventId ? [event.calendarEventId] : []);
   for (const claim of await ctx.db.query("eventCalendarClaims").withIndex("by_eventId", q => q.eq("eventId", event._id)).take(5)) entries.add(claim.calendarEventId);
   if (event.calendarChoice === "create" && !event.calendarEventId) entries.add(await addedEntryId(event._id));
@@ -66,9 +88,8 @@ export async function eventOccurrences(ctx: QueryCtx, event: Doc<"events">, entr
 
 /** The event a VenomTime row belongs to, or null (the look-up the other way). */
 export async function eventForOccurrence(ctx: QueryCtx, occurrence: Doc<"timeclockOccurrences">) {
-  const claim = occurrence.source === "calendar" ? await ctx.db.query("eventCalendarClaims").withIndex("by_calendarEventId", q => q.eq("calendarEventId", occurrence.sourceKey)).unique() : null;
-  const eventId = claim?.eventId ?? occurrence.eventId;
-  return eventId ? await ctx.db.get(eventId) : null;
+  const claimed = occurrence.source === "calendar" ? await claimingEvent(ctx, occurrence.sourceKey) : null;
+  return claimed ?? (occurrence.eventId ? await ctx.db.get(occurrence.eventId) : null);
 }
 
 /** A meeting made in Venom Status that is neither on Team Calendar nor being added there starts as Not required, whatever the weekday. */

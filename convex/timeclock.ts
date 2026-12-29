@@ -6,9 +6,9 @@ import { activeSeason, audit, requireRole, timeclockOperator, viewer, type AppUs
 import { addDaysToDateKey, assertIdempotencyKey, assertNoOverlap, assertProfileId, chicagoDateKey, chicagoDayBounds, chicagoMonthBoundsAt, classifiedTime, HALF_HOUR_MS, HOUR_MS, MAX_ALL_DAY_SPAN_DAYS, MAX_CARRY_IN_MS, MAX_CLOCK_INS_PER_STUDENT, MAX_CORRECTIONS_PER_STUDENT, MAX_EVENT_MS, MAX_EXTENSION_MS, MAX_GROUP_SIZE, MAX_SESSIONS_FOR_UNSCHEDULED, MAX_SESSIONS_PER_MONTH, MAX_UNSCHEDULED_PER_DAY } from "./lib/timeclock";
 import { verifyTimeclockPin } from "./lib/timeclockPin";
 import { requireTimeclockSeasonWritable, timeclockTransitionLocked } from "./lib/timeclockTransition";
-import { invalidateAttendanceSession, invalidateAttendanceSessionAfterTap } from "./lib/attendanceReports";
+import { invalidateAttendanceSession, invalidateAttendanceSessionAfterTap, outreachFromTitle } from "./lib/attendanceReports";
 import { effectiveIntervals } from "./lib/effectiveIntervals";
-import { addedEntryId, eventCalendarIds, eventForOccurrence, eventOccurrences, startsNotRequired } from "./lib/timeclockReads";
+import { addedEntryId, claimingEvent, eventCalendarIds, eventForOccurrence, eventOccurrences, startsNotRequired } from "./lib/timeclockReads";
 import { notifyMeetingStillRunning } from "./lib/notificationTriggers";
 
 const occurrenceId = v.id("timeclockOccurrences");
@@ -187,6 +187,8 @@ async function changeOccurrence(ctx: MutationCtx, existing: Doc<"timeclockOccurr
   const revision = existing.revision + (changed ? 1 : 0);
   await ctx.db.patch(existing._id, { ...next, ...stamp, revision });
   if (changed) await ctx.db.insert("timeclockScheduleRevisions", { occurrenceId: existing._id, sessionId: session?._id, revision, observedAt: stamp.observedAt, previousStart: existing.scheduledStart, previousEnd: existing.scheduledEnd, newStart: next.scheduledStart, newEnd: next.scheduledEnd, cause: next.cancelled ? "cancellation" : "calendar" });
+  // A Coach's Required mark stands when a rename alone would make the meeting Outreach, which is never Required.
+  if (session?.requiredOverride && session.outreachOverride === undefined && !outreachFromTitle(existing.title) && outreachFromTitle(next.title)) await ctx.db.patch(session._id, { outreachOverride: false });
   const running = changed && session?.state === "open" && now < session.effectiveEnd ? session : null;
   const { scheduledStart: start, scheduledEnd: end } = next;
   if (running && !next.cancelled && !next.allDay && start !== undefined && end !== undefined && followsLaterEnd(running, start, end, now)) {
@@ -212,11 +214,8 @@ async function changeOccurrence(ctx: MutationCtx, existing: Doc<"timeclockOccurr
  * adding there under this id (see eventCalendarIds). An id can't be turned back into its event, so the few still being added are compared.
  */
 async function calendarEntryOwner(ctx: MutationCtx, sourceKey: string, seasonId: Id<"seasons">) {
-  const claim = await ctx.db.query("eventCalendarClaims").withIndex("by_calendarEventId", q => q.eq("calendarEventId", sourceKey)).unique();
-  if (claim) {
-    const event = await ctx.db.get(claim.eventId);
-    return event?.seasonId === seasonId ? event : null;
-  }
+  const claimed = await claimingEvent(ctx, sourceKey);
+  if (claimed !== undefined) return claimed?.seasonId === seasonId ? claimed : null;
   if (!/^ss[0-9a-f]{40}$/.test(sourceKey)) return null;
   for (const state of ["pending", "failed", "conflict"] as const) {
     const events = await ctx.db.query("events").withIndex("by_seasonId_and_calendarSyncState_and_archived_and_startsAt", q => q.eq("seasonId", seasonId).eq("calendarSyncState", state).eq("archived", false)).take(100);
@@ -347,8 +346,6 @@ export async function alignEventOccurrence(ctx: MutationCtx, eventId: Id<"events
     if (!cancelled && listed && event.endsAt > now) await ctx.db.insert("timeclockOccurrences", { seasonId: event.seasonId, source: "app", sourceKey: eventId, eventId, title: event.name.trim(), allDay: false, scheduledStart: event.startsAt, scheduledEnd: event.endsAt, cancelled: false, observedAt: now, revision: 1, needsReview: false });
     return;
   }
-  // Until the connection to an existing entry is made, the entry's details are not the event's.
-  const connecting = event.calendarChoice === "link" && !event.calendarEtag;
   for (const row of kept) {
     const own = row.source === "app";
     if (repair && !own) continue;
@@ -356,7 +353,7 @@ export async function alignEventOccurrence(ctx: MutationCtx, eventId: Id<"events
     if (session && (repair || session.state !== "open")) continue;
     const off = cancelled || (own && !session && !listed);
     if (off ? row.cancelled : !row.cancelled && detailsMatch(row, event)) continue;
-    if (!off && (row.allDay || (!own && (connecting || allDay)))) continue;
+    if (!off && (row.allDay || (!own && allDay))) continue;
     // providerUpdatedAt: what was saved here wins over any older Google version (someone's earlier edit there, or a push that
     // failed), which a refresh would otherwise bring back. A later Google edit still applies.
     await changeOccurrence(ctx, row, off ? { title: row.title, allDay: row.allDay, scheduledStart: row.scheduledStart, scheduledEnd: row.scheduledEnd, allDayStartDate: row.allDayStartDate, allDayEndDate: row.allDayEndDate, cancelled: true }

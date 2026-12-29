@@ -183,6 +183,9 @@ describe("a meeting Team Calendar learns of", () => {
     const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
     if (joined === "a Coach connects them") {
       await f.coach.mutation(api.eventCalendar.connect, { eventId, calendarChoice: { kind: "link", eventId: ENTRY } });
+      // Two rows until Team Calendar has confirmed the connection.
+      expect(await occurrences(f)).toHaveLength(2);
+      await added(f, eventId, ENTRY);
       expect(await occurrences(f)).toHaveLength(opened === "both were" ? 2 : 1);
     } else await linked(f, eventId);
     await google(f);
@@ -199,6 +202,61 @@ describe("a meeting Team Calendar learns of", () => {
       expect(warned).not.toHaveBeenCalled();
     }
     warned.mockRestore();
+  });
+
+  it("a connection Team Calendar never confirmed leaves the entry's own running meeting alone, whatever happens to the event", async () => {
+    const f = await fixture();
+    const entryRow = await google(f, ENTRY, { title: "Synthetic other meeting", start: START + 10 * MIN });
+    const sessionId = await open(f, entryRow);
+    await clockIn(f, sessionId);
+    const state = () => f.t.run(async ctx => ({ row: (await ctx.db.get(entryRow))!, session: await ctx.db.get(sessionId), visits: await ctx.db.query("timeclockIntervals").take(5) }));
+    const before = await state();
+    const connect = (eventId: Id<"events">, calendarChoice: { kind: "create" } | { kind: "link"; eventId: string }) => f.coach.mutation(api.eventCalendar.connect, { eventId, calendarChoice });
+    const refused = (eventId: Id<"events">, revision: number) => f.t.mutation(internal.eventCalendar.finishPush, { eventId, revision, error: "Synthetic refusal", replaceable: true });
+
+    const eventId = await create(f, START, END, { audienceKind: "mentorsOnly" });
+    const own = (await occurrences(f)).find(row => row.eventId === eventId)!;
+    await connect(eventId, { kind: "link", eventId: ENTRY });
+    // A refresh meanwhile, and the family's own attendance, still treat the entry as Team Calendar's.
+    await google(f, ENTRY, { title: "Synthetic other meeting", start: START + 10 * MIN });
+    expect(await state()).toEqual(before);
+    expect((await f.member.query(api.attendanceReport.month, { year: 2026, month: 11, studentId: f.ids.student })).events).toMatchObject([{ title: "Synthetic other meeting" }]);
+    await refused(eventId, 1);
+    await connect(eventId, { kind: "link", eventId: "syntheticthird01" });
+    await refused(eventId, 2);
+    await connect(eventId, { kind: "create" });
+    expect(await state()).toEqual(before);
+    expect((await occurrences(f)).filter(row => row.eventId === eventId)).toEqual([expect.objectContaining({ _id: own._id, source: "app", title: TITLE, cancelled: false })]);
+
+    // Canceled while it is still being connected: only the event's own row is.
+    const second = await create(f);
+    await connect(second, { kind: "link", eventId: ENTRY });
+    await update(f, second, { cancelled: true });
+    expect(await state()).toEqual(before);
+    expect((await occurrences(f)).filter(row => row.eventId === second)).toEqual([expect.objectContaining({ source: "app", cancelled: true })]);
+    expect(await stillRunning(f)).toEqual([]);
+  });
+
+  it("opened from an entry whose connection is not confirmed, a meeting takes nothing from the event", async () => {
+    const f = await fixture();
+    const entryRow = await google(f);
+    const eventId = await create(f);
+    await f.t.run(ctx => ctx.db.patch(eventId, { isOutreach: true }));
+    await f.coach.mutation(api.eventCalendar.connect, { eventId, calendarChoice: { kind: "link", eventId: ENTRY } });
+    const opened = await session(f, await open(f, entryRow));
+    expect([opened.outreachOverride, opened.requiredOverride]).toEqual([undefined, undefined]);
+  });
+
+  it("an entry that is another event's meeting can't be connected, even before that event has recorded it", async () => {
+    const f = await fixture();
+    const first = await create(f);
+    const entry = await adding(f, first);
+    await google(f, entry);
+    const before = await only(f);
+    const second = await create(f, START + DAY, END + DAY);
+    await expect(f.coach.mutation(api.eventCalendar.connect, { eventId: second, calendarChoice: { kind: "link", eventId: entry } })).rejects.toThrow("already connected to another event");
+    await expect(f.coach.mutation(api.admin.createEvent, { name: "Synthetic copy", ...template, startsAt: START, endsAt: END, signupMode: "open", requirements: [], audienceKind: "everyone", calendarChoice: { kind: "link", eventId: entry } })).rejects.toThrow("already connected to another event");
+    expect((await occurrences(f)).find(row => row._id === before._id)).toEqual(before);
   });
 
   it.each([["not opened yet", false], ["already running", true]])("is Venom Status's own again when a repeating meeting loses its Team Calendar entry and goes on: %s", async (_name, running) => {
@@ -340,6 +398,43 @@ describe("who sees a meeting in attendance", () => {
     await update(f, await create(f), { cancelled: true });
     expect([await titles(f, "member"), await titles(f, "parent")]).toEqual([[], []]);
   });
+});
+
+it("a family's page doesn't refresh at another audience's meeting times, so they stay unknown", async () => {
+  const f = await fixture();
+  vi.setSystemTime(START - 10 * MIN);
+  await create(f, START, END, { audienceKind: "mentorsOnly" });
+  await open(f, (await only(f))._id);
+  const next = async (who: "member" | "parent" | "coach") => (await f[who].query(api.dashboardReports.familyAttendance, { studentId: f.ids.student, asOf: Date.now() })).nextRefreshAt;
+  const quiet = await next("member");
+  expect(quiet).toBeGreaterThan(END);
+  expect(await next("coach")).toBe(START);
+  vi.setSystemTime(START + MIN);
+  expect([await next("member"), await next("parent")]).toEqual([quiet, quiet]);
+  expect(await next("coach")).toBe(START + MIN + 30_000);
+  // A meeting they may see, opened early after the hidden one, is still counted down to.
+  vi.setSystemTime(START - 10 * MIN);
+  await create(f, START + MIN, END);
+  await open(f, (await occurrences(f)).find(row => row.scheduledStart === START + MIN)!._id);
+  expect(await next("member")).toBe(START + MIN);
+});
+
+it.each<[string, (f: Fixture, eventId: Id<"events">, name: string) => Promise<unknown>]>([
+  ["in Venom Status", (f, eventId, name) => update(f, eventId, { name })],
+  ["on Team Calendar", async (f, eventId, title) => { await linked(f, eventId); await google(f, ENTRY, { title }); }],
+])("a meeting a Coach marked Required stays Required when it is renamed to an outreach name %s", async (_where, rename) => {
+  const f = await fixture();
+  const eventId = await create(f);
+  const sessionId = await open(f, (await only(f))._id);
+  await f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds: [sessionId], required: true });
+  await rename(f, eventId, "Synthetic outreach planning");
+  const row = async () => (await f.coach.query(api.attendanceOperations.sessions, { paginationOpts: { numItems: 5, cursor: null } })).page[0];
+  expect(await row()).toMatchObject({ title: "Synthetic outreach planning", required: true, outreach: false });
+  // Without a Coach's mark the name still decides.
+  const other = await create(f, START + MIN, END);
+  await open(f, (await occurrences(f)).find(item => item.eventId === other)!._id);
+  await update(f, other, { name: "Synthetic outreach fair" });
+  expect(await row()).toMatchObject({ title: "Synthetic outreach fair", required: false, outreach: true });
 });
 
 it("meetings from Venom Status don't use up the day's tablet-made events", async () => {

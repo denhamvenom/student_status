@@ -532,6 +532,52 @@ describe("assistant attendance.setRequired", () => {
 });
 
 const OPEN_IN_VENOMTIME = "“Build night” is open in VenomTime now, so an assistant can't cancel it or change its time. A Coach can make this change in Venom Status.";
+describe("a key with Attendance but without Events", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] }); vi.setSystemTime(NOW); });
+
+  it("learns nothing about events that are only in Venom Status, except that a meeting was opened", async () => {
+    const f = await fixture();
+    const [ann] = f.ids.students;
+    await f.t.run(ctx => ctx.db.insert("attendanceReportBackfills", { seasonId: f.ids.season, state: "complete", cursor: null, processed: 0, updatedAt: 1 }));
+    const create = (name: string, startsAt: number) => f.coach.mutation(api.admin.createEvent, { name, type: "Team", startsAt, endsAt: NOW + 2 * HOUR, destination: "Synthetic Shop", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, requirements: [], audienceKind: "everyone" });
+    const heldId = await create("Private outreach plan", NOW - HOUR);
+    await create("Private surprise party", NOW + HOUR);
+    const [row] = await f.t.run(ctx => ctx.db.query("timeclockOccurrences").withIndex("by_eventId", q => q.eq("eventId", heldId)).take(2));
+    await openInVenomTime(f, { eventId: heldId, occurrenceId: row._id, entry: "" });
+    const held = (await f.clockRows()).sessions[0]._id;
+    const listed = await f.session("Build night", NOW - 2 * HOUR, NOW + HOUR);
+
+    const answers = async (scopes: Partial<AssistantScopes>) => {
+      const { token } = await f.newKey({ attendance: "write", ...scopes }, "all");
+      const direct = await f.newKey({ attendance: "write", ...scopes }, "assistant");
+      const mark = { sessionIds: [held, listed], required: false };
+      return {
+        today: await f.read<{ items: { title: string }[] }>(token, "timeclock.today"), clockedIn: await f.read(token, "timeclock.clockedIn"), events: await f.read<{ items: { title: string }[] }>(token, "timeclock.events"),
+        event: await f.read<{ event: { title: string } }>(token, "timeclock.event", { sessionId: held }), month: await f.read<{ events: { title: string }[] }>(token, "attendance.month", { studentId: ann, year: 2026, month: 11 }),
+        preview: (await f.run(token, "attendance.setRequired", mark, true)).body, asked: (await f.run(token, "attendance.setRequired", mark)).body,
+        refused: (await f.run(direct.token, "attendance.setRequired", { sessionIds: [held], required: true })).body,
+        cards: await f.requests(),
+      };
+    };
+    const without = await answers({});
+    expect(JSON.stringify(without)).not.toContain("Private");
+    expect(without.today.items.map(item => item.title).sort()).toEqual(["Build night", "Team meeting"]);
+    expect(without.events.items.map(item => item.title).sort()).toEqual(["Build night", "Team meeting"]);
+    expect(without.month.events.map(item => item.title).sort()).toEqual(["Build night", "Team meeting"]);
+    expect(without.event.event.title).toBe("Team meeting");
+    expect(without.preview.previewLines?.join()).toContain("Team meeting");
+    expect(without.asked.status).toBe("pending");
+    expect(without.refused.error?.message).toContain("“Team meeting” is an Outreach meeting");
+    // The approval still goes through.
+    expect(await f.coach.mutation(approve, { requestId: without.asked.requestId! })).toMatchObject({ status: "approved" });
+
+    const withEvents = await answers({ events: "read" });
+    expect(withEvents.today.items.map(item => item.title).sort()).toEqual(["Build night", "Private outreach plan", "Private surprise party"]);
+    expect(withEvents.month.events.map(item => item.title).sort()).toEqual(["Build night", "Private outreach plan", "Private surprise party"]);
+    expect(withEvents.event.event.title).toBe("Private outreach plan");
+  });
+});
+
 const UNSENT_CHANGE = "“Build night” is open in VenomTime now, and an earlier change to it hasn't reached Team Calendar yet, so an assistant can't change it now. A Coach can make this change in Venom Status.";
 /** How an event is tied to its Team Calendar entry. "adding": Venom Status is still adding it and has not recorded the entry. */
 type CalendarLink = "both" | "event" | "claim" | "adding";

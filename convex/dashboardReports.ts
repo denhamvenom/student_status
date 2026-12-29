@@ -92,16 +92,19 @@ export const familyAttendance=query({
     const boundaries:number[]=[];
     if(kickoff.state==="verified"&&kickoff.kickoffAt>args.asOf)boundaries.push(kickoff.kickoffAt);
     if(args.includeHistory!==false){
-      const nextSession=await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart",q=>q.eq("seasonId",student.seasonId).gt("scheduledStart",args.asOf)).first();
+      // Opened ahead of their start, so there are few. Only a meeting this viewer may see says when to look again.
+      const upcoming=await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart",q=>q.eq("seasonId",student.seasonId).gt("scheduledStart",args.asOf)).take(10);
+      let nextSession=null;
+      for(const session of upcoming)if(await familySeesMeeting(ctx,user,student,session,await ctx.db.get(session.occurrenceId))){nextSession=session;break}
       const nextMeeting=await ctx.db.query("attendanceMeetings").withIndex("by_seasonId_and_startsAt",q=>q.eq("seasonId",student.seasonId).gt("startsAt",args.asOf)).first();
       if(nextSession)boundaries.push(nextSession.scheduledStart);
       if(nextMeeting)boundaries.push(nextMeeting.startsAt);
     }
     const sessions=[];let pageStale=false;
     for(const session of stored.page){
-      if(session.state==="open"&&session.effectiveEnd>args.asOf)boundaries.push(Math.min(args.asOf+30000,session.effectiveEnd),...[session.scheduledEnd].filter(at=>at>args.asOf));
       const occurrence=await ctx.db.get(session.occurrenceId);
       if(!await familySeesMeeting(ctx,user,student,session,occurrence))continue;
+      if(session.state==="open"&&session.effectiveEnd>args.asOf)boundaries.push(Math.min(args.asOf+30000,session.effectiveEnd),...[session.scheduledEnd].filter(at=>at>args.asOf));
       const report=await ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId",q=>q.eq("sessionId",session._id)).unique();
       const row=await ctx.db.query("timeclockAttendanceSummaries").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",session._id).eq("studentId",student._id)).unique();
       const fresh=report?.state==="ready"&&report.occurrenceTitle===occurrence?.title&&report.outreach===outreachForSession(session,occurrence?.title??"")&&report.buildDay===buildDayFromTitle(occurrence?.title??"",session.scheduledStart)&&report.sessionRevision===session.revision&&report.sessionState===session.state&&report.needsReview===session.needsReview&&(!row||row.sessionRevision===session.revision&&row.reportGeneration===report.reportGeneration&&row.outreach===report.outreach&&row.occurrenceTitle===report.occurrenceTitle&&row.buildDay===report.buildDay);
