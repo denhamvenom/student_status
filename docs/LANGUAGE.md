@@ -125,7 +125,7 @@ Still to change (needs a backend sync): strings returned from `convex/` that say
 
 ### VenomTime calendar lines (December 28)
 
-In source, not yet released. Strings are on the VenomTime screen (`apps/timeclock/src/main.tsx`). The skipped-entry banner is not the delayed-updates warning: everything else is up to date.
+Released December 28, 2026. Strings are on the VenomTime screen (`apps/timeclock/src/main.tsx`). The skipped-entry banner is not the delayed-updates warning: everything else is up to date.
 
 | Place | Words | Avoid |
 |---|---|---|

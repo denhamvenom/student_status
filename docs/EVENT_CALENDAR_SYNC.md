@@ -58,7 +58,7 @@ Owner decisions: app-created one-time Team meetings go on Team Calendar by defau
 
 ## Refresh and running meetings — December 28, 2026
 
-In source, not yet released. Owner decisions: [DECISIONS.md](DECISIONS.md#team-calendar-and-running-meetings-december-28-2026).
+Released December 28, 2026 ([record](releases/RELEASE_2026-12-28_RUNNING_MEETINGS.md)). Owner decisions: [DECISIONS.md](DECISIONS.md#team-calendar-and-running-meetings-december-28-2026).
 
 - **Cadence:** `convex/crons.ts` runs `calendar.refresh` every 15 minutes, all day, at minutes 10, 25, 40 and 55, so an end moved later still arrives before a meeting that ends on the quarter hour closes. It asks Google only for what changed. Manual Refresh stays. This replaces the 6 AM and 3 PM Central schedule of October 21, 2026.
 - **Freshness:** the warning shows after an hour without a successful refresh, or when the last refresh failed (`CALENDAR_STALE_MS` in `convex/lib/calendarSchedule.ts`).
@@ -67,7 +67,7 @@ In source, not yet released. Owner decisions: [DECISIONS.md](DECISIONS.md#team-c
 
 ### Notices for changes found on Google
 
-Lead decision, in source, not yet released. Code: `noticeGoogleChanges` in `convex/eventCalendar.ts`. It covers changes to a linked event's time, place or cancellation found by `calendar.refresh` (scheduled or manual) or a single-entry read (`reconcileOne`).
+Lead decision, released December 28, 2026. Code: `noticeGoogleChanges` in `convex/eventCalendar.ts`. It covers changes to a linked event's time, place or cancellation found by `calendar.refresh` (scheduled or manual) or a single-entry read (`reconcileOne`).
 
 - **One key** is the series, or the event when it has none. A series notice names one of its meetings, as before.
 - **Sent at once:** the first change for a key, or one found 60 minutes or more after its last notice, outside 10 PM to 6 AM Central.
