@@ -70,12 +70,12 @@ Google production: project `denham-venom-production` (development uses `student-
 
 ## Scheduled work
 
-Zeffy scheduling uses UTC triggers plus an America/Chicago slot guard, for 7 AM/7 PM Central when enabled. Team Calendar is checked every 15 minutes plus manual Refresh (December 28, 2026, in source, not yet released; released code still runs 6 AM/3 PM Central). Check deployed settings and execution evidence rather than inferring operation from source (VERIFY). Crons in `convex/crons.ts` (no receipt proves a new cron ran on production except Calendar and Zeffy):
+Zeffy scheduling uses UTC triggers plus an America/Chicago slot guard, for 7 AM/7 PM Central when enabled. Team Calendar is checked every 15 minutes plus manual Refresh (released December 28, 2026; [record](releases/RELEASE_2026-12-28_RUNNING_MEETINGS.md)). Check deployed settings and execution evidence rather than inferring operation from source (VERIFY). Crons in `convex/crons.ts` (no receipt proves a new cron ran on production except Calendar and Zeffy):
 
 | Job | Schedule (UTC unless noted) | Target |
 | --- | --- | --- |
 | `archive past events` | hourly (safety net; each event also has its own end-time timer) | `eventArchive.sweep` |
-| `refresh team calendar` | `10,25,40,55 * * * *` | `calendar.refresh`, every 15 minutes, all day, five minutes before each quarter hour so a later end arrives before a meeting ending then closes (in source, not yet released) |
+| `refresh team calendar` | `10,25,40,55 * * * *` | `calendar.refresh`, every 15 minutes, all day, five minutes before each quarter hour so a later end arrives before a meeting ending then closes (released December 28, 2026) |
 | `sync Zeffy donations` | `0 0,1,12,13 * * *` | `zeffyActions.scheduledRun`, gated to 7 AM/7 PM Chicago |
 | `extend recurring meetings` | `15 10 * * *` | `eventSeries.tick` |
 | `delete old notifications` / `delete old adult invitation upload records` | `30 9 * * *` / `45 9 * * *` | 30-day purge for the second |

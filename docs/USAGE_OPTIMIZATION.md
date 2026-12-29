@@ -82,7 +82,7 @@ Historical idle kiosk baseline before the next change: with no selected event, o
 
 ## October 21 follow-up: calendar cadence and fixed event roster
 
-> Superseded December 28, 2026 for the calendar schedule and freshness warnings (in source, not yet released): Team Calendar is checked every 15 minutes. The text and counts below are the October 21 record. See [DECISIONS.md](DECISIONS.md#team-calendar-and-running-meetings-december-28-2026).
+> Superseded December 28, 2026 for the calendar schedule and freshness warnings (released December 28, 2026): Team Calendar is checked every 15 minutes. The text and counts below are the October 21 record. See [DECISIONS.md](DECISIONS.md#team-calendar-and-running-meetings-december-28-2026).
 
 Owner approved calendar synchronization at 6 AM and 3 PM America/Chicago, with manual Refresh. The later clarification supersedes the initial live-roster proposal: refresh the student list daily while idle and when selecting an event, then hold the list fixed during that selection. Clock-in/out status remains live. Browser reloads fetch a new snapshot; student data is not persisted in browser storage.
 
