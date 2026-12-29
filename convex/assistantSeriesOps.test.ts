@@ -679,6 +679,29 @@ describe("assistant repeating meetings: fees, typed places and VenomTime", { tim
     expect(await f.snapshot()).toBe(before);
   });
 
+  it.each([
+    ["events.changeSeries", { fromDate: MONDAYS[2], startTime: "19:00" }],
+    ["events.cancelSeries", { fromDate: MONDAYS[2] }],
+    ["events.changeSeriesEnd", { endDate: MONDAYS[2] }],
+  ] as const)("%s is refused while a meeting that is only in Venom Status, moved to today, is open in VenomTime", async (operation, args) => {
+    const f = await fixture();
+    const moved = await f.rowOn(MONDAYS[3]);
+    await f.coach.mutation(api.eventSeries.editOccurrence, { eventId: moved._id, startsAt: NOW.getTime() - 3_600_000, endsAt: NOW.getTime() + 3_600_000 });
+    const [row] = await f.t.run(ctx => ctx.db.query("timeclockOccurrences").withIndex("by_eventId", q => q.eq("eventId", moved._id)).take(2));
+    await f.t.run(ctx => ctx.db.patch(f.ids.ava, { firstName: "Ava", lastName: "Synthetic", structuredNameReviewed: true }));
+    const { sessionId } = await f.coach.mutation(api.timeclock.openOccurrence, { occurrenceId: row._id, key: "synthetic-open-moved" });
+    expect(await f.coach.mutation(api.timeclock.clockGroup, { sessionId: sessionId!, mode: "in", expectedRevision: 1, expected: [{ studentId: f.ids.ava, intervalId: null }], key: "synthetic-in-moved" })).toMatchObject({ ok: true });
+    const token = await f.newKey({ events: "write" }, "assistant");
+    const clock = await f.clock(), before = await f.snapshot();
+    for (const dryRun of [true, false]) {
+      const { http, body } = await f.runOp(token, operation, { seriesId: f.seriesId, ...args }, dryRun);
+      expect(body.error?.message).toMatch(/^Attendance has already been taken for a meeting (on or )?after that date\./);
+      expect(http).toBe(422);
+    }
+    expect(await f.clock()).toBe(clock);
+    expect(await f.snapshot()).toBe(before);
+  });
+
   /** A Team Calendar series whose meeting of MONDAYS[3] now takes place at `startsAt`, not yet open in VenomTime. */
   const movedMeeting = async (f: Fixture, { startsAt = NOW.getTime() + 6 * 3_600_000, cancelled = false, calendar = true } = {}) => {
     if (calendar) await onTeamCalendar(f);

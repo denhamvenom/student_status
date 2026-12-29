@@ -599,6 +599,23 @@ describe("assistant event changes while VenomTime has the event open", () => {
     await expect(f.t.mutation(internal.assistantKeys.trialWrite, { keyId: direct.keyId, operation, args })).rejects.toThrow("is open in VenomTime now");
   });
 
+  it.each(TIME_CHANGES)("refuses %s of a meeting that is only in Venom Status, but allows a new name, while it is open", async (_name, operation, change) => {
+    const f = await fixture();
+    const eventId = await f.coach.mutation(api.admin.createEvent, { name: "Build night", type: "Team", startsAt: NOW - HOUR, endsAt: NOW + 2 * HOUR, destination: "Synthetic Shop", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, requirements: [], audienceKind: "everyone" });
+    const [row] = await f.t.run(ctx => ctx.db.query("timeclockOccurrences").withIndex("by_eventId", q => q.eq("eventId", eventId)).take(2));
+    await openInVenomTime(f, { eventId, occurrenceId: row._id, entry: "" });
+    const before = await f.clockRows();
+    const { token, keyId } = await f.newKey({ events: "write" }, "assistant");
+    for (const dryRun of [true, false]) {
+      const { status, body } = await f.run(token, operation, { eventId, ...change }, dryRun);
+      expect(status).toBe(422);
+      expect(body.error).toMatchObject({ code: "rejected", message: OPEN_IN_VENOMTIME });
+    }
+    await expect(f.t.mutation(internal.assistantKeys.trialWrite, { keyId, operation, args: { eventId, ...change } })).rejects.toThrow("is open in VenomTime now");
+    expect((await f.run(token, "events.updateDetails", { eventId, name: "Build night (shop)" })).body.status).toBe("done");
+    expect(await f.clockRows()).toEqual(before);
+  });
+
   it.each(TIME_CHANGES)("refuses %s at approval when VenomTime opened the event after the request", async (_name, operation, change) => {
     const f = await fixture();
     const event = await calendarEvent(f);
@@ -833,6 +850,7 @@ describe("assistant event changes before VenomTime opens the event", () => {
     const { token } = await f.newKey({ events: "write" }, "assistant");
     const { body } = await f.run(token, "events.updateDetails", { eventId: event.eventId, endsAt: NOW + 3 * HOUR });
     expect(body.status, JSON.stringify(body)).toBe("done");
-    expect({ ...await entryRows(f, event), clock: await f.clockRows() }).toEqual(before);
+    // Only whose entry it is gets recorded.
+    expect({ ...await entryRows(f, event), clock: await f.clockRows() }).toEqual({ ...before, entry: { ...before.entry, eventId: event.eventId } });
   });
 });

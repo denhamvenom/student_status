@@ -4,6 +4,7 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { scheduleEventArchive } from "../eventArchive";
+import { alignEventOccurrence } from "../timeclock";
 import { audit } from "./access";
 import { addCharge } from "./money";
 import { teamTransportEnabled } from "./transportation";
@@ -166,6 +167,7 @@ export async function createEventCore(ctx: MutationCtx, user: Doc<"appUsers">, s
   for (const invite of invites) await ctx.db.insert("eventMentorInvites", { eventId: id, mentorUserId: invite.mentorUserId, source: invite.source, status: "invited", invitedBy: user._id, createdAt, eventEndsAt: eventFields.endsAt });
   if (calendarChoice) await ctx.scheduler.runAfter(0, internal.eventCalendar.push, { eventId: id, revision: 1 });
   await scheduleEventArchive(ctx, id);
+  await alignEventOccurrence(ctx, id);
   await audit(ctx, user, "events", id, "create", null, eventFields);
   if (!options.suppressNotifications) {
     await notifyEventCreated(ctx, { eventId: id, assignedStudentIds: assigned });

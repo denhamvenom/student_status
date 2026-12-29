@@ -12,6 +12,7 @@ import { teamTransportEnabled } from "../lib/transportation";
 import type { Data, EventAttendancePerson, EventParticipantRow, EventRoomRow, EventShiftRow } from "../sheetKinds/event";
 import { subteamDisplay } from "../../src/lib/subteams";
 import { transportSummary } from "../travel";
+import { eventSessions } from "../lib/timeclockReads";
 
 /**
  * Everything one event's spreadsheet shows, read through bounded internal queries: the event itself, signups (a page at a time, with
@@ -46,13 +47,8 @@ export const core = internalQuery({
     const questions = await ctx.db.query("eventQuestions").withIndex("by_eventId_and_order", q => q.eq("eventId", event._id)).take(101);
     if (questions.length > 100) throw new ConvexError("This event has too many questions to show here.");
     const shifts = event.shiftsEnabled ? await activeShifts(ctx, event._id) : [];
-    let sessions: { id: Id<"timeclockSessions">; state: "open" | "closed" }[] = [];
-    if (event.calendarEventId) {
-      const occurrence = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "calendar").eq("sourceKey", event.calendarEventId!)).unique();
-      const found = occurrence ? await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", occurrence._id)).take(20) : [];
-      // Every session that was not canceled counts, so a multi-day event with several sessions shows all of its clock-ins.
-      sessions = found.filter((s): s is typeof s & { state: "open" | "closed" } => s.state !== "cancelled").sort((a, b) => a.openedAt - b.openedAt).map(s => ({ id: s._id, state: s.state }));
-    }
+    // Every session that was not canceled counts, so an event opened more than once shows all of its clock-ins.
+    const sessions = (await eventSessions(ctx, event)).filter((s): s is typeof s & { state: "open" | "closed" } => s.state !== "cancelled").sort((a, b) => a.openedAt - b.openedAt).map(s => ({ id: s._id, state: s.state }));
     const enabled = teamTransportEnabled(event);
     const summary = await transportSummary(ctx, event);
     const vehicles: { driver: string; vehicle: string; seats: number }[] = [];

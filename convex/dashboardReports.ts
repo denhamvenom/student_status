@@ -13,6 +13,7 @@ import { attendanceEvidence, outreachForSession, buildDayFromTitle } from "./lib
 import { attendanceNamespace, studentAttendanceNamespace, studentBuildMinutesNamespace, reportAggregate, buildMinutesContribution } from "./lib/reportAggregates";
 import { kickoffBoundaryForCompetitionYear } from "./lib/seasonCalendar";
 import { buildDayTypeCounts, teamReportAttendanceGate } from "./lib/teamReportAttendance";
+import { familySeesMeeting } from "./lib/eventVisibility";
 export { correctedIntervals } from "./lib/attendanceReports";
 
 const nullableNumber = v.union(v.number(), v.null());
@@ -100,6 +101,7 @@ export const familyAttendance=query({
     for(const session of stored.page){
       if(session.state==="open"&&session.effectiveEnd>args.asOf)boundaries.push(Math.min(args.asOf+30000,session.effectiveEnd),...[session.scheduledEnd].filter(at=>at>args.asOf));
       const occurrence=await ctx.db.get(session.occurrenceId);
+      if(!await familySeesMeeting(ctx,user,student,session,occurrence))continue;
       const report=await ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId",q=>q.eq("sessionId",session._id)).unique();
       const row=await ctx.db.query("timeclockAttendanceSummaries").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",session._id).eq("studentId",student._id)).unique();
       const fresh=report?.state==="ready"&&report.occurrenceTitle===occurrence?.title&&report.outreach===outreachForSession(session,occurrence?.title??"")&&report.buildDay===buildDayFromTitle(occurrence?.title??"",session.scheduledStart)&&report.sessionRevision===session.revision&&report.sessionState===session.state&&report.needsReview===session.needsReview&&(!row||row.sessionRevision===session.revision&&row.reportGeneration===report.reportGeneration&&row.outreach===report.outreach&&row.occurrenceTitle===report.occurrenceTitle&&row.buildDay===report.buildDay);
@@ -243,13 +245,17 @@ export const attendanceSessions = query({
       : await states.withIndex("by_seasonId_and_outreach_and_required_and_scheduledStart", q => q.eq("seasonId", season._id).eq("outreach", args.kind === "outreach").eq("required", args.kind === "required")).order("desc").paginate(opts);
     if (!result) return emptyPage;
     const held = result.page.filter(report => report.state === "ready" && report.sessionState === "closed" && !report.needsReview);
-    const page = await Promise.all(held.map(async report => {
+    const page = (await Promise.all(held.map(async report => {
+      const session = await ctx.db.get(report.sessionId);
+      // Another audience's meeting: one that counts as Required stays, without its name, as in My attendance.
+      const seen = !session || await familySeesMeeting(ctx, user, student, session, await ctx.db.get(session.occurrenceId));
+      if (!seen && args.kind !== "required") return null;
       const row = await ctx.db.query("timeclockAttendanceSummaries").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", report.sessionId).eq("studentId", student._id)).unique();
       const fresh = row !== null && row.reportGeneration === report.reportGeneration;
       const attended = fresh && (args.kind === "build" ? row.totalMs > 0 : row.qualifies) && row.sessionState === "closed" && !row.needsReview;
       const minutes = fresh && args.kind === "build" ? buildMinutesContribution(row) : fresh && attended ? Math.floor(row.totalMs / 60000) : undefined;
-      return { sessionId: report.sessionId, scheduledStart: report.scheduledStart, title: report.occurrenceTitle ?? null, status: attended ? "attended" as const : "missed" as const, ...(minutes !== undefined ? { minutes } : {}), ...(args.kind === "build" ? { dayType: report.buildDay === "saturday" || report.buildDay === "sunday" ? "weekend" as const : "weekday" as const } : {}) };
-    }));
+      return { sessionId: report.sessionId, scheduledStart: report.scheduledStart, title: seen ? report.occurrenceTitle ?? null : null, status: attended ? "attended" as const : "missed" as const, ...(minutes !== undefined ? { minutes } : {}), ...(args.kind === "build" ? { dayType: report.buildDay === "saturday" || report.buildDay === "sunday" ? "weekend" as const : "weekday" as const } : {}) };
+    }))).filter(row => row !== null);
     return { ...result, page };
   },
 });

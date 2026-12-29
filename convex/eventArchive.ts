@@ -6,6 +6,7 @@ import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { viewer, isCoachOrTravelLead } from "./lib/access";
+import { alignEventOccurrence } from "./timeclock";
 import { stampUnstampedInviteEnds, syncMentorInviteEnds } from "./lib/mentorInviteEnds";
 
 /** Mutate only event visibility. Participation, requirements and money remain intact. */
@@ -15,7 +16,10 @@ export const sweep = internalMutation({
     const now = Date.now();
     // Repair events archived before a schedule change moved their end into the future.
     const early = await ctx.db.query("events").withIndex("by_archived_and_endsAt", q => q.eq("archived", true).gt("endsAt", now)).take(100);
-    for (const event of early) await ctx.db.patch(event._id, { archived: false });
+    for (const event of early) {
+      await ctx.db.patch(event._id, { archived: false });
+      await alignEventOccurrence(ctx, event._id);
+    }
     const rows = await ctx.db.query("events").withIndex("by_archived_and_endsAt", q => q.eq("archived", false).lte("endsAt", now)).take(100);
     for (const event of rows) await ctx.db.patch(event._id, { archived: true });
     if (rows.length === 100) await ctx.scheduler.runAfter(0, internal.eventArchive.sweep, {});

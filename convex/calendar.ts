@@ -101,9 +101,26 @@ async function refreshCalendar(ctx: ActionCtx): Promise<"refreshed" | "skipped" 
     }
 }
 
+/** VenomTime's own rows for the events coming up (timeclock.alignUpcomingEvents). After the refresh, whatever became of it. */
+async function alignUpcoming(ctx: ActionCtx) {
+  try {
+    const from = Date.now();
+    let cursor: string | null = null;
+    // 50 events per batch; the cap only guards a stuck cursor.
+    for (let batch = 0; batch < 40; batch++) {
+      const page: { cursor: string; isDone: boolean } = await ctx.runMutation(internal.timeclock.alignUpcomingEvents, { from, cursor });
+      if (page.isDone) return;
+      cursor = page.cursor;
+    }
+  } catch (error) { console.error("Upcoming events could not be checked for VenomTime.", error instanceof Error ? error.message : "unknown error"); }
+}
+
 export const refresh = internalAction({
   args: {}, returns: v.null(),
-  handler: async ctx => { await refreshCalendar(ctx); return null; },
+  handler: async ctx => {
+    try { await refreshCalendar(ctx); } finally { await alignUpcoming(ctx); }
+    return null;
+  },
 });
 
 export const refreshNow = action({
@@ -112,5 +129,6 @@ export const refreshNow = action({
     await ctx.runQuery(internal.calendarState.requireOperator, {});
     try { return { status: await refreshCalendar(ctx) }; }
     catch { return { status: "failed" as const }; }
+    finally { await alignUpcoming(ctx); }
   },
 });

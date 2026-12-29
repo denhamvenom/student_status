@@ -4,6 +4,7 @@ import { env, internalMutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { scheduleEventArchive } from "./eventArchive";
+import { alignEventOccurrence } from "./timeclock";
 import { audit } from "./lib/access";
 import { correctionSnapshot } from "./lib/chargeCorrection";
 import { developerEmail, developerSignInEnabled, type DeveloperPersona } from "./lib/developerSignIn";
@@ -255,6 +256,7 @@ async function cancelEventFees(ctx: MutationCtx, coach: Doc<"appUsers">, event: 
 async function cancelScenarioEvent(ctx: MutationCtx, coach: Doc<"appUsers">, event: Doc<"events">, out: Summary) {
   if (event.archived || event.cancelled) return;
   await ctx.db.patch("events", event._id, { cancelled: true });
+  await alignEventOccurrence(ctx, event._id);
   await audit(ctx, coach, "events", event._id, "updateCalendarDetails", { cancelled: false }, { cancelled: true }, REASON);
   out.changed.eventsCanceled++;
 }
@@ -383,6 +385,7 @@ async function createScenarioEvent(ctx: MutationCtx, coach: Doc<"appUsers">, sea
     if (fields.feeCents > 0) { await addCharge(ctx, coach, studentId, fields.name, fields.feeCents, fields.startsAt, `eventFee:${id}:${studentId}`, id); out.created.fees++; }
   }
   await scheduleEventArchive(ctx, id);
+  await alignEventOccurrence(ctx, id);
   await audit(ctx, coach, "events", id, "create", null, fields, REASON);
   out.created.events++;
   out.created.requirements += requirements.length;

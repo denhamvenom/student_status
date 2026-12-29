@@ -240,6 +240,24 @@ describe("notices for changes found on Team Calendar", () => {
     expect([await f.rows(), await f.jobs()]).toEqual([[], 0]);
   });
 
+  it("asks Parents for a new signature each time a canceled event is restored on Team Calendar, once per reset", async () => {
+    const f = await fixture({ permissionRequired: true });
+    const form = await f.signedForm();
+    const asked = async () => (await f.sent()).filter(row => row.url === "/forms").length;
+    const cancelAndRestore = async () => { await f.google({ cancelled: true }); await f.until(Date.now() + 2 * HOUR); await f.google({}); await f.until(Date.now() + 2 * HOUR); };
+    await cancelAndRestore();
+    expect(await asked()).toBe(1);
+    // Still unsigned: the same reset is not told again.
+    await cancelAndRestore();
+    expect(await asked()).toBe(1);
+    // Signed again, then reset a second time.
+    await f.t.run(ctx => ctx.db.patch(form, { state: "accepted", signatureRequestedAt: undefined }));
+    vi.setSystemTime(at("12:00", "2026-11-12"));
+    await cancelAndRestore();
+    expect(await asked()).toBe(2);
+    expect((await f.sent(f.ids.user)).filter(row => row.url === "/forms")).toEqual([]);
+  });
+
   it("tells a series' reset form an hour after a schedule notice, and not a form reset by a change already told", async () => {
     const f = await fixture({ permissionRequired: true });
     const seriesId = await f.addSeries();
