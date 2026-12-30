@@ -7,6 +7,7 @@ import { resolveAudience } from "./eventAudienceRules";
 import { familyEvent, type FamilyEvent } from "./eventProjection";
 import { currentSeasonLinkedStudentsPage } from "./seasonFamilyLinks";
 import { participationByEvent } from "./studentParticipation";
+import { eventForOccurrence } from "./timeclockReads";
 
 /**
  * Which events a Student or Parent may see (event list, event detail, shifts, signup questions). One rule everywhere:
@@ -63,6 +64,18 @@ export async function onEventFor(ctx: QueryCtx, event: Doc<"events">, students: 
     if (row && (anyStatus || row.status !== "withdrawn")) return true;
   }
   return false;
+}
+
+/**
+ * Whether a Student or Parent may read about a meeting VenomTime opened, by its event's audience. A meeting without an event is
+ * the whole team's, and one the student has clock times in is always theirs to see. Coaches see every meeting.
+ */
+export async function familySeesMeeting(ctx: QueryCtx, user: AppUser, student: Doc<"students">, session: Doc<"timeclockSessions">, occurrence: Doc<"timeclockOccurrences"> | null) {
+  if (user.role === "coach" || !occurrence) return true;
+  const event = await eventForOccurrence(ctx, occurrence);
+  if (!event || (resolveAudience(event).kind !== "mentorsOnly" && await eventVisibleFor(ctx, event, [student], true))) return true;
+  const visit = await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", student._id)).first();
+  return visit !== null || await ctx.db.query("timeclockCorrections").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", student._id)).first() !== null;
 }
 
 /**

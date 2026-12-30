@@ -23,7 +23,7 @@ export async function sealedSnapshot(ctx: Ctx, submission: Doc<"permissionSubmis
 export async function setPendingCoverage(ctx: MutationCtx, actor: Doc<"appUsers">, student: Doc<"students">, submissionId: Id<"permissionSubmissions">, versionId: Id<"permissionVersions">, expected: ExpectedCoverage[], seal: {snapshotHash: string; source: "electronic" | "paper"; format?: 1 | 2; synthetic?: boolean}) {
   for (const item of expected) {
     const row = await coverageFor(ctx, student._id, item.eventId);
-    const fields = { seasonId: student.seasonId, studentId: student._id, eventId: item.eventId, state: "pending" as const, revision: item.revision + 1, updatedAt: Date.now(), updatedBy: actor._id, latestSubmissionId: submissionId, versionId, latestReviewId: undefined, signatureRequestedAt: undefined, reason: undefined, correctionField: undefined, sealedSnapshotFormat: seal.format ?? 1, sealedSnapshotHash: seal.snapshotHash, synthetic: seal.synthetic ?? true, source: seal.source };
+    const fields = { seasonId: student.seasonId, studentId: student._id, eventId: item.eventId, state: "pending" as const, revision: item.revision + 1, updatedAt: Date.now(), updatedBy: actor._id, latestSubmissionId: submissionId, versionId, latestReviewId: undefined, signatureRequestedAt: undefined, resetNoticeDue: undefined, reason: undefined, correctionField: undefined, sealedSnapshotFormat: seal.format ?? 1, sealedSnapshotHash: seal.snapshotHash, synthetic: seal.synthetic ?? true, source: seal.source };
     if (row) await ctx.db.patch(row._id, fields); else await ctx.db.insert("permissionCoverage", fields);
   }
 }

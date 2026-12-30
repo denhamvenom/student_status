@@ -136,7 +136,7 @@ export const requestNewSignature = mutation({
     const now = Date.now(); const requestId = await ctx.db.insert("permissionSignatureRequests", {studentId: student._id, seasonId: student.seasonId, eventIds: [...args.eventIds].sort(), requestedBy: actor._id, requestedAt: now, reason: args.reason.trim(), priorCoverage: prior});
     for (const item of args.expectedCoverage) {
       const row = await coverageFor(ctx, student._id, item.eventId);
-      const fields = {seasonId: student.seasonId, studentId: student._id, eventId: item.eventId, state: "required" as const, revision: item.revision + 1, updatedAt: now, updatedBy: actor._id, signatureRequestedAt: now, reason: args.reason.trim(), correctionField: undefined, sealedSnapshotFormat: undefined, sealedSnapshotHash: undefined, synthetic: undefined, source: undefined};
+      const fields = {seasonId: student.seasonId, studentId: student._id, eventId: item.eventId, state: "required" as const, revision: item.revision + 1, updatedAt: now, updatedBy: actor._id, signatureRequestedAt: now, resetNoticeDue: undefined, reason: args.reason.trim(), correctionField: undefined, sealedSnapshotFormat: undefined, sealedSnapshotHash: undefined, synthetic: undefined, source: undefined};
       if (row) await ctx.db.patch(row._id, fields); else await ctx.db.insert("permissionCoverage", fields);
     }
     await notifyPermissionNeedsAttention(ctx, {studentId: student._id, reason: "newSignature", dedupeKey: requestId});

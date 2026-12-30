@@ -4,6 +4,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { canonicalSubteam } from "../../src/lib/subteams";
 import { scheduleEventArchive } from "../eventArchive";
+import { alignEventOccurrence } from "../timeclock";
 import { activeSeason, audit, type AppUser } from "./access";
 import { resolveAudience } from "./eventAudienceRules";
 import { sessionsExistOn, todayKey } from "./seriesGenerate";
@@ -400,6 +401,7 @@ export async function mentorUpdateEvent(ctx: MutationCtx, sessionUser: AppUser, 
   // Write gates (STUDENT_STATUS_CALENDAR_WRITE_ENABLED + production URL) are checked by push itself, as for every Calendar write.
   if (onCalendar) await ctx.scheduler.runAfter(0, internal.eventCalendar.push, { eventId: event._id, revision });
   if (endsAt !== event.endsAt) await scheduleEventArchive(ctx, event._id);
+  await alignEventOccurrence(ctx, event._id);
   if (cancelling) await ctx.runMutation(internal.eventEnrollment.stopCancelledEnrollment, { eventId: event._id });
   if (material) await notifyEventScheduleChange(ctx, event);
   await audit(ctx, user, "events", event._id, cancelling ? "mentorCancelMeeting" : "mentorUpdateMeeting", { name: event.name, destination: event.destination, startsAt: event.startsAt, endsAt: event.endsAt, cancelled: event.cancelled ?? false }, { name, destination, startsAt, endsAt, cancelled: cancelling || (event.cancelled ?? false) });

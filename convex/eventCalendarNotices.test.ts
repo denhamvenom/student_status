@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTest } from "../testUtils";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import schema from "./schema";
 
@@ -238,6 +238,63 @@ describe("notices for changes found on Team Calendar", () => {
     expect(await f.sent(f.ids.user)).toEqual([]);
     await f.until(SIX_AM + HOUR);
     expect([await f.rows(), await f.jobs()]).toEqual([[], 0]);
+  });
+
+  it("asks Parents for a new signature each time a canceled event is restored on Team Calendar, once per reset", async () => {
+    const f = await fixture({ permissionRequired: true });
+    const form = await f.signedForm();
+    const asked = async () => (await f.sent()).filter(row => row.url === "/forms").length;
+    const cancelAndRestore = async () => { await f.google({ cancelled: true }); await f.until(Date.now() + 2 * HOUR); await f.google({}); await f.until(Date.now() + 2 * HOUR); };
+    await cancelAndRestore();
+    expect(await asked()).toBe(1);
+    // Still unsigned: the same reset is not told again.
+    await cancelAndRestore();
+    expect(await asked()).toBe(1);
+    // Signed again, then reset a second time.
+    await f.t.run(ctx => ctx.db.patch(form, { state: "accepted", signatureRequestedAt: undefined }));
+    vi.setSystemTime(at("12:00", "2026-11-12"));
+    await cancelAndRestore();
+    expect(await asked()).toBe(2);
+    expect((await f.sent(f.ids.user)).filter(row => row.url === "/forms")).toEqual([]);
+  });
+
+  it("doesn't ask Parents a second time at 6 AM when a Coach already restored the event in Venom Status", async () => {
+    const f = await fixture({ permissionRequired: true, calendarEtag: "e0" });
+    await f.signedForm();
+    vi.setSystemTime(ELEVEN_PM);
+    await f.google({ cancelled: true });
+    const auth = await f.t.run(async ctx => (await ctx.db.get(f.ids.coach))!.authUserId);
+    const revision = (await f.t.run(ctx => ctx.db.get(f.eventId)))!.calendarRevision;
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("No network in tests.")));
+    await f.t.withIdentity({ subject: `${auth}|test` }).mutation(api.eventCalendar.update, { eventId: f.eventId, expectedRevision: revision, cancelled: false });
+    const asked = async () => (await f.sent()).filter(row => row.url === "/forms").length;
+    expect(await asked()).toBe(1);
+    await f.until(SIX_AM + HOUR);
+    expect(await asked()).toBe(1);
+    vi.unstubAllGlobals();
+  });
+
+  it("asks each Parent once when several meetings of a series are restored together", async () => {
+    const f = await fixture({ permissionRequired: true });
+    const seriesId = await f.addSeries();
+    const meetings = [await f.addEvent("meeting1", { seriesId, seriesOccurrenceKey: "2026-11-14" }), await f.addEvent("meeting2", { seriesId, seriesOccurrenceKey: "2026-11-21", startsAt: START + 7 * DAY, endsAt: START + 7 * DAY + 2 * HOUR })];
+    // A second family is only on the second meeting.
+    const other = await f.t.run(async ctx => {
+      const { _id, _creationTime, userId: _userId, ...student } = (await ctx.db.get(f.ids.student))!;
+      const parent = await ctx.db.insert("appUsers", { authUserId: await ctx.db.insert("users", { email: "other@example.invalid" }), name: "other", email: "other@example.invalid", role: "parent", travelLead: false, financialEdit: false, active: true });
+      const studentId = await ctx.db.insert("students", { ...student, email: "other-student@example.invalid" });
+      await ctx.db.insert("familyLinks", { parentUserId: parent, studentId, seasonId: f.ids.season, active: true, createdBy: f.ids.coach });
+      await ctx.db.insert("participants", { eventId: meetings[1], studentId, status: "confirmed", createdAt: 1, updatedAt: 1 });
+      await ctx.db.insert("permissionCoverage", { seasonId: f.ids.season, studentId, eventId: meetings[1], state: "accepted", revision: 1, updatedAt: 1, updatedBy: f.ids.coach });
+      return parent;
+    });
+    for (const meeting of meetings) await f.signedForm(meeting);
+    for (const id of ["meeting1", "meeting2"]) await f.google({ cancelled: true }, id);
+    await f.until(NOON + 3 * HOUR);
+    vi.setSystemTime(ELEVEN_PM);
+    for (const id of ["meeting1", "meeting2"]) await f.google({}, id);
+    await f.until(SIX_AM + 3 * HOUR);
+    for (const parent of [f.ids.parent, other]) expect((await f.sent(parent)).filter(row => row.url === "/forms")).toHaveLength(1);
   });
 
   it("tells a series' reset form an hour after a schedule notice, and not a form reset by a change already told", async () => {

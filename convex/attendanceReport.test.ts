@@ -187,9 +187,9 @@ describe("attendanceReport.month contents", () => {
       const occurrenceId = await ctx.db.insert("timeclockOccurrences", { seasonId: oldSeason, source: "manual", sourceKey: "ar-old", title: "Old meeting", allDay: false, scheduledStart: cdt("2025-09-02"), scheduledEnd: cdt("2025-09-02") + 2 * hour, cancelled: false, observedAt: 1, revision: 1, needsReview: false });
       await ctx.db.insert("timeclockSessions", { seasonId: oldSeason, occurrenceId, state: "closed", scheduledStart: cdt("2025-09-02"), scheduledEnd: cdt("2025-09-02") + 2 * hour, effectiveEnd: cdt("2025-09-02") + 2 * hour, extensionMs: 0, revision: 1, openedAt: 1, openedBy: f.ids.coach.id, closedAt: 2, needsReview: false });
     });
-    // The same value comes back whichever month is asked for.
+    // The same value comes back whichever month is asked for: the start of the month, so a hidden meeting's time stays unknown.
     for (const [year, month] of [[2026, 11], [2026, 9], [2027, 3]]) {
-      await expect(f.student.query(api.attendanceReport.month, { year, month })).resolves.toMatchObject({ firstActivityAt: cdt("2026-09-08") });
+      await expect(f.student.query(api.attendanceReport.month, { year, month })).resolves.toMatchObject({ firstActivityAt: cdt("2026-09-01", "00:00") });
     }
   });
 

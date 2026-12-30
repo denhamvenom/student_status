@@ -129,14 +129,14 @@ describe("attendance projection maintenance",()=>{
       }
       expect(source?.state).toBe("closed");
     });
-    const first=await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour,paginationOpts:{numItems:10,cursor:null}});
+    const first=await f.coach.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour,paginationOpts:{numItems:10,cursor:null}});
     expect(first).toMatchObject({state:"ready",verified:{sessionsHeld:506,sessionsAttended:1},isDone:false});expect(first.sessions).toHaveLength(10);
-    const second=await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour,paginationOpts:{numItems:10,cursor:first.continueCursor}});
+    const second=await f.coach.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour,paginationOpts:{numItems:10,cursor:first.continueCursor}});
     expect(second.sessions).toHaveLength(10);expect(second.sessions.some(row=>first.sessions.some(previous=>previous.sessionId===row.sessionId))).toBe(false);
-    const nativeExpanded=await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour,paginationOpts:{numItems:1,cursor:null,endCursor:first.continueCursor,id:47}});
+    const nativeExpanded=await f.coach.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour,paginationOpts:{numItems:1,cursor:null,endCursor:first.continueCursor,id:47}});
     expect(nativeExpanded.sessions.map(row=>row.sessionId)).toEqual(first.sessions.map(row=>row.sessionId));
-    await expect(f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour,paginationOpts:{numItems:1,cursor:null,endCursor:second.continueCursor,maximumRowsRead:1000}})).rejects.toThrow("Too many meetings to show at once");
-    const budgeted=await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour,paginationOpts:{numItems:10,cursor:null,endCursor:second.continueCursor,maximumRowsRead:3}});
+    await expect(f.coach.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour,paginationOpts:{numItems:1,cursor:null,endCursor:second.continueCursor,maximumRowsRead:1000}})).rejects.toThrow("Too many meetings to show at once");
+    const budgeted=await f.coach.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour,paginationOpts:{numItems:10,cursor:null,endCursor:second.continueCursor,maximumRowsRead:3}});
     expect(budgeted.sessions.length).toBeLessThanOrEqual(3);expect(budgeted.isDone).toBe(false);expect(budgeted.pageStatus).toBe("SplitRequired");expect(budgeted.splitCursor).toBeTruthy();
     expect(JSON.stringify(first)).not.toContain("PRIVATE HEALTH");expect(JSON.stringify(first)).not.toContain("actorId");
   },30000);
@@ -159,9 +159,9 @@ describe("attendance projection maintenance",()=>{
     try{await step(f.t,f.ids.session)}finally{spy.mockRestore()}
     expect(failed).toBe(true);
     expect(await f.t.run(ctx=>ctx.db.get(before!._id))).toEqual(before);
-    expect(await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:nextStart+3*hour})).toMatchObject({state:"failed",verified:null});
+    expect(await f.coach.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:nextStart+3*hour})).toMatchObject({state:"failed",verified:null});
     await f.t.run(ctx=>invalidateAttendanceSession(ctx,f.ids.session));await settle(f.t,f.ids.session);
-    expect(await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:nextStart+3*hour})).toMatchObject({state:"ready",verified:{sessionsHeld:1,sessionsAttended:1,tuesdayHeld:0,tuesdayAttended:0,thursdayAttended:1}});
+    expect(await f.coach.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:nextStart+3*hour})).toMatchObject({state:"ready",verified:{sessionsHeld:1,sessionsAttended:1,tuesdayHeld:0,tuesdayAttended:0,thursdayAttended:1}});
   });
   it("updates report metadata after later corrections and uses elapsed cutoff only for open evidence",async()=>{
     const f=await fixture();await initialize(f);
@@ -171,7 +171,7 @@ describe("attendance projection maintenance",()=>{
     const report=await f.family.query(api.dashboardReports.familyAttendance,{studentId:f.ids.students[0],asOf:start+3*hour});
     expect(report.state).toBe("ready");expect(report.verified?.updatedAt).toBeGreaterThan(1);expect(report.verified?.sessionsAttended).toBe(0);
     const open=await fixture("open");
-    expect((await open.family.query(api.dashboardReports.familyAttendance,{studentId:open.ids.students[0],asOf:start+hour/2})).sessions[0]).toMatchObject({totalMs:hour/2,scheduledMs:hour/2,provisional:true});
+    expect((await open.coach.query(api.dashboardReports.familyAttendance,{studentId:open.ids.students[0],asOf:start+hour/2})).sessions[0]).toMatchObject({totalMs:hour/2,scheduledMs:hour/2,provisional:true});
   });
   it("writes no report state for group in, its replay or bulk out on an open session (D-6)",async()=>{
     vi.useFakeTimers();vi.setSystemTime(start+hour/2);

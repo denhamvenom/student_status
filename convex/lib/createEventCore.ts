@@ -4,8 +4,10 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { scheduleEventArchive } from "../eventArchive";
+import { alignEventOccurrence } from "../timeclock";
 import { audit } from "./access";
 import { addCharge } from "./money";
+import { calendarEntryTaken } from "./timeclockReads";
 import { teamTransportEnabled } from "./transportation";
 import { notifyEventCreated, notifyStaffInvited, queueMentorMeetingOpenDigest } from "./notificationTriggers";
 import { toStoredEventFields, validateAudienceInput, type AssignmentScope, type AudienceKind, type SignupMode } from "./eventAudienceRules";
@@ -128,8 +130,7 @@ export async function createEventCore(ctx: MutationCtx, user: Doc<"appUsers">, s
   const subteamJob = isSubteamMandatory({ ...eventFields, seasonId: season._id, archived: false } as Doc<"events">);
   const id = await ctx.db.insert("events", { ...eventFields, transportEnabled: teamTransportEnabled(eventFields), name, seasonId: season._id, archived: false, ...(calendarChoice ? { calendarChoice: calendarChoice.kind, calendarEventId: calendarChoice.kind === "link" ? calendarChoice.eventId : undefined, calendarSyncState: "pending" as const, calendarRevision: 1, calendarActorId: user._id } : {}), ...(wholeTeam ? { wholeTeamParticipantCount: 0, enrollmentState: "running" as const } : {}), ...(subteamJob ? { enrollmentState: "running" as const } : {}) });
   if (calendarChoice?.kind === "link") {
-    const claim = await ctx.db.query("eventCalendarClaims").withIndex("by_calendarEventId", q => q.eq("calendarEventId", calendarChoice.eventId)).unique();
-    if (claim) throw new ConvexError("This Calendar entry is already connected to another event. Choose a different entry.");
+    if (await calendarEntryTaken(ctx, calendarChoice.eventId, id)) throw new ConvexError("This Calendar entry is already connected to another event. Choose a different entry.");
     await ctx.db.insert("eventCalendarClaims", { calendarEventId: calendarChoice.eventId, eventId: id });
   }
   const keys = new Set<string>();
@@ -166,6 +167,7 @@ export async function createEventCore(ctx: MutationCtx, user: Doc<"appUsers">, s
   for (const invite of invites) await ctx.db.insert("eventMentorInvites", { eventId: id, mentorUserId: invite.mentorUserId, source: invite.source, status: "invited", invitedBy: user._id, createdAt, eventEndsAt: eventFields.endsAt });
   if (calendarChoice) await ctx.scheduler.runAfter(0, internal.eventCalendar.push, { eventId: id, revision: 1 });
   await scheduleEventArchive(ctx, id);
+  await alignEventOccurrence(ctx, id);
   await audit(ctx, user, "events", id, "create", null, eventFields);
   if (!options.suppressNotifications) {
     await notifyEventCreated(ctx, { eventId: id, assignedStudentIds: assigned });

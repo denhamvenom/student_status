@@ -4,6 +4,7 @@ December 28, 2026 | main (#189)
 
 ## Student Status
 
+- Built, in review, not released: meetings saved in Venom Status show on VenomTime at once (branch `feat/app-meetings-on-venomtime`). [Decisions](docs/DECISIONS.md#meetings-made-in-venom-status-on-venomtime-december-28-2026).
 - Latest: December 28, running meetings and Team Calendar (#189, main `81ee398`; production Convex deployed the same day): a calendar change no longer ends or shortens a running meeting, Team Calendar is checked every 15 minutes, and one-time VenomTime events start as Not required. [Receipt](docs/releases/RELEASE_2026-12-28_RUNNING_MEETINGS.md), [decisions](docs/DECISIONS.md#team-calendar-and-running-meetings-december-28-2026).
 - December 28, Required meetings after the fact (#187, main `9b6b7a7`; production Convex deployed the same day): a Coach, or the Coach's assistant, can mark held meetings Required or Not required, and every attendance number counts them the same way. [Receipt](docs/releases/RELEASE_2026-12-28_REQUIRED_MEETINGS.md), [decisions](docs/DECISIONS.md#required-meetings-after-the-fact-december-28-2026).
 - December 25, assistant meetings, Past events and VenomTime (#185, main `3b6d960`; production Convex deployed the same day): AI assistants can manage repeating meetings, read signups, Past events and VenomTime, and start a one-time VenomTime event; they can't clock anyone in or out. [Receipt](docs/releases/RELEASE_2026-12-25_ASSISTANT_MEETINGS.md), [decisions](docs/DECISIONS.md#assistant-meetings-past-events-and-venomtime-december-25-2026).

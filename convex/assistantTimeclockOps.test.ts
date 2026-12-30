@@ -532,6 +532,52 @@ describe("assistant attendance.setRequired", () => {
 });
 
 const OPEN_IN_VENOMTIME = "“Build night” is open in VenomTime now, so an assistant can't cancel it or change its time. A Coach can make this change in Venom Status.";
+describe("a key with Attendance but without Events", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] }); vi.setSystemTime(NOW); });
+
+  it("learns nothing about events that are only in Venom Status, except that a meeting was opened", async () => {
+    const f = await fixture();
+    const [ann] = f.ids.students;
+    await f.t.run(ctx => ctx.db.insert("attendanceReportBackfills", { seasonId: f.ids.season, state: "complete", cursor: null, processed: 0, updatedAt: 1 }));
+    const create = (name: string, startsAt: number) => f.coach.mutation(api.admin.createEvent, { name, type: "Team", startsAt, endsAt: NOW + 2 * HOUR, destination: "Synthetic Shop", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, requirements: [], audienceKind: "everyone" });
+    const heldId = await create("Private outreach plan", NOW - HOUR);
+    await create("Private surprise party", NOW + HOUR);
+    const [row] = await f.t.run(ctx => ctx.db.query("timeclockOccurrences").withIndex("by_eventId", q => q.eq("eventId", heldId)).take(2));
+    await openInVenomTime(f, { eventId: heldId, occurrenceId: row._id, entry: "" });
+    const held = (await f.clockRows()).sessions[0]._id;
+    const listed = await f.session("Build night", NOW - 2 * HOUR, NOW + HOUR);
+
+    const answers = async (scopes: Partial<AssistantScopes>) => {
+      const { token } = await f.newKey({ attendance: "write", ...scopes }, "all");
+      const direct = await f.newKey({ attendance: "write", ...scopes }, "assistant");
+      const mark = { sessionIds: [held, listed], required: false };
+      return {
+        today: await f.read<{ items: { title: string }[] }>(token, "timeclock.today"), clockedIn: await f.read(token, "timeclock.clockedIn"), events: await f.read<{ items: { title: string }[] }>(token, "timeclock.events"),
+        event: await f.read<{ event: { title: string } }>(token, "timeclock.event", { sessionId: held }), month: await f.read<{ events: { title: string }[] }>(token, "attendance.month", { studentId: ann, year: 2026, month: 11 }),
+        preview: (await f.run(token, "attendance.setRequired", mark, true)).body, asked: (await f.run(token, "attendance.setRequired", mark)).body,
+        refused: (await f.run(direct.token, "attendance.setRequired", { sessionIds: [held], required: true })).body,
+        cards: await f.requests(),
+      };
+    };
+    const without = await answers({});
+    expect(JSON.stringify(without)).not.toContain("Private");
+    expect(without.today.items.map(item => item.title).sort()).toEqual(["Build night", "Team meeting"]);
+    expect(without.events.items.map(item => item.title).sort()).toEqual(["Build night", "Team meeting"]);
+    expect(without.month.events.map(item => item.title).sort()).toEqual(["Build night", "Team meeting"]);
+    expect(without.event.event.title).toBe("Team meeting");
+    expect(without.preview.previewLines?.join()).toContain("Team meeting");
+    expect(without.asked.status).toBe("pending");
+    expect(without.refused.error?.message).toContain("“Team meeting” is an Outreach meeting");
+    // The approval still goes through.
+    expect(await f.coach.mutation(approve, { requestId: without.asked.requestId! })).toMatchObject({ status: "approved" });
+
+    const withEvents = await answers({ events: "read" });
+    expect(withEvents.today.items.map(item => item.title).sort()).toEqual(["Build night", "Private outreach plan", "Private surprise party"]);
+    expect(withEvents.month.events.map(item => item.title).sort()).toEqual(["Build night", "Private outreach plan", "Private surprise party"]);
+    expect(withEvents.event.event.title).toBe("Private outreach plan");
+  });
+});
+
 const UNSENT_CHANGE = "“Build night” is open in VenomTime now, and an earlier change to it hasn't reached Team Calendar yet, so an assistant can't change it now. A Coach can make this change in Venom Status.";
 /** How an event is tied to its Team Calendar entry. "adding": Venom Status is still adding it and has not recorded the entry. */
 type CalendarLink = "both" | "event" | "claim" | "adding";
@@ -597,6 +643,23 @@ describe("assistant event changes while VenomTime has the event open", () => {
     expect(await f.requests()).toEqual([]);
     // The run step refuses on its own, not only the preview built before it.
     await expect(f.t.mutation(internal.assistantKeys.trialWrite, { keyId: direct.keyId, operation, args })).rejects.toThrow("is open in VenomTime now");
+  });
+
+  it.each(TIME_CHANGES)("refuses %s of a meeting that is only in Venom Status, but allows a new name, while it is open", async (_name, operation, change) => {
+    const f = await fixture();
+    const eventId = await f.coach.mutation(api.admin.createEvent, { name: "Build night", type: "Team", startsAt: NOW - HOUR, endsAt: NOW + 2 * HOUR, destination: "Synthetic Shop", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, requirements: [], audienceKind: "everyone" });
+    const [row] = await f.t.run(ctx => ctx.db.query("timeclockOccurrences").withIndex("by_eventId", q => q.eq("eventId", eventId)).take(2));
+    await openInVenomTime(f, { eventId, occurrenceId: row._id, entry: "" });
+    const before = await f.clockRows();
+    const { token, keyId } = await f.newKey({ events: "write" }, "assistant");
+    for (const dryRun of [true, false]) {
+      const { status, body } = await f.run(token, operation, { eventId, ...change }, dryRun);
+      expect(status).toBe(422);
+      expect(body.error).toMatchObject({ code: "rejected", message: OPEN_IN_VENOMTIME });
+    }
+    await expect(f.t.mutation(internal.assistantKeys.trialWrite, { keyId, operation, args: { eventId, ...change } })).rejects.toThrow("is open in VenomTime now");
+    expect((await f.run(token, "events.updateDetails", { eventId, name: "Build night (shop)" })).body.status).toBe("done");
+    expect(await f.clockRows()).toEqual(before);
   });
 
   it.each(TIME_CHANGES)("refuses %s at approval when VenomTime opened the event after the request", async (_name, operation, change) => {
@@ -697,6 +760,32 @@ describe("assistant event changes while VenomTime has the event open", () => {
     const { body } = await f.run(token, "events.updateDetails", { eventId: event.eventId, name: "Build night (shop)" });
     expect(body.status, JSON.stringify(body)).toBe("done");
     expect(await f.clockRows()).toEqual(before);
+  });
+
+  it.each<[string, "events.cancel" | "events.updateDetails", Record<string, unknown>]>([
+    ["canceling", "events.cancel", {}], ["a new name", "events.updateDetails", { name: "Synthetic new name" }], ["a new place", "events.updateDetails", { destination: "Synthetic Lab" }], ["a later end", "events.updateDetails", { endsAt: NOW + 3 * HOUR }],
+  ])("refuses %s while the event is still being connected to a Team Calendar entry, open or not", async (_name, operation, change) => {
+    const refusal = "“Build night” isn't connected to Team Calendar yet, so an assistant can't change it now. A Coach can make this change in Venom Status.";
+    for (const opened of [true, false]) {
+      const f = await fixture();
+      const event = await calendarEvent(f);
+      if (opened) await openInVenomTime(f, event);
+      const asking = await f.newKey({ events: "write" }, "all"), direct = await f.newKey({ events: "write" }, "assistant");
+      const args = { eventId: event.eventId, ...change };
+      // Asked for while the event was connected; at approval it no longer is.
+      const asked = opened ? null : await f.run(asking.token, operation, args);
+      await f.t.run(ctx => ctx.db.patch(event.eventId, { calendarEtag: undefined, calendarSyncState: "pending" }));
+      const before = await f.t.run(ctx => ctx.db.get(event.eventId)), clock = await f.clockRows();
+      for (const [key, dryRun] of [[asking, true], [direct, true], [direct, false]] as const) {
+        const { status, body } = await f.run(key.token, operation, args, dryRun);
+        expect(status).toBe(422);
+        expect(body.error).toMatchObject({ code: "rejected", message: refusal });
+      }
+      await expect(f.t.mutation(internal.assistantKeys.trialWrite, { keyId: direct.keyId, operation, args })).rejects.toThrow("isn't connected to Team Calendar yet");
+      if (asked) expect(await f.coach.mutation(approve, { requestId: asked.body.requestId! })).toEqual({ status: "failed", failureMessage: refusal });
+      expect(await f.t.run(ctx => ctx.db.get(event.eventId))).toEqual(before);
+      expect(await f.clockRows()).toEqual(clock);
+    }
   });
 
   it.each<[string, CalendarLink]>([["only the event's own entry id", "event"], ["only a claim on the entry", "claim"], ["an entry Venom Status is still recording", "adding"]])("finds the open event through %s", async (_name, link) => {
@@ -833,6 +922,7 @@ describe("assistant event changes before VenomTime opens the event", () => {
     const { token } = await f.newKey({ events: "write" }, "assistant");
     const { body } = await f.run(token, "events.updateDetails", { eventId: event.eventId, endsAt: NOW + 3 * HOUR });
     expect(body.status, JSON.stringify(body)).toBe("done");
-    expect({ ...await entryRows(f, event), clock: await f.clockRows() }).toEqual(before);
+    // Only whose entry it is gets recorded.
+    expect({ ...await entryRows(f, event), clock: await f.clockRows() }).toEqual({ ...before, entry: { ...before.entry, eventId: event.eventId } });
   });
 });

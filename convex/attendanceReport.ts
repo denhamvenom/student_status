@@ -3,11 +3,12 @@ import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ownStudent, requireRole, studentAccess, viewer, type AppUser } from "./lib/access";
 import { resolveAudience } from "./lib/eventAudienceRules";
-import { eventVisibleFor, onEventFor, parentLinkedStudentsOrNull } from "./lib/eventVisibility";
+import { eventVisibleFor, familySeesMeeting, onEventFor, parentLinkedStudentsOrNull } from "./lib/eventVisibility";
 import { buildDayFromTitle, correctedIntervals, outreachForSession, outreachFromTitle, requiredForSession, requiredFromSchedule } from "./lib/attendanceReports";
 import { kickoffBoundaryForCompetitionYear } from "./lib/seasonCalendar";
-import { chicagoMonthBounds, classifiedTime, MAX_CLOCK_INS_PER_STUDENT, MAX_CORRECTIONS_PER_STUDENT, MAX_SESSIONS_PER_MONTH } from "./lib/timeclock";
+import { chicagoMonthBounds, chicagoMonthBoundsAt, classifiedTime, MAX_CLOCK_INS_PER_STUDENT, MAX_CORRECTIONS_PER_STUDENT, MAX_SESSIONS_PER_MONTH } from "./lib/timeclock";
 import { teamReportAttendanceGate } from "./lib/teamReportAttendance";
+import { eventForOccurrence, startsNotRequired } from "./lib/timeclockReads";
 import { eventKind, eventStatus, intervalMinutes, validMonth, type ReportInterval } from "./lib/attendanceReportView";
 
 /** One month never holds more calendar events than this (MAX_SESSIONS_PER_MONTH for Timeclock sessions); more is refused rather than cut short. */
@@ -101,19 +102,25 @@ export async function attendanceMonthFor(ctx: QueryCtx, user: AppUser, args: { s
     const sessionOccurrences = new Set<Id<"timeclockOccurrences">>();
     for (const session of sessions) {
       sessionOccurrences.add(session.occurrenceId);
-      events.push(await sessionEvent(ctx, session, student._id));
+      const event = await sessionEvent(ctx, session, student._id);
+      // Another audience's meeting: one that counts for everyone stays, without its name, so the totals match Home.
+      if (await familySeesMeeting(ctx, user, student, session, await ctx.db.get(session.occurrenceId))) events.push(event);
+      else if (event.required) events.push({ ...event, title: "Team meeting" });
     }
     // Calendar events with no session yet: upcoming, or never opened at the Timeclock. Always gray, and listed only when
     // the Student (or Parent) can already see the linked team event elsewhere; staff-only calendar items stay hidden.
     const unheld = occurrences.filter(occurrence => !occurrence.cancelled && !occurrence.allDay && !sessionOccurrences.has(occurrence._id) && occurrence.scheduledStart !== undefined && occurrence.scheduledEnd !== undefined);
     const canSee = unheld.length ? await familyEventVisibility(ctx, user, student) : null;
     for (const occurrence of unheld) {
-      if (occurrence.scheduledStart === undefined || occurrence.scheduledEnd === undefined || !canSee || !await canSee(occurrence)) continue;
+      if (occurrence.scheduledStart === undefined || occurrence.scheduledEnd === undefined) continue;
+      const event = await canSee?.(occurrence);
+      if (!event) continue;
       // Held in another month, before its Calendar entry moved into this one: it is listed where it was held.
       if (await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", occurrence._id)).first()) continue;
-      const outreach = outreachFromTitle(occurrence.title);
+      // As timeclock.openOccurrence would open it.
+      const outreach = event.isOutreach ?? outreachFromTitle(occurrence.title);
       const build = buildDayFromTitle(occurrence.title, occurrence.scheduledStart) !== null;
-      const required = requiredFromSchedule(occurrence.scheduledStart, outreach, kickoffAt);
+      const required = !startsNotRequired(occurrence, event) && requiredFromSchedule(occurrence.scheduledStart, outreach, kickoffAt);
       const result = eventStatus({ sessionState: null, needsReview: false, required, scheduledStart: occurrence.scheduledStart, scheduledEnd: occurrence.scheduledEnd, intervals: [] });
       events.push({ key: occurrence._id, title: occurrence.title, scheduledStart: occurrence.scheduledStart, scheduledEnd: occurrence.scheduledEnd, kind: eventKind({ required, outreach, build }), required, build, outreach, sessionState: null, ...result, intervals: [], minutes: 0, adjustedByCoach: false, countsAsAttended: false });
     }
@@ -127,7 +134,8 @@ export async function attendanceMonthFor(ctx: QueryCtx, user: AppUser, args: { s
       startsAt,
       endsAt,
       seasonStartsAt: season.startsAt,
-      firstActivityAt: firstSession?.scheduledStart ?? null,
+      // Only the month: it may be the start of a meeting this family can't see.
+      firstActivityAt: firstSession ? chicagoMonthBoundsAt(firstSession.scheduledStart).start : null,
       reportsUpdating: gate.state === "updating" || gate.state === "failed",
       summary: {
         requiredAttended: required.filter(event => event.countsAsAttended).length,
@@ -141,7 +149,7 @@ export async function attendanceMonthFor(ctx: QueryCtx, user: AppUser, args: { s
 }
 
 /**
- * Whether an unheld calendar occurrence may be listed for this Student. It must be claimed by a team event (events table)
+ * The team event of an unheld occurrence that may be listed for this Student, or null. It must belong to an event (events table)
  * that the event list would show, using the same rule as studentOrParentCanSeeEvent: legacy events are visible, Mentors-only
  * events never are, otherwise the Student must be in the audience or on the event. A Parent whose season Family links can't
  * load sees only events the Student is actually on (fail closed). Coaches see what the Student would see.
@@ -150,14 +158,12 @@ export async function attendanceMonthFor(ctx: QueryCtx, user: AppUser, args: { s
 async function familyEventVisibility(ctx: QueryCtx, user: AppUser, student: Doc<"students">) {
   const parentLinksReady = user.role === "parent" ? await parentLinkedStudentsOrNull(ctx) !== null : true;
   return async (occurrence: Doc<"timeclockOccurrences">) => {
-    if (occurrence.source !== "calendar") return false;
-    const claim = await ctx.db.query("eventCalendarClaims").withIndex("by_calendarEventId", q => q.eq("calendarEventId", occurrence.sourceKey)).unique();
-    const event = claim ? await ctx.db.get(claim.eventId) : null;
-    if (!event || event.seasonId !== student.seasonId || event.cancelled) return false;
+    const event = await eventForOccurrence(ctx, occurrence);
+    if (!event || event.seasonId !== student.seasonId || event.cancelled) return null;
     const audience = resolveAudience(event);
-    if (audience.legacy) return true;
-    if (audience.kind === "mentorsOnly") return false;
-    return parentLinksReady ? await eventVisibleFor(ctx, event, [student], true) : await onEventFor(ctx, event, [student], false);
+    if (audience.legacy) return event;
+    if (audience.kind === "mentorsOnly") return null;
+    return (parentLinksReady ? await eventVisibleFor(ctx, event, [student], true) : await onEventFor(ctx, event, [student], false)) ? event : null;
   };
 }
 

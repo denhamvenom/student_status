@@ -1,15 +1,14 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "../_generated/server";
+import type { QueryCtx } from "../_generated/server";
 import { createEventFor, type NewEvent } from "../admin";
 import { updateEventDetailsFor } from "../eventCalendar";
 import { audienceRemovalPreviewFor, changeAudienceStudentsFor, needsPutBack } from "../eventAudienceEdit";
 import { updateShiftSettingsFor } from "../eventShifts";
 import { recordRequirementFor } from "../participation";
-import { alignUnopenedOccurrences } from "../timeclock";
 import { day, dollars, nothingToChange, oneLine, plural, quoted, studentName, studentsOrName, when, type Args } from "./assistantOpKit";
 import type { RegistryPart } from "./assistantOperations";
-import { openSessionForEvent } from "./timeclockReads";
+import { connecting, openSessionForEvent } from "./timeclockReads";
 
 /** Events: New event, event details and cancel, Edit students, shift settings and requirement check-offs. */
 
@@ -23,28 +22,36 @@ async function eventOrThrow(ctx: QueryCtx, eventId: Id<"events">) {
 }
 const eventTitle = (event: Doc<"events">) => `${quoted(event.name)} on ${day(event.startsAt)}`;
 /**
- * An assistant never clocks anyone out or moves when they are. The next Calendar update can pass a later end on to the event
- * VenomTime has open, and tells Coaches about any other change, so canceling it or changing its time is refused while it is
- * open (in preview and in run).
+ * Until Google confirms the Team Calendar entry chosen for an event, the push of a change could reach an entry whose meeting is
+ * running and that VenomTime doesn't know as this event's. So no assistant changes the event until then (in preview and in run).
+ */
+export function requireConnected(event: Doc<"events">) {
+  if (connecting(event)) throw new ConvexError(`${quoted(event.name)} isn't connected to Team Calendar yet, so an assistant can't change it now. A Coach can make this change in Venom Status.`);
+}
+/**
+ * An assistant never clocks anyone out or moves when they are. A later end is passed on to the meeting VenomTime has open, and
+ * Coaches are told about any other change, so canceling it or changing its time is refused while it is open, on Team Calendar or
+ * not (in preview and in run).
  */
 async function requireNotOpenInVenomTime(ctx: QueryCtx, event: Doc<"events">) {
+  requireConnected(event);
   if (await openSessionForEvent(ctx, event)) throw new ConvexError(`${quoted(event.name)} is open in VenomTime now, so an assistant can't cancel it or change its time. A Coach can make this change in Venom Status.`);
 }
 const changesTime = (fields: DetailField[]) => fields.includes("startsAt") || fields.includes("endsAt");
 /**
  * The same rule for any event edit. The Calendar push sends the name, place, start and end together, so a new name or place
  * can carry an earlier time change that never reached Team Calendar: the event is not 'synced', or (a repeating-meeting
- * change that failed) its times differ from the open session's. An all-day entry's session has its own window.
+ * change that failed) its times differ from the open session's. An all-day entry's session has its own window. An event that is
+ * not on Team Calendar has no push, and its earlier changes reached VenomTime when they were saved.
  */
 async function requireNoClockEffect(ctx: QueryCtx, event: Doc<"events">, changed: DetailField[]) {
+  requireConnected(event);
   if (changesTime(changed)) return await requireNotOpenInVenomTime(ctx, event);
   const session = event.calendarChoice ? await openSessionForEvent(ctx, event) : null;
   if (!session) return;
   const newTime = (session.scheduledStart !== event.startsAt || session.scheduledEnd !== event.endsAt) && !(await ctx.db.get(session.occurrenceId))?.allDay;
   if (event.calendarSyncState !== "synced" || newTime) throw new ConvexError(`${quoted(event.name)} is open in VenomTime now, and an earlier change to it hasn't reached Team Calendar yet, so an assistant can't change it now. A Coach can make this change in Venom Status.`);
 }
-/** After an allowed change, VenomTime's own entry follows at once (see alignUnopenedOccurrences). */
-const alignVenomTime = async (ctx: MutationCtx, eventId: Id<"events">) => await alignUnopenedOccurrences(ctx, (await ctx.db.get(eventId))!);
 /** The event's own state that every edit depends on: its edit revision and whether it is still current. */
 const eventState = (event: Doc<"events"> | null) => event ? [event.calendarRevision ?? 0, event.cancelled ?? false, event.archived, event.seasonId, event.enrollmentState ?? null] : null;
 async function names(ctx: QueryCtx, ids: Id<"students">[]) {
@@ -154,8 +161,6 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
       const update = { eventId: event._id, expectedRevision: event.calendarRevision ?? 0 };
       for (const field of changed) Object.assign(update, { [field]: args[field] });
       await updateEventDetailsFor(ctx, actor, update);
-      // After any change: the push also sends an earlier new time or cancellation that never reached Team Calendar.
-      await alignVenomTime(ctx, event._id);
       return { changed: true };
     },
   },
@@ -180,7 +185,6 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
       if (event.cancelled) throw nothingToChange(`Nothing to change: ${eventTitle(event)} is already canceled.`);
       await requireNotOpenInVenomTime(ctx, event);
       await updateEventDetailsFor(ctx, actor, { eventId: event._id, expectedRevision: event.calendarRevision ?? 0, cancelled: true });
-      await alignVenomTime(ctx, event._id);
       return { cancelled: true };
     },
   },

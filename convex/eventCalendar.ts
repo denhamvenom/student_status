@@ -1,4 +1,6 @@
 import { scheduleEventArchive } from "./eventArchive";
+import { alignEventOccurrence } from "./timeclock";
+import { calendarEntryTaken, eventOccurrences } from "./lib/timeclockReads";
 import { ConvexError, v } from "convex/values";
 import { action, env, internalMutation, internalQuery, internalAction, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -40,7 +42,13 @@ export type DeferredSeriesNotice = typeof deferredNotice.type;
  * already saved and visible in the app, with permission coverage reset by applyObserved.
  */
 export async function notifySeriesRepresentative(ctx: MutationCtx, befores: Doc<"events">[]) {
-  if (befores.length) await notifyEventScheduleChange(ctx, representative(befores));
+  if (!befores.length) return;
+  const told = representative(befores);
+  await notifyEventScheduleChange(ctx, told, await restoredAmong(ctx, befores.filter(before => before !== told)));
+}
+/** The other meetings one notice covers that were canceled before, as saved now: their Parents may have to sign again. */
+async function restoredAmong(ctx: MutationCtx, befores: Doc<"events">[]) {
+  return (await Promise.all(befores.filter(before => before.cancelled).map(before => ctx.db.get(before._id)))).filter(event => event !== null);
 }
 function representative(befores: Doc<"events">[]) {
   const now = Date.now();
@@ -89,7 +97,7 @@ async function noticeGoogleChanges(ctx: MutationCtx, key: string, found: Doc<"ev
     const before = { ...after, destination, startsAt, endsAt, cancelled };
     if (scheduleDiffers(before, after)) { changes.push({ before, after, since }); continue; }
     // A change of the title alone is never told.
-    const studentIds = known.has(eventId) && !after.cancelled ? await resetFormStudentIds(ctx, after, since) : [];
+    const studentIds = known.has(eventId) && !after.cancelled ? await resetFormStudentIds(ctx, after, since, true) : [];
     if (studentIds.length) changes.push({ before, after, since, studentIds });
   }
   const soonAt = (row?.soonAt ?? []).filter(at => at > now - SOON_WINDOW_MS);
@@ -119,14 +127,14 @@ async function noticeGoogleChanges(ctx: MutationCtx, key: string, found: Doc<"ev
     // Looks again to delete the row, once the hour and the 24 hours are over.
     await wakeAt(now + GOOGLE_NOTICE_GAP_MS);
     await wakeAt(now + SOON_WINDOW_MS);
-    return await notifyScheduleAudience(ctx, told.before, told.after);
+    return await notifyScheduleAudience(ctx, told.before, told.after, await restoredAmong(ctx, changes.filter(change => change !== told && !known.has(change.after._id)).map(change => change.before)));
   }
   // Reset forms wait for the next notice when this one is about a schedule.
   await save(differing.length ? changes.filter(change => change.studentIds) : [], outsideNight(now + GOOGLE_NOTICE_GAP_MS), { lastSentAt: now, soonAt });
   await wakeAt(now + GOOGLE_NOTICE_GAP_MS);
-  if (!differing.length) return await notifyFormsReset(ctx, changes.flatMap(change => change.studentIds ?? []));
+  if (!differing.length) return await notifyFormsReset(ctx, changes.map(change => ({ event: change.after, studentIds: change.studentIds ?? [] })));
   const told = first(differing);
-  await notifyScheduleAudience(ctx, told.before, told.after);
+  await notifyScheduleAudience(ctx, told.before, told.after, await restoredAmong(ctx, differing.filter(change => change !== told).map(change => change.before)));
 }
 /** The change a series notice is about (see representative). */
 function first<T extends { before: Doc<"events"> }>(changes: T[]): T {
@@ -254,7 +262,7 @@ export async function invalidatePermissionCoverage(ctx: MutationCtx, event: Doc<
   const now = Date.now();
   for (const row of rows) {
     if (row.state === "required" && row.signatureRequestedAt !== undefined) continue;
-    await ctx.db.patch(row._id, { state: "required", revision: row.revision + 1, updatedAt: now, updatedBy: actorId, signatureRequestedAt: now, reason: "The event's title, place, schedule or cancellation changed, so this permission form needs a new signature.", correctionField: undefined, sealedSnapshotFormat: undefined, sealedSnapshotHash: undefined, synthetic: undefined, source: undefined });
+    await ctx.db.patch(row._id, { state: "required", revision: row.revision + 1, updatedAt: now, updatedBy: actorId, signatureRequestedAt: now, resetNoticeDue: true, reason: "The event's title, place, schedule or cancellation changed, so this permission form needs a new signature.", correctionField: undefined, sealedSnapshotFormat: undefined, sealedSnapshotHash: undefined, synthetic: undefined, source: undefined });
   }
 }
 
@@ -360,12 +368,12 @@ export const connect = mutation({
     if (args.calendarChoice.kind === "link" && (!args.calendarChoice.eventId || args.calendarChoice.eventId.length > 512)) throw new ConvexError("Choose a Calendar entry from the list, then try again.");
     if (args.calendarChoice.kind === "link") {
       const selectedId = args.calendarChoice.eventId;
-      const existing = await ctx.db.query("eventCalendarClaims").withIndex("by_calendarEventId", q => q.eq("calendarEventId", selectedId)).unique();
-      if (existing) throw new ConvexError("This Calendar entry is already connected to another event. Choose a different entry.");
+      if (await calendarEntryTaken(ctx, selectedId, event._id)) throw new ConvexError("This Calendar entry is already connected to another event. Choose a different entry.");
       await ctx.db.insert("eventCalendarClaims", { calendarEventId: args.calendarChoice.eventId, eventId: event._id });
     }
     const revision = (event.calendarRevision ?? 0) + 1;
     await ctx.db.patch(event._id, { calendarChoice: args.calendarChoice.kind, calendarEventId: args.calendarChoice.kind === "link" ? args.calendarChoice.eventId : undefined, calendarSyncState: "pending", calendarSyncError: undefined, calendarLinkReplaceable: undefined, calendarRevision: revision, calendarActorId: actor._id });
+    await alignEventOccurrence(ctx, event._id);
     await ctx.scheduler.runAfter(0, internal.eventCalendar.push, { eventId: event._id, revision });
     await audit(ctx, actor, "events", event._id, "connectCalendar", null, args.calendarChoice);
     return null;
@@ -412,6 +420,7 @@ export async function updateEventDetailsFor(ctx: MutationCtx, actor: Doc<"appUse
     const revision = (event.calendarRevision ?? 0) + 1;
     await ctx.db.patch(event._id, { name, destination, startsAt, endsAt, ...safeDeadlines(event, startsAt), mediaSupportRequested: args.mediaSupportRequested ?? event.mediaSupportRequested ?? false, cancelled: args.cancelled ?? event.cancelled ?? false, ...(event.seriesId && material ? { seriesDetached: true } : {}), calendarRevision: revision, ...(event.calendarChoice ? { calendarSyncState: "pending" as const, calendarSyncError: undefined, calendarActorId: actor._id } : {}) });
     if (endsAt !== event.endsAt) await scheduleEventArchive(ctx, event._id);
+    await alignEventOccurrence(ctx, event._id);
     if (args.cancelled && !event.cancelled) await ctx.runMutation(internal.eventEnrollment.stopCancelledEnrollment, { eventId: event._id });
     await notifyEventScheduleChange(ctx, event);
     if (event.calendarChoice) await ctx.scheduler.runAfter(0, internal.eventCalendar.push, { eventId: event._id, revision });
@@ -455,6 +464,7 @@ export const finishPush = internalMutation({ args: { eventId: v.id("events"), re
     }
     await ctx.db.patch(event._id, { calendarEventId: args.calendarEventId ?? event.calendarEventId, calendarEtag: args.etag, calendarProviderUpdatedAt: args.providerUpdatedAt ?? event.calendarProviderUpdatedAt, calendarSyncState: "synced", calendarSyncError: undefined, calendarLinkReplaceable: undefined, calendarReconcileOnRetry: undefined, calendarRevision: args.revision + (observed ? 1 : 0), ...(observed ? { name: observed.title, destination: observedLocation, startsAt: observed.startsAt, endsAt: observed.endsAt, ...safeDeadlines(event, observed.startsAt), cancelled: observed.cancelled, mediaSupportRequested: observed.media, calendarAllDayStartDate: observed.startDate, calendarAllDayEndDate: observed.endDate, calendarRecurring: observed.recurring } : {}) });
     if (observed && observed.endsAt !== event.endsAt) await scheduleEventArchive(ctx, event._id);
+    await alignEventOccurrence(ctx, event._id, { from: "google" });
     if (observed?.cancelled && !event.cancelled) await ctx.runMutation(internal.eventEnrollment.stopCancelledEnrollment, { eventId: event._id });
     if (observed) await notifyEventScheduleChange(ctx, event);
   }
@@ -677,8 +687,11 @@ export const applyObserved = internalMutation({ args: observedArgs, returns: v.u
   const location = args.cancelled || event.onsite ? event.destination : args.location;
   const material = title !== event.name || location !== event.destination || (!args.cancelled && (args.start !== event.startsAt || args.end !== event.endsAt)) || args.cancelled !== (event.cancelled ?? false);
   if (material) await invalidatePermissionCoverage(ctx, event, event.calendarActorId!);
+  // A deleted entry has no etag, and without one the link no longer shows whose meeting it was (timeclockReads.connecting).
+  if (!args.etag) for (const row of await eventOccurrences(ctx, event)) if (row.eventId !== event._id) await ctx.db.patch(row._id, { eventId: event._id });
   await ctx.db.patch(event._id, { name: title, destination: location, startsAt: args.start ?? event.startsAt, endsAt: args.end ?? event.endsAt, ...safeDeadlines(event, args.start ?? event.startsAt), cancelled: args.cancelled, mediaSupportRequested: args.cancelled ? event.mediaSupportRequested : args.description.split(/\r?\n/).some(line => line.trim() === mediaMarker), calendarAllDayStartDate: args.cancelled ? event.calendarAllDayStartDate : args.allDayStartDate, calendarAllDayEndDate: args.cancelled ? event.calendarAllDayEndDate : args.allDayEndDate, calendarRecurring: args.cancelled ? event.calendarRecurring : args.recurring, ...(event.seriesId && material ? { seriesDetached: true } : {}), calendarEtag: args.etag, calendarProviderUpdatedAt: args.providerUpdatedAt ?? event.calendarProviderUpdatedAt, calendarRevision: (event.calendarRevision ?? 0) + 1, calendarSyncError: undefined });
-    if (args.end !== undefined && args.end !== event.endsAt) await scheduleEventArchive(ctx, event._id);
+  if (args.end !== undefined && args.end !== event.endsAt) await scheduleEventArchive(ctx, event._id);
+  await alignEventOccurrence(ctx, event._id, { from: "google" });
   if (args.cancelled && !event.cancelled) await ctx.runMutation(internal.eventEnrollment.stopCancelledEnrollment, { eventId: event._id });
   if (args.suppressNotice) return null;
   if (args.deferSeriesNotice && event.seriesId) {

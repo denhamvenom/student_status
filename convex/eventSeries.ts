@@ -5,6 +5,8 @@ import { action, internalMutation, internalQuery, mutation, query, type Mutation
 import { boundCalendar, configured, eventUrl, googleDetails, invalidatePermissionCoverage, token, updateEventDetails, validCalendarEventId, writeEnabled } from "./eventCalendar";
 import { syncInstancesNow } from "./eventSeriesCalendar";
 import { scheduleEventArchive } from "./eventArchive";
+import { alignEventOccurrence } from "./timeclock";
+import { eventOccurrences } from "./lib/timeclockReads";
 import { activeSeason, audit, viewer, type AppUser, isCoachOrTravelLead } from "./lib/access";
 import { MAX_AUDIENCE_STUDENTS, MAX_MENTOR_INVITES, prepareEventAudience } from "./lib/createEventCore";
 import { canMentorManageEvent, carrySeriesSignups, isMentorCapable, isMentorSeriesNow, MENTOR_ONLY_MESSAGE, mentorActor, mentorUpdateEvent, requireInvitableMeetingMentors, requireMentorMeetingFields } from "./lib/mentorMeetings";
@@ -383,10 +385,12 @@ export async function requireFutureSplit(ctx: QueryCtx | MutationCtx, user: AppU
 
 /** Cancels a row silently (the caller sends at most one representative notice) and drops its Calendar link. */
 async function cancelRowQuietly(ctx: MutationCtx, row: Doc<"events">, actorId: Id<"appUsers">) {
+  const known = await eventOccurrences(ctx, row);
   if (!row.cancelled) await invalidatePermissionCoverage(ctx, row, actorId);
   const claims = await ctx.db.query("eventCalendarClaims").withIndex("by_eventId", q => q.eq("eventId", row._id)).take(5);
   for (const claim of claims) await ctx.db.delete(claim._id);
   await ctx.db.patch(row._id, { cancelled: true, calendarChoice: undefined, calendarEventId: undefined, calendarEtag: undefined, calendarSyncState: undefined, calendarSyncError: undefined });
+  await alignEventOccurrence(ctx, row._id, { known });
   if (!row.cancelled) await ctx.runMutation(internal.eventEnrollment.stopCancelledEnrollment, { eventId: row._id });
 }
 
@@ -453,6 +457,7 @@ export async function editFutureFor(ctx: MutationCtx, actor: AppUser, args: Edit
     if (material) { await invalidatePermissionCoverage(ctx, row, user._id); if (!row.cancelled) representative ??= row; }
     await ctx.db.patch(row._id, { seriesId: newSeriesId, ...changes });
     if (material && endsAt !== row.endsAt) await scheduleEventArchive(ctx, row._id);
+    await alignEventOccurrence(ctx, row._id);
   }
   if (representative) {
     // At most one notice per person for the whole operation: the first affected meeting stands for the rest.

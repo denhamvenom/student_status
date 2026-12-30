@@ -10,6 +10,7 @@ import { requireEnrollmentComplete } from "./lib/eventEnrollmentState";
 import { RESERVED_REQUIREMENT_KEYS, activeQuestions, activeShifts, clearShifts, requirementKey } from "./lib/eventSignupExtras";
 import { notifySignupDecision } from "./lib/notificationTriggers";
 import { activeApprovedWithdrawal, recentWithdrawals } from "./lib/withdrawalState";
+import { eventSessions } from "./lib/timeclockReads";
 
 function requireOperations(user: Doc<"appUsers">) {
   if (!isCoachOrTravelLead(user)) throw new ConvexError("Only a Coach or Travel Lead can manage events.");
@@ -143,10 +144,7 @@ export async function updateEventSettingsForActor(ctx: MutationCtx, user: Doc<"a
     if (args.isOutreach !== undefined && args.isOutreach !== (event.isOutreach ?? false)) {
       patch.isOutreach = args.isOutreach;
       // Carry the change to an already-created session so attendance is recalculated.
-      const claim = event.calendarEventId ? await ctx.db.query("eventCalendarClaims").withIndex("by_calendarEventId", q => q.eq("calendarEventId", event.calendarEventId!)).unique() : null;
-      const occurrence = claim ? await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "calendar").eq("sourceKey", claim.calendarEventId)).unique() : null;
-      const session = occurrence ? await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", occurrence._id)).unique() : null;
-      if (session) {
+      for (const session of await eventSessions(ctx, event)) {
         await ctx.db.patch(session._id, { outreachOverride: args.isOutreach });
         await invalidateAttendanceSession(ctx, session._id);
       }

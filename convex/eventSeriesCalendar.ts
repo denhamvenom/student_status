@@ -3,6 +3,8 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx } from "./_generated/server";
 import { scheduleEventArchive } from "./eventArchive";
+import { alignEventOccurrence } from "./timeclock";
+import { eventOccurrences } from "./lib/timeclockReads";
 import { boundCalendar, calendarError, configured, eventUrl, googleDetails, googleFetch, MEDIA_MARKER, notifySeriesRepresentative, token, validCalendarEventId, writeEnabled } from "./eventCalendar";
 import { chicagoDate, chicagoMidnight } from "./lib/calendarDates";
 import { toGoogleRecurrence } from "./lib/rrule";
@@ -202,6 +204,7 @@ export const linkInstances = internalMutation({
         // A meeting canceled here without a Calendar link (e.g. by a shortened end date that was later moved back out) whose
         // instance is live again: link it and fall through to the override push below, which cancels that one instance in
         // Team Calendar (an instance exception, no notices), so the app and Calendar agree.
+        const known = await eventOccurrences(ctx, row);
         await replaceClaim(ctx, row._id, item.id);
         const fields = linkFields(row, series, item);
         if (!differs(row, item)) await ctx.db.patch(row._id, fields);
@@ -214,6 +217,7 @@ export const linkInstances = internalMutation({
           await ctx.db.patch(row._id, { ...fields, startsAt: item.startsAt, endsAt: item.endsAt, name: item.title, ...(row.onsite ? {} : { destination: item.location }), seriesDetached: true });
           if (row.endsAt !== item.endsAt) await scheduleEventArchive(ctx, row._id);
         }
+        await alignEventOccurrence(ctx, row._id, { known });
         continue;
       }
       if (item.cancelled) continue;
@@ -227,6 +231,7 @@ export const linkInstances = internalMutation({
       if (fresh) {
         await replaceClaim(ctx, fresh._id, item.id);
         await ctx.db.patch(fresh._id, linkFields(fresh, series, item));
+        await alignEventOccurrence(ctx, fresh._id);
       }
     }
     await ctx.db.patch(series._id, { ...(drift && canMoveSeries(series.status, "needsReview") ? { status: "needsReview" as const, calendarError: drift } : {}), generatedThrough: Math.max(series.generatedThrough ?? 0, chicagoMidnight(args.toKey)) });
@@ -242,9 +247,11 @@ export const dropStaleClaims = internalMutation({
     const rows = await ctx.db.query("events").withIndex("by_seriesId_and_seriesOccurrenceKey", q => q.eq("seriesId", args.seriesId)).take(200);
     for (const row of rows) {
       if (!row.calendarEventId?.startsWith(`${args.oldMasterId}_`)) continue;
+      const known = await eventOccurrences(ctx, row);
       const claims = await ctx.db.query("eventCalendarClaims").withIndex("by_eventId", q => q.eq("eventId", row._id)).take(5);
       for (const claim of claims) await ctx.db.delete(claim._id);
       await ctx.db.patch(row._id, { calendarChoice: undefined, calendarEventId: undefined, calendarEtag: undefined, calendarSyncState: undefined, calendarSyncError: undefined });
+      await alignEventOccurrence(ctx, row._id, { known });
     }
     return null;
   },

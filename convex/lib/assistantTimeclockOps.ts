@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { effectiveScopes, emptyAssistantScopes, levelAllows, type AssistantScopes } from "../../shared/assistant-keys";
 import { sessionRow, sessionsFor, setRequiredFor } from "../attendanceOperations";
 import { createUnscheduledFor, todayEventsFor } from "../timeclock";
 import { activeSeason, requireRole } from "./access";
@@ -25,6 +26,30 @@ async function currentSession(ctx: QueryCtx, sessionId: Id<"timeclockSessions">)
   return session;
 }
 
+/**
+ * What a key may call a VenomTime meeting (`id`: its session, or its row when nobody opened it). Without at least See on Events a
+ * key doesn't learn about events that are only in Venom Status: an opened one is "Team meeting", and null says to leave out an
+ * unopened one. Every title in an Attendance answer, question or refusal goes through here.
+ */
+export async function shownTitle(ctx: QueryCtx, scopes: AssistantScopes, title: string, id: string): Promise<string | null> {
+  if (levelAllows(scopes.events, "read")) return title;
+  const sessionId = ctx.db.normalizeId("timeclockSessions", id), occurrenceId = ctx.db.normalizeId("timeclockOccurrences", id);
+  const session = sessionId && await ctx.db.get(sessionId);
+  const occurrence = session ? await ctx.db.get(session.occurrenceId) : occurrenceId && await ctx.db.get(occurrenceId);
+  if (occurrence?.source !== "app") return title;
+  return session ? "Team meeting" : null;
+}
+/** sessionRow with the title this key may see. */
+async function shownRow(ctx: QueryCtx, scopes: AssistantScopes, session: Doc<"timeclockSessions">) {
+  const row = await sessionRow(ctx, session);
+  return { ...row, title: await shownTitle(ctx, scopes, row.title, session._id) ?? row.title };
+}
+/** What the key behind a change may see. A key that no longer exists sees nothing. */
+async function scopesOf(ctx: QueryCtx, { keyId }: RunMeta): Promise<AssistantScopes> {
+  const key = await ctx.db.get(keyId);
+  return key ? effectiveScopes(key.scopes) : emptyAssistantScopes();
+}
+
 /** Students are listed in id order; the cursor is the last id of the page before. */
 function studentAfter(ctx: QueryCtx, cursor: unknown): Id<"students"> | null {
   if (cursor === undefined || cursor === null) return null;
@@ -34,9 +59,9 @@ function studentAfter(ctx: QueryCtx, cursor: unknown): Id<"students"> | null {
 }
 
 /** The meetings one Required or Not required request names, oldest first; any of another season is not_found. */
-async function chosenMeetings(ctx: QueryCtx, args: Args) {
+async function chosenMeetings(ctx: QueryCtx, args: Args, scopes: AssistantScopes = emptyAssistantScopes()) {
   const rows = [];
-  for (const sessionId of args.sessionIds as Id<"timeclockSessions">[]) rows.push(await sessionRow(ctx, await currentSession(ctx, sessionId)));
+  for (const sessionId of args.sessionIds as Id<"timeclockSessions">[]) rows.push(await shownRow(ctx, scopes, await currentSession(ctx, sessionId)));
   return rows.sort((a, b) => a.scheduledStart - b.scheduledStart || a.sessionId.localeCompare(b.sessionId));
 }
 const requiredWords = (required: boolean) => required ? "Required" : "Not required";
@@ -91,11 +116,12 @@ const commandKey = async (args: Args, meta: RunMeta) => `assistant-${await token
 
 export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.clockedIn" | "timeclock.events" | "timeclock.event" | "timeclock.createEvent" | "attendance.setRequired"> = {
   "timeclock.today": {
-    run: async ({ ctx, actor, now }) => {
+    run: async ({ ctx, actor, now, scopes }) => {
       requireRole(actor, "coach");
       const { rows } = await clockedInNow(ctx, (await activeSeason(ctx))._id, now);
+      const events = await Promise.all((await todayEventsFor(ctx, now)).map(async event => ({ ...event, title: await shownTitle(ctx, scopes, event.title, event.sessionId ?? event.occurrenceId) })));
       return {
-        items: (await todayEventsFor(ctx, now)).map(event => ({
+        items: events.filter(event => event.title !== null).map(event => ({
           sessionId: event.sessionId, title: event.title, state: event.state, allDay: event.allDay, scheduledStart: event.scheduledStart, scheduledEnd: event.scheduledEnd,
           effectiveEnd: event.effectiveEnd, clockedInCount: rows.filter(row => row.session._id === event.sessionId).length,
         })),
@@ -103,24 +129,28 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
     },
   },
   "timeclock.clockedIn": {
-    run: async ({ ctx, actor, now }) => {
+    run: async ({ ctx, actor, now, scopes }) => {
       requireRole(actor, "coach");
       const { rows, truncated } = await clockedInNow(ctx, (await activeSeason(ctx))._id, now);
       const titles = new Map<Id<"timeclockSessions">, string>();
-      for (const { session } of rows) if (!titles.has(session._id)) titles.set(session._id, (await sessionRow(ctx, session)).title);
+      for (const { session } of rows) if (!titles.has(session._id)) titles.set(session._id, (await shownRow(ctx, scopes, session)).title);
       const items = rows.map(row => ({ studentId: row.student._id, name: nameOf(row.student), sessionId: row.session._id, eventTitle: titles.get(row.session._id)!, clockedInAt: row.inAt }))
         .sort((a, b) => a.clockedInAt - b.clockedInAt || a.name.localeCompare(b.name));
       return { count: items.length, items, moreNotListed: truncated };
     },
   },
   "timeclock.events": {
-    run: async ({ ctx, actor, args }) => page(await sessionsFor(ctx, actor, pageOptions(args)), row => ({
-      sessionId: row.sessionId, title: row.title, state: row.state, scheduledStart: row.scheduledStart, scheduledEnd: row.scheduledEnd, effectiveEnd: row.effectiveEnd, needsReview: row.needsReview,
-      required: row.required, outreach: row.outreach,
-    })),
+    run: async ({ ctx, actor, args, scopes }) => {
+      const result = await sessionsFor(ctx, actor, pageOptions(args));
+      const rows = await Promise.all(result.page.map(async row => ({ ...row, title: await shownTitle(ctx, scopes, row.title, row.sessionId) ?? row.title })));
+      return page({ ...result, page: rows }, row => ({
+        sessionId: row.sessionId, title: row.title, state: row.state, scheduledStart: row.scheduledStart, scheduledEnd: row.scheduledEnd, effectiveEnd: row.effectiveEnd, needsReview: row.needsReview,
+        required: row.required, outreach: row.outreach,
+      }));
+    },
   },
   "timeclock.event": {
-    run: async ({ ctx, actor, args, now }) => {
+    run: async ({ ctx, actor, args, now, scopes }) => {
       requireRole(actor, "coach");
       const session = await currentSession(ctx, args.sessionId as Id<"timeclockSessions">);
       const { students, isDone } = await sessionStudentsPage(ctx, session._id, studentAfter(ctx, args.cursor), pageOptions(args).numItems);
@@ -134,7 +164,7 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
           totalMinutes: intervalMinutes(visits), adjustedByCoach: corrected,
         });
       }
-      return { event: await sessionRow(ctx, session), items, nextCursor: isDone ? null : `u:${students[students.length - 1].studentId}` };
+      return { event: await shownRow(ctx, scopes, session), items, nextCursor: isDone ? null : `u:${students[students.length - 1].studentId}` };
     },
   },
   "timeclock.createEvent": {
@@ -160,9 +190,9 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
     },
   },
   "attendance.setRequired": {
-    preview: async (ctx, actor, args) => {
+    preview: async (ctx, actor, args, meta) => {
       requireRole(actor, "coach");
-      const meetings = await chosenMeetings(ctx, args);
+      const meetings = await chosenMeetings(ctx, args, await scopesOf(ctx, meta));
       const required = args.required as boolean;
       const changes = meetings.filter(meeting => meeting.required !== required);
       // A canceled meeting goes on to `run`, so it is refused with the app's own reason, not "already Not required".
@@ -176,6 +206,9 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
       };
     },
     fingerprint: async (ctx, args) => JSON.stringify([(await activeSeason(ctx))._id, (await chosenMeetings(ctx, args)).map(meeting => [meeting.sessionId, meeting.state, meeting.required, meeting.outreach])]),
-    run: async (ctx, actor, args) => await setRequiredFor(ctx, actor, { sessionIds: args.sessionIds as Id<"timeclockSessions">[], required: args.required as boolean }),
+    run: async (ctx, actor, args, meta) => {
+      const scopes = await scopesOf(ctx, meta);
+      return await setRequiredFor(ctx, actor, { sessionIds: args.sessionIds as Id<"timeclockSessions">[], required: args.required as boolean }, (title, sessionId) => shownTitle(ctx, scopes, title, sessionId));
+    },
   },
 };

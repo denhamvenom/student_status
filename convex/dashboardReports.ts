@@ -13,6 +13,7 @@ import { attendanceEvidence, outreachForSession, buildDayFromTitle } from "./lib
 import { attendanceNamespace, studentAttendanceNamespace, studentBuildMinutesNamespace, reportAggregate, buildMinutesContribution } from "./lib/reportAggregates";
 import { kickoffBoundaryForCompetitionYear } from "./lib/seasonCalendar";
 import { buildDayTypeCounts, teamReportAttendanceGate } from "./lib/teamReportAttendance";
+import { familySeesMeeting } from "./lib/eventVisibility";
 export { correctedIntervals } from "./lib/attendanceReports";
 
 const nullableNumber = v.union(v.number(), v.null());
@@ -76,6 +77,8 @@ export const familyAttendance=query({
     if(args.paginationOpts?.maximumRowsRead!==undefined&&(!Number.isSafeInteger(args.paginationOpts.maximumRowsRead)||args.paginationOpts.maximumRowsRead<1))throw new ConvexError("Attendance could not load. Reload the page and try again.");
     const user=await viewer(ctx);requireRole(user,"student","parent","coach");const student=await studentAccess(ctx,user,args.studentId);
     const season=await ctx.db.get(student.seasonId);if(!season)throw new ConvexError("This student's season could not be found. Reload the page, or contact a Coach if it keeps happening.");
+    // Coaches only: a page boundary near a chosen asOf would show a family the start of a meeting it may not see. The app never asks for it.
+    const history=user.role==="coach"&&args.includeHistory!==false;
     const kickoff=kickoffBoundaryForCompetitionYear(season.year);
     const phaseBoundary=kickoff.state==="verified"?{state:"verified" as const,competitionYear:season.year,kickoffDate:kickoff.kickoffDate,kickoffAt:kickoff.kickoffAt,currentPhase:args.asOf<kickoff.kickoffAt?"offseason" as const:"buildSeason" as const}:kickoff;
     const backfill=await ctx.db.query("attendanceReportBackfills").withIndex("by_seasonId",q=>q.eq("seasonId",student.seasonId)).unique();
@@ -86,20 +89,24 @@ export const familyAttendance=query({
     // Keep native endCursor/id/byte budgets; enforce a server row budget even when
     // an adaptive native page grows past its originally requested numItems.
     const paginationOpts=args.paginationOpts??{numItems:10,cursor:null};
-    const stored=args.includeHistory===false?{page:[],isDone:true,continueCursor:""}:await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart",q=>q.eq("seasonId",student.seasonId).lte("scheduledStart",args.asOf)).order("desc").paginate({...paginationOpts,maximumRowsRead:Math.min(paginationOpts.maximumRowsRead??11,11)});
+    const stored=!history?{page:[],isDone:true,continueCursor:""}:await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart",q=>q.eq("seasonId",student.seasonId).lte("scheduledStart",args.asOf)).order("desc").paginate({...paginationOpts,maximumRowsRead:Math.min(paginationOpts.maximumRowsRead??11,11)});
     if(stored.page.length>10)throw new ConvexError("Too many meetings to show at once. Reload the meeting list to see them 10 at a time; none were skipped.");
     const boundaries:number[]=[];
     if(kickoff.state==="verified"&&kickoff.kickoffAt>args.asOf)boundaries.push(kickoff.kickoffAt);
-    if(args.includeHistory!==false){
-      const nextSession=await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart",q=>q.eq("seasonId",student.seasonId).gt("scheduledStart",args.asOf)).first();
+    if(history){
+      // Opened ahead of their start, so there are few. Only a meeting this viewer may see says when to look again.
+      const upcoming=await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart",q=>q.eq("seasonId",student.seasonId).gt("scheduledStart",args.asOf)).take(10);
+      let nextSession=null;
+      for(const session of upcoming)if(await familySeesMeeting(ctx,user,student,session,await ctx.db.get(session.occurrenceId))){nextSession=session;break}
       const nextMeeting=await ctx.db.query("attendanceMeetings").withIndex("by_seasonId_and_startsAt",q=>q.eq("seasonId",student.seasonId).gt("startsAt",args.asOf)).first();
       if(nextSession)boundaries.push(nextSession.scheduledStart);
       if(nextMeeting)boundaries.push(nextMeeting.startsAt);
     }
     const sessions=[];let pageStale=false;
     for(const session of stored.page){
-      if(session.state==="open"&&session.effectiveEnd>args.asOf)boundaries.push(Math.min(args.asOf+30000,session.effectiveEnd),...[session.scheduledEnd].filter(at=>at>args.asOf));
       const occurrence=await ctx.db.get(session.occurrenceId);
+      if(!await familySeesMeeting(ctx,user,student,session,occurrence))continue;
+      if(session.state==="open"&&session.effectiveEnd>args.asOf)boundaries.push(Math.min(args.asOf+30000,session.effectiveEnd),...[session.scheduledEnd].filter(at=>at>args.asOf));
       const report=await ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId",q=>q.eq("sessionId",session._id)).unique();
       const row=await ctx.db.query("timeclockAttendanceSummaries").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",session._id).eq("studentId",student._id)).unique();
       const fresh=report?.state==="ready"&&report.occurrenceTitle===occurrence?.title&&report.outreach===outreachForSession(session,occurrence?.title??"")&&report.buildDay===buildDayFromTitle(occurrence?.title??"",session.scheduledStart)&&report.sessionRevision===session.revision&&report.sessionState===session.state&&report.needsReview===session.needsReview&&(!row||row.sessionRevision===session.revision&&row.reportGeneration===report.reportGeneration&&row.outreach===report.outreach&&row.occurrenceTitle===report.occurrenceTitle&&row.buildDay===report.buildDay);
@@ -107,8 +114,8 @@ export const familyAttendance=query({
       const math=session.state==="open"?await attendanceEvidence(ctx,session,student._id,args.asOf):fresh?row??{totalMs:0,earlyMs:0,scheduledMs:0,extendedMs:0,longestScheduledMs:0,qualifies:false}:null;
       sessions.push({sessionId:session._id,title:occurrence?.title??"Unavailable event",scheduledStart:session.scheduledStart,state:session.state,totalMs:math?.totalMs??null,scheduledMs:math?.scheduledMs??null,earlyMs:math?.earlyMs??null,extendedMs:math?.extendedMs??null,longestScheduledMs:math?.longestScheduledMs??null,qualifies:math?.qualifies??null,needsReview:session.needsReview,provisional:session.state==="open",reportState:session.state==="open"||fresh?"ready" as const:report?.state==="failed"?"failed" as const:"updating" as const});
     }
-    const meetings=args.includeHistory===false?[]:await ctx.db.query("attendanceMeetings").withIndex("by_seasonId_and_startsAt",q=>q.eq("seasonId",student.seasonId).lte("startsAt",args.asOf)).take(501);
-    const records=args.includeHistory===false?[]:await ctx.db.query("attendanceRecords").withIndex("by_studentId",q=>q.eq("studentId",student._id)).take(501);
+    const meetings=!history?[]:await ctx.db.query("attendanceMeetings").withIndex("by_seasonId_and_startsAt",q=>q.eq("seasonId",student.seasonId).lte("startsAt",args.asOf)).take(501);
+    const records=!history?[]:await ctx.db.query("attendanceRecords").withIndex("by_studentId",q=>q.eq("studentId",student._id)).take(501);
     if(meetings.length>500||records.length>500)throw new ConvexError("Too many older attendance records to total here. Contact a Coach to review this student's attendance.");
     const present=new Set(records.filter(r=>r.present).map(r=>r.meetingId));const held=meetings.filter(m=>!m.cancelled);const tuesdays=held.filter(m=>m.kind==="Tuesday");const attended=tuesdays.filter(m=>present.has(m._id)).length;
     const legacy={tuesdayHeld:tuesdays.length,tuesdayAttended:attended,tuesdayPercent:tuesdays.length?Math.round(100*attended/tuesdays.length):null,thursdayAttended:held.filter(m=>m.kind==="Thursday"&&present.has(m._id)).length,outreachAttended:held.filter(m=>m.kind==="Outreach"&&present.has(m._id)).length};
@@ -243,13 +250,17 @@ export const attendanceSessions = query({
       : await states.withIndex("by_seasonId_and_outreach_and_required_and_scheduledStart", q => q.eq("seasonId", season._id).eq("outreach", args.kind === "outreach").eq("required", args.kind === "required")).order("desc").paginate(opts);
     if (!result) return emptyPage;
     const held = result.page.filter(report => report.state === "ready" && report.sessionState === "closed" && !report.needsReview);
-    const page = await Promise.all(held.map(async report => {
+    const page = (await Promise.all(held.map(async report => {
+      const session = await ctx.db.get(report.sessionId);
+      // Another audience's meeting: one that counts as Required stays, without its name, as in My attendance.
+      const seen = !session || await familySeesMeeting(ctx, user, student, session, await ctx.db.get(session.occurrenceId));
+      if (!seen && args.kind !== "required") return null;
       const row = await ctx.db.query("timeclockAttendanceSummaries").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", report.sessionId).eq("studentId", student._id)).unique();
       const fresh = row !== null && row.reportGeneration === report.reportGeneration;
       const attended = fresh && (args.kind === "build" ? row.totalMs > 0 : row.qualifies) && row.sessionState === "closed" && !row.needsReview;
       const minutes = fresh && args.kind === "build" ? buildMinutesContribution(row) : fresh && attended ? Math.floor(row.totalMs / 60000) : undefined;
-      return { sessionId: report.sessionId, scheduledStart: report.scheduledStart, title: report.occurrenceTitle ?? null, status: attended ? "attended" as const : "missed" as const, ...(minutes !== undefined ? { minutes } : {}), ...(args.kind === "build" ? { dayType: report.buildDay === "saturday" || report.buildDay === "sunday" ? "weekend" as const : "weekday" as const } : {}) };
-    }));
+      return { sessionId: report.sessionId, scheduledStart: report.scheduledStart, title: seen ? report.occurrenceTitle ?? null : null, status: attended ? "attended" as const : "missed" as const, ...(minutes !== undefined ? { minutes } : {}), ...(args.kind === "build" ? { dayType: report.buildDay === "saturday" || report.buildDay === "sunday" ? "weekend" as const : "weekday" as const } : {}) };
+    }))).filter(row => row !== null);
     return { ...result, page };
   },
 });

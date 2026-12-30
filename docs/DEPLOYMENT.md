@@ -97,6 +97,8 @@ Capture the prior code, Worker versions and compatible backend baseline before a
 
 Attendance spreadsheet hours: after redeploying over a backend rollback, a Coach chooses Recalculate attendance, because attendance saved while the older version ran is not in the stored per-student totals (`attendanceStudentTotals`). The same applies to the shared development deployment after another branch was synced over it.
 
+Meetings made in Venom Status on VenomTime (in source, not yet released): a plain revert is refused, because the older schema doesn't accept the new data. A rollback keeps `timeclockOccurrences` source `"app"`, `eventId` and the `by_eventId` index, and `permissionCoverage.resetNoticeDue`. Unopened `"app"` rows must be canceled, because older code lists them and opens them under the weekday rule. Cancel them after the older code is live and before anyone opens one: while the new code runs, a save or the 15-minute check restores them. This release adds no function for that, and it is a production data change. A development sync from a branch without these fields is refused the same way. After the release itself, meetings saved earlier appear at their next save or at the first [15-minute check](EVENT_CALENDAR_SYNC.md#meetings-from-venom-status-on-venomtime--december-28-2026) that covers them.
+
 Venom Status service worker and update message:
 - A fix in `public/sw.js` alone waits until all tabs close or someone taps Refresh. To make it take over at once, call `self.skipWaiting()` in that release's install step (pages do not reload), and raise `VERSION` as well to drop saved pages and files.
 - A rollback of the site must keep the build id (`appBuild.ts` and its line in `vite.config.ts`), or open copies are not told about it.

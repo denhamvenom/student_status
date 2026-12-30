@@ -10,6 +10,7 @@ import { activeSeason, requireRole, type AppUser } from "./access";
 import { assistantError, dollars, nothingToChange, pageOptions, plural, quoted, studentName, studentsOrName, type Args } from "./assistantOpKit";
 import { isOccurrence, occurrenceStart, ruleOf, todayKey } from "./seriesGenerate";
 import { addDays, occurrencesBetween, type SeriesRule } from "./seriesRecurrence";
+import { requireConnected } from "./assistantEventOps";
 import type { RegistryPart } from "./assistantOperations";
 
 /** Repeating meetings for assistants: list, create, change, cancel and change the end date. */
@@ -191,9 +192,11 @@ function futureEdit(args: Args): EditFutureArgs {
 /**
  * A meeting moved to today keeps its later series date. Changing the series from before it would replace or remove its Team
  * Calendar entry, which VenomTime may already list and someone may open, so the next Calendar refresh would clock them out.
+ * The same goes for a meeting still being connected to an entry (requireConnected).
  * `rows` are the meetings the request covers; one already open is the app's own refusal, made before this.
  */
-function requireNoneMovedToToday(series: Doc<"eventSeries">, rows: Doc<"events">[], next: string) {
+function requireMeetingsSettled(series: Doc<"eventSeries">, rows: Doc<"events">[], next: string) {
+  for (const row of rows) if (!row.cancelled) requireConnected(row);
   const today = todayKey(Date.now());
   if (series.calendarMasterId && rows.some(row => !row.cancelled && todayKey(row.startsAt) === today)) throw new ConvexError(`One of these meetings was moved to today and is on Team Calendar, so an assistant can't change it here. Choose ${next}, or ask again tomorrow.`);
 }
@@ -202,7 +205,7 @@ function requireNoneMovedToToday(series: Doc<"eventSeries">, rows: Doc<"events">
 async function changePlan(ctx: QueryCtx, actor: AppUser, args: Args) {
   const edit = futureEdit(args);
   const { series, rule, rows } = await requireFutureSplit(ctx, actor, edit.seriesId, edit.fromKey);
-  requireNoneMovedToToday(series, rows, "a later meeting to start from");
+  requireMeetingsSettled(series, rows, "a later meeting to start from");
   // The app keeps an on-site series where it is and would drop a new place without a word, so the whole request is refused.
   // The place as events.series words it is not a new one.
   const place = edit.destination?.trim();
@@ -295,7 +298,7 @@ async function changePreview(ctx: QueryCtx, actor: AppUser, args: Args) {
 async function cancelPreview(ctx: QueryCtx, actor: AppUser, args: Args) {
   const fromKey = String(args.fromDate);
   const { series, rule, rows } = await requireFutureSplit(ctx, actor, seriesIdOf(args), fromKey);
-  requireNoneMovedToToday(series, rows, "a later meeting to start from");
+  requireMeetingsSettled(series, rows, "a later meeting to start from");
   const ends = hasEnd(rule);
   const meetings = canceledMeetings(rule, rows, fromKey);
   const told = !ends || meetings.length > 0;
@@ -314,7 +317,7 @@ async function cancelPreview(ctx: QueryCtx, actor: AppUser, args: Args) {
 async function cancelSeries(ctx: MutationCtx, actor: AppUser, args: Args) {
   const seriesId = seriesIdOf(args), fromKey = String(args.fromDate);
   const { series, rule, rows } = await requireFutureSplit(ctx, actor, seriesId, fromKey);
-  requireNoneMovedToToday(series, rows, "a later meeting to start from");
+  requireMeetingsSettled(series, rows, "a later meeting to start from");
   const count = hasEnd(rule) ? canceledMeetings(rule, rows, fromKey).length : null;
   const result = await cancelFutureFor(ctx, actor, { seriesId, fromKey });
   return count === null ? result : { cancelled: count };
@@ -326,7 +329,7 @@ async function endPlan(ctx: QueryCtx, actor: AppUser, args: Args) {
   const endDate = String(args.endDate);
   const change = await requireEndDateChange(ctx, actor, seriesIdOf(args), endDate);
   // Only an earlier end covers any meetings.
-  requireNoneMovedToToday(change.series, change.rows, "a later end date");
+  requireMeetingsSettled(change.series, change.rows, "a later end date");
   if (change.plan.unchanged) throw nothingToChange(`Nothing to change: ${quoted(change.series.name)} already ends on ${dateText(endDate)}.`);
   return { ...change, endDate };
 }

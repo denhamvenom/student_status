@@ -52,8 +52,9 @@ export const MAX_REQUIRED_CHANGES = 7;
 /**
  * Mark meetings Required or not Required as this actor (the signed-in viewer, or an assistant key's Coach). Every meeting is
  * checked before any is written. Only the override changes: clock times and the meeting's revision stay as they are.
+ * `shownTitle`: what a refusal may call a meeting, for a key that may not see its name.
  */
-export async function setRequiredFor(ctx: MutationCtx, actor: AppUser, args: { sessionIds: Id<"timeclockSessions">[]; required: boolean }): Promise<{ changedSessionIds: Id<"timeclockSessions">[] }> {
+export async function setRequiredFor(ctx: MutationCtx, actor: AppUser, args: { sessionIds: Id<"timeclockSessions">[]; required: boolean }, shownTitle: (title: string, sessionId: Id<"timeclockSessions">) => Promise<string | null> = async title => title): Promise<{ changedSessionIds: Id<"timeclockSessions">[] }> {
   requireRole(actor, "coach");
   const sessionIds = [...new Set(args.sessionIds)];
   if (sessionIds.length === 0) throw new ConvexError("No meeting was chosen. Choose at least one meeting, then try again.");
@@ -66,9 +67,9 @@ export async function setRequiredFor(ctx: MutationCtx, actor: AppUser, args: { s
     if (!session || session.seasonId !== season._id) throw new ConvexError("One of those meetings isn't in this season, so nothing was changed. Reload the page and choose again.");
     const title = (await ctx.db.get(session.occurrenceId))?.title;
     if (title === undefined) throw new ConvexError('The meeting shown as "Unavailable event" has lost its event details, so nothing was changed. Leave it out and try again.');
-    if (session.state === "cancelled") throw new ConvexError(`${quoted(title)} was canceled, so it never counts. Nothing was changed. Leave it out and try again.`);
+    if (session.state === "cancelled") throw new ConvexError(`${quoted(await shownTitle(title, sessionId))} was canceled, so it never counts. Nothing was changed. Leave it out and try again.`);
     const outreach = outreachForSession(session, title);
-    if (args.required && outreach) throw new ConvexError(`${quoted(title)} is an Outreach meeting, and Outreach is never Required. Nothing was changed. Leave it out and try again. If it isn't really Outreach, unmark Outreach on its event first.`);
+    if (args.required && outreach) throw new ConvexError(`${quoted(await shownTitle(title, sessionId))} is an Outreach meeting, and Outreach is never Required. Nothing was changed. Leave it out and try again. If it isn't really Outreach, unmark Outreach on its event first.`);
     if (await requiredForSession(ctx, session, outreach, season) !== args.required) changes.push(sessionId);
   }
   for (const sessionId of changes) {

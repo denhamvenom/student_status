@@ -23,7 +23,8 @@ export async function advanceTimeclockSeasonBoundary(ctx: MutationCtx, sourceSea
   const boundaryDate = chicagoDateKey(boundaryAt);
   for (const occurrence of page.page) {
     const future = occurrence.allDay ? !!occurrence.allDayStartDate && occurrence.allDayStartDate > boundaryDate : occurrence.scheduledStart !== undefined && occurrence.scheduledStart >= boundaryAt;
-    if (!future || occurrence.cancelled) continue;
+    // An "app" row stays with its event, which does not change season.
+    if (!future || occurrence.cancelled || occurrence.source === "app") continue;
     const session = await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", occurrence._id)).unique();
     if (!session) await ctx.db.patch(occurrence._id, { seasonId: targetSeasonId });
   }

@@ -25,7 +25,7 @@ import { LIST_OPERATIONS, scanActiveStudents, searchTerms, studentMatches } from
 import { VOLUNTEER_OPERATIONS } from "./assistantVolunteerOps";
 import { SERIES_OPERATIONS } from "./assistantSeriesOps";
 import { EVENT_READ_OPERATIONS, eventSummary } from "./assistantEventReadOps";
-import { TIMECLOCK_OPERATIONS } from "./assistantTimeclockOps";
+import { shownTitle, TIMECLOCK_OPERATIONS } from "./assistantTimeclockOps";
 import { parentDisplayName, usableParentName } from "./parentDisplayName";
 
 export { assistantError, type WriteOperation } from "./assistantOpKit";
@@ -249,13 +249,14 @@ const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fu
     },
   },
   "attendance.month": {
-    run: async ({ ctx, actor, args }) => {
+    run: async ({ ctx, actor, args, scopes }) => {
       requireRole(actor, "coach");
       const month = await attendanceMonthFor(ctx, actor, { studentId: args.studentId as Id<"students">, year: args.year as number, month: args.month as number });
+      const events = await Promise.all(month.events.map(async event => ({ ...event, title: await shownTitle(ctx, scopes, event.title, event.key) })));
       return {
         year: month.year, month: month.month, startsAt: month.startsAt, endsAt: month.endsAt, reportsUpdating: month.reportsUpdating,
         summary: { requiredAttended: month.summary.requiredAttended, requiredHeld: month.summary.requiredHeld, buildMinutes: month.summary.buildMinutes, late: month.summary.late, early: month.summary.early },
-        events: month.events.map(event => ({
+        events: events.filter(event => event.title !== null).map(event => ({
           title: event.title, scheduledStart: event.scheduledStart, scheduledEnd: event.scheduledEnd, kind: event.kind, required: event.required, status: event.status,
           late: event.late, early: event.early, minutes: event.minutes, intervals: event.intervals.map(interval => ({ inAt: interval.inAt, outAt: interval.outAt })), adjustedByCoach: event.adjustedByCoach,
         })),

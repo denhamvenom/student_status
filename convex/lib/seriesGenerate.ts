@@ -8,6 +8,7 @@ import { applySeriesSignups, isMentorCapable, mentorActor, mentorMeetingLimitErr
 import { TEAM_TIME_ZONE, zonedWallTimeToUtc } from "../../shared/chicago-time";
 import { addDays, occurrenceIndex, occurrencesBetween, type SeriesOccurrence, type SeriesRule } from "./seriesRecurrence";
 import { formatUtcBasic } from "./rrule";
+import { eventSessions } from "./timeclockReads";
 
 /**
  * Recurring meeting generation. A series keeps a rolling window of real `events` rows (8 weeks ahead); each row is keyed
@@ -252,18 +253,15 @@ export async function rowsFrom(ctx: QueryCtx | MutationCtx, seriesId: Id<"eventS
 }
 
 /**
- * True when attendance was taken for one of these rows (it would be orphaned): a Timeclock session on the Calendar instance
- * a row links to, or, for any row including app-only meetings, an attendance record on an attendance meeting for the same
+ * True when attendance was taken for one of these rows (it would be orphaned): a Timeclock session of the row's
+ * event (on Team Calendar or not), or an attendance record on an attendance meeting for the same
  * occurrence: one linked to the row's event id, or one with no event link, on the row's Chicago date. Both the original
  * occurrence date and the current one are checked, so a moved meeting is still found whatever time it was recorded at.
- * (Manual Timeclock occurrences carry no event link, so they can't be matched to a meeting.)
+ * (Unscheduled Timeclock events carry no event link, so they can't be matched to a meeting.)
  */
 export async function sessionsExistOn(ctx: QueryCtx | MutationCtx, rows: Doc<"events">[]): Promise<boolean> {
   for (const row of rows) {
-    if (row.calendarEventId) {
-      const occurrence = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "calendar").eq("sourceKey", row.calendarEventId!)).first();
-      if (occurrence && await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", occurrence._id)).first()) return true;
-    }
+    if ((await eventSessions(ctx, row)).length) return true;
     for (const date of new Set([row.seriesOccurrenceKey ?? chicagoDate(row.startsAt), chicagoDate(row.startsAt)])) {
       const meetings = await ctx.db.query("attendanceMeetings").withIndex("by_seasonId_and_startsAt", q => q.eq("seasonId", row.seasonId).gte("startsAt", chicagoMidnight(date)).lt("startsAt", chicagoMidnight(addDays(date, 1)))).take(50);
       for (const meeting of meetings) {
