@@ -881,3 +881,109 @@ button.gt-tool:hover, .gt-tool[aria-pressed="true"] { color: var(--text); }
   .gt-date .inp { max-width: 220px; }
   body:has(.gt-sheet) .toasts { bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 118px); }
 }
+
+/* Review queue and Review post (demo: .rcard, .rpane, .bulk, .rv-dock). */
+.rq-top { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+.rq-chips { flex: 1; min-width: 0; margin: 0; }
+.rq-chips .fchip { justify-content: center; min-width: 44px; }
+.rv-keys { flex: none; }
+.rq-area:focus { outline: none; }
+.rq { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
+.rq.has-pane { grid-template-columns: minmax(0, 1fr) minmax(0, 480px); }
+.rq-list { min-width: 0; }
+.rq-rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.rq-row { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: start; min-height: 80px; border-bottom: 1px solid var(--line); }
+.rq-row.on { background: var(--accent-tint); }
+.rq-row.cur { box-shadow: inset 3px 0 0 var(--accent); background: var(--surface2); }
+.rq-row.cur.on { background: var(--accent-tint); }
+.rq-sel { display: grid; place-items: center; width: 44px; height: 44px; margin-top: 14px; cursor: pointer; }
+.rq-sel input { width: 18px; height: 18px; margin: 0; accent-color: var(--purple); cursor: pointer; }
+[data-theme="dark"] .rq-sel input { accent-color: var(--accent); }
+.rq-sel input[aria-disabled="true"] { opacity: .4; cursor: default; }
+.rq-main { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; align-items: start; width: 100%; min-width: 0; padding: 12px 8px 12px 4px; border: 0; background: none; color: var(--text); text-align: left; text-decoration: none; }
+.rq-main:focus-visible { outline-offset: -2px; }
+/* The picture box of My posts, placed by this grid instead of its named area. */
+.rq-main .mine-pic { grid-area: auto; }
+.rq-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rq-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.rq-acts { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; padding: 0 8px 12px 4px; }
+.rq-acts .rv-label { white-space: nowrap; }
+.rq-full { display: inline-flex; align-items: center; gap: 4px; min-height: var(--ctl); font-weight: 500; }
+.rq-full svg { width: 16px; height: 16px; }
+.rq-bulk { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.rq-bulk p { flex-basis: 100%; font-size: 13px; }
+.btn.rv-go { background: var(--purple); border-color: var(--purple); color: #fff; font-weight: 600; }
+.btn.rv-go:hover { background: var(--purple-hover); border-color: var(--purple-hover); }
+.rq .btn[aria-disabled="true"], .rv-page .btn[aria-disabled="true"], .btn.rv-go[aria-disabled="true"], .rq-pane .rv-kept .btn[aria-disabled="true"] { opacity: .6; cursor: default; }
+.rq-pane { position: sticky; top: 96px; display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: calc(100vh - 112px); overflow-y: auto; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
+.rq-pane > * { flex: none; }
+/* With the pane's gold Approve on screen, New post in the top bar is a plain button. */
+body:has(.rq-pane) .topbar .btn.primary.new-post { background: var(--surface); border-color: var(--line2); color: var(--text); font-weight: 500; }
+body:has(.rq-pane) .topbar .btn.primary.new-post:hover { background: var(--hover); }
+.rv-title { overflow-wrap: anywhere; }
+.rv-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.rv-short { display: none; }
+.rv-own { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.rv-decided { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.rv-decided .status { font-size: var(--fs-sm); color: var(--text); }
+.rv-flags { display: flex; flex-direction: column; gap: 4px; }
+.rv-flags > strong { font-size: 13px; }
+.rv-flag { display: flex; align-items: flex-start; gap: 6px; color: var(--t-changes); font-size: 12px; font-weight: 500; }
+.rv-flag svg { width: 14px; height: 14px; flex: none; margin-top: 2px; }
+.rv-offline { padding: 8px 12px; border: 1px solid var(--line2); border-radius: var(--r); font-size: 13px; }
+.rv-refused { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-bottom: 16px; padding: 12px 16px; border: 1px solid var(--line2); border-radius: var(--r); overflow-wrap: anywhere; }
+.rv-refused ul { margin: 0; padding-left: 18px; }
+.rv-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); gap: 24px; align-items: start; }
+.rv-first { min-width: 0; padding: 20px; background: var(--surface2); border-radius: var(--r-card); }
+.rv-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.rv-kept { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 420px; margin: 0 auto; }
+.rv-kept .seg { align-self: center; }
+/* The words come right under the picture; the file line goes last. */
+.rv-kept .np-post { display: flex; flex-direction: column; }
+.rv-kept .rv-file { order: 1; padding-bottom: 12px; }
+.rv-sent { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.rv-frame { max-height: 60vh; }
+.rq-pane .rv-frame { max-height: 40vh; }
+.rv-frame > img + .rv-play { position: relative; }
+.rv-file { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 8px 12px 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.rv-kept .np-carousel [role="status"] { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rv-details { margin: 0; border-top: 1px solid var(--line); }
+.rv-details > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.rv-details dt { color: var(--muted); }
+.rv-details dd { margin: 0; overflow-wrap: anywhere; }
+.rv-history h3 { margin-bottom: 8px; font-size: var(--fs-sm); }
+.rv-history ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.rv-history li { display: flex; flex-direction: column; font-size: 13px; }
+.rv-note { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
+textarea.inp.rv-words { height: auto; min-height: 96px; padding: 10px 12px; resize: vertical; }
+dialog.modal:has(.rv-keylist) { width: min(360px, calc(100% - 32px)); }
+.rv-keylist { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.rv-keylist > div { display: flex; align-items: center; gap: 12px; }
+.rv-keylist dd { margin: 0; }
+.rv-keylist kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 5px; background: var(--surface); font-size: 11px; font-weight: 600; }
+/* With a mouse, a row's three decisions are small icons that show on hover, on focus and on the open row. */
+@media (min-width: 861px) and (hover: hover) {
+  .rq-row { grid-template-columns: 44px minmax(0, 1fr); }
+  .rq-acts { position: absolute; right: 8px; top: 6px; gap: 4px; padding: 0; opacity: 0; transition: opacity .18s ease-out; }
+  .rq-row:hover .rq-acts, .rq-row:focus-within .rq-acts, .rq-row.cur .rq-acts { opacity: 1; }
+  .rq-acts .btn { width: 32px; padding: 0; }
+  .rq-acts .rv-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .rq-row:not(.own) .rq-text strong { padding-right: 112px; }
+  .rq-row:not(.own) .rq-text strong + .mine-meta { padding-top: 6px; }
+}
+@media (max-width: 860px) {
+  /* The filters keep to one row that scrolls sideways; the fade says there is more. */
+  .rq-chips { flex-wrap: nowrap; overflow-x: auto; padding: 4px 24px 4px 2px; mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
+  .rq-chips .fchip { flex: none; }
+  .rv-keys { display: none; }
+  .rq-acts { grid-column: 1 / -1; padding-left: 44px; }
+  .rq-acts .btn svg { display: none; }
+  .rv-page { display: flex; flex-direction: column; align-items: stretch; }
+  .rv-first { padding: 0; background: none; }
+  .rv-kept { gap: 8px; }
+  .rv-frame { max-height: 42vh; }
+  .rv-bar { position: fixed; left: 0; right: 0; bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px)); z-index: 35; flex-wrap: nowrap; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface); box-shadow: 0 -4px 16px rgba(16, 16, 20, .08); }
+  .rv-bar .btn { flex: 1 1 0; min-width: 0; padding: 0 6px; }
+  .rv-bar .rv-long { display: none; }
+  .rv-bar .rv-short { display: inline; }
+}

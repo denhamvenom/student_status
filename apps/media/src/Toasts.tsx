@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { pausableTimeout, type PausableTimeout } from "./toastTimer";
+import { fixedTimeout, pausableTimeout, type PausableTimeout } from "./toastTimer";
 import { pushToast } from "./toastQueue";
 
 export type ToastTone = "ok" | "error";
-/** A button in the toast, such as Undo. It runs once and the toast goes away. */
-export type ToastAction = { label: string; run: () => void };
+/** A button in the toast, such as Undo. It runs once and the toast goes away. `forMs` is for a button that stops working then: the toast leaves at that time, held or not. */
+export type ToastAction = { label: string; run: () => void; forMs?: number };
 type Toast = { id: number; text: string; tone: ToastTone; action?: ToastAction };
 
 const SHOW_MS = 4000;
@@ -42,7 +42,8 @@ export function useToasts(): { show: (text: string, tone?: ToastTone, action?: T
     for (const gone of dropped) { timers.current.get(gone)?.cancel(); timers.current.delete(gone); }
     shown.current = ids;
     setItems(current => [...current.filter(item => !dropped.includes(item.id)), { id, text, tone, ...(action ? { action } : {}) }]);
-    timers.current.set(id, pausableTimeout(action ? ACTION_MS : tone === "error" ? ERROR_MS : SHOW_MS, () => dismiss(id)));
+    const done = () => dismiss(id);
+    timers.current.set(id, action?.forMs !== undefined ? fixedTimeout(action.forMs, done) : pausableTimeout(action ? ACTION_MS : tone === "error" ? ERROR_MS : SHOW_MS, done));
   }, [dismiss]);
 
   const region = (
