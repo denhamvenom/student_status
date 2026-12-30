@@ -13,6 +13,7 @@ const REFRESH = "__convexAuthRefreshToken_media";
 const LIBRARY_LOCK = "__convexAuthRefreshToken";
 const THEME = "venom-media:theme";
 const MARK = "venom-media:signed-out";
+const FLAG = "venom-media:signing-out";
 const SLOW_MS = 60_000;
 
 function deferred() {
@@ -56,7 +57,7 @@ function lockManager() {
 }
 
 /** What every window of one browser shares: localStorage, with its events to the other windows, and the Web Locks. */
-function browser({ webLocks = true } = {}) {
+function browser({ webLocks = true, blockedStorage = false } = {}) {
   const data = new Map([[JWT, "old"], [REFRESH, "old"], [THEME, "dark"]]);
   const locks = lockManager();
   const windows = new Map<object, (key: string) => void>();
@@ -92,21 +93,29 @@ function browser({ webLocks = true } = {}) {
       const events = new EventTarget();
       const documentEvents = new EventTarget();
       const tab = new Map<string, string>();
+      const allowed = () => { if (blockedStorage) throw new Error("storage is blocked"); };
       const storage = {
-        get length() { return data.size; },
-        key: (index: number) => [...data.keys()][index] ?? null,
-        getItem: (key: string) => data.get(key) ?? null,
+        get length() { allowed(); return data.size; },
+        key: (index: number) => { allowed(); return [...data.keys()][index] ?? null; },
+        getItem: (key: string) => { allowed(); return data.get(key) ?? null; },
         // A closed page runs no more, so nothing it still has pending may write.
-        setItem: (key: string, value: string) => { if (!closed) write(id, key, value); },
-        removeItem: (key: string) => { if (!closed) write(id, key, null); },
+        setItem: (key: string, value: string) => { allowed(); if (!closed) write(id, key, value); },
+        removeItem: (key: string) => { allowed(); if (!closed) write(id, key, null); },
       };
+      let refusing = false;
+      let refusals = 0;
       const page = {
         addEventListener: events.addEventListener.bind(events),
         document: { addEventListener: documentEvents.addEventListener.bind(documentEvents), get visibilityState() { return visibility; } },
         localStorage: storage,
         sessionStorage: { getItem: (key: string) => tab.get(key) ?? null, setItem: (key: string, value: string) => { tab.set(key, value); }, removeItem: (key: string) => { tab.delete(key); } },
         navigator: { locks: webLocks ? { request: (name: string, run: () => unknown) => { if (!closed) locks.request(id, name, run); return Promise.resolve(); } } : undefined },
-        history: { replaceState: (_data: unknown, _title: string, url: string) => { if (!closed) address = url; } },
+        history: {
+          replaceState: (_data: unknown, _title: string, url: string) => {
+            if (refusing) { refusals++; throw new Error("SecurityError: too many calls"); }
+            if (!closed) address = url;
+          },
+        },
         location: { replace: (url: string) => { if (!closed) loads.push(url); } },
       } as unknown as Page;
 
@@ -117,8 +126,8 @@ function browser({ webLocks = true } = {}) {
         else fire(Object.assign(new Event("storage"), { key }));
       };
       windows.set(id, hear);
+      page.sessionStorage.setItem(session.DEV_KEY_STORAGE, "typed"); // before the guard, which may have to remove it
       session.guardSignOut(page);
-      page.sessionStorage.setItem(session.DEV_KEY_STORAGE, "typed");
 
       const kill = () => {
         closed = true;
@@ -134,6 +143,8 @@ function browser({ webLocks = true } = {}) {
         kill,
         pageHides,
         address: () => address,
+        refuseAddressChanges() { refusing = true; },
+        refusals: () => refusals,
         devKey: () => tab.get(session.DEV_KEY_STORAGE) ?? null,
         /** The new page arrives, or the window is closed. */
         close() { pageHides(); kill(); },
@@ -258,6 +269,7 @@ describe("while the server sign-out is waiting", () => {
     app.tapSignOut();
     expect(shared.authKeys()).toEqual([JWT, REFRESH]); // not at the tap: the server sign-out may need a renewal
     app.hide();
+    expect(shared.authKeys()).toEqual([]); // at once: a hidden app may be ended before anything else runs
     await renewalEnds();
     expect(shared.authKeys()).toEqual([]);
     expect(app.devKey()).toBeNull();
@@ -442,6 +454,136 @@ describe("a page the browser kept in its back/forward cache", () => {
   });
 });
 
+it("signs out though the browser refuses every address change", async () => {
+  const shared = browser();
+  const app = await shared.open();
+  app.refuseAddressChanges();
+  await app.tapSignOut().serverAnswers();
+  expect(app.refusals()).toBe(2); // at the tap, and at the load of "/"
+  expect(shared.authKeys()).toEqual([]);
+  expect(app.loads).toEqual(["/"]);
+});
+
+it("loads, signs out and comes back without an error where storage is blocked", async () => {
+  const shared = browser({ blockedStorage: true });
+  const app = await shared.open();
+  await app.tapSignOut().serverAnswers();
+  app.hide();
+  app.pageHides();
+  app.pageShows(true);
+  await flush();
+  expect(app.loads).toEqual(["/", "/"]);
+});
+
+describe.each(locking)("an app that ends during a sign-out without warning, %s", (_locking, webLocks) => {
+  it.each([["", false], [", though a renewal had just written its keys", true]])("starts signed out the next time%s", async (_case, renewed) => {
+    const shared = browser({ webLocks });
+    const app = await shared.open();
+    const renewalEnds = renewed ? app.startRenewal() : null;
+    app.tapSignOut();
+    await renewalEnds?.();
+    app.kill(); // no "hidden", no "pagehide"
+    expect(shared.authKeys()).toEqual([JWT, REFRESH]);
+    const next = await shared.open();
+    await flush();
+    expect(shared.authKeys()).toEqual([]);
+    expect([next.devKey(), next.loads, next.session.isSigningOut()]).toEqual([null, [], false]);
+    expect(shared.data.has(FLAG)).toBe(false);
+  });
+});
+
+describe.each(locking)("the next person after a sign-out, %s", (_locking, webLocks) => {
+  /** Signs in where the start page has loaded, then loads the app once more. */
+  async function staysSignedIn(shared: ReturnType<typeof browser>, start: App) {
+    await flush();
+    expect(shared.data.has(FLAG)).toBe(false);
+    shared.signIn("second person");
+    start.close();
+    await shared.open();
+    await flush();
+    expect([shared.data.get(JWT), shared.data.get(REFRESH)]).toEqual(["second person", "second person"]);
+  }
+
+  it.each(endings)("stays signed in across reloads when %s", async (_ending, finish) => {
+    const shared = browser({ webLocks });
+    const app = await shared.open();
+    await finish(app.tapSignOut());
+    app.close();
+    await staysSignedIn(shared, await shared.open());
+  });
+
+  it("stays signed in when only a second window that followed loads the start page", async () => {
+    const shared = browser({ webLocks });
+    const one = await shared.open();
+    const two = await shared.open();
+    await one.tapSignOut().serverAnswers();
+    one.close();
+    await flush();
+    expect(two.loads).toEqual(["/"]);
+    two.close();
+    await staysSignedIn(shared, await shared.open());
+  });
+});
+
+describe("a second window opened while the first is waiting for the server", () => {
+  it("starts signed out", async () => {
+    const shared = browser();
+    const one = await shared.open();
+    const tap = one.tapSignOut();
+    const two = await shared.open();
+    expect(shared.authKeys()).toEqual([]);
+    expect([two.devKey(), two.loads]).toEqual([null, []]);
+    await tap.serverAnswers();
+    expect(shared.data.has(FLAG)).toBe(false);
+  });
+
+  it("keeps no keys from the first window’s renewal, though that window then ends without warning", async () => {
+    const shared = browser();
+    const one = await shared.open();
+    const renewalEnds = one.startRenewal();
+    one.tapSignOut();
+    await shared.open();
+    await renewalEnds();
+    one.kill();
+    await flush();
+    expect(shared.authKeys()).toEqual([]);
+  });
+});
+
+describe.each(locking)("a page kept while its renewal was still running, %s", (_locking, webLocks) => {
+  /** The page is kept, someone signs out on a later page, the next person signs in on the page after that, and the kept page comes back. */
+  async function comeBackToNextPerson(renewing: boolean) {
+    const shared = browser({ webLocks });
+    const earlier = await shared.open();
+    const renewalEnds = renewing ? earlier.startRenewal() : null;
+    earlier.keep();
+    const later = await shared.open();
+    await later.tapSignOut().serverAnswers();
+    later.close();
+    const next = await shared.open();
+    await flush();
+    shared.signIn("next person");
+    next.close();
+    earlier.pageShows(true);
+    return { shared, earlier, renewalEnds };
+  }
+
+  it("does not leave the earlier person’s keys over the next person’s", async () => {
+    const { shared, earlier, renewalEnds } = await comeBackToNextPerson(true);
+    await renewalEnds?.();
+    if (webLocks) expect(shared.authKeys()).toEqual([]); // at once, even if the start page never arrives
+    earlier.pageHides();
+    expect(shared.authKeys()).toEqual([]);
+  });
+
+  it("leaves the next person’s keys alone when no renewal was running", async () => {
+    const { shared, earlier } = await comeBackToNextPerson(false);
+    await flush();
+    earlier.pageHides();
+    expect([shared.data.get(JWT), shared.data.get(REFRESH)]).toEqual(["next person", "next person"]);
+  });
+});
+
 it("still matches the lock and key names of the installed sign-in library", async () => {
   const entry = createRequire(import.meta.url).resolve("@convex-dev/auth/react");
   const source = readFileSync(join(dirname(entry), "client.js"), "utf8");
@@ -450,6 +592,9 @@ it("still matches the lock and key names of the installed sign-in library", asyn
   const lock = names.get(/browserMutex\((\w+_STORAGE_KEY), async/.exec(source)?.[1] ?? "");
   expect([...names.keys()]).toEqual(expect.arrayContaining(["VERIFIER_STORAGE_KEY", "JWT_STORAGE_KEY", "REFRESH_TOKEN_STORAGE_KEY"]));
   expect(lock).toBeDefined();
+  // The refresh token is stored under the lock's name, then the namespace: session.ts finds it by that beginning.
+  expect(lock).toBe(names.get("REFRESH_TOKEN_STORAGE_KEY"));
+  expect(source).toContain("`${key}_${escapedNamespace}`");
 
   const shared = browser();
   shared.data.clear();

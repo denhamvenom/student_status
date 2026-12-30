@@ -9,6 +9,8 @@ const AUTH_STORAGE_PREFIX = "__convexAuth";
 const RENEWAL_LOCK = "__convexAuthRefreshToken";
 /** Changes at every sign-out, which tells other windows, and pages the browser kept from before. It says nothing about who. */
 const SIGNED_OUT_MARK = "venom-media:signed-out";
+/** Set at the tap and removed once no renewal can write keys again, so an app that ended without warning cleans up when it next starts. It says nothing about who. */
+const SIGNING_OUT_FLAG = "venom-media:signing-out";
 /** The server sign-out goes over the live connection. If that connection is stuck, the library's signOut never settles, so waiting has a limit. */
 export const SIGN_OUT_TIMEOUT_MS = 8000;
 
@@ -90,11 +92,34 @@ function become(next: State) {
 export const isSigningOut = () => state !== "none";
 export const useIsSigningOut = () => useSyncExternalStore(watch, isSigningOut, isSigningOut);
 
-function readMark(page: Page): string | null {
+function readItem(page: Page, key: string): string | null {
   try {
-    return page.localStorage.getItem(SIGNED_OUT_MARK);
+    return page.localStorage.getItem(key);
   } catch {
     return null; // Storage is blocked, so no sign-in is saved either.
+  }
+}
+
+function setSigningOutFlag(page: Page, on: boolean) {
+  try {
+    if (on) page.localStorage.setItem(SIGNING_OUT_FLAG, "1");
+    else page.localStorage.removeItem(SIGNING_OUT_FLAG);
+  } catch {
+    // Storage is blocked; see readItem.
+  }
+}
+
+/** The stored refresh tokens, only ever to be compared. The library names each after the lock, then the namespace main.tsx gives it. */
+function storedRefresh(page: Page): string {
+  try {
+    const found: string[] = [];
+    for (let index = 0; index < page.localStorage.length; index++) {
+      const key = page.localStorage.key(index);
+      if (key?.startsWith(`${RENEWAL_LOCK}_`)) found.push(`${key}=${page.localStorage.getItem(key)}`);
+    }
+    return found.sort().join();
+  } catch {
+    return ""; // Storage is blocked; see readItem.
   }
 }
 
@@ -105,17 +130,29 @@ function markSignedOut(page: Page) {
   try {
     page.localStorage.setItem(SIGNED_OUT_MARK, String(Date.now()));
   } catch {
-    // Storage is blocked; see readMark.
+    // Storage is blocked; see readItem.
   }
 }
 
 /** A renewal on its way writes its keys when it ends. This removes them right then, even if no new page ever arrives. */
 function clearAfterRenewal(page: Page) {
-  void page.navigator.locks?.request(RENEWAL_LOCK, () => { if (state !== "kept") clearAuthKeys(page.localStorage); });
+  void page.navigator.locks?.request(RENEWAL_LOCK, () => {
+    if (state === "kept") return;
+    clearAuthKeys(page.localStorage);
+    setSigningOutFlag(page, false);
+  });
+}
+
+function showStartAddress(page: Page) {
+  try {
+    page.history.replaceState(null, "", "/");
+  } catch {
+    // Safari throws when the address is changed too often. Signing out matters more than the address.
+  }
 }
 
 function loadStartPage(page: Page) {
-  page.history.replaceState(null, "", "/");
+  showStartAddress(page);
   page.location.replace("/");
 }
 
@@ -126,7 +163,8 @@ function loadStartPage(page: Page) {
 export async function signOutOfPage(signOut: () => Promise<unknown>, page: Page = window): Promise<void> {
   if (state !== "none") return;
   become("signingOut");
-  page.history.replaceState(null, "", "/");
+  setSigningOutFlag(page, true);
+  showStartAddress(page);
   await signOutWithin({
     signOut,
     clearKey: () => removeDevKey(page),
@@ -146,15 +184,23 @@ export async function signOutOfPage(signOut: () => Promise<unknown>, page: Page 
  * A page or window that wakes long after a sign-out may sign out whoever signed in since. That is accepted: it fails safe.
  */
 export function guardSignOut(page: Page = window): void {
-  const markAtLoad = readMark(page);
+  const markAtLoad = readItem(page, SIGNED_OUT_MARK);
   const clearNow = () => {
     removeDevKey(page);
     clearAuthKeys(page.localStorage);
   };
+  let clearIfReplaced = () => {};
+  // A sign-out was never finished: the app ended without warning. This runs before the sign-in library reads its keys.
+  if (readItem(page, SIGNING_OUT_FLAG) !== null) {
+    clearNow();
+    setSigningOutFlag(page, false);
+    clearAfterRenewal(page); // another window may still be renewing
+  }
   // The library asks "leave this page?" while it renews the sign-in. Stopping the event here keeps that question away from signing out.
   page.addEventListener("beforeunload", event => { if (isSigningOut()) event.stopImmediatePropagation(); });
   // Keys written since they were cleared, or while the server had not answered, go with the page.
   page.addEventListener("pagehide", () => {
+    if (state === "kept") clearIfReplaced();
     if (state === "none" || state === "kept") return;
     markSignedOut(page);
     clearNow();
@@ -176,8 +222,12 @@ export function guardSignOut(page: Page = window): void {
   });
   // A page the browser kept (back/forward cache) comes back showing what it showed. The keys are left alone: someone else may have signed in since.
   page.addEventListener("pageshow", event => {
-    if (!(event as PageTransitionEvent).persisted || (state === "none" && readMark(page) === markAtLoad)) return;
+    if (!(event as PageTransitionEvent).persisted || (state === "none" && readItem(page, SIGNED_OUT_MARK) === markAtLoad)) return;
     become("kept");
+    // A renewal this page began before it was kept would write the earlier person's keys over those there now.
+    const refresh = storedRefresh(page);
+    clearIfReplaced = () => { if (storedRefresh(page) !== refresh) clearAuthKeys(page.localStorage); };
+    void page.navigator.locks?.request(RENEWAL_LOCK, clearIfReplaced);
     loadStartPage(page);
   });
 }
