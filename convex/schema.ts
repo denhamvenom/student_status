@@ -9,7 +9,7 @@ import { answerValue, questionKind } from "./lib/eventSignupExtras";
 import { sheetFileKind, sheetFolder } from "./lib/sheetKinds";
 import {
   directoryCategoryValidator, driveIndexErrorCodeValidator, graphicAspectValidator, graphicLayerValidator, mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaVariantTargetValidator, mediaMimeTypeValidator, mediaRoleValidator,
-  postDecisionValidator, postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, uploadSessionStateValidator,
+  mediaNoticeKindValidator, postDecisionValidator, postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, uploadSessionStateValidator,
 } from "./lib/mediaValidators";
 import { assistantApprovalValidator, assistantJobFields, assistantRequestStatusValidator, assistantScopesValidator, assistantStoredModeValidator } from "./lib/assistantKeyValidators";
 
@@ -656,12 +656,24 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     captionTemplateId: v.optional(v.id("captionTemplates")), revision: v.number(), reviewedRevision: v.optional(v.number()),
     approvedBy: v.optional(v.id("appUsers")), scheduledBy: v.optional(v.id("appUsers")), scheduledAt: v.optional(v.number()), scheduledJobId: v.optional(v.id("_scheduled_functions")),
     authorTeamLabel: v.optional(v.string()), submittedAt: v.optional(v.number()), createdAt: v.number(), updatedAt: v.number(),
-  }).index("by_authorId_and_status", ["authorId", "status"]).index("by_authorId_and_updatedAt", ["authorId", "updatedAt"]).index("by_status_and_scheduledAt", ["status", "scheduledAt"]),
+  }).index("by_authorId_and_status", ["authorId", "status"]).index("by_authorId_and_updatedAt", ["authorId", "updatedAt"]).index("by_status_and_scheduledAt", ["status", "scheduledAt"])
+    // The review queue, longest waiting first, and the calendar, where a post sits at scheduledAt, else at plannedAt (M7).
+    .index("by_status_and_submittedAt", ["status", "submittedAt"]).index("by_status_and_authorTeamLabel_and_submittedAt", ["status", "authorTeamLabel", "submittedAt"])
+    .index("by_status_and_scheduledAt_and_plannedAt", ["status", "scheduledAt", "plannedAt"]).index("by_authorId_and_status_and_scheduledAt_and_plannedAt", ["authorId", "status", "scheduledAt", "plannedAt"]),
   /** Append-only. Each send adds a `submitted` row with the content as it read then; it is never changed. */
   postReviews: defineTable({
     postId: v.id("posts"), revision: v.number(), decision: postDecisionValidator, snapshot: postSnapshotValidator,
     by: v.id("appUsers"), selfApprovalReason: v.optional(v.string()), at: v.number(), note: v.optional(v.string()),
-  }).index("by_postId_and_at", ["postId", "at"]),
+  }).index("by_postId_and_at", ["postId", "at"]).index("by_postId_and_decision_and_at", ["postId", "decision", "at"]),
+  /**
+   * The Venom Media bell (M7), written only by `media/notifications.ts`. No title or sentence is stored: both are worked out when read, for that reader.
+   * `revision` is the post's at the time and `reviewId` the decision the notice is about: what makes a notice once-only and lets Undo take it back.
+   */
+  mediaNotifications: defineTable({ userId: v.id("appUsers"), kind: mediaNoticeKindValidator, postId: v.id("posts"), revision: v.number(), reviewId: v.optional(v.id("postReviews")), createdAt: v.number(), readAt: v.optional(v.number()) })
+    .index("by_userId_and_createdAt", ["userId", "createdAt"]).index("by_userId_and_readAt_and_createdAt", ["userId", "readAt", "createdAt"]).index("by_postId_and_userId_and_kind", ["postId", "userId", "kind"]),
+  /** Which bell notices a person wants. No row means all of them. */
+  mediaNotificationPrefs: defineTable({ userId: v.id("appUsers"), review: v.boolean(), decisions: v.boolean(), failed: v.boolean() })
+    .index("by_userId", ["userId"]),
   /** Graphic templates that Reviewers saved. The starter ones ship in the app. nameKey is unique among live templates. The layers are in the version rows. */
   graphicTemplates: defineTable({ name: v.string(), nameKey: v.string(), aspect: graphicAspectValidator, currentVersionId: v.optional(v.id("graphicTemplateVersions")), archived: v.boolean(), revision: v.number(), updatedBy: v.id("appUsers"), updatedAt: v.number() })
     .index("by_archived_and_nameKey", ["archived", "nameKey"]),

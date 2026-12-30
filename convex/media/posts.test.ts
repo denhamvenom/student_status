@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { anyApi } from "convex/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import { FAKE_DRIVE } from "../../testDriveFake";
+import { FAKE_R2_ENV } from "../../testR2Fake";
 import { mediaFixture, refusalOf, type MediaFixture, type Who } from "../../testMediaFixture";
 
 // The rules are IMPLEMENTATION.md 3.5 and the M6 contract. The clock is fixed: Friday, January 1, 2027, noon Central.
@@ -464,7 +465,7 @@ describe("reading posts", () => {
     expect(await picture()).toMatchObject({ width: 1080, height: 1350 });
   });
 
-  it("says nothing of an event the reader may not see, and keeps one that is only unavailable", async () => {
+  it("gives a Student Reviewer nothing of a post about an event they may not see, and keeps one that is only unavailable", async () => {
     const f = await mediaFixture(modules);
     const seasonId = f.seasonId;
     const studentRow = (await f.rows("students")).find(row => row.userId === f.ids.kid)!;
@@ -478,17 +479,22 @@ describe("reading posts", () => {
     const fields = await create(f, { platforms: ["instagram"], caption: "{{event.name}} {{event.date}} {{event.time}} {{event.location}}", eventId });
     for (const [post, theirs, hidden] of [[story, "Mentor dinner", "Untitled Story"], [fields, "Mentor dinner Sun, Jan 10 12:00 pm Secret place", "Untitled post"]] as const) {
       expect(await f.query("editor", "media/posts:get", { postId: post.postId })).toMatchObject({ title: theirs });
-      const read = await f.query("kid", "media/posts:get", { postId: post.postId });
-      expect(read).toMatchObject({ event: null, title: hidden });
-      expect(JSON.stringify(read)).not.toMatch(/Mentor dinner|Jan 10|12:00|Secret place/);
+      expect(await f.query("kid", "media/posts:get", { postId: post.postId })).toBeNull();
+      // The author still gets their own post, without the event's words in its title.
+      const row = (await f.row(post.postId))!;
+      await f.patch(post.postId, { authorId: f.ids.kid });
+      const own = await f.query<{ event: unknown; title: string }>("kid", "media/posts:get", { postId: post.postId });
+      expect(own).toMatchObject({ event: null, title: hidden });
+      expect(JSON.stringify([own.event, own.title])).not.toMatch(/Mentor dinner|Jan 10|12:00|Secret place/);
+      await f.patch(post.postId, { authorId: row.authorId });
     }
     expect(await f.query("kid", "media/posts:listMine", { paginationOpts: { numItems: 5, cursor: null } })).toMatchObject({ page: [] });
-    expect(await f.query("kid", "media/posts:get", { postId })).toMatchObject({ id: postId, event: null });
+    expect(await f.query("kid", "media/posts:get", { postId })).toBeNull();
     expect(await f.query("reviewer", "media/posts:get", { postId })).toMatchObject({ event: { name: "Mentor dinner", available: true, allDay: false } });
     for (const gone of [{ cancelled: true }, { cancelled: false, archived: true }, { archived: false, seasonId: f.lastSeasonId }]) {
       await f.patch(eventId, gone);
       expect(await f.query("editor", "media/posts:get", { postId })).toMatchObject({ event: { eventId, available: false } });
-      expect(await f.query("kid", "media/posts:get", { postId })).toMatchObject({ event: null });
+      expect(await f.query("kid", "media/posts:get", { postId })).toBeNull();
     }
   });
 
@@ -528,5 +534,63 @@ describe("reading posts", () => {
     expect(read).toMatchObject({ event: { eventId, available: false }, sponsor: { available: false }, tags: [{ orgId, available: false, inPhoto: true }], items: [{ asset: null }] });
     expect(await f.query("reviewer", "media/posts:get", { postId })).toMatchObject({ items: [{ asset: { previewUrl: expect.any(String) } }] });
     expect(JSON.stringify(read)).not.toMatch(/secretsha|storageId|r2Key/);
+  });
+});
+
+describe("playing a video of a post", () => {
+  const NONE = "We can’t find that video in this post. Close the post and open it again.";
+  const NOT_READY = "That video isn’t ready to play. If it’s still being added, wait a few minutes, then try again.";
+  type Preview = { url: string; expiresAt: number };
+  const play = (f: MediaFixture, who: Who, postId: Id<"posts">, assetId: Id<"mediaAssets">) => f.action<Preview>(who, "media/posts:videoPreview", { postId, assetId });
+  async function reelOf(f: MediaFixture, extra: Partial<Doc<"mediaAssets">> = {}) {
+    // Someone else's phone upload, which the author (a Mentor Admin here) may use and a Reviewer watches in the post.
+    const assetId = await f.asset(f.ids.admin, { source: "upload", kind: "video", mimeType: "video/mp4", backend: "r2", r2Key: "v/synthetic-secret", durationMs: 9_000, ...extra });
+    const draft = await create(f, { type: "reel", caption: "Go", platforms: ["instagram"], items: [{ assetId, variantIds: [] }] }, "admin");
+    return { assetId, postId: draft.postId, post: draft };
+  }
+  beforeEach(() => { for (const [name, value] of Object.entries(FAKE_R2_ENV)) vi.stubEnv(name, value); });
+
+  it("gives the author and a Reviewer an address for under 15 minutes, and stores nothing", async () => {
+    const f = await mediaFixture(modules);
+    const { assetId, postId } = await reelOf(f);
+    for (const who of ["admin", "reviewer", "coach"] as const) {
+      const { url, expiresAt } = await play(f, who, postId, assetId);
+      expect(url).toContain("synthetic-secret");
+      expect(expiresAt).toBeGreaterThan(NOW);
+      expect(expiresAt - NOW).toBeLessThan(15 * 60_000);
+    }
+    expect(JSON.stringify([await f.rows("posts"), await f.rows("audit")])).not.toContain("synthetic-secret");
+  });
+
+  it("refuses an Editor on someone else’s post, a video that is not in the post, and one that is not ready", async () => {
+    const f = await mediaFixture(modules);
+    const { assetId, postId } = await reelOf(f);
+    for (const who of ["editor", "other", "kid"] as const) expect(await refusalOf(play(f, who, postId, assetId))).toBe(NONE);
+    const elsewhere = await f.asset(f.ids.admin, { kind: "video", mimeType: "video/mp4", backend: "r2", r2Key: "v/other" });
+    expect(await refusalOf(play(f, "reviewer", postId, elsewhere))).toBe(NONE);
+    for (const state of ["uploading", "checking", "failed"] as const) {
+      await f.patch(assetId, { state });
+      expect(await refusalOf(play(f, "reviewer", postId, assetId))).toBe(NOT_READY);
+    }
+  });
+
+  it("refuses the author a file they may no longer use", async () => {
+    const f = await mediaFixture(modules);
+    const { assetId, postId } = await reelOf(f);
+    const grant = (await f.rows("mediaAccess")).find(row => row.userId === f.ids.admin)!;
+    await f.patch(grant._id, { role: "editor" });
+    await f.patch(assetId, { createdBy: f.ids.coach });
+    expect(await refusalOf(play(f, "admin", postId, assetId))).toBe(NONE);
+  });
+
+  it("plays what was sent even after the draft of it changed, until it is changed again", async () => {
+    const f = await mediaFixture(modules);
+    const { assetId, postId, post } = await reelOf(f);
+    await act(f, "submit", post, "admin");
+    // The live items no longer name it; the copy of this send still does.
+    await f.patch(postId, { items: [] });
+    await play(f, "reviewer", postId, assetId);
+    await f.patch(postId, { revision: 9 });
+    expect(await refusalOf(play(f, "reviewer", postId, assetId))).toBe(NONE);
   });
 });
