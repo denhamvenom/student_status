@@ -63,12 +63,16 @@ export function isChange(meeting: MeetingFor, next: string[] | null): boolean {
   return before.join() !== next.join()
 }
 
-/** The check step's lines. */
-export function changeEffects(meeting: MeetingFor & { state: 'open' | 'closed' | 'cancelled' }, next: string[]): string[] {
+/** Why an answer can't be continued with, when it is finished but changes nothing. */
+export const unchangedText = (meeting: MeetingFor, next: string[]) =>
+  !next.length && (meeting.forWhom === 'students' || meeting.forWhom === 'mentorsOnly') ? copy.change.countsForNone : copy.change.pickDifferent
+
+/** The check step's lines. A meeting being reviewed counts for nothing until then, even once it ends. */
+export function changeEffects(meeting: MeetingFor & { state: 'open' | 'closed' | 'cancelled'; needsReview: boolean }, next: string[]): string[] {
   const words = copy.change
   return [
-    ...(next.length ? [words.willCount(groupList(next, 'disjunction')), words.notRequired] : [words.willStop, words.keepsMark]),
-    ...(meeting.state === 'open' ? [words.inProgress] : []),
+    ...(next.length ? [words.willCount(groupList(next, 'disjunction')), words.notRequired] : [words.willStop, words.backToMark]),
+    ...(meeting.needsReview ? [words.underReview] : meeting.state === 'open' ? [words.inProgress] : []),
     words.clockTimes,
   ]
 }

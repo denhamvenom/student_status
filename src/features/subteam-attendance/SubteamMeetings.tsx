@@ -30,7 +30,7 @@ function Lines({ studentId, coach }: { studentId: Id<'students'>; coach: boolean
       : <ul className="m-0 flex list-none flex-col p-0">
         {data.groups.map(line => <li key={line.group} className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-vs-border-subtle py-2 text-[14px] text-vs-text wrap-anywhere">
           <span className="min-w-0">{lineText(line.group, line)}</span>
-          {!line.current && <span className="rounded-full border border-vs-border bg-vs-inset px-2 py-0.5 text-[12px] font-bold text-vs-text">{copy.earlier}</span>}
+          {!line.current && <span className="rounded-full border border-vs-border bg-vs-inset px-2 py-0.5 text-[12px] font-bold text-vs-text">{copy.notInNow}</span>}
         </li>)}
       </ul>}
   </Frame>

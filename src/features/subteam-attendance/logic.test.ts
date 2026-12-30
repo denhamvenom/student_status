@@ -2,7 +2,7 @@ import { ConvexError } from 'convex/values'
 import { describe, expect, test } from 'vitest'
 import { backendKnowsSubteams, meetingForText, subteamArgs, toggleMeetingGroup } from '../../../apps/timeclock/src/meetingFor'
 import { subteamCopy as copy } from './copy'
-import { changeEffects, chosen, isChange, lineText, lockedReason, sortMembers, startingChoice, stateMessage, toggleGroup, whoFor, type MeetingFor, type Member } from './logic'
+import { changeEffects, chosen, isChange, lineText, lockedReason, sortMembers, startingChoice, stateMessage, toggleGroup, unchangedText, whoFor, type MeetingFor, type Member } from './logic'
 
 const member = (name: string, percentage: number | null): Member => ({ studentId: name, name, current: true, attended: 0, held: percentage === null ? 0 : 10, percentage })
 
@@ -11,7 +11,7 @@ describe('a group line', () => {
     [{ attended: 7, held: 9, percentage: 78 }, 'Build: 7 of 9 meetings (78%)'],
     [{ attended: 1, held: 1, percentage: 100 }, 'Build: 1 of 1 meeting (100%)'],
     [{ attended: 0, held: 2, percentage: 0 }, 'Build: 0 of 2 meetings (0%)'],
-    [{ attended: 0, held: 0, percentage: null }, 'No Build meetings have been held yet.'],
+    [{ attended: 0, held: 0, percentage: null }, 'No Build meetings to count yet.'],
   ])('%o', (counts, text) => expect(lineText('Build', counts)).toBe(text))
 })
 
@@ -73,12 +73,24 @@ describe('changing who a meeting was for', () => {
   })
 
   test('the check step says what changes', () => {
-    expect(changeEffects({ ...team, state: 'open' }, ['Build', 'CAD'])).toEqual([
-      'It will count toward subteam attendance for the students who were in Build or CAD when it started.',
+    expect(changeEffects({ ...team, state: 'open', needsReview: false }, ['Build', 'CAD'])).toEqual([
+      'It will count toward subteam attendance for the students who were in Build or CAD when it was opened.',
       copy.change.notRequired, copy.change.inProgress, copy.change.clockTimes,
     ])
-    expect(changeEffects({ ...build, state: 'closed' }, [])).toEqual([copy.change.willStop, copy.change.keepsMark, copy.change.clockTimes])
+    expect(changeEffects({ ...build, state: 'closed', needsReview: false }, [])).toEqual([copy.change.willStop, copy.change.backToMark, copy.change.clockTimes])
   })
+
+  test.each(['open', 'closed'] as const)('a meeting being reviewed (%s) is not promised to count', state => {
+    const lines = changeEffects({ ...team, state, needsReview: true }, ['CAD'])
+    expect(lines).toContain('It is being reviewed, so it does not count yet.')
+    expect(lines).not.toContain(copy.change.inProgress)
+  })
+
+  test.each<[string, MeetingFor, string]>([
+    ['specific students', students, 'This meeting already counts for no subteam. To count it, choose Certain subteams.'],
+    ['Mentors only', { forWhom: 'mentorsOnly', subteams: [] }, 'This meeting already counts for no subteam. To count it, choose Certain subteams.'],
+    ['the whole team', team, 'Choose something different to continue.'],
+  ])('choosing Whole team changes nothing for %s', (_name, meeting, text) => expect(unchangedText(meeting, [])).toBe(text))
 })
 
 describe('the VenomTime question', () => {

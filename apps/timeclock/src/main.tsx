@@ -99,7 +99,7 @@ function Dialog({ title, children, close, feedback }: { title: string; children:
 }
 // Step 1 of creating an unscheduled event. Nothing is chosen at first; "Whole team" moves straight on.
 function MeetingFor({ certain, groups, chooseWholeTeam, chooseCertain, toggle, next, cancel }: { certain: boolean; groups: string[]; chooseWholeTeam: () => void; chooseCertain: () => void; toggle: (group: string) => void; next: () => void; cancel: () => void }) {
-  return <><p className="tc-step">Step 1 of 2</p><h3 className="tc-question">Who is this meeting for?</h3><p>Anyone can still clock in. Only students in the chosen subteams have it counted for their subteam.</p>
+  return <><p className="tc-step">Step 1 of 2</p><h3 className="tc-question">Who is this meeting for?</h3><p>Anyone can still clock in. If you choose certain subteams, it counts toward subteam attendance only for students in them.</p>
     <div className="tc-choices tc-choices-main" role="group" aria-label="Who is this meeting for?"><button type="button" className="tc-button tc-choice" onClick={chooseWholeTeam}>Whole team</button><button type="button" className="tc-button tc-choice" aria-pressed={certain} onClick={chooseCertain}>Certain subteams</button></div>
     {certain && <><p className="tc-meta tc-choices-label">Choose one or more.</p><div className="tc-choices" role="group" aria-label="Subteams">{MEETING_GROUPS.map(group => <button type="button" key={group} className="tc-button tc-choice" aria-pressed={groups.includes(group)} onClick={() => toggle(group)}>{group}</button>)}</div></>}
     <div className="tc-dialog-actions"><Button onClick={cancel}>Cancel</Button>{certain && <Button primary disabled={!groups.length} onClick={next}>Next</Button>}</div></>;

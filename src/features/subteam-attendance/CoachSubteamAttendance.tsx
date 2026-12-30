@@ -11,7 +11,7 @@ import styles from '../operations/Operations.module.css'
 import { meetingDay } from '../operations/required-meetings'
 import { subteamCopy } from './copy'
 import { GroupButtons } from './GroupButtons'
-import { changeEffects, chosen, groupList, isChange, lockedReason, sortMembers, startingChoice, stateMessage, whoFor, type Choice, type SortBy } from './logic'
+import { changeEffects, chosen, groupList, isChange, lockedReason, sortMembers, startingChoice, stateMessage, unchangedText, whoFor, type Choice, type SortBy } from './logic'
 import { OptionalBlock } from './OptionalBlock'
 
 type Group = FunctionReturnType<typeof api.subteamAttendance.overview>['groups'][number]
@@ -35,7 +35,7 @@ function GroupSection({ group, sortBy }: { group: Group; sortBy: SortBy }) {
         : !group.members.length ? <p className="m-0 border-t border-border py-2">{copy.noMembers(group.group)}</p>
           : <ul aria-label={copy.members(group.group)} className="m-0! list-none p-0!">
             {sortMembers(group.members, sortBy).map(member => <li key={member.studentId} className="flex items-start justify-between gap-3 border-t border-border py-2">
-              <span className="min-w-0 wrap-anywhere">{member.name} {!member.current && <span className={tag}>{subteamCopy.lines.earlier}</span>}</span>
+              <span className="min-w-0 wrap-anywhere">{member.name} {!member.current && <span className={`inline-block ${tag}`}>{copy.notInNow(group.group)}</span>}</span>
               <span className="shrink-0 text-right tabular-nums">
                 {member.percentage === null ? <span className="text-sm text-muted-foreground">{copy.noneYet}</span>
                   : <><strong className="block">{copy.percentage(member.percentage)}</strong><span className="block text-sm text-muted-foreground">{copy.attendedOf(member.attended, member.held)}</span></>}
@@ -96,7 +96,7 @@ function ChangeMeeting({ meeting, onClose }: { meeting: Meeting; onClose: () => 
     <DialogDescription>{meetingDay(meeting.scheduledStart)}</DialogDescription>
     {step === 1 ? <StepWizard title={copy.question} step={1} total={2} heading={copy.question} nextLabel={copy.continue} nextDisabled={!changes} onNext={() => setStep(2)} onCancel={onClose}>
       <GroupButtons choice={choice} onChange={setChoice} />
-      {next !== null && !changes && <p role="status" className="m-0 text-muted-foreground">{copy.pickDifferent}</p>}
+      {next !== null && !changes && <p role="status" className="m-0 text-muted-foreground">{unchangedText(meeting, next)}</p>}
     </StepWizard> : <StepWizard title={copy.check} step={2} total={2} heading={copy.check} nextLabel={busy ? copy.saving : copy.save} busy={busy} error={error} onNext={() => void confirm()} onBack={() => { setError(''); setStep(1) }} onCancel={onClose}>
       <dl className="m-0 grid gap-2 wrap-anywhere">
         <div><dt className="text-muted-foreground">{copy.wasFor}</dt><dd className="m-0 font-semibold">{whoFor(meeting)}</dd></div>

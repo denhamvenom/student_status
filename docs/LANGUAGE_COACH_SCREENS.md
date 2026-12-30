@@ -112,19 +112,19 @@ Coach only, on the Attendance page, above Meeting review. Also the two attendanc
 
 ## Subteam attendance and Who meetings were for (December 30)
 
-Coach only, on the Attendance page, below Required meetings. Strings live in `src/features/subteam-attendance/copy.ts`. No goal or target anywhere. The lines on a student's record are in [LANGUAGE_STUDENT_SCREENS.md](LANGUAGE_STUDENT_SCREENS.md). The Who meetings were for list stays hidden while there are no meetings.
+Coach only, on the Attendance page, below Required meetings. Strings live in `src/features/subteam-attendance/copy.ts`. No goal or target anywhere. The lines on a student's record are in [LANGUAGE_STUDENT_SCREENS.md](LANGUAGE_STUDENT_SCREENS.md). With no meetings, the Who meetings were for card shows its heading, its intro and “No meetings have been opened in this season.”
 
 | Place | Words | Avoid |
 |---|---|---|
-| Heading and intro | Subteam attendance; Attendance at the meetings held for each subteam, CAD and Leadership. It is separate from required attendance. | goal, target, ranking |
+| Heading and intro | Subteam attendance; This season’s meetings for each subteam, CAD and Leadership. Whole-team meetings aren’t included. It is separate from required attendance. | goal, target, ranking |
 | Sort buttons | Sort by; Name; Percentage | |
-| One section per group | {group}; {n} meeting(s) held / No meetings held yet; each member's name, {p}%, {a} of {h} meeting(s); No meetings yet; Earlier (a student who has left the group); No students are in {group}. | 0%, former, removed |
+| One section per group | {group}; {n} meeting(s) counted / No meetings to count yet; each member's name, {p}%, {a} of {h} meeting(s); None to count yet; Not in {group} now (a student who has left the group); No {group} meetings to count yet.; No students are in {group}. | 0%, held, former, removed, earlier |
 | Numbers not ready | Subteam attendance is being worked out. The numbers show here when it finishes, usually within a few minutes. | rebuilding, projection |
 | Numbers could not be worked out | Some subteam meetings couldn’t be counted, so no numbers are shown. Under Attendance reports above, open More options and choose Recalculate attendance. If this stays, ask the app administrator for help. | partial numbers, error codes |
 | Meetings card | Who meetings were for; If a meeting was opened for the wrong subteams, change it here.; Meetings and who they were for (list name read aloud); For: {groups} / Whole team / Specific students / Mentors only; In progress; Canceled; Being reviewed, so it does not count yet; Change (spoken: Change who {title} on {day} was for); Show more meetings; Loading more meetings…; No meetings have been opened in this season. | audience, session, occurrence |
 | Why there is no Change button | It was canceled, so it never counts.; It opened before subteam attendance started, so it can’t count for a subteam. | |
-| Change, step 1 | Who was this meeting for?; Whole team; Certain subteams; Subteams (group of buttons); Choose something different to continue.; Cancel; Continue | |
-| Change, step 2 | Check the change; {title}, {day}; Was for / Will be for. For certain subteams: It will count toward subteam attendance for the students who were in {Build or CAD} when it started.; A meeting for certain subteams doesn’t count toward the team’s required attendance. For the whole team: It will stop counting toward any subteam’s attendance.; Its Required or Not required mark stays as it is. When open: It is in progress, so it counts after it ends. Always: No clock-in or clock-out times change. Buttons: Back; Save change; Saving… | Are you sure?, override |
+| Change, step 1 | Who was this meeting for?; Whole team; Certain subteams; Subteams (group of buttons); Choose something different to continue. (Whole team chosen for a meeting for specific students or Mentors only: This meeting already counts for no subteam. To count it, choose Certain subteams.); Cancel; Continue | |
+| Change, step 2 | Check the change; {title}, {day}; Was for / Will be for. For certain subteams: It will count toward subteam attendance for the students who were in {Build or CAD} when it was opened.; A meeting for certain subteams doesn’t count toward the team’s required attendance. For the whole team: It will stop counting toward any subteam’s attendance.; It goes back to its Required or Not required mark. Check it under Required meetings. When being reviewed: It is being reviewed, so it does not count yet. Otherwise, when open: It is in progress, so it counts after it ends. Always: No clock-in or clock-out times change. Buttons: Back; Save change; Saving… | Are you sure?, override |
 | After saving | Change saved.; Nothing changed. The meeting was already set that way. | |
 | It didn't work | The change could not be saved. Check your connection and try again. A reason from the server replaces this. | |
 
