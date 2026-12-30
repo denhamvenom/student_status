@@ -5,6 +5,7 @@ import { internal } from "./_generated/api";
 import { activeSeason, requireRole, viewer } from "./lib/access";
 import { discoverReportMember, invalidateAttendanceSession, projectAttendanceMember, sessionReportFacts } from "./lib/attendanceReports";
 import { updateSessionAggregate } from "./lib/reportAggregates";
+import { qualifiedStudents } from "./lib/subteamAttendance";
 import { rebuildStudentTotals, startStudentTotals, totalsFill, TOTALS_FILL_STUDENTS } from "./lib/attendanceTotals";
 
 const phase=v.union(v.literal("originals"),v.literal("corrections"),v.literal("verify"));
@@ -66,7 +67,7 @@ export const processSessionPage=internalMutation({
         }
         done=page.isDone;nextCursor=done?null:page.continueCursor;
       }
-      await ctx.db.patch(state._id,{state:done?"ready":"rebuilding",phase:nextPhase,cursor:nextCursor,processed,updatedAt:Date.now(),lastError:undefined});
+      await ctx.db.patch(state._id,{state:done?"ready":"rebuilding",phase:nextPhase,cursor:nextCursor,processed,updatedAt:Date.now(),lastError:undefined,qualifiedStudentIds:done?await qualifiedStudents(ctx,session,state.reportGeneration):undefined});
       if(done){const next=await ctx.db.get(state._id);if(!next)throw new Error("Attendance report state unavailable.");await updateSessionAggregate(ctx,state,next)}
       else await ctx.scheduler.runAfter(0,internal.attendanceReportMaintenance.continueSession,{sessionId:session._id,expectedGeneration:state.reportGeneration,expectedSessionRevision:state.sessionRevision,expectedPhase:nextPhase,expectedCursor:nextCursor});
     return null;

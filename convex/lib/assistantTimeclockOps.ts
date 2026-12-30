@@ -3,6 +3,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { effectiveScopes, emptyAssistantScopes, levelAllows, type AssistantScopes } from "../../shared/assistant-keys";
 import { sessionRow, sessionsFor, setRequiredFor } from "../attendanceOperations";
+import { setMeetingSubteamsFor } from "../subteamAttendance";
 import { createUnscheduledFor, todayEventsFor } from "../timeclock";
 import { activeSeason, requireRole } from "./access";
 import { appRequestKey, assistantError, nameOf, nothingToChange, page, pageOptions, plural, quoted, type Args, type RunMeta } from "./assistantOpKit";
@@ -10,6 +11,7 @@ import type { RegistryPart } from "./assistantOperations";
 import { intervalMinutes } from "./attendanceReportView";
 import { effectiveIntervalRows } from "./effectiveIntervals";
 import { tokenHash } from "./invitationIdentity";
+import { currentGroups, meetingFor } from "./subteamAttendance";
 import { clockedInNow, sessionStudentsPage } from "./timeclockReads";
 
 /**
@@ -86,6 +88,18 @@ function requiredEffect(required: boolean, one: boolean) {
     : `${they} will stop counting toward required attendance for every student, both those who came and those who missed, and become ${one ? "an Other meeting" : "Other meetings"}.`;
 }
 
+/** The groups a request names, in the app's order; empty means the whole team. */
+const groupsIn = (args: Args) => currentGroups((args.subteams as string[] | undefined) ?? []);
+const forWords = { everyone: "the whole team", students: "specific students", mentorsOnly: "Mentors only" };
+const meetingForWords = (audience: Awaited<ReturnType<typeof meetingFor>>) => audience.forWhom === "subteams" ? andList(audience.subteams) : forWords[audience.forWhom];
+
+/** The meeting whose groups a request changes, with who it is for now and after it. */
+async function groupsMeeting(ctx: QueryCtx, args: Args) {
+  const session = await currentSession(ctx, args.sessionId as Id<"timeclockSessions">);
+  const occurrence = await ctx.db.get(session.occurrenceId);
+  return { session, audience: await meetingFor(ctx, session, occurrence), next: await meetingFor(ctx, { ...session, subteams: groupsIn(args) }, occurrence) };
+}
+
 const durationMs = (args: Args) => (args.durationMinutes as number) * 60_000;
 
 /** "2 hours", "1 hour 30 minutes" or "45 minutes". */
@@ -114,7 +128,7 @@ function refusal(code: string | undefined, limit: number | undefined) {
 /** VenomTime's command key allows only letters, digits, - and _, so the app's retry key for this key's request is hashed. */
 const commandKey = async (args: Args, meta: RunMeta) => `assistant-${await tokenHash(appRequestKey(args, meta))}`;
 
-export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.clockedIn" | "timeclock.events" | "timeclock.event" | "timeclock.createEvent" | "attendance.setRequired"> = {
+export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.clockedIn" | "timeclock.events" | "timeclock.event" | "timeclock.createEvent" | "attendance.setMeetingGroups" | "attendance.setRequired"> = {
   "timeclock.today": {
     run: async ({ ctx, actor, now, scopes }) => {
       requireRole(actor, "coach");
@@ -171,9 +185,11 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
     // The event starts when the change is made. Approval rebuilds this text and refuses any difference, so it holds no time.
     preview: async (_ctx, actor, args) => {
       requireRole(actor, "coach");
+      const groups = groupsIn(args);
       return {
-        summary: `Can I start the one-time VenomTime event ${quoted(args.title)} for ${lasts(args.durationMinutes as number)}?`,
-        note: ["It starts as soon as this is approved, and students can clock in then. It starts as Not required.", "Nobody is clocked in or out by this."],
+        summary: `Can I start the one-time VenomTime event ${quoted(args.title)} for ${groups.length ? `${andList(groups)}, lasting ` : ""}${lasts(args.durationMinutes as number)}?`,
+        // At most two lines fit in a note.
+        note: [`It starts as soon as this is approved, and ${groups.length ? "any student can clock in then" : "students can clock in then"}. It starts as Not required.${groups.length ? ` It counts toward subteam attendance only for students in ${groups.length === 1 ? groups[0] : "those subteams"}.` : ""}`, "Nobody is clocked in or out by this."],
         lines: [],
       };
     },
@@ -181,13 +197,33 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
     fingerprint: async ctx => JSON.stringify((await activeSeason(ctx))._id),
     run: async (ctx, actor, args, meta) => {
       requireRole(actor, "coach");
-      const result = await createUnscheduledFor(ctx, actor, { title: String(args.title), durationMs: durationMs(args), key: await commandKey(args, meta) });
+      const result = await createUnscheduledFor(ctx, actor, { title: String(args.title), durationMs: durationMs(args), subteams: groupsIn(args), key: await commandKey(args, meta) });
       // Thrown, not returned, so a refused event never reaches the Coach and leaves no receipt behind.
       if (!result.ok || !result.sessionId) throw new ConvexError(refusal(result.code, result.limit));
       const session = await currentSession(ctx, result.sessionId);
       const row = await sessionRow(ctx, session);
       return { sessionId: row.sessionId, title: row.title, state: row.state, scheduledStart: row.scheduledStart, scheduledEnd: row.scheduledEnd };
     },
+  },
+  "attendance.setMeetingGroups": {
+    preview: async (ctx, actor, args, meta) => {
+      requireRole(actor, "coach");
+      const { session, audience, next } = await groupsMeeting(ctx, args);
+      const row = await shownRow(ctx, await scopesOf(ctx, meta), session);
+      const groups = groupsIn(args), before = meetingForWords(audience), after = meetingForWords(next);
+      // A canceled meeting goes on to `run`, so it is refused with the app's own reason.
+      if (session.state !== "cancelled" && currentGroups(session.subteams ?? []).join() === groups.join()) throw nothingToChange(`Nothing to change: that meeting is already for ${before}.`);
+      return {
+        summary: `Can I change who ${quoted(row.title)} on ${meetingDay(row.scheduledStart)} was for, from ${before} to ${after}?`,
+        note: [groups.length ? `It will count toward subteam attendance for the students who were in ${groups.length === 1 ? groups[0] : "those subteams"} when it started.` : "It will stop counting toward any subteam's attendance.", "No clock-in or clock-out times change."],
+        lines: [`${quoted(row.title)} · ${meetingDay(row.scheduledStart)}${row.state === "open" ? ", in progress" : ""}: ${before} → ${after}`],
+      };
+    },
+    fingerprint: async (ctx, args) => {
+      const { session, audience } = await groupsMeeting(ctx, args);
+      return JSON.stringify([session.seasonId, session._id, session.state, audience.forWhom, audience.subteams]);
+    },
+    run: async (ctx, actor, args) => await setMeetingSubteamsFor(ctx, actor, { sessionId: args.sessionId as Id<"timeclockSessions">, subteams: groupsIn(args) }),
   },
   "attendance.setRequired": {
     preview: async (ctx, actor, args, meta) => {

@@ -10,6 +10,7 @@ import { invalidateAttendanceSession, invalidateAttendanceSessionAfterTap, outre
 import { effectiveIntervals } from "./lib/effectiveIntervals";
 import { addedEntryId, claimingEvent, eventCalendarIds, eventForOccurrence, eventOccurrences, startsNotRequired } from "./lib/timeclockReads";
 import { notifyMeetingStillRunning } from "./lib/notificationTriggers";
+import { chosenGroups, eventGroups, subteamRosterNow } from "./lib/subteamAttendance";
 
 const occurrenceId = v.id("timeclockOccurrences");
 const sessionId = v.id("timeclockSessions");
@@ -443,7 +444,7 @@ export const openOccurrence = mutation({
       if (occurrence.allDay && end - now > MAX_EVENT_MS) return fail("EVENT_TOO_LONG", { limit: MAX_EVENT_MS / HOUR_MS });
       // A Coach can mark the linked Event as Outreach; that sets the session's override.
       const linkedEvent = await eventForOccurrence(ctx, occurrence);
-      const id = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence._id, seasonId: season._id, state: "open", scheduledStart: start, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false, ...(linkedEvent?.isOutreach !== undefined ? { outreachOverride: linkedEvent.isOutreach } : {}), ...(startsNotRequired(occurrence, linkedEvent) ? { requiredOverride: false } : {}) });
+      const id = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence._id, seasonId: season._id, state: "open", scheduledStart: start, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false, ...(linkedEvent?.isOutreach !== undefined ? { outreachOverride: linkedEvent.isOutreach } : {}), ...(startsNotRequired(occurrence, linkedEvent) ? { requiredOverride: false } : {}), subteams: eventGroups(linkedEvent), subteamRosterId: await subteamRosterNow(ctx, season._id) });
       await invalidateAttendanceSession(ctx, id);
       await ctx.scheduler.runAt(end, internal.timeclock.scheduledClose, { sessionId: id, expectedRevision: 1, expectedEnd: end });
       return good({ sessionId: id, existing: false });
@@ -469,11 +470,16 @@ async function unscheduledLimit(ctx: MutationCtx, actor: AppUser, seasonId: Id<"
   return occurrences.filter(occurrence => occurrence?.source === "manual").length >= MAX_UNSCHEDULED_PER_DAY ? fail("UNSCHEDULED_DAY_LIMIT", { limit: MAX_UNSCHEDULED_PER_DAY }) : null;
 }
 
-/** createUnscheduled for an operator already resolved on the server. The event starts now; nobody is clocked in or out. */
-export async function createUnscheduledFor(ctx: MutationCtx, actor: AppUser, args: { title: string; durationMs: number; key: string }): Promise<Result> {
+/**
+ * createUnscheduled for an operator already resolved on the server. The event starts now; nobody is clocked in or out.
+ * `subteams`: the groups it is for; missing or empty means the whole team, with the same fingerprint as a copy that never sends it.
+ */
+export async function createUnscheduledFor(ctx: MutationCtx, actor: AppUser, args: { title: string; durationMs: number; subteams?: string[]; key: string }): Promise<Result> {
   const now = Date.now();
   if (await timeclockTransitionLocked(ctx, (await activeSeason(ctx))._id)) return fail("SEASON_TRANSITION");
-  return await command(ctx, actor, args.key, JSON.stringify(["manual", args.title, args.durationMs]), async () => {
+  const subteams = chosenGroups(args.subteams ?? []);
+  if (!subteams) return fail("UNKNOWN_SUBTEAM");
+  return await command(ctx, actor, args.key, JSON.stringify(["manual", args.title, args.durationMs, ...(subteams.length ? [subteams] : [])]), async () => {
     const title = args.title.trim();
     // Idempotent without its receipt (receipts are purged after 7 days): the event made with this key is returned, never a second one.
     const priors = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "manual").eq("sourceKey", args.key)).take(2);
@@ -493,7 +499,7 @@ export async function createUnscheduledFor(ctx: MutationCtx, actor: AppUser, arg
     const end = now + args.durationMs;
     const occurrence = await ctx.db.insert("timeclockOccurrences", { seasonId: season._id, source: "manual", sourceKey: args.key, title, allDay: false, scheduledStart: now, scheduledEnd: end, cancelled: false, observedAt: now, revision: 1, needsReview: false });
     // Not required whatever the weekday (owner, December 28, 2026). A Coach can mark it Required (attendanceOperations.setRequired).
-    const session = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence, seasonId: season._id, state: "open", scheduledStart: now, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false, requiredOverride: false });
+    const session = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence, seasonId: season._id, state: "open", scheduledStart: now, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false, requiredOverride: false, subteams: subteams.length ? subteams : undefined, subteamRosterId: await subteamRosterNow(ctx, season._id) });
     await invalidateAttendanceSession(ctx, session);
     await ctx.scheduler.runAt(end, internal.timeclock.scheduledClose, { sessionId: session, expectedRevision: 1, expectedEnd: end });
     return good({ occurrenceId: occurrence, sessionId: session });
@@ -501,7 +507,7 @@ export async function createUnscheduledFor(ctx: MutationCtx, actor: AppUser, arg
 }
 
 export const createUnscheduled = mutation({
-  args: { title: v.string(), durationMs: v.number(), key: v.string() }, returns: commandResult,
+  args: { title: v.string(), durationMs: v.number(), subteams: v.optional(v.array(v.string())), key: v.string() }, returns: commandResult,
   handler: async (ctx, args): Promise<Result> => await createUnscheduledFor(ctx, await operator(ctx), args),
 });
 
