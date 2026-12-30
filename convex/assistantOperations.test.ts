@@ -307,6 +307,7 @@ describe("assistant operations: every change", { timeout: SLOW_FIXTURE_MS }, () 
       "events.createSeries", "events.changeSeries", "events.cancelSeries", "events.changeSeriesEnd", // assistantSeriesOps.test.ts
       "timeclock.createEvent", // assistantTimeclockOps.test.ts, and the changed-records check below
       "attendance.setRequired", // assistantTimeclockOps.test.ts
+      "attendance.setRequiredChoice", // assistantRequiredChoice.test.ts
     ];
     const covered = new Set([...CASES.map(c => c.operation), ...coveredInTheirOwnFiles, "announcements.create", "announcements.update", "fundraisers.removeTeamAmount"]);
     expect(writes.filter(name => !covered.has(name))).toEqual([]);
@@ -721,7 +722,7 @@ describe("assistant operations: what reads send (owner decision, December 2, 202
     ["volunteering.openSpots", () => ({})], ["volunteering.signups", () => ({ search: "demo" })], ["volunteering.family", () => ({ search: "Pat" })],
     ["events.series", () => ({})], ["events.signupAnswers", f => ({ eventId: f.ids.event })], ["events.shiftSignups", f => ({ eventId: f.ids.event })],
     ["events.pastList", () => ({})], ["events.pastGet", (_f, rows) => ({ eventId: rows.past })],
-    ["timeclock.today", () => ({})], ["timeclock.clockedIn", () => ({})], ["timeclock.events", () => ({})], ["timeclock.event", (_f, rows) => ({ sessionId: rows.session })],
+    ["timeclock.today", () => ({})], ["timeclock.clockedIn", () => ({})], ["timeclock.events", () => ({})], ["timeclock.event", (_f, rows) => ({ sessionId: rows.session })], ["attendance.requiredChoice", f => ({ eventId: f.ids.event })],
   ];
 
   it("covers every read operation", () => {

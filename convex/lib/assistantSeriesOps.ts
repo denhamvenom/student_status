@@ -7,11 +7,12 @@ import {
 import { ConvexError } from "convex/values";
 import { ASSISTANT_WEEKDAYS } from "../../shared/assistant-keys";
 import { activeSeason, requireRole, type AppUser } from "./access";
-import { assistantError, dollars, nothingToChange, pageOptions, plural, quoted, studentName, studentsOrName, type Args } from "./assistantOpKit";
+import { assistantError, dollars, nothingToChange, pageOptions, plural, quoted, studentName, studentsOrName, type Args, type RunMeta } from "./assistantOpKit";
 import { isOccurrence, occurrenceStart, ruleOf, todayKey } from "./seriesGenerate";
 import { addDays, occurrencesBetween, type SeriesRule } from "./seriesRecurrence";
 import { requireConnected } from "./assistantEventOps";
 import type { RegistryPart } from "./assistantOperations";
+import { countsRequiredLines, requireCountsRequiredAccess } from "./assistantTimeclockOps";
 
 /** Repeating meetings for assistants: list, create, change, cancel and change the end date. */
 
@@ -133,7 +134,7 @@ function newSeries(args: Args): CreateSeriesArgs {
     travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, permissionRequired: false, firstRequired: false,
     signupMode: args.needsApproval ? "approval" : "open", allowWithdrawal: args.allowWithdrawal === true,
     ...(typeof args.capacity === "number" ? { capacity: args.capacity } : {}),
-    audienceKind: args.audience as CreateSeriesArgs["audienceKind"], mandatory: args.required === true,
+    audienceKind: args.audience as CreateSeriesArgs["audienceKind"], mandatory: args.required === true, ...(typeof args.countsRequired === "boolean" ? { countsRequired: args.countsRequired } : {}),
     ...(args.subteams ? { audienceSubteams: args.subteams as string[] } : {}), ...(args.studentIds ? { audienceStudentIds: args.studentIds as Id<"students">[] } : {}),
     rule: {
       startDate: String(args.startDate), weekdays: weekdayNumbers(args.weekdays), intervalWeeks: typeof args.everyWeeks === "number" ? args.everyWeeks : 1,
@@ -143,7 +144,8 @@ function newSeries(args: Args): CreateSeriesArgs {
   };
 }
 
-async function createPreview(ctx: QueryCtx, args: Args) {
+async function createPreview(ctx: QueryCtx, args: Args, meta: RunMeta) {
+  await requireCountsRequiredAccess(ctx, args, meta);
   const fields = newSeries(args);
   const rule = normalizedRule(ruleFromArgs(fields.rule));
   // The preview is rebuilt at approval, which can be after a meeting today has ended. A start in the past is the app's to refuse.
@@ -168,7 +170,7 @@ async function createPreview(ctx: QueryCtx, args: Args) {
     note: [signup, "Its students and their Parents are told once. It is not added to Team Calendar."],
     lines: [
       ...(studentNames.length > 1 ? [`Students: ${studentNames.join(", ")}`] : []),
-      `Type: ${fields.type}`, `Place: ${typedPlace ? quoted(typedPlace) : placeText(fields)}`, `Length: ${rule.durationMinutes} minutes`,
+      ...countsRequiredLines(args), `Type: ${fields.type}`, `Place: ${typedPlace ? quoted(typedPlace) : placeText(fields)}`, `Length: ${rule.durationMinutes} minutes`,
       ...(fields.capacity !== undefined ? [`Capacity: ${fields.capacity}`] : []),
       `Students may withdraw: ${fields.allowWithdrawal ? "yes" : "no"}`,
       `Ends: ${ends}`,
@@ -387,14 +389,17 @@ export const SERIES_OPERATIONS: RegistryPart<"events.series" | "events.createSer
     },
   },
   "events.createSeries": {
-    preview: async (ctx, _actor, args) => createPreview(ctx, args),
+    preview: async (ctx, _actor, args, meta) => createPreview(ctx, args, meta),
     // A new series depends on the season and the chosen students; the app checks everything again when it runs.
     fingerprint: async (ctx, args) => {
       const students = [];
       for (const id of (args.studentIds as Id<"students">[] | undefined) ?? []) { const student = await ctx.db.get(id); students.push([student?.active ?? null, student?.seasonId ?? null]); }
       return JSON.stringify([(await activeSeason(ctx))._id, students]);
     },
-    run: async (ctx, actor, args) => createSeriesFor(ctx, actor, newSeries(args)),
+    run: async (ctx, actor, args, meta) => {
+      await requireCountsRequiredAccess(ctx, args, meta);
+      return await createSeriesFor(ctx, actor, newSeries(args));
+    },
   },
   "events.changeSeries": {
     preview: changePreview,

@@ -21,6 +21,7 @@ import { addDays, firstOccurrence, isLocalDate, MAX_OCCURRENCES_PER_QUERY, occur
 import { assignSubteamMember, isSubteamMandatory } from "./lib/subteamEnrollment";
 import { onsiteLocation, teamTransportEnabled } from "./lib/transportation";
 import { assignWholeTeamMember } from "./lib/wholeTeam";
+import { newRequiredChoice, withChoiceFrom } from "./lib/requiredChoice";
 import { remarkAssistantJob } from "./lib/assistantAudit";
 
 /**
@@ -180,7 +181,13 @@ async function firstRow(ctx: MutationCtx, seriesId: Id<"eventSeries">) {
 
 const createResult = v.object({ seriesId: v.id("eventSeries"), firstEventId: v.union(v.id("events"), v.null()) });
 
-export type CreateSeriesArgs = TemplateArgs & { name: string; rule: RuleArgs; addToCalendar?: boolean };
+export type CreateSeriesArgs = TemplateArgs & { name: string; rule: RuleArgs; addToCalendar?: boolean; countsRequired?: boolean };
+
+/** The new series' Required choice, for every meeting in it. */
+function newSeriesChoice(user: AppUser, countsRequired: boolean | undefined, template: Doc<"eventSeries">["template"], name: string) {
+  const required = newRequiredChoice(user, countsRequired, template, name);
+  return required === undefined ? {} : { requiredChoices: withChoiceFrom(undefined, "", required) };
+}
 
 /** The checks made before looking at who is asking. */
 async function requireSeriesCreatable(ctx: MutationCtx, args: CreateSeriesArgs) {
@@ -200,13 +207,13 @@ async function insertSeries(ctx: MutationCtx, user: AppUser, args: CreateSeriesA
   if (args.rule.startDate < todayKey(now)) throw new ConvexError("Start the series today or later.");
   if (args.addToCalendar && !writeEnabled()) throw new ConvexError("Calendar updates are turned off in this copy of Venom Status. Create the series without Team Calendar.");
   await requireNoCalendarDuplicate(ctx, season._id, rule);
-  const { name: rawName, rule: _rule, addToCalendar, ...template } = args;
+  const { name: rawName, rule: _rule, addToCalendar, countsRequired, ...template } = args;
   const name = rawName.trim();
   const built = await buildTemplate(ctx, user, season, name, template);
   if (isPlainMentor(user)) requireMentorMeetingFields(built.template); // the stored (mapped) template must still be Mentor-safe
   const seriesId = await ctx.db.insert("eventSeries", {
     seasonId: season._id, createdBy: user._id, createdAt: now, name, status: "active", origin: "created", template: built.template, ...seriesFieldsFromRule(rule), templateRevision: 1,
-    mentorInviteIds: built.mentorInviteIds, subteamMentorInviteIds: built.subteamMentorInviteIds, audienceStudentIds: built.audienceStudentIds, generatedThrough: 0,
+    mentorInviteIds: built.mentorInviteIds, subteamMentorInviteIds: built.subteamMentorInviteIds, audienceStudentIds: built.audienceStudentIds, generatedThrough: 0, ...newSeriesChoice(user, countsRequired, built.template, name),
     ...(addToCalendar ? { calendarSyncState: "pending" as const } : {}),
   });
   const series = (await ctx.db.get(seriesId))!;
@@ -234,7 +241,7 @@ export async function createSeriesFor(ctx: MutationCtx, actor: AppUser, args: Cr
 }
 
 export const create = mutation({
-  args: { name: v.string(), ...templateArgs, rule: ruleArgs, addToCalendar: v.optional(v.boolean()) }, returns: createResult,
+  args: { name: v.string(), ...templateArgs, rule: ruleArgs, addToCalendar: v.optional(v.boolean()), countsRequired: v.optional(v.boolean()) }, returns: createResult,
   handler: async (ctx, args) => {
     await requireSeriesCreatable(ctx, args);
     return await insertSeries(ctx, await seriesUser(ctx), args);
@@ -795,7 +802,7 @@ export const googleSeriesCandidates = action({
 });
 
 export const insertAdopted = internalMutation({
-  args: { calendarMasterId: v.string(), etag: v.optional(v.string()), recurrence: v.array(v.string()), name: v.string(), date: v.string(), time: v.string(), durationMinutes: v.number(), weekdays: v.array(v.number()), intervalWeeks: v.number(), untilDate: v.optional(v.string()), count: v.optional(v.number()), template: v.object(templateArgs) },
+  args: { calendarMasterId: v.string(), etag: v.optional(v.string()), recurrence: v.array(v.string()), name: v.string(), date: v.string(), time: v.string(), durationMinutes: v.number(), weekdays: v.array(v.number()), intervalWeeks: v.number(), untilDate: v.optional(v.string()), count: v.optional(v.number()), template: v.object(templateArgs), countsRequired: v.optional(v.boolean()) },
   returns: v.id("eventSeries"),
   handler: async (ctx, args) => {
     const user = await viewer(ctx);
@@ -810,7 +817,7 @@ export const insertAdopted = internalMutation({
       seasonId: season._id, createdBy: user._id, createdAt: now, name, status: "active", origin: "adopted", template: built.template,
       startDate: args.date, weekdays: args.weekdays, intervalWeeks: args.intervalWeeks, localStartTime: args.time, durationMinutes: args.durationMinutes, untilDate: args.untilDate, count: args.count, timeZone: TEAM_TIME_ZONE,
       templateRevision: 1, mentorInviteIds: built.mentorInviteIds, subteamMentorInviteIds: built.subteamMentorInviteIds, audienceStudentIds: built.audienceStudentIds, generatedThrough: 0,
-      calendarMasterId: args.calendarMasterId, calendarEtag: args.etag, calendarRecurrence: args.recurrence, calendarSyncState: "synced",
+      calendarMasterId: args.calendarMasterId, calendarEtag: args.etag, calendarRecurrence: args.recurrence, calendarSyncState: "synced", ...newSeriesChoice(user, args.countsRequired, built.template, name),
     });
     await ctx.db.insert("eventSeriesCalendarClaims", { calendarMasterId: args.calendarMasterId, seriesId });
     await audit(ctx, user, "eventSeries", seriesId, "adoptGoogleSeries", null, { calendarMasterId: args.calendarMasterId });
@@ -824,7 +831,7 @@ export const insertAdopted = internalMutation({
  * connected as a one-off event is converted in place. Sends no notifications.
  */
 export const adoptGoogleSeries = action({
-  args: { calendarMasterId: v.string(), name: v.optional(v.string()), ...templateArgs, destination: v.optional(v.string()) },
+  args: { calendarMasterId: v.string(), name: v.optional(v.string()), ...templateArgs, destination: v.optional(v.string()), countsRequired: v.optional(v.boolean()) },
   returns: v.id("eventSeries"),
   handler: async (ctx, args): Promise<Id<"eventSeries">> => {
     await ctx.runQuery(internal.eventSeries.authorizeCoach, {});
@@ -838,11 +845,11 @@ export const adoptGoogleSeries = action({
     if (!read.ok) throw new ConvexError(read.reason);
     const parsed = parseGoogleRecurrence(read.recurrence, { date: read.date, time: read.time }, read.durationMinutes);
     if (!parsed.ok) throw new ConvexError(parsed.reason);
-    const { calendarMasterId, name, destination, ...template } = args;
+    const { calendarMasterId, name, destination, countsRequired, ...template } = args;
     const seriesId: Id<"eventSeries"> = await ctx.runMutation(internal.eventSeries.insertAdopted, {
       calendarMasterId, etag: read.etag, recurrence: read.recurrence, name: name ?? read.title, date: read.date, time: read.time, durationMinutes: read.durationMinutes,
       weekdays: parsed.rule.weekdays, intervalWeeks: parsed.rule.intervalWeeks, untilDate: parsed.rule.endsOnDate, count: parsed.rule.maxOccurrences,
-      template: { ...template, destination: destination ?? read.location },
+      template: { ...template, destination: destination ?? read.location }, countsRequired,
     });
     await syncInstancesNow(ctx, seriesId, auth, false);
     return seriesId;

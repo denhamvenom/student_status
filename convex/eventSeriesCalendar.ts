@@ -5,6 +5,7 @@ import { internalAction, internalMutation, internalQuery, type ActionCtx, type M
 import { scheduleEventArchive } from "./eventArchive";
 import { alignEventOccurrence } from "./timeclock";
 import { eventOccurrences } from "./lib/timeclockReads";
+import { seriesChoice } from "./lib/requiredChoice";
 import { boundCalendar, calendarError, configured, eventUrl, googleDetails, googleFetch, MEDIA_MARKER, notifySeriesRepresentative, token, validCalendarEventId, writeEnabled } from "./eventCalendar";
 import { chicagoDate, chicagoMidnight } from "./lib/calendarDates";
 import { toGoogleRecurrence } from "./lib/rrule";
@@ -194,7 +195,8 @@ export const linkInstances = internalMutation({
         }
         if (owner && owner.seriesId === undefined && !row && owner.seasonId === series.seasonId) {
           // Linked earlier as a one-off (candidates/connect): convert the same row, never duplicate it.
-          await ctx.db.patch(owner._id, { seriesId: series._id, seriesOccurrenceKey: item.key, seriesDetached: owner.name !== series.name || owner.startsAt !== item.startsAt || owner.endsAt !== item.endsAt, calendarRecurring: true });
+          const countsRequired = owner.countsRequired ?? seriesChoice(series, item.key, owner);
+          await ctx.db.patch(owner._id, { ...(countsRequired !== undefined ? { countsRequired } : {}), seriesId: series._id, seriesOccurrenceKey: item.key, seriesDetached: owner.name !== series.name || owner.startsAt !== item.startsAt || owner.endsAt !== item.endsAt, calendarRecurring: true });
           continue;
         }
         if (owner) { drift = "A Team Calendar meeting in this series is already connected to another event. Review the series."; continue; }

@@ -8,7 +8,8 @@ import { verifyTimeclockPin } from "./lib/timeclockPin";
 import { requireTimeclockSeasonWritable, timeclockTransitionLocked } from "./lib/timeclockTransition";
 import { invalidateAttendanceSession, invalidateAttendanceSessionAfterTap, outreachFromTitle } from "./lib/attendanceReports";
 import { effectiveIntervals } from "./lib/effectiveIntervals";
-import { addedEntryId, claimingEvent, eventCalendarIds, eventForOccurrence, eventOccurrences, startsNotRequired } from "./lib/timeclockReads";
+import { addedEntryId, claimingEvent, eventCalendarIds, eventForOccurrence, eventOccurrences } from "./lib/timeclockReads";
+import { openingMarks } from "./lib/requiredChoice";
 import { notifyMeetingStillRunning } from "./lib/notificationTriggers";
 
 const occurrenceId = v.id("timeclockOccurrences");
@@ -441,9 +442,9 @@ export const openOccurrence = mutation({
       const end = occurrence.allDay ? args.allDayEnd : occurrence.scheduledEnd;
       if (start === undefined || end === undefined || !Number.isFinite(end) || end <= now || end <= start) return fail("INVALID_WINDOW");
       if (occurrence.allDay && end - now > MAX_EVENT_MS) return fail("EVENT_TOO_LONG", { limit: MAX_EVENT_MS / HOUR_MS });
-      // A Coach can mark the linked Event as Outreach; that sets the session's override.
+      // What a Coach chose on the linked event (Outreach, Required) is copied to the session.
       const linkedEvent = await eventForOccurrence(ctx, occurrence);
-      const id = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence._id, seasonId: season._id, state: "open", scheduledStart: start, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false, ...(linkedEvent?.isOutreach !== undefined ? { outreachOverride: linkedEvent.isOutreach } : {}), ...(startsNotRequired(occurrence, linkedEvent) ? { requiredOverride: false } : {}) });
+      const id = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence._id, seasonId: season._id, state: "open", scheduledStart: start, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false, ...openingMarks(linkedEvent, occurrence) });
       await invalidateAttendanceSession(ctx, id);
       await ctx.scheduler.runAt(end, internal.timeclock.scheduledClose, { sessionId: id, expectedRevision: 1, expectedEnd: end });
       return good({ sessionId: id, existing: false });
