@@ -114,9 +114,10 @@ export const isVirtualEvent = (event: { locationType?: string }) => event.locati
 
 export const eventLocationTypeLabel = (event: { locationType?: string }) => isVirtualEvent(event) ? whoCopy.virtual : whoCopy.inPerson
 
+/** These badges are about signing up; required attendance has its own line on the event page. */
 export const badgeCopy = {
-  required: 'Required',
-  optional: 'Optional',
+  required: 'Required signup',
+  optional: 'Optional signup',
   virtual: audienceCopy.location.virtual.label,
 } as const
 

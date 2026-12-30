@@ -303,7 +303,7 @@ Branch `feat/assistant-meetings-timeclock`, released December 25, 2026 (PR #185,
 
 - **What was added (owner).** An assistant can list, create, change and cancel repeating meetings and change when they end; read signup answers and shift signups; read Past events; read VenomTime (today's events, who is clocked in, this season's events and each student's times); and start a one-time VenomTime event.
 - **Never clocks anyone (owner).** No key can clock anyone in or out, open a Team Calendar event, extend or end an event, or correct attendance. None of those operations exist.
-  - December 28, 2026: the owner added one thing, marking held meetings Required or Not required. See [Required meetings after the fact](#required-meetings-after-the-fact-december-28-2026).
+  - December 28, 2026: the owner added one thing, marking held meetings Required or Not required. See [Required meetings after the fact](#required-meetings-after-the-fact-december-28-2026). Since December 30, 2026 that also covers meetings not held yet and whole series: [Choosing Required](#choosing-required-for-one-meeting-or-a-series-december-30-2026).
 - **Events open in VenomTime (lead).** While VenomTime has an event open, an assistant can't cancel it or change its start or end, because the next Team Calendar refresh would clock students out. A Coach makes that change in Venom Status. A new name or place is refused too while an earlier change to the event has not reached Team Calendar, because the same update would send it. An allowed cancel or new time also updates VenomTime's own entry at once, so nobody can open the old entry before that refresh and be clocked out by it. A new time also wins over an older Google version until Google has a newer one. An assistant also can't change or cancel repeating meetings on Team Calendar, or end them earlier, when a meeting the request covers was moved to today.
   - December 28, 2026: the reason above is replaced. A calendar refresh no longer clocks anyone out; it can still move a later end. The refusal stays. See [Team Calendar and running meetings](#team-calendar-and-running-meetings-december-28-2026).
 - **A one-time VenomTime event (lead).** It starts when the change is made (at approval, when it waits) and can't be scheduled for later. It counts toward the Coach's daily limit and the team's monthly limit ([event limits](#venomtime-event-limits-and-end-event-december-22-2026)). It is sensitive: it waits for the Coach under both asking choices.
@@ -416,6 +416,14 @@ Released December 28, 2026 (PR #187, [receipt](releases/RELEASE_2026-12-28_REQUI
 - **Not required applies to everyone (owner).** A Not required meeting leaves the required total for every student, including students who came, and becomes an Other meeting.
 - **The Coach's assistant too (owner).** It can do the same under the key's approval setting. This is an owner-approved addition to the [December 25 rule](#assistant-meetings-past-events-and-venomtime-december-25-2026): an assistant still never clocks anyone and never changes clock times. Keys that already have Attendance "See and change" gain this without a new yes, and each key's approval setting still applies.
 - **One way of counting (owner).** The 80% card and Team Reports now count Required and Other meetings like Home does, instead of Tuesdays and Thursdays.
+
+## Choosing Required for one meeting or a series (December 30, 2026)
+
+Branch `feat/required-series`. Code: `convex/requiredMeetings.ts`, `convex/lib/requiredChoice.ts`, `src/features/operations/RequiredChoice.tsx`.
+
+- **One, later or all (owner).** A Coach can choose Required or Not required for one meeting, for it and all later meetings of its series, or for the whole series, in the app and through their assistant. Only a Coach chooses; a Travel Lead sees the choice.
+- **Whole team only (owner).** A meeting for certain subteams, certain students or Mentors only never counts in the team's 80%, so it can't be Required.
+- **Not the same as signup.** Required signup (`events.mandatory`) is separate and unchanged; this is `events.countsRequired`, kept on the series for meetings added later.
 
 ## Team Calendar and running meetings (December 28, 2026)
 

@@ -1,6 +1,6 @@
 # Language: Coach and Travel Lead screens
 
-Area file of [LANGUAGE.md](LANGUAGE.md) (global rules, Roles and Terms live there). Edit students on an event, Bulk adult invitations, Venom Media access and Coach Home.
+Area file of [LANGUAGE.md](LANGUAGE.md) (global rules, Roles and Terms live there). Edit students on an event, Bulk adult invitations, Venom Media access, Coach Home and the event page's Attendance line.
 
 ## Edit students on an event (November 30)
 
@@ -144,3 +144,25 @@ Released December 28, 2026. Sent to every active Coach, urgent, when Team Calend
 | Canceled in Venom Status (released December 30, 2026) | “{title}” was canceled in Venom Status while it was running. Clocks keep running until {time}. To stop it sooner, open VenomTime and select End event. | session, sync, occurrence |
 | Time changed in Venom Status (released December 30, 2026) | The time of “{title}” changed in Venom Status while it was running. Clocks keep running until {time}. To stop it sooner, open VenomTime and select End event. | session, sync, occurrence |
 | Any of these, before the meeting's start | … To stop it sooner, open VenomTime and select End event once it starts at {start}. | session, sync, occurrence |
+
+## Attendance line on an event page (December 30)
+
+Coach and Travel Lead event page, a row in Event details. Only a Coach gets Change. Strings live in `src/features/operations/required-choice.ts`; the reasons something can't be Required and the failure message come from `convex/requiredMeetings.ts` and `convex/lib/requiredChoice.ts`. Here Required means required attendance. The signup badges therefore read Required signup and Optional signup (event page, event lists, Student Home and Parent Home).
+
+| Place | Words | Avoid |
+|---|---|---|
+| Line | Attendance; Required / Not required | Required (alone) for signup; mandatory, override |
+| What it means | It counts toward required attendance and the 80% goal. / It doesn't count toward required attendance. | |
+| Why, when no one has chosen | It counts toward required attendance because it is on the usual meeting day (Tuesday, or Monday from kickoff). / It doesn't count toward required attendance, because only the usual meeting day (Tuesday, or Monday from kickoff) is Required on its own. / It doesn't count toward required attendance, because a meeting that isn't on Team Calendar starts as Not required. | default, weekday rule |
+| Button | Change (spoken: Change attendance) | Edit |
+| Dialog | Change attendance, with the event's name and time; Required or not?; Which meetings?; Check the change | |
+| Choices | Required: Counts toward required attendance and the 80% goal. / Not required: Doesn't count toward required attendance. / Can't be Required. See why below. | |
+| Which meetings (repeating only) | This meeting only; This and all future meetings; Every meeting in the series. Under each: No meeting would change. / 1 meeting would change. It was already held. (or It hasn't been held yet.) / {n} meetings would change. None were held yet. (or All were already held. / {m} were already held.) | scope, occurrence |
+| Check, one meeting | This meeting will count toward required attendance for every student. / This meeting won't count toward required attendance for any student. Held: Students who weren't there will be marked down as missing this meeting, and students who came get credit for it. / Students who missed this meeting are no longer marked down, and students who came lose their required attendance credit for it. | |
+| Check, several | {n} meetings will change to Required (or Not required), and meetings added to the series later will be Required (or Not required) too. When some were held: {m} were already held: students who weren't there are marked down, and students who came get credit. (or students who missed are no longer marked down, and students who came lose that credit.) {n} meetings can't be Required (Outreach, or only for some people), so they stay Not required. | |
+| Check, always | Clock times and signups don't change, and nobody gets a notice. | |
+| Nothing to save (no Save button; Close) | Nothing would change. This meeting already counts as Required (or Not required). / All {n} meetings already count as Required. / Every meeting that can be Required already is. / None of these meetings count. / This meeting was canceled or never opened, so it doesn't count. When an earlier change is unfinished, Save stays: No meeting counts differently, and the unfinished change stops for the meetings you chose. | |
+| Buttons and failure | Continue; Back; Cancel; Save; Saving…; The change was not saved. Select Save to try again. (a reason from the server replaces it); Try again; Trying again…; That didn't work. Select Try again. | |
+| Spoken only | Which meetings should change? (the choices of meetings); Meetings done (the progress bar) | |
+| After saving | Saved. This meeting is Required (or Not required). / Saved. Meetings added to the series later will be Required (or Not required). | |
+| A change to a series | Saving for the series: {done} of {n} meetings done.; Saving for the series stopped: {done} of {n} meetings done. (Coach: Try again, and a reason from the server followed by ({done} of {n} meetings done.) replaces the sentence; Travel Lead: A Coach can try again.); Saved for the series. {n} meetings changed to Required. (or No meeting needed to change.) {n} meetings were left as they were. | job, batch, failed |

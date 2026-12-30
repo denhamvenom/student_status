@@ -111,10 +111,10 @@ export const costLabel = (feeCents: number) => feeCents > 0 ? formatMoney(feeCen
 const { confirmed, pending, waitlist } = uiCopy.familyParticipation
 export const statusLabel: Record<AgendaStatus, string> = { confirmed, pending, waitlist }
 
-/** Required or Optional, with what it means. */
+/** Required or Optional signup, with what it means. It says "signup" so it isn't read as required attendance. */
 export const requiredBadge = (required: boolean) => required
-  ? { label: 'Required', meaning: 'Everyone in the group is expected to go.' }
-  : { label: 'Optional', meaning: 'Sign up only if you want to go.' }
+  ? { label: 'Required signup', meaning: 'Everyone in the group is expected to go.' }
+  : { label: 'Optional signup', meaning: 'Sign up only if you want to go.' }
 
 /** "Tue Nov 3, 6–8 PM · DSHS STEM Center (on site) · Free · Signed up"; the status is left out when it is not known. */
 export function agendaLine(event: AgendaEvent) {
