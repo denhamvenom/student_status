@@ -2,7 +2,7 @@ import { RateLimiter } from "@convex-dev/rate-limiter";
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { action, internalAction, internalMutation, internalQuery, mutation, type ActionCtx, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { action, internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { audit } from "../lib/access";
 import { canPhoneUpload, requireMediaRole, type PhoneUploadSetting } from "../lib/mediaAccess";
 import {
@@ -36,11 +36,16 @@ type SweepWork = { sessions: Array<{ sessionId: Id<"uploadSessions">; r2Key: str
 type StartGate = { mimeType: "video/mp4" | "video/quicktime"; name: string; partCount: number };
 const videoTypeValidator = v.union(v.literal("video/mp4"), v.literal("video/quicktime"));
 
+type StoredRole = Awaited<ReturnType<typeof requireMediaRole>>["role"];
 /** Q24 (A-L3): who may phone-upload follows `mediaSettings.phoneUpload`, read here on the server. No settings row means "editors". */
-async function requirePhoneUpload(ctx: Ctx, user: Doc<"appUsers">, role: Awaited<ReturnType<typeof requireMediaRole>>["role"]): Promise<void> {
+async function phoneUploadAllowed(ctx: Ctx, user: Doc<"appUsers">, role: StoredRole): Promise<boolean> {
   const row = await ctx.db.query("mediaSettings").withIndex("by_key", q => q.eq("key", "team")).unique();
   const setting: PhoneUploadSetting = row?.phoneUpload ?? "editors";
-  if (!canPhoneUpload(user, role, setting)) throw uploadError("phone_upload_off");
+  return canPhoneUpload(user, role, setting);
+}
+/** Also asked for a photo (`library.uploadPhoto`), so both ways in follow one rule. */
+export async function requirePhoneUpload(ctx: Ctx, user: Doc<"appUsers">, role: StoredRole): Promise<void> {
+  if (!await phoneUploadAllowed(ctx, user, role)) throw uploadError("phone_upload_off");
 }
 
 /** The caller's own live session, or a refusal. A missing session and someone else's look the same (`session_not_found`). */
@@ -201,6 +206,46 @@ export const abort = action({
     const objectDeleted = await deleteQuietly(r2, session.r2Key);
     await ctx.runMutation(internal.media.uploads.finishAbort, { sessionId: args.sessionId, objectDeleted });
     return null;
+  },
+});
+
+/** Whether to offer "Add from phone" to the caller. It only shows or hides buttons: `start` and `library.uploadPhoto` decide for themselves. */
+export const allowed = query({
+  args: {},
+  returns: v.object({ allowed: v.boolean() }),
+  handler: async ctx => {
+    const { user, role } = await requireMediaRole(ctx, "editor");
+    return { allowed: await phoneUploadAllowed(ctx, user, role) };
+  },
+});
+
+/** Rows looked at for each state, newest first. Expired ones wait for the sweeper, so there can be more than the open-session limit. */
+const OPEN_SCAN = MAX_OPEN_SESSIONS + 8;
+/**
+ * The caller's own unfinished uploads, newest first, so that after a reload they can be carried on or stopped. A query has no clock, so one that has
+ * run out but was not swept yet can still be here: the app compares `expiresAt`. Live ones are the newest, so the cut never drops one for it.
+ */
+export const mine = query({
+  args: {},
+  returns: v.array(v.object({
+    sessionId: v.id("uploadSessions"), assetId: v.id("mediaAssets"), name: v.string(), bytes: v.number(), partSize: v.number(), partCount: v.number(),
+    savedParts: v.array(v.number()), state: v.union(v.literal("uploading"), v.literal("completing")), expiresAt: v.number(),
+  })),
+  handler: async ctx => {
+    const { user } = await requireMediaRole(ctx, "editor");
+    const open = await Promise.all((["uploading", "completing"] as const).map(async state => {
+      const sessions = await ctx.db.query("uploadSessions").withIndex("by_userId_and_state", q => q.eq("userId", user._id).eq("state", state)).order("desc").take(OPEN_SCAN);
+      return Promise.all(sessions.map(async session => ({ session, state, asset: await ctx.db.get(session.assetId) })));
+    }));
+    return open.flat()
+      // A session whose asset is no longer `uploading` is over and only waits for the sweeper to end it on R2 (`failUpload`).
+      .flatMap(({ session, state, asset }) => (asset?.state === "uploading" ? [{ session, state, name: asset.name }] : []))
+      .sort((a, b) => b.session.createdAt - a.session.createdAt)
+      .slice(0, MAX_OPEN_SESSIONS)
+      .map(({ session, state, name }) => ({
+        sessionId: session._id, assetId: session.assetId, name, bytes: session.bytes, partSize: session.partSize, partCount: session.partCount,
+        savedParts: session.parts.map(part => part.partNumber), state, expiresAt: session.expiresAt,
+      }));
   },
 });
 

@@ -49,9 +49,9 @@ export function partLength(bytes: number, partNumber: number): number {
 /** The first `max` characters, never half of one. */
 export const cutText = (text: string, max: number) => Array.from(text).slice(0, max).join("");
 
-/** A display name from a file name: no folders, one clean line (`visibleText`), at most 120 characters. Never empty. */
-export function cleanAssetName(raw: string): string {
-  return cutText(visibleText(raw.split(/[\\/]/).pop()!) || "Video", MAX_NAME_LENGTH);
+/** A display name from a file name: no folders, one clean line (`visibleText`), at most 120 characters. Never empty: `unnamed` stands in. */
+export function cleanAssetName(raw: string, unnamed: "Video" | "Photo" = "Video"): string {
+  return cutText(visibleText(raw.split(/[\\/]/).pop()!) || unnamed, MAX_NAME_LENGTH);
 }
 
 export type UploadRefusalCode = "phone_upload_off" | "too_many_open" | "daily_limit" | "too_many_starts" | "bad_part" | "session_not_found" | "session_closed";

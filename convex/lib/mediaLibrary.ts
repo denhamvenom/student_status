@@ -160,6 +160,20 @@ export function checkPictureShape(target: ImageTarget, size: { width: number; he
   }
 }
 
+/**
+ * What `library.uploadPhoto` takes, for the app to fit a phone photo to before it sends it. The whole photo is kept, uncropped, so it can still be
+ * cut for a Post, a Reel cover or a Story later.
+ * - `minShortSide`: 320 is the narrowest picture a Post may have (`checkPictureShape`). With at least 320 on the short side, a Post can be cut from
+ *   the photo in any direction without enlarging it, and so can a 9:16 Story or Reel cover from a photo that is itself 9:16. A 9:16 cut from a wider photo
+ *   may come out under 320 wide and is then enlarged a little, as for a team Drive photo; asking for more would refuse photos that make a good Post.
+ * - `maxLongSide`: more than any of them uses (1440 wide for a Post, 1080 by 1920 for a Story), with room to crop.
+ * - `maxBytes`: the same as for every saved picture.
+ */
+export const PHONE_PHOTO_LIMITS = { minShortSide: 320, maxLongSide: 4096, maxBytes: CANVAS_JPEG_MAX_BYTES } as const;
+
+export const phonePhotoFits = ({ width, height }: { width: number; height: number }) =>
+  Math.min(width, height) >= PHONE_PHOTO_LIMITS.minShortSide && Math.max(width, height) <= PHONE_PHOTO_LIMITS.maxLongSide;
+
 export type LibraryRefusalCode =
   | "drive_off" | "not_in_library" | "too_many_copies" | "daily_copy_limit"
   | "asset_not_found" | "bad_target" | "bad_dimensions" | "too_many_pictures" | "daily_picture_limit"
@@ -221,6 +235,19 @@ export function pictureLimitError(code: keyof typeof COACH_LIMIT_MESSAGES, forCo
 export function pictureError(code: LibraryErrorCode): ConvexError<LibraryErrorData> {
   const notTheirs = code === "type_not_allowed" || code === "too_large" || code === "bad_header" || code === "metadata_found" || code === "unknown";
   return notTheirs ? new ConvexError({ code, message: PICTURE_MESSAGE }) : libraryError(code);
+}
+
+/** Why a picture's bytes were refused. */
+export type PictureRejection = "too_large" | "bad_header" | "metadata_found" | "bad_dimensions";
+
+/**
+ * A phone photo that was not added. The app makes the JPEG and fits it to `PHONE_PHOTO_LIMITS`, so the only thing the person can put right is a photo
+ * that cannot be made to fit; anything else is worth one more try.
+ */
+export function phonePhotoError(code: PictureRejection | "unknown"): ConvexError<LibraryErrorData> {
+  const message = code === "bad_dimensions" ? "This photo is too small, or too long and narrow, to use in a post. Choose another one."
+    : "This photo couldn’t be added. Choose it again. If it keeps happening, contact a Coach.";
+  return new ConvexError({ code, message });
 }
 
 /** What a finished graphic is called in the library: one clean line. Never empty. */
