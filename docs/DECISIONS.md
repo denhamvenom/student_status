@@ -426,6 +426,8 @@ Branch `feat/required-series`. Code: `convex/requiredMeetings.ts`, `convex/lib/r
 - **One way.** Such a held meeting that counts as Required can be marked Not required, but not back. The same goes for an event of type Outreach without the Outreach mark. The screens and the assistant say so before it happens.
 - **A split series is two series.** An edit to "This and all future meetings" splits a series, and a choice stops at the split. The screen and the assistant name the date and say to change the other part from one of its own meetings.
 - **Opened before its event was connected.** A Team Calendar meeting that VenomTime opened first takes its event's saved choice once they are connected, unless a Coach already marked the meeting itself. With no saved choice nothing changes.
+- **Only a Coach can add meetings that will be Required.** A Travel Lead or Mentor who can edit a series a Coach marked Required can still change its name, time or place, end it earlier or cancel meetings, but can't give it new days or a later end. An assistant key needs See and change on Attendance as well as Events for that. The daily job still adds the meetings of the series' own rule, whoever made it.
+- **Closing a season waits.** A season change can't be confirmed while a change to several meetings is unfinished. One that stopped is ended with Try again or a newer choice.
 - **Not the same as signup.** Required signup (`events.mandatory`) is separate and unchanged; this is `events.countsRequired`, kept on the series for meetings added later.
 
 ## Team Calendar and running meetings (December 28, 2026)

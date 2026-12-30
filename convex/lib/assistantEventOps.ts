@@ -8,7 +8,7 @@ import { updateShiftSettingsFor } from "../eventShifts";
 import { recordRequirementFor } from "../participation";
 import { day, dollars, nothingToChange, oneLine, plural, quoted, studentName, studentsOrName, when, type Args } from "./assistantOpKit";
 import type { RegistryPart } from "./assistantOperations";
-import { countsRequiredLines, requireCountsRequiredAccess } from "./assistantTimeclockOps";
+import { countsRequiredLines, countsRequiredNote, requireCountsRequiredAccess } from "./assistantTimeclockOps";
 import { connecting, openSessionForEvent } from "./timeclockReads";
 
 /** Events: New event, event details and cancel, Edit students, shift settings and requirement check-offs. */
@@ -110,14 +110,14 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
       await requireCountsRequiredAccess(ctx, args, meta);
       const fields = newEvent(args);
       const studentNames = fields.audienceStudentIds?.length ? await names(ctx, fields.audienceStudentIds) : [];
-      const audience = `${fields.mandatory ? "Required" : fields.signupMode === "approval" ? "Optional, each signup approved," : "Optional"} for ${fields.audienceKind === "students" ? studentsOrName(studentNames) : AUDIENCE_TEXT[String(args.audience)]}${fields.audienceSubteams?.length ? ` (${fields.audienceSubteams.join(", ")})` : ""}`;
+      const audience = `${fields.mandatory ? "Required signup" : fields.signupMode === "approval" ? "Optional signup, each one approved," : "Optional signup"} for ${fields.audienceKind === "students" ? studentsOrName(studentNames) : AUDIENCE_TEXT[String(args.audience)]}${fields.audienceSubteams?.length ? ` (${fields.audienceSubteams.join(", ")})` : ""}`;
       const fee = fields.feeCents ? `${fields.mandatory ? "They are signed up and each charged" : "Each student who signs up is charged"} ${dollars(fields.feeCents)}.` : fields.mandatory ? "They are signed up. No fee." : "No fee.";
       // A typed place or transportation is quoted, so it can't pass for the STEM Center or for another line.
       const place = fields.onsite ? "On site (DSHS STEM Center)" : fields.locationType === "virtual" ? VIRTUAL_PLACE : fields.destination.trim() ? quoted(fields.destination) : "not set";
       const travel = typeof args.travel === "string" && args.travel.trim() ? quoted(args.travel) : fields.travel;
       return {
         summary: `Can I create the ${String(args.type)} event ${quoted(fields.name)} on ${when(fields.startsAt)}?`,
-        note: [`${audience}. ${fee}`, "Students and Parents it is for are told. It is not added to Team Calendar."],
+        note: [`${countsRequiredNote(args, true)}${audience}. ${fee}`, "Students and Parents it is for are told. It is not added to Team Calendar."],
         lines: [
           ...(studentNames.length > 1 ? [`Students: ${studentNames.join(", ")}`] : []),
           ...countsRequiredLines(args), `Place: ${place}`, `Ends: ${when(fields.endsAt)}`,

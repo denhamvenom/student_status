@@ -92,8 +92,8 @@ export async function requiredPlan(ctx: QueryCtx, actor: AppUser, args: { eventI
   return { season, event, series, fromKey, meetings };
 }
 
-/** `setForEvent` as this actor (the signed-in viewer, or an assistant key's Coach). `plan`: requiredPlan's, when the caller has it from this transaction. */
-export async function setRequiredChoiceFor(ctx: MutationCtx, actor: AppUser, args: { eventId: Id<"events">; required: boolean; scope: RequiredScope }, plan?: RequiredPlan): Promise<{ meetings: number; jobId: Id<"requiredChoiceJobs"> | null }> {
+/** `setForEvent` as this actor (the signed-in viewer, or an assistant key's Coach). `plan`: requiredPlan's, when the caller has it from this transaction. `shownTitle`: as setRequiredFor's. */
+export async function setRequiredChoiceFor(ctx: MutationCtx, actor: AppUser, args: { eventId: Id<"events">; required: boolean; scope: RequiredScope }, plan?: RequiredPlan, shownTitle?: Parameters<typeof setRequiredFor>[3]): Promise<{ meetings: number; jobId: Id<"requiredChoiceJobs"> | null }> {
   requireRole(actor, "coach");
   const { season, series, fromKey, meetings } = plan ?? await requiredPlan(ctx, actor, args);
   const { required, scope } = args;
@@ -101,7 +101,7 @@ export async function setRequiredChoiceFor(ctx: MutationCtx, actor: AppUser, arg
   const changes = meetings.filter(row => wouldChange(row, required)).length;
   if (scope === "this" || !series) {
     const [facts] = meetings;
-    if (facts.state === "held") await setRequiredFor(ctx, actor, { sessionIds: facts.sessions.map(session => session.sessionId), required });
+    if (facts.state === "held") await setRequiredFor(ctx, actor, { sessionIds: facts.sessions.map(session => session.sessionId), required }, shownTitle);
     // Required on an event that can't be: it isn't saved, because that alone could end the Required it counts as now.
     else if (needsSaving(facts, required)) await saveChoice(ctx, actor, facts, required);
     return { meetings: changes, jobId: null };
@@ -136,7 +136,7 @@ export const setForEvent = mutation({
   handler: async (ctx, args) => await setRequiredChoiceFor(ctx, await viewer(ctx), args),
 });
 
-const stalled = (job: Doc<"requiredChoiceJobs">) => job.state === "running" && job.updatedAt < Date.now() - STALLED_AFTER;
+export const stalled = (job: Doc<"requiredChoiceJobs">) => job.state === "running" && job.updatedAt < Date.now() - STALLED_AFTER;
 
 /** Coach: go on with a change that stopped partway. Does nothing while it is still running or when it is finished. */
 export const retry = mutation({
@@ -150,10 +150,24 @@ export const retry = mutation({
     if (job.state !== "failed" && !stalled(job)) return null;
     // The Coach who chose Try again makes the remaining changes, not the assistant key that may have started it.
     await ctx.db.patch(job._id, { state: "running", lastError: undefined, actorId: actor._id, assistantKeyId: undefined, assistantKeyName: undefined, assistantApproval: undefined, updatedAt: Date.now() });
+    await audit(ctx, actor, "requiredChoiceJobs", job._id, "retryRequiredChoice", { actorId: job.actorId, assistantKeyId: job.assistantKeyId, assistantKeyName: job.assistantKeyName }, { required: job.required, scope: job.scope, left: job.pending.length });
     await ctx.scheduler.runAfter(0, internal.requiredMeetings.run, { jobId: job._id });
     return null;
   },
 });
+
+/** Refuses while a change to several meetings isn't finished, before a season is closed. One that stopped can always be ended: by Try again or a newer choice. */
+export async function requireNoUnfinishedRequiredJobs(ctx: QueryCtx, seasonId: Id<"seasons">) {
+  const jobs = await unfinishedRequiredJobs(ctx, seasonId), stopped = jobs.find(job => job.state === "failed" || stalled(job));
+  if (stopped) {
+    let name: string | undefined;
+    for (const eventId of stopped.pending) { name = (await ctx.db.get(eventId))?.name; if (name !== undefined) break; }
+    const seriesId = ctx.db.normalizeId("eventSeries", stopped.groupKey);
+    name ??= (seriesId && await ctx.db.get(seriesId))?.name;
+    throw new ConvexError(`A change to which meetings are Required stopped partway. Open ${name === undefined ? "a meeting of that series" : quoted(name)} in Events. Under Attendance, choose Try again, or choose Change and make a new choice for those meetings. Then confirm the season change again.`);
+  }
+  if (jobs.length) throw new ConvexError("Meetings are still being changed to Required or Not required. Wait until that finishes, then confirm the season change again.");
+}
 
 /** One step, and the next one after it. A step that fails changes nothing itself, and the job says so. */
 export const run = internalMutation({

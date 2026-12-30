@@ -7,6 +7,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { choiceForKey, withChoiceFrom } from "./lib/requiredChoice";
 import { HOUR_MS } from "./lib/timeclock";
+import { emptyAssistantScopes } from "../shared/assistant-keys";
 import { alignEventOccurrence } from "./timeclock";
 
 // Owner decision December 28, 2026: a Coach chooses whether one, later or all meetings of a series count as Required. All data is synthetic.
@@ -471,7 +472,90 @@ describe("a series", () => {
     expect((await rows(f, seriesId)).map(row => [row.seriesOccurrenceKey, row.countsRequired])).toEqual([["2026-11-17", true], ["2026-11-24", false], ["2026-12-01", true], ["2026-12-08", undefined]]);
   });
 
+  describe("only a Coach can add meetings to a series marked Required", () => {
+    const REFUSED = "A Coach marked these meetings Required, so only a Coach can add more of them. Ask a Coach to make this change.";
+    const TWO_DAYS = { ...tuesdays, weekdays: [2, 4], untilDate: "2026-12-10" };
+    type Edit = (f: Fixture, who: "coach" | "lead" | "mentor", seriesId: Id<"eventSeries">) => Promise<unknown>;
+    const future = (change: object): Edit => (f, who, seriesId) => f[who].mutation(api.eventSeries.editFuture, { seriesId, fromKey: "2026-11-17", ...change });
+    const end = (endDate: string): Edit => (f, who, seriesId) => f[who].mutation(api.eventSeries.setEndDate, { seriesId, endDate });
+    /** Tuesdays and Thursdays through December 10, made by `who` and marked by a Coach. */
+    async function marked(who: "lead" | "mentor", required = true) {
+      const f = await fixture(), seriesId = await series(f, { rule: TWO_DAYS }, who);
+      await set(f, (await rows(f, seriesId))[0]._id, required, "series");
+      await drain(f);
+      return { f, seriesId };
+    }
+    const all = async (f: Fixture) => (await f.t.run(ctx => ctx.db.query("events").take(200))).map(row => [row.seriesId, row.seriesOccurrenceKey, row.cancelled ?? false]);
+
+    const adding: [string, Edit][] = [["another day", future({ weekdays: [1, 2, 4] })], ["a split with a later end", future({ end: { kind: "until", date: "2027-01-07" } })], ["a split with no end", future({ end: { kind: "never" } })], ["a later end date", end("2026-12-15")]];
+    const cases = (["lead", "mentor"] as const).flatMap(who => adding.map(([name, edit]) => [who, name, edit] as const));
+    it.each(cases)("%s: %s is refused, and a Coach can do it", async (who, _name, edit) => {
+      const { f, seriesId } = await marked(who), before = await all(f);
+      await expect(edit(f, who, seriesId)).rejects.toThrow(REFUSED);
+      expect(await all(f)).toEqual(before);
+      await edit(f, "coach", seriesId);
+      expect((await all(f)).length).toBeGreaterThan(before.length);
+    });
+
+    it.each(cases)("%s: %s works when the meetings are Not required", async (who, _name, edit) => {
+      const { f, seriesId } = await marked(who, false);
+      await edit(f, who, seriesId);
+    });
+
+    it.each((["lead", "mentor"] as const).flatMap(who => ([
+      ["a new name, place and time", future({ name: "Synthetic new name", destination: "Gym", localStartTime: "19:00" })], ["fewer days", future({ weekdays: [2] })],
+      ["an earlier end", end("2026-11-24")], ["canceling", (f, by, seriesId) => f[by].mutation(api.eventSeries.cancelFuture, { seriesId, fromKey: "2026-11-17" })],
+    ] as [string, Edit][]).map(([name, edit]) => [who, name, edit] as const)))("%s: %s still works", async (who, _name, edit) => {
+      const { f, seriesId } = await marked(who);
+      await edit(f, who, seriesId);
+    });
+
+    it("says so before the later end date is chosen", async () => {
+      const { f, seriesId } = await marked("lead");
+      const problem = async (who: "coach" | "lead", endDate: string) => (await f[who].query(api.eventSeries.endDateDetails, { seriesId, endDate }))?.preview?.problem;
+      expect([await problem("lead", "2026-12-15"), await problem("lead", "2026-12-08"), await problem("coach", "2026-12-15")]).toEqual([REFUSED, null, null]);
+    });
+
+    it("the daily job still adds the series' own meetings after a Travel Lead renamed it", async () => {
+      const f = await fixture(), seriesId = await series(f, {}, "lead");
+      await set(f, (await rows(f, seriesId))[0]._id, true, "series");
+      await drain(f);
+      const { seriesId: next } = await f.lead.mutation(api.eventSeries.editFuture, { seriesId, fromKey: "2026-11-17", name: "Synthetic new name" });
+      const had = (await rows(f, next)).length;
+      vi.setSystemTime(Date.parse("2026-12-20T12:00:00-06:00"));
+      await f.t.mutation(internal.eventSeries.generate, { seriesId: next, toKey: "2027-02-01" });
+      const now = await rows(f, next);
+      expect(now.length).toBeGreaterThan(had);
+      expect(now.every(row => row.countsRequired)).toBe(true);
+    });
+  });
+
+  it("the record of a new or taken over series has its Required choice, when one was made", async () => {
+    const f = await fixture();
+    await series(f, { countsRequired: true });
+    await series(f, { rule: { ...tuesdays, weekdays: [3] } });
+    await f.coach.mutation(internal.eventSeries.insertAdopted, { calendarMasterId: "syntheticmaster", recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=TU"], name: TITLE, date: "2026-11-10", time: "18:00", durationMinutes: 120, weekdays: [2], intervalWeeks: 1, template: { ...template, audienceKind: "everyone" }, countsRequired: false });
+    const made = (await f.t.run(ctx => ctx.db.query("audit").take(200))).filter(row => row.entity === "eventSeries").map(row => [row.action, JSON.parse(row.afterJson!).requiredChoices]);
+    expect(made).toEqual([["create", [{ fromKey: "", required: true }]], ["create", undefined], ["adoptGoogleSeries", [{ fromKey: "", required: false }]]]);
+  });
+
   describe("when the change is interrupted", () => {
+    it("Try again is recorded with who started it, and by which assistant key", async () => {
+      const { f, list } = await withHeld(0);
+      const { jobId } = await set(f, list[0]._id, true, "series");
+      const keyId = await f.t.run(async ctx => {
+        const id = await ctx.db.insert("assistantKeys", { coachId: f.ids.coach.user, name: "Laptop", prefix: "synthetic", scopes: emptyAssistantScopes(), confirmationMode: "all", createdAt: 1, expiresAt: Date.now() + HOUR_MS });
+        await ctx.db.patch(jobId!, { state: "failed", assistantKeyId: id, assistantKeyName: "Laptop" });
+        return id;
+      });
+      await f.coach2.mutation(api.requiredMeetings.retry, { jobId: jobId! });
+      const record = (await f.t.run(ctx => ctx.db.query("audit").withIndex("by_entity_and_entityId", q => q.eq("entity", "requiredChoiceJobs").eq("entityId", jobId!)).take(5)));
+      expect(record).toMatchObject([{ actorId: f.ids.coach2.user, action: "retryRequiredChoice" }]);
+      expect(JSON.parse(record[0].beforeJson!)).toEqual({ actorId: f.ids.coach.user, assistantKeyId: keyId, assistantKeyName: "Laptop" });
+      expect(JSON.parse(record[0].afterJson!)).toMatchObject({ required: true, scope: "series" });
+      expect(record[0].assistantKeyId).toBeUndefined();
+    });
+
     it("says so, keeps what was done, and Try again finishes the rest as the Coach who chose it", async () => {
       const { f, seriesId, list } = await withHeld(8);
       const { jobId } = await set(f, list[0]._id, true, "series");

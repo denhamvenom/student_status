@@ -8,6 +8,7 @@ import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { emptyAssistantScopes, type AssistantConfirmationMode, type AssistantScopes, type StoredAssistantScopes } from "../shared/assistant-keys";
 import { ASSISTANT_CHANGED_SINCE } from "./assistantKeys";
+import { setRequiredChoiceFor } from "./requiredMeetings";
 import { HOUR_MS } from "./lib/timeclock";
 
 // Choosing which meetings are Required with an assistant key: the same change as a Coach's, asked about by name. All data is synthetic.
@@ -90,7 +91,8 @@ it("says where the series was split, also when nothing there would change", asyn
   await f.drain();
   const after = "This series was split on November 17, 2026. Meetings from that day on are a separate series and don't change here. To change them, choose one of those meetings.";
   const before = "This series was split on November 17, 2026. Meetings before that day are a separate series and don't change here. To change them, choose one of those meetings.";
-  const ask = async (eventId: Id<"events">, scope: string, required = true) => (await f.run(token, SET, { eventId, required, scope }, true)).body;
+  // Minutes apart: a key can ask about a whole series only a few times in a row.
+  const ask = async (eventId: Id<"events">, scope: string, required = true) => (vi.setSystemTime(Date.now() + 5 * 60_000), await f.run(token, SET, { eventId, required, scope }, true)).body;
   for (const scope of ["series", "thisAndLater"]) expect((await ask(first._id, scope)).previewNote?.join(" ")).toContain(after);
   expect((await ask(second._id, "series")).previewNote?.join(" ")).toContain(before);
   for (const [eventId, scope] of [[first._id, "this"], [second._id, "thisAndLater"]] as const) expect((await ask(eventId, scope)).previewNote?.join(" ")).not.toContain("was split");
@@ -143,6 +145,64 @@ it("a key without Events learns nothing about meetings that are only in Venom St
   expect((await f.rows()).every(row => row.countsRequired === undefined)).toBe(true);
 });
 
+it("a key without Events isn't told about other meetings of the series, and a refusal hides the name", async () => {
+  const f = await fixture(), [first] = await f.rows(), { token } = await f.newKey({ attendance: "write" }), full = await f.newKey(FULL);
+  const sessionId = await f.open(first._id);
+  await f.coach.mutation(api.requiredMeetings.setForEvent, { eventId: first._id, required: true, scope: "series" });
+  const look = async (key: string) => (await f.run(key, LOOK, { eventId: first._id })).body.result;
+  expect(await look(token)).toMatchObject({ required: false, this: { meetings: 1 }, thisAndLater: null, series: null, job: null });
+  expect(await look(full.token)).toMatchObject({ thisAndLater: { meetings: 3 }, series: { meetings: 3 }, job: { state: "running" } });
+  // A second session of the same event is Outreach, so a meeting that already counts gets as far as the change itself.
+  await f.t.run(async ctx => {
+    await ctx.db.patch(sessionId, { requiredOverride: true });
+    const { _id, _creationTime, ...session } = (await ctx.db.get(sessionId))!, { _id: rowId, _creationTime: created, ...row } = (await ctx.db.get(session.occurrenceId))!;
+    void _id; void _creationTime; void rowId; void created;
+    await ctx.db.insert("timeclockSessions", { ...session, occurrenceId: await ctx.db.insert("timeclockOccurrences", row), outreachOverride: true });
+  });
+  await expect(f.t.run(async ctx => setRequiredChoiceFor(ctx, (await ctx.db.get(f.ids.user))!, { eventId: first._id, required: true, scope: "this" }, undefined, async () => "Team meeting"))).rejects.toThrow("“Team meeting” is an Outreach meeting");
+});
+
+it("a change to a series costs five of the ten changes a key can make at once", async () => {
+  const f = await fixture(), [first] = await f.rows(), { token } = await f.newKey(FULL);
+  const change = async (required: boolean, scope: string) => (await f.run(token, SET, { eventId: first._id, required, scope })).status;
+  expect([await change(true, "series"), await change(false, "thisAndLater"), await change(true, "this")]).toEqual([200, 200, 429]);
+});
+
+it("tells the Coach that an approved change goes on in the background", async () => {
+  const f = await fixture(), [first] = await f.rows(), { token } = await f.newKey(FULL, "all");
+  await f.run(token, SET, { eventId: first._id, required: true, scope: "series" });
+  expect(await f.coach.query(makeFunctionReference<"query", { now: number }, { background: boolean }[]>("assistantKeys:listPendingRequests"), { now: Date.now() })).toMatchObject([{ background: true }]);
+});
+
+describe("adding meetings to a series marked Required", () => {
+  const CHANGE = "events.changeSeries", END = "events.changeSeriesEnd";
+  it.each<[string, (id: Id<"eventSeries">) => Record<string, unknown>, string]>([
+    [CHANGE, seriesId => ({ seriesId, fromDate: "2026-11-17", weekdays: ["Tuesday", "Thursday"] }), "1 added meeting is Required, so it counts toward required attendance and the 80% goal."],
+    [END, seriesId => ({ seriesId, endDate: "2026-12-08" }), "2 added meetings are Required, so they count toward required attendance and the 80% goal."],
+  ])("%s needs See and change on Attendance, and says how many added meetings are Required", async (operation, argsFor, sentence) => {
+    const f = await fixture(), [first] = await f.rows(), args = argsFor(f.seriesId);
+    const plain = await f.newKey({ events: "write", attendance: "read" }), both = await f.newKey({ events: "write", attendance: "write" });
+    const note = async (token: string) => (await f.run(token, operation, args, true)).body.previewNote?.join(" ");
+    expect(await note(plain.token)).not.toContain("80% goal");
+    // Asked while nothing was Required: the approval must not go through once it is.
+    const asking = await f.newKey({ events: "write", attendance: "write" }, "all"), asked = (await f.run(asking.token, operation, args)).body;
+    await f.coach.mutation(api.requiredMeetings.setForEvent, { eventId: first._id, required: true, scope: "series" });
+    await f.drain();
+    expect(await f.coach.mutation(approve, { requestId: asked.requestId! })).toEqual({ status: "failed", failureMessage: ASSISTANT_CHANGED_SINCE });
+    for (const dryRun of [true, false]) expect(await f.run(plain.token, operation, args, dryRun)).toMatchObject({ status: 403, body: { error: { code: "forbidden", message: "This change adds meetings that count as Required, and this assistant key can't add those. Nothing was changed." } } });
+    expect(await f.rows()).toHaveLength(3);
+    expect(await note(both.token)).toContain(sentence);
+    expect((await f.run(both.token, operation, args)).body.status).toBe("done");
+  });
+
+  it("a rename needs only Events", async () => {
+    const f = await fixture(), [first] = await f.rows(), { token } = await f.newKey({ events: "write" });
+    await f.coach.mutation(api.requiredMeetings.setForEvent, { eventId: first._id, required: true, scope: "series" });
+    await f.drain();
+    expect((await f.run(token, CHANGE, { seriesId: f.seriesId, fromDate: "2026-11-17", name: "Synthetic new name" })).body.status).toBe("done");
+  });
+});
+
 describe("countsRequired on a new event or series", () => {
   const event = { permissionRequired: false, firstRequired: false, name: "Synthetic build", type: "Team", startsAt: NOW + 24 * HOUR_MS, endsAt: NOW + 26 * HOUR_MS, location: "onsite", feeCents: 0, allowWithdrawal: true, audience: "everyone", required: false, requestKey: "synthetic-request-1" };
   const meetings = { name: "Synthetic build", weekdays: ["Monday"], startDate: "2026-11-16", startTime: "18:00", durationMinutes: 60, meetingCount: 2, location: "onsite", allowWithdrawal: true, audience: "everyone", required: false, requestKey: "synthetic-request-2" };
@@ -156,6 +216,12 @@ describe("countsRequired on a new event or series", () => {
     const { token, keyId } = await f.newKey({ events: "write", attendance: "write" }, "all");
     const lines = async (extra: object) => (await f.run(token, operation, { ...args, ...extra }, true)).body.previewLines!.filter(line => line.startsWith("Attendance:"));
     expect([await lines({ countsRequired: true }), await lines({ countsRequired: false }), await lines({})]).toEqual([["Attendance: Required. It counts toward required attendance for every student."], ["Attendance: Not required. It doesn't count toward required attendance."], []]);
+    // On the card without opening Show details, and not to be mistaken for required signup.
+    const note = async (extra: object) => (await f.run(token, operation, { ...args, ...extra }, true)).body.previewNote![0];
+    const these = operation === "events.create" ? "This meeting" : "These meetings", s = operation === "events.create" ? "s" : "", dont = operation === "events.create" ? "doesn't" : "don't";
+    expect(await note({ countsRequired: true })).toMatch(new RegExp(`^${these} count${s} toward required attendance and the 80% goal\\. Optional signup`));
+    expect(await note({ countsRequired: false })).toMatch(new RegExp(`^${these} ${dont} count toward required attendance or the 80% goal\\. Optional signup`));
+    expect(await note({})).toMatch(/^Optional signup/);
     // Attendance access taken away before the Coach approves: nothing is created.
     const asked = (await f.run(token, operation, { ...args, countsRequired: true })).body;
     await f.coach.mutation(updateKey, { keyId, scopes: { ...emptyAssistantScopes(), events: "write" } });
