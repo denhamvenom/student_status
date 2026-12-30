@@ -134,4 +134,16 @@ Released December 28, 2026. Strings are on the VenomTime screen (`apps/timeclock
 | Banner, not configured | Calendar is not configured. Last updated {time}. (or No successful update yet.) Open events may use the last confirmed schedule. | Select Refresh Calendar |
 | Banner, one entry skipped | 1 entry on Team Calendar was skipped because it couldn't be read. Everything else is up to date. In Google Calendar, make sure it has a title and ends after it starts. Then select Refresh Calendar. | sync, occurrence, error |
 | Banner, more than one | {n} entries on Team Calendar were skipped because they couldn't be read. Everything else is up to date. In Google Calendar, make sure each one has a title and ends after it starts. Then select Refresh Calendar. | sync, occurrence, error |
-| Create unscheduled event dialog, note | Starts as Not required. A Coach can change this in Venom Status, under Attendance. | optional, override |
+| Create unscheduled event dialog, note | Starts as Not required. A Coach can change this in Venom Status, under Attendance. (For certain subteams, the note below replaces it.) | optional, override |
+
+### VenomTime: who a meeting is for (December 30)
+
+Asked when starting an unscheduled meeting, before its name and length. Strings live in `apps/timeclock/src/main.tsx`. Nothing is chosen at first; Whole team takes one tap.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Step 1 | Step 1 of 2; Who is this meeting for?; Anyone can still clock in. If you choose certain subteams, it counts toward subteam attendance only for students in them.; Whole team; Certain subteams; Choose one or more.; Build; Electrical; Machining; Programming; Business/Media; CAD; Leadership; Cancel; Next | audience, restrict, invite |
+| Step 2 | Step 2 of 2; For: {Whole team or the chosen groups}; Event name; Duration in minutes; Cancel; Back; Create event | session |
+| Step 2 note, certain subteams | Starts as Not required. It counts toward subteam attendance. | override, goal |
+| Server not updated yet | No event was created. VenomTime is still finishing an update and can't start a meeting for certain subteams yet. Wait a few minutes and try again. If it keeps happening, contact the Coach. | backend, deploy, version |
+| Group not on the list | One of those subteams isn't on the list, so no event was created. Reload VenomTime and choose again. | error codes |

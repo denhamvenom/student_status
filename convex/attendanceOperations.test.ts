@@ -64,7 +64,7 @@ describe("Coach attendance workspace selectors", () => {
     expect(sessions.page.map(session => session.sessionId)).toEqual([f.ids.newer, f.ids.older]);
     expect(sessions.page.map(session => session.title)).toEqual(["Active newer event", "Active older event"]);
     expect(Object.keys(students[0]).sort()).toEqual(["active", "name", "studentId"]);
-    expect(Object.keys(sessions.page[0]).sort()).toEqual(["effectiveEnd", "needsReview", "outreach", "required", "scheduledEnd", "scheduledStart", "sessionId", "state", "title"]);
+    expect(Object.keys(sessions.page[0]).sort()).toEqual(["effectiveEnd", "needsReview", "oneWay", "outreach", "required", "scheduledEnd", "scheduledStart", "sessionId", "state", "title"]);
     const text = JSON.stringify({ students, sessions });
     expect(text).not.toContain("PRIVATE HEALTH");
     expect(text).not.toContain("Private Subteam");

@@ -51,10 +51,10 @@ describe('saved event audience wording', () => {
 
 describe('eventBadges', () => {
   it.each([
-    { name: 'optional everyone', event: { signupMode: 'open', audienceKind: 'everyone', mandatory: false }, badges: ['Everyone', 'Optional'] },
-    { name: 'required subteams by name, virtual', event: { signupMode: 'open', audienceKind: 'subteams', audienceSubteams: ['Mechanical', 'CAD'], mandatory: true, locationType: 'virtual' }, badges: ['Build, CAD', 'Required', 'Virtual (Discord)'] },
-    { name: 'mentors only has no Required badge', event: { signupMode: 'open', audienceKind: 'mentorsOnly' }, badges: ['Mentors only'] },
-    { name: 'legacy Travel Team is required', event: { signupMode: 'assigned', assignmentScope: 'travelTeam' }, badges: ['Travel Team', 'Required'] },
+    { name: 'optional everyone', event: { signupMode: 'open', audienceKind: 'everyone', mandatory: false }, badges: ['Everyone', 'Optional signup'] },
+    { name: 'required subteams by name, virtual', event: { signupMode: 'open', audienceKind: 'subteams', audienceSubteams: ['Mechanical', 'CAD'], mandatory: true, locationType: 'virtual' }, badges: ['Build, CAD', 'Required signup', 'Virtual (Discord)'] },
+    { name: 'mentors only has no signup badge', event: { signupMode: 'open', audienceKind: 'mentorsOnly' }, badges: ['Mentors only'] },
+    { name: 'legacy Travel Team is required', event: { signupMode: 'assigned', assignmentScope: 'travelTeam' }, badges: ['Travel Team', 'Required signup'] },
     { name: 'no signup mode on a minimal row', event: { locationType: 'virtual' }, badges: ['Virtual (Discord)'] },
   ])('$name', ({ event, badges }) => {
     expect(eventBadges(event)).toEqual(badges)

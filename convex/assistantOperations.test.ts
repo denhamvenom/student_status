@@ -249,7 +249,7 @@ const CASES: Case[] = [
   {
     operation: "events.create", args: f => ({ name: "Synthetic Library Demo", type: "Outreach", startsAt: Date.now() + 20 * DAY, endsAt: Date.now() + 20 * DAY + 2 * 60 * 60 * 1000, location: "elsewhere", destination: "Synthetic Public Library", feeCents: 0, audience: "students", studentIds: [f.ids.ava], required: false, allowWithdrawal: true, permissionRequired: false, firstRequired: false, requestKey: "library-demo-01" }),
     summary: /^Can I create the Outreach event “Synthetic Library Demo” on .+\?$/,
-    note: ["Optional for Ava Synthetic. No fee.", "Students and Parents it is for are told. It is not added to Team Calendar."],
+    note: ["Optional signup for Ava Synthetic. No fee.", "Students and Parents it is for are told. It is not added to Team Calendar."],
     lines: ["Place: “Synthetic Public Library”", /^Ends: /, "Students may withdraw: yes", "Permission form: not required", "FIRST registration: not required", "Transportation: None"],
     effect: async f => {
       const created = await f.t.run(ctx => ctx.db.query("events").take(10));
@@ -307,6 +307,8 @@ describe("assistant operations: every change", { timeout: SLOW_FIXTURE_MS }, () 
       "events.createSeries", "events.changeSeries", "events.cancelSeries", "events.changeSeriesEnd", // assistantSeriesOps.test.ts
       "timeclock.createEvent", // assistantTimeclockOps.test.ts, and the changed-records check below
       "attendance.setRequired", // assistantTimeclockOps.test.ts
+      "attendance.setMeetingGroups", // assistantTimeclockOps.test.ts
+      "attendance.setRequiredChoice", // assistantRequiredChoice.test.ts
     ];
     const covered = new Set([...CASES.map(c => c.operation), ...coveredInTheirOwnFiles, "announcements.create", "announcements.update", "fundraisers.removeTeamAmount"]);
     expect(writes.filter(name => !covered.has(name))).toEqual([]);
@@ -721,7 +723,7 @@ describe("assistant operations: what reads send (owner decision, December 2, 202
     ["volunteering.openSpots", () => ({})], ["volunteering.signups", () => ({ search: "demo" })], ["volunteering.family", () => ({ search: "Pat" })],
     ["events.series", () => ({})], ["events.signupAnswers", f => ({ eventId: f.ids.event })], ["events.shiftSignups", f => ({ eventId: f.ids.event })],
     ["events.pastList", () => ({})], ["events.pastGet", (_f, rows) => ({ eventId: rows.past })],
-    ["timeclock.today", () => ({})], ["timeclock.clockedIn", () => ({})], ["timeclock.events", () => ({})], ["timeclock.event", (_f, rows) => ({ sessionId: rows.session })],
+    ["timeclock.today", () => ({})], ["timeclock.clockedIn", () => ({})], ["timeclock.events", () => ({})], ["timeclock.event", (_f, rows) => ({ sessionId: rows.session })], ["attendance.requiredChoice", f => ({ eventId: f.ids.event })],
   ];
 
   it("covers every read operation", () => {

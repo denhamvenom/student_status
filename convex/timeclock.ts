@@ -8,8 +8,10 @@ import { verifyTimeclockPin } from "./lib/timeclockPin";
 import { requireTimeclockSeasonWritable, timeclockTransitionLocked } from "./lib/timeclockTransition";
 import { invalidateAttendanceSession, invalidateAttendanceSessionAfterTap, outreachFromTitle } from "./lib/attendanceReports";
 import { effectiveIntervals } from "./lib/effectiveIntervals";
-import { addedEntryId, claimingEvent, eventCalendarIds, eventForOccurrence, eventOccurrences, startsNotRequired } from "./lib/timeclockReads";
+import { addedEntryId, claimingEvent, eventCalendarIds, eventForOccurrence, eventOccurrences } from "./lib/timeclockReads";
+import { openingMarks, requiredRefusal } from "./lib/requiredChoice";
 import { notifyMeetingStillRunning } from "./lib/notificationTriggers";
+import { chosenGroups, eventGroups, isSubteamMeeting, subteamRosterNow } from "./lib/subteamAttendance";
 
 const occurrenceId = v.id("timeclockOccurrences");
 const sessionId = v.id("timeclockSessions");
@@ -249,6 +251,21 @@ async function joinOccurrences(ctx: MutationCtx, event: Doc<"events">, own: Doc<
   return (await ctx.db.get(own._id))!;
 }
 
+/**
+ * A meeting opened before VenomTime knew its event takes the choice saved on the event, as it would have when opening. Only a
+ * saved choice, and only while nobody marked the meeting itself; Required only when the meeting wasn't
+ * corrected to certain subteams. Clock times and the session's revision stay as they are.
+ */
+export async function applySavedChoice(ctx: MutationCtx, event: Doc<"events">, row: Doc<"timeclockOccurrences">) {
+  const { countsRequired } = event;
+  if (countsRequired === undefined || countsRequired && requiredRefusal(event, row.title)) return;
+  const session = await sessionOf(ctx, row._id);
+  if (!session || session.state === "cancelled" || session.requiredOverride !== undefined || countsRequired && isSubteamMeeting(session) || await timeclockTransitionLocked(ctx, session.seasonId)) return;
+  const { outreachOverride } = openingMarks(event, row);
+  await ctx.db.patch(session._id, { requiredOverride: countsRequired, ...(session.outreachOverride === undefined && outreachOverride !== undefined ? { outreachOverride } : {}) });
+  await invalidateAttendanceSession(ctx, session._id);
+}
+
 const calendarArgs = {
   sourceKey: v.string(), title: v.string(), allDay: v.boolean(), scheduledStart: v.optional(v.number()), scheduledEnd: v.optional(v.number()), allDayStartDate: v.optional(v.string()), allDayEndDate: v.optional(v.string()), recurringEventId: v.optional(v.string()), originalStartTime: v.optional(v.string()), providerVersion: v.optional(v.string()), providerUpdatedAt: v.optional(v.number()), cancelled: v.boolean(), observedAt: v.number(), generation: v.number(),
 };
@@ -283,6 +300,7 @@ export const applyCalendarOccurrence = internalMutation({
       recurringEventId: args.recurringEventId ?? existing.recurringEventId, originalStartTime: args.originalStartTime ?? existing.originalStartTime, providerVersion: args.providerVersion, providerUpdatedAt: args.providerUpdatedAt,
       observedAt: args.observedAt, lastSeenGeneration: args.generation, ...(owner ? { eventId: owner._id } : {}),
     });
+    if (owner && existing.eventId !== owner._id) await applySavedChoice(ctx, owner, (await ctx.db.get(existing._id))!);
     return existing._id;
   },
 });
@@ -327,7 +345,10 @@ export async function alignEventOccurrence(ctx: MutationCtx, eventId: Id<"events
   const current = rows.filter(row => row.seasonId === event.seasonId);
   const isEntry = (row: Doc<"timeclockOccurrences">) => row.source === "calendar" && entries.has(row.sourceKey);
   const kept = current.filter(isEntry);
-  for (const row of kept) if (row.eventId !== eventId) await ctx.db.patch(row._id, { eventId });
+  for (const row of kept) if (row.eventId !== eventId) {
+    await ctx.db.patch(row._id, { eventId });
+    await applySavedChoice(ctx, event, row);
+  }
   for (const own of current.filter(row => !isEntry(row))) {
     const entry = kept.find(isEntry);
     if (entry) {
@@ -441,9 +462,9 @@ export const openOccurrence = mutation({
       const end = occurrence.allDay ? args.allDayEnd : occurrence.scheduledEnd;
       if (start === undefined || end === undefined || !Number.isFinite(end) || end <= now || end <= start) return fail("INVALID_WINDOW");
       if (occurrence.allDay && end - now > MAX_EVENT_MS) return fail("EVENT_TOO_LONG", { limit: MAX_EVENT_MS / HOUR_MS });
-      // A Coach can mark the linked Event as Outreach; that sets the session's override.
+      // What a Coach chose on the linked event (Outreach, Required) is copied to the session.
       const linkedEvent = await eventForOccurrence(ctx, occurrence);
-      const id = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence._id, seasonId: season._id, state: "open", scheduledStart: start, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false, ...(linkedEvent?.isOutreach !== undefined ? { outreachOverride: linkedEvent.isOutreach } : {}), ...(startsNotRequired(occurrence, linkedEvent) ? { requiredOverride: false } : {}) });
+      const id = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence._id, seasonId: season._id, state: "open", scheduledStart: start, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false, ...openingMarks(linkedEvent, occurrence), subteams: eventGroups(linkedEvent), subteamRosterId: await subteamRosterNow(ctx, season._id) });
       await invalidateAttendanceSession(ctx, id);
       await ctx.scheduler.runAt(end, internal.timeclock.scheduledClose, { sessionId: id, expectedRevision: 1, expectedEnd: end });
       return good({ sessionId: id, existing: false });
@@ -469,11 +490,16 @@ async function unscheduledLimit(ctx: MutationCtx, actor: AppUser, seasonId: Id<"
   return occurrences.filter(occurrence => occurrence?.source === "manual").length >= MAX_UNSCHEDULED_PER_DAY ? fail("UNSCHEDULED_DAY_LIMIT", { limit: MAX_UNSCHEDULED_PER_DAY }) : null;
 }
 
-/** createUnscheduled for an operator already resolved on the server. The event starts now; nobody is clocked in or out. */
-export async function createUnscheduledFor(ctx: MutationCtx, actor: AppUser, args: { title: string; durationMs: number; key: string }): Promise<Result> {
+/**
+ * createUnscheduled for an operator already resolved on the server. The event starts now; nobody is clocked in or out.
+ * `subteams`: the groups it is for; missing or empty means the whole team, with the same fingerprint as a copy that never sends it.
+ */
+export async function createUnscheduledFor(ctx: MutationCtx, actor: AppUser, args: { title: string; durationMs: number; subteams?: string[]; key: string }): Promise<Result> {
   const now = Date.now();
   if (await timeclockTransitionLocked(ctx, (await activeSeason(ctx))._id)) return fail("SEASON_TRANSITION");
-  return await command(ctx, actor, args.key, JSON.stringify(["manual", args.title, args.durationMs]), async () => {
+  const subteams = chosenGroups(args.subteams ?? []);
+  if (!subteams) return fail("UNKNOWN_SUBTEAM");
+  return await command(ctx, actor, args.key, JSON.stringify(["manual", args.title, args.durationMs, ...(subteams.length ? [subteams] : [])]), async () => {
     const title = args.title.trim();
     // Idempotent without its receipt (receipts are purged after 7 days): the event made with this key is returned, never a second one.
     const priors = await ctx.db.query("timeclockOccurrences").withIndex("by_source_and_sourceKey", q => q.eq("source", "manual").eq("sourceKey", args.key)).take(2);
@@ -493,7 +519,7 @@ export async function createUnscheduledFor(ctx: MutationCtx, actor: AppUser, arg
     const end = now + args.durationMs;
     const occurrence = await ctx.db.insert("timeclockOccurrences", { seasonId: season._id, source: "manual", sourceKey: args.key, title, allDay: false, scheduledStart: now, scheduledEnd: end, cancelled: false, observedAt: now, revision: 1, needsReview: false });
     // Not required whatever the weekday (owner, December 28, 2026). A Coach can mark it Required (attendanceOperations.setRequired).
-    const session = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence, seasonId: season._id, state: "open", scheduledStart: now, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false, requiredOverride: false });
+    const session = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence, seasonId: season._id, state: "open", scheduledStart: now, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false, requiredOverride: false, subteams: subteams.length ? subteams : undefined, subteamRosterId: await subteamRosterNow(ctx, season._id) });
     await invalidateAttendanceSession(ctx, session);
     await ctx.scheduler.runAt(end, internal.timeclock.scheduledClose, { sessionId: session, expectedRevision: 1, expectedEnd: end });
     return good({ occurrenceId: occurrence, sessionId: session });
@@ -501,7 +527,7 @@ export async function createUnscheduledFor(ctx: MutationCtx, actor: AppUser, arg
 }
 
 export const createUnscheduled = mutation({
-  args: { title: v.string(), durationMs: v.number(), key: v.string() }, returns: commandResult,
+  args: { title: v.string(), durationMs: v.number(), subteams: v.optional(v.array(v.string())), key: v.string() }, returns: commandResult,
   handler: async (ctx, args): Promise<Result> => await createUnscheduledFor(ctx, await operator(ctx), args),
 });
 
