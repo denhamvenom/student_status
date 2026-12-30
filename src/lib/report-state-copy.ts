@@ -18,7 +18,7 @@ export function attendanceStatusLabel(state: string): string {
 }
 
 export function eventCoverageLabel(state: string): string {
-  return state === 'complete' ? 'Complete' : 'Limited to first 50 events; counts may be incomplete'
+  return state === 'complete' ? 'Complete' : 'Limited to first 1,000 events; counts may be incomplete'
 }
 
 export function eventReadinessLabel(state: string | null): string {

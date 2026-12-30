@@ -184,7 +184,11 @@ describe("Coach student roster and record",()=>{
     await f.t.run(ctx=>ctx.db.insert("events",{...eventFields,name:"Synthetic pending event",startsAt:200}));
     const pending=await rowOf(f);
     expect(pending).toMatchObject({nextEvent:{state:"unknown",open:["Whole Team signups are not finished yet"]},readinessCoverage:"unknown"});
-    await f.t.run(async ctx=>{for(let i=0;i<11;i++)await ctx.db.insert("events",{...eventFields,name:`Archived ${i}`,startsAt:101+i,endsAt:102+i,archived:true,enrollmentState:"complete"})});
+    const earlier=(name:string,fields:{archived?:boolean,cancelled?:boolean})=>f.t.run(async ctx=>{for(let i=0;i<400;i++)await ctx.db.insert("events",{...eventFields,name:`${name} ${i}`,startsAt:101+i/10,endsAt:102+i/10,enrollmentState:"complete",...fields})});
+    // Past events take no places among the upcoming events looked at.
+    await earlier("Archived",{archived:true});
+    expect(await rowOf(f)).toEqual(pending);
+    await earlier("Canceled",{cancelled:true});
     const truncated=await rowOf(f);
     expect(truncated).toMatchObject({nextEvent:null,readinessCoverage:"unknown"});
   });

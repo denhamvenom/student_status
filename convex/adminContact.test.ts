@@ -161,5 +161,5 @@ describe("Coach-only setup errors carry their Contact admin topic", () => {
 });
 
 async function addEvents(ctx: Parameters<Parameters<Awaited<ReturnType<typeof fixture>>["t"]["run"]>[0]>[0], seasonId: Id<"seasons">) {
-  for (let i = 0; i < 201; i++) await ctx.db.insert("events", { seasonId, name: `Event ${i}`, type: "Team", startsAt: i, endsAt: i + 1, destination: "School", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "approval", capacity: 1, allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false });
+  for (let i = 0; i < 2001; i++) await ctx.db.insert("events", { seasonId, name: `Event ${i}`, type: "Team", startsAt: i, endsAt: i + 1, destination: "School", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "approval", capacity: 1, allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false });
 }

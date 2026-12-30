@@ -63,8 +63,8 @@ const COUNT_CAP = 100;
 const UPCOMING_EVENTS_READ = 300;
 /** Events under way read for sign-ups to approve (an event is archived when it ends, so only a few are ever under way). */
 const UNDER_WAY_EVENTS_READ = 20;
-/** Events whose pending sign-ups are read (one call each), and how many of them at a time. */
-const MAX_SIGNUP_EVENTS = 150, SIGNUP_EVENTS_AT_ONCE = 25;
+/** Events whose pending sign-ups are read (one call each, every event under way and upcoming that was read), and how many at a time. */
+const MAX_SIGNUP_EVENTS = UPCOMING_EVENTS_READ + UNDER_WAY_EVENTS_READ, SIGNUP_EVENTS_AT_ONCE = 25;
 /** Active students of the season read once, so counting an event's sign-ups needs no read per student (the team has about 60). */
 const MAX_ROSTER = 500;
 /** Active students whose FIRST registration state is read at a time (one call each; the table has no index by season or status). */

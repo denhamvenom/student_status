@@ -1527,6 +1527,24 @@ describe("assistant operations: permissions.missing events", { timeout: SLOW_FIX
     expect(many.events.map(event => event.name)).toEqual(Array.from({ length: 8 }, (_, n) => `Trip ${n}`));
     expect(many.note).toBe("2 more upcoming events that need a permission form were not checked. Pass eventId to check another event.");
   });
+
+  it("finds a trip behind a season of meetings, and says when it did not look that far", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ permissions: "read" }, "all");
+    const meetings = (from: number, to: number) => f.t.run(async ctx => {
+      for (let i = from; i < to; i++) await ctx.db.insert("events", { seasonId: f.ids.season, name: `Meeting ${i}`, type: "Team", startsAt: Date.now() + DAY + i * 60_000, endsAt: Date.now() + DAY + (i + 1) * 60_000, destination: "Synthetic Room", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false });
+    });
+    await meetings(0, 299);
+    const trip = await need(f, { name: "Spring Trip", startsAt: Date.now() + 30 * DAY, endsAt: Date.now() + 31 * DAY });
+    await sign(f, trip, f.ids.ava);
+    const all = (await f.runOp(token, "permissions.missing", {})).body.result as Result;
+    expect(all.events.map(event => event.name)).toEqual(["Spring Trip"]);
+    expect(all.items).toMatchObject([{ eventName: "Spring Trip" }]);
+    expect(all.note).toBeUndefined();
+    await meetings(299, 400);
+    const cut = (await f.runOp(token, "permissions.missing", {})).body.result as Result;
+    expect(cut.note).toMatch(/^Only the first 400 upcoming events were looked at, so an event after \w{3}, \w{3} \d{1,2} that needs a permission form is not included\. Pass eventId to check it\.$/);
+  });
 });
 
 describe("assistant operations: job rows never carry a key id to the browser", { timeout: SLOW_FIXTURE_MS }, () => {
