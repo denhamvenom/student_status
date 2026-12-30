@@ -7,8 +7,9 @@ import { compose as copy } from "../compose/copy";
 import { upload as words } from "../copy";
 import type { FinishedPicture } from "../graphics";
 import { GraphicsError } from "../graphics/jobs";
+import { HASHES_KEY, stopAll } from "./liveUploads";
 import { firstPartHash, type PartUrl, type StartResult } from "./multipart";
-import { canRemove, canStop, createPhoneUploads, HASHES_KEY, stopAll, type OpenUpload, type PhoneUploads, type PhoneUploadsParts, type PhoneUploadState } from "./phoneUploads";
+import { canRemove, canStop, createPhoneUploads, type OpenUpload, type OwnAsset, type PhoneUploads, type PhoneUploadsParts, type PhoneUploadState } from "./phoneUploads";
 
 // The server, the picture engine and the network are stand-ins that answer only when the test says so, so the order of everything is chosen here.
 
@@ -68,12 +69,16 @@ function setup(extra: Partial<PhoneUploadsParts> = {}) {
     urls: args.partNumbers.map((partNumber): PartUrl => ({ partNumber, url: `https://r2.invalid/${args.sessionId}/${partNumber}`, contentLength: PART, expiresAt: NOW })),
     savedParts: [] as number[],
   }));
+  /** The person's library, newest first. */
+  const library: OwnAsset[] = [];
+  const myAssets = vi.fn<PhoneUploadsParts["myAssets"]>(() => Promise.resolve({ page: [...library] }));
   const storage = memoryStorage();
   const store = createPhoneUploads({
     preparePhonePhoto: (photo, signal) => prepare.call({ photo, signal }),
     uploadPhoto: upload.call,
     videos: { start: start.call, partUrls, recordPart: () => Promise.resolve(null), complete: complete.call, abort },
     openUploads: () => open.call(undefined),
+    myAssets,
     storage,
     now: () => NOW,
     video: { fetchFn: (url, init) => put.call({ url, signal: init.signal }), attempts: 1 },
@@ -86,7 +91,7 @@ function setup(extra: Partial<PhoneUploadsParts> = {}) {
   const hashes = () => JSON.parse(storage.values.get(HASHES_KEY) ?? "{}") as Record<string, string>;
   const session = (n = 1, size = 2 * PART): StartResult => ({ sessionId: `session-${n}`, assetId: `asset-${n}`, partSize: PART, partCount: Math.ceil(size / PART), expiresAt: NOW + 1 });
   const sent = { ok: true, headers: new Headers({ etag: '"e"' }) };
-  return { store, prepare, upload, start, put, complete, open, abort, partUrls, storage, states, state, id, becomes, hashes, session, sent };
+  return { store, prepare, upload, start, put, complete, open, abort, partUrls, library, myAssets, storage, states, state, id, becomes, hashes, session, sent };
 }
 
 async function unfinishedRow(file: File, extra: Partial<OpenUpload> = {}): Promise<{ row: OpenUpload; hash: string }> {
@@ -218,6 +223,142 @@ describe("what went wrong", () => {
 
   it("uses the server's own sentence for a photo that can't fit", () => {
     expect(copy.picture.bad_dimensions).toBe(phonePhotoError("bad_dimensions").data.message);
+  });
+});
+
+describe("a photo whose answer was lost", () => {
+  /** What the server saves of `PICTURE` under this name. */
+  const asset = (n: number, name: string, extra: Partial<OwnAsset> = {}): OwnAsset => ({ id: assetId(n), source: "upload", name, bytes: 3, width: 4000, height: 3000, ...extra });
+  const offline = () => new Error("Connection lost while action was in flight");
+
+  /** Takes the waiting entry as far as `uploadPhoto`, and loses the answer. `saved` is what the server had written by then. */
+  async function loseAnswer(all: ReturnType<typeof setup>, at: number, saved?: OwnAsset) {
+    (await all.prepare.next()).resolve(PICTURE);
+    const call = await all.upload.next();
+    if (saved) all.library.unshift(saved);
+    call.reject(offline());
+    await all.becomes(at, "failed");
+  }
+
+  it("is found in the library on retry: one asset, and nothing sent again", async () => {
+    const all = setup();
+    all.store.add([jpegFile("Pit\n walk.jpg")], "picker");
+    await loseAnswer(all, 0, asset(1, "Pit walk.jpg")); // the server cleans the name
+    all.store.retry(all.id());
+    await all.becomes(0, "added");
+    expect(all.state()).toEqual({ status: "added", assetId: "asset-1" });
+    expect([all.upload.count, all.prepare.count]).toEqual([1, 1]);
+    expect(all.myAssets.mock.calls).toEqual([[{ paginationOpts: { numItems: 50, cursor: null } }]]);
+  });
+
+  it.each<[string, Partial<OwnAsset>]>([
+    ["nothing was saved", { source: "drive" }],
+    ["the name differs", { name: "b.jpg" }],
+    ["the size differs", { bytes: 4 }],
+    ["the width differs", { width: 3000 }],
+    ["the height differs", { height: 4000 }],
+  ])("is sent again when %s", async (_name, other) => {
+    const all = setup();
+    all.library.push(asset(9, "a.jpg", other));
+    all.store.add([jpegFile("a.jpg")], "picker");
+    await loseAnswer(all, 0);
+    all.store.retry(all.id());
+    (await all.prepare.next()).resolve(PICTURE);
+    (await all.upload.next()).resolve({ assetId: assetId(1) });
+    await all.becomes(0, "added");
+    expect(all.upload.count).toBe(2);
+    expect(all.myAssets).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not take the asset another entry has, though the picture is the same", async () => {
+    const all = setup();
+    all.store.add([jpegFile("a.jpg"), jpegFile("a.jpg")], "picker");
+    await loseAnswer(all, 0); // never saved
+    (await all.prepare.next()).resolve(PICTURE);
+    const second = await all.upload.next();
+    all.library.unshift(asset(2, "a.jpg"));
+    second.resolve({ assetId: assetId(2) });
+    await all.becomes(1, "added");
+    all.store.remove(all.id(1)); // taken off the list, it is still that entry's
+    all.store.retry(all.id(0));
+    (await all.prepare.next()).resolve(PICTURE);
+    (await all.upload.next()).resolve({ assetId: assetId(3) });
+    await all.becomes(0, "added");
+    expect(all.state()).toEqual({ status: "added", assetId: "asset-3" });
+  });
+
+  it("gives two entries with the same picture one asset each", async () => {
+    const all = setup();
+    all.store.add([jpegFile("a.jpg"), jpegFile("a.jpg")], "picker");
+    await loseAnswer(all, 0, asset(1, "a.jpg"));
+    await loseAnswer(all, 1, asset(2, "a.jpg"));
+    all.store.retry(all.id(0));
+    all.store.retry(all.id(1));
+    await all.becomes(1, "added");
+    expect(all.store.getSnapshot().uploads.map(entry => entry.state.status === "added" && entry.state.assetId).sort()).toEqual(["asset-1", "asset-2"]);
+    expect(all.upload.count).toBe(2);
+  });
+
+  it("is not sent blindly when the library can't be read, and can be tried again", async () => {
+    const all = setup();
+    all.store.add([jpegFile("a.jpg")], "picker");
+    await loseAnswer(all, 0, asset(1, "a.jpg"));
+    all.myAssets.mockRejectedValueOnce(offline());
+    all.store.retry(all.id());
+    await all.becomes(0, "failed");
+    expect(all.state()).toEqual({ status: "failed", code: "unknown", message: copy.pictureNotSaved, canRetry: true });
+    expect([all.upload.count, all.prepare.count]).toEqual([1, 1]);
+    all.store.retry(all.id());
+    await all.becomes(0, "added");
+    expect(all.upload.count).toBe(1);
+  });
+
+  it("is still looked for when stopped during the look and tried again", async () => {
+    const answer = held<undefined, { page: readonly OwnAsset[] }>();
+    const all = setup({ myAssets: () => answer.call(undefined) });
+    all.store.add([jpegFile("a.jpg")], "picker");
+    await loseAnswer(all, 0);
+    all.store.retry(all.id());
+    const first = await answer.next();
+    all.store.stop(all.id());
+    first.resolve({ page: [] });
+    await settled();
+    expect(all.states()).toEqual(["stopped"]);
+    all.store.retry(all.id());
+    (await answer.next()).resolve({ page: [asset(1, "a.jpg")] });
+    await all.becomes(0, "added");
+    expect(all.upload.count).toBe(1);
+  });
+
+  it.each([["the photo is there", [1]], ["it is not", []]])("brings nothing back after stopAll during the look, where %s", async (_name, found) => {
+    const answer = held<undefined, { page: readonly OwnAsset[] }>();
+    const all = setup({ myAssets: () => answer.call(undefined) });
+    all.store.add([jpegFile("a.jpg"), jpegFile("b.jpg")], "picker");
+    await loseAnswer(all, 0);
+    (await all.prepare.next()).reject(new GraphicsError("unreadable"));
+    await all.becomes(1, "failed");
+    all.store.retry(all.id(0));
+    const look = await answer.next();
+    stopAll();
+    look.resolve({ page: found.map(n => asset(n, "a.jpg")) });
+    await settled();
+    expect(all.store.getSnapshot().uploads).toEqual([]);
+    expect([all.upload.count, all.prepare.count]).toEqual([1, 2]);
+  });
+
+  it.each<[string, (all: ReturnType<typeof setup>) => Promise<void>]>([
+    ["the server said why", async all => { (await all.prepare.next()).resolve(PICTURE); (await all.upload.next()).reject(pictureLimitError("too_many_pictures", false)); }],
+    ["nothing had been sent", async all => { (await all.prepare.next()).reject(new GraphicsError("assets_failed")); }],
+  ])("is not what a failure is where %s: the retry sends without looking", async (_name, fail) => {
+    const all = setup();
+    all.store.add([jpegFile("a.jpg")], "picker");
+    await fail(all);
+    await all.becomes(0, "failed");
+    all.store.retry(all.id());
+    (await all.prepare.next()).resolve(PICTURE);
+    (await all.upload.next()).resolve({ assetId: assetId(1) });
+    await all.becomes(0, "added");
+    expect(all.myAssets).not.toHaveBeenCalled();
   });
 });
 

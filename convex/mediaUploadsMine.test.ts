@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeFunctionReference } from "convex/server";
 import type { Id } from "./_generated/dataModel";
-import { PART_SIZE, SESSION_MS } from "./lib/mediaUpload";
+import { HOUR_MS, PART_SIZE, SESSION_MS, START_LIMIT_PER_HOUR } from "./lib/mediaUpload";
 import { FAKE_R2, FAKE_R2_ENV, FakeR2 } from "../testR2Fake";
 import { mediaFixture, refusalOf, type MediaFixture, type Who } from "../testMediaFixture";
 
@@ -60,7 +60,7 @@ describe("uploads.mine", () => {
     expect(await mine(f, "editor")).toEqual([]);
   });
 
-  it("gives at most two, and the live ones before any that ran out and wait for the sweeper", async () => {
+  it("gives the live ones before any that ran out and wait for the sweeper", async () => {
     const f = await mediaFixture(modules);
     const old = [await start(f, "editor"), await start(f, "editor")];
     later(SESSION_MS);
@@ -69,7 +69,31 @@ describe("uploads.mine", () => {
     expect(old.every(session => session.expiresAt <= Date.now())).toBe(true);
     const live = [await start(f, "editor"), await start(f, "editor")];
     await f.mutation("editor", "media/uploads:beginComplete", { sessionId: live[0].sessionId });
-    expect(await ids(f, "editor")).toEqual([live[1].sessionId, live[0].sessionId]);
+    expect(await ids(f, "editor")).toEqual([live[1].sessionId, live[0].sessionId, old[1].sessionId, old[0].sessionId]);
+  });
+
+  it("lists all three when a refused cancel reopens the oldest after a third was started", async () => {
+    const f = await mediaFixture(modules);
+    const first = await start(f, "editor"), second = await start(f, "editor");
+    await f.mutation("editor", "media/uploads:claimAbort", { sessionId: first.sessionId });
+    const third = await start(f, "editor");
+    await f.mutation("editor", "media/uploads:releaseAbort", { sessionId: first.sessionId });
+    expect(await ids(f, "editor")).toEqual([third.sessionId, second.sessionId, first.sessionId]);
+  });
+
+  it("finds an older live upload behind every newer one that failed and waits for the sweeper, over two start windows", async () => {
+    const f = await mediaFixture(modules);
+    const live = await start(f, "editor");
+    const failed = async (count: number) => {
+      for (let n = 0; n < count; n++) {
+        const { sessionId } = await start(f, "editor");
+        await f.mutation("editor", "media/uploads:failUpload", { sessionId, code: "size_mismatch", aborted: false });
+      }
+    };
+    await failed(START_LIMIT_PER_HOUR - 1);
+    later(HOUR_MS);
+    await failed(START_LIMIT_PER_HOUR);
+    expect(await ids(f, "editor")).toEqual([live.sessionId]);
   });
 
   it("refuses someone signed out and someone with no Media role, as `allowed` does", async () => {

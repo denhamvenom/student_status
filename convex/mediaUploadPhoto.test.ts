@@ -54,7 +54,7 @@ const setGrant = async (f: MediaFixture, who: Who, role: Doc<"mediaAccess">["rol
 
 type Handled = { _handler: (ctx: ActionCtx, args: unknown) => Promise<never> };
 /** The real modules, with a step put in just before or just after `savePhoto` runs. A step that throws is a lost request, or a lost answer. */
-const aroundSave = (when: "before" | "after", step: () => Promise<void>) => ({
+const aroundSave = (when: "before" | "after", step: (saving: Record<string, unknown>) => Promise<void>) => ({
   ...modules,
   "/convex/media/library.ts": async () => {
     const real = await import("./media/library");
@@ -64,9 +64,9 @@ const aroundSave = (when: "before" | "after", step: () => Promise<void>) => ({
         ...ctx,
         runMutation: (async (ref: FunctionReference<"mutation", "internal">, values: Record<string, unknown>) => {
           const hit = getFunctionName(ref) === "media/library:savePhoto";
-          if (hit && when === "before") await step();
+          if (hit && when === "before") await step(values);
           const result: unknown = await ctx.runMutation(ref, values);
-          if (hit && when === "after") await step();
+          if (hit && when === "after") await step(values);
           return result;
         }) as ActionCtx["runMutation"],
       }, given),
@@ -99,6 +99,15 @@ describe("uploadPhoto", () => {
     expect((await f.row(assetId))!.name).toBe("Photo");
   });
 
+  it("cuts a very long name before passing it on, and saves the same 120 characters as ever", async () => {
+    const passedOn: unknown[] = [];
+    const f = await mediaFixture(aroundSave("before", saving => { passedOn.push(saving.name); return Promise.resolve(); }));
+    const long = "abcdefghij".repeat(10_000);
+    const { assetId } = await upload(f, "editor", undefined, { name: long });
+    expect((await f.row(assetId))!.name).toBe(long.slice(0, 120));
+    expect(passedOn).toEqual([long.slice(0, 1000)]);
+  });
+
   const app = (marker: number, text: string) => canvasJpeg(3000, 4000, jpegSegment(marker, ascii(text)));
   it.each<[string, Uint8Array, string, string]>([
     ["APP1 (Exif, where a phone puts its location)", app(0xe1, "Exif\0\0synthetic"), "metadata_found", NOT_ADDED],
@@ -128,6 +137,7 @@ describe("uploadPhoto", () => {
     const f = await mediaFixture(modules);
     for (const [bytes, code] of [[jpegOfSize(8_000_001), "too_large"], [new Uint8Array(0), "bad_header"]] as const) expect(await codeOf(upload(f, "editor", bytes))).toBe(code);
     await nothingSaved(f);
+    expect(await trail(f)).toEqual([]); // refused at the gate: a photo that was looked at would be recorded
     await upload(f, "editor", jpegOfSize(8_000_000));
     expect(await f.rows("mediaAssets")).toMatchObject([{ bytes: 8_000_000 }]);
   });
@@ -276,6 +286,16 @@ describe("an answer that is lost", () => {
     await expect(upload(f)).rejects.toMatchObject({ data: { code: "unknown", message: NOT_ADDED } });
     await nothingSaved(f);
     expect(await trail(f)).toEqual(["photoNotSaved"]);
+  });
+
+  it("keeps the one charge of a save that failed, and no file", async () => {
+    const f = await mediaFixture(aroundSave("before", lost));
+    await f.insert("mediaPictureLimits", { userId: f.ids.editor, picturesPerHour: 2, revision: 1, updatedBy: f.ids.admin, updatedAt: 1 });
+    expect(await codeOf(upload(f))).toBe("unknown");
+    await nothingSaved(f);
+    const charge = () => f.mutation("editor", "media/library:photoGate", { bytes: 1 });
+    await charge(); // the second of the two
+    expect(await refusalOf(charge())).toBe(HOURLY);
   });
 });
 

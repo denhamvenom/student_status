@@ -3,22 +3,20 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { isSourceType, libraryError, sourceKind } from "../../../../convex/lib/mediaLibrary";
 import { MAX_POST_ITEMS } from "../../../../convex/lib/mediaPost";
 import { IMAGE_SOURCE_MAX_BYTES } from "../../../../convex/lib/mediaSpec";
-import { cleanAssetName, MAX_VIDEO_BYTES, uploadMessage } from "../../../../convex/lib/mediaUpload";
+import { cleanAssetName, cutText, MAX_SENT_NAME_LENGTH, MAX_VIDEO_BYTES, uploadMessage } from "../../../../convex/lib/mediaUpload";
 import { compose as copy } from "../compose/copy";
 import { canRetry, graphicsCode } from "../compose/retrying";
 import { pictureWords } from "../compose/server";
 import { upload as words } from "../copy";
 import type { FinishedPicture, GraphicsErrorCode } from "../graphics";
 import { userFacingMessage } from "../userFacingMessage";
+import { HASHES_KEY, onStopAll } from "./liveUploads";
 import { firstPartHash, readUploadError, uploadVideo, type SavedUpload, type UploadApi, type UploadCode, type UploadOptions } from "./multipart";
 
 // Photos and videos on their way from a phone into the library. It lives outside React, so uploads carry on when the screen that started them closes.
 // One file at a time, in the order chosen, so two large photos are never open together. The server decides what is taken; the checks here only save
 // the person a wait. After a reload the server says what is unfinished, and only the hash of a video's first part is kept on the device, to tell
-// that the same video was chosen again. `stopAll` is for sign-out.
-
-/** localStorage: `{ [sessionId]: firstPartHash }`. */
-export const HASHES_KEY = "venom-media:upload-hashes";
+// that the same video was chosen again. Signing out stops every store (liveUploads.ts).
 
 export type UploadedVia = "share_target" | "picker";
 export type PhoneUploadCode = UploadCode | GraphicsErrorCode | "too_many_pictures" | "daily_picture_limit";
@@ -53,6 +51,11 @@ export type OpenUpload = {
 
 type HashStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
+/** One of the person's own assets, as `api.media.library.myAssets` gives it. */
+export type OwnAsset = { id: Id<"mediaAssets">; source: "drive" | "canvas" | "upload"; name: string; bytes: number; width: number | null; height: number | null };
+/** How many of the newest are looked through for a photo whose answer was lost. */
+const LOOK_BACK = 50;
+
 export type PhoneUploadsParts = {
   /** `api.media.library.uploadPhoto`. */
   uploadPhoto(args: { name: string; uploadedVia: UploadedVia; image: ArrayBuffer }): Promise<{ assetId: Id<"mediaAssets"> }>;
@@ -61,6 +64,8 @@ export type PhoneUploadsParts = {
   preparePhonePhoto(photo: Blob, signal: AbortSignal): Promise<FinishedPicture>;
   /** `api.media.uploads.mine`, asked anew each time. */
   openUploads(): Promise<readonly OpenUpload[]>;
+  /** `api.media.library.myAssets`, asked anew each time: the newest first. */
+  myAssets(args: { paginationOpts: { numItems: number; cursor: null } }): Promise<{ page: readonly OwnAsset[] }>;
   /** Default: the page's localStorage. */
   storage?: HashStorage | null;
   now?: () => number;
@@ -101,19 +106,11 @@ const HOPELESS: ReadonlySet<PhoneUploadCode> = new Set<PhoneUploadCode>([
 /** The server no longer has the upload. */
 const ENDED: ReadonlySet<PhoneUploadCode> = new Set<PhoneUploadCode>(["session_not_found", "session_closed", "upload_expired"]);
 
+/** What went to `uploadPhoto` in a call that got no answer, as the server would have saved it: the photo may be in the library all the same. */
+type Sent = { name: string; bytes: number; width: number; height: number };
+
 /** A file as one entry of the store. Its `run` is the attempt under way, and is how a late answer knows it is no longer wanted. */
-type Item = PhoneUpload & { uploadedVia: UploadedVia; file: File | null; saved: SavedUpload | null; run: AbortController | null };
-
-const live = new Set<() => void>();
-
-/**
- * For sign-out: stops every upload, lets go of every file and forgets the saved hashes. Safe to call at any time and more than once, and needs no
- * server connection. Nothing that answers later brings an upload back.
- */
-export function stopAll(): void {
-  for (const stopStore of live) stopStore();
-  writeHashes(pageStorage(), {});
-}
+type Item = PhoneUpload & { uploadedVia: UploadedVia; file: File | null; saved: SavedUpload | null; sent: Sent | null; run: AbortController | null };
 
 function pageStorage(): HashStorage | null {
   try { return globalThis.localStorage ?? null; } catch { return null; } // a browser that blocks storage throws on reading the property
@@ -168,6 +165,8 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
   let listed: readonly OpenUpload[] = [];
   /** Sessions the server has ended since this page loaded, so an older list can't bring one back. */
   const gone = new Set<string>();
+  /** Assets that are an entry's, or were one's: none of them answers for another entry. */
+  const claimed = new Set<Id<"mediaAssets">>();
   /** The attempt that holds the queue, until it has wound down. */
   let active: AbortController | null = null;
   /** Goes up at `stopAll`; what was asked before it is ignored. */
@@ -207,17 +206,44 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
     writeHashes(storage, hashes);
   }
 
+  function added(item: Item, assetId: Id<"mediaAssets">): void {
+    claimed.add(assetId);
+    item.file = null;
+    item.sent = null;
+    set(item, { status: "added", assetId });
+  }
+
   async function sendPhoto(item: Item, file: File, controller: AbortController): Promise<void> {
     const current = () => item.run === controller;
     set(item, { status: "preparing" });
+    const { sent } = item;
+    if (sent) {
+      // The last call got no answer. It is not sent again before the library has been looked at.
+      try {
+        const { page } = await parts.myAssets({ paginationOpts: { numItems: LOOK_BACK, cursor: null } });
+        if (!current()) return;
+        const there = page.find(asset => asset.source === "upload" && asset.name === sent.name && asset.bytes === sent.bytes
+          && asset.width === sent.width && asset.height === sent.height && !claimed.has(asset.id));
+        if (there) { added(item, there.id); return; }
+      } catch (error) {
+        if (current()) set(item, failed({ code: "unknown", message: userFacingMessage(error, copy.pictureNotSaved) }, true));
+        return;
+      }
+    }
     try {
       const picture = await parts.preparePhonePhoto(file, controller.signal);
       if (!current()) return;
       set(item, { status: "sending", parts: null });
-      const { assetId } = await parts.uploadPhoto({ name: file.name, uploadedVia: item.uploadedVia, image: picture.bytes.slice().buffer });
-      if (!current()) return;
-      item.file = null;
-      set(item, { status: "added", assetId });
+      const image = picture.bytes.slice().buffer;
+      const sending: Sent = { name: cleanAssetName(cutText(file.name, MAX_SENT_NAME_LENGTH), "Photo"), bytes: image.byteLength, width: picture.width, height: picture.height };
+      try {
+        const { assetId } = await parts.uploadPhoto({ name: file.name, uploadedVia: item.uploadedVia, image });
+        if (current()) added(item, assetId);
+      } catch (error) {
+        // A ConvexError is the server's answer: nothing was saved.
+        if (current()) item.sent = error instanceof ConvexError ? null : sending;
+        throw error;
+      }
     } catch (error) {
       if (current()) set(item, photoFailure(error));
     }
@@ -249,8 +275,7 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
     if (result.ok) {
       if (item.saved) { gone.add(item.saved.sessionId); forget(item.saved.sessionId); }
       item.saved = null;
-      item.file = null;
-      set(item, { status: "added", assetId: result.assetId as Id<"mediaAssets"> }); // `uploadVideo` is typed for any server; ours gives an asset id
+      added(item, result.assetId as Id<"mediaAssets">); // `uploadVideo` is typed for any server; ours gives an asset id
     } else {
       if (item.saved && !result.saved) forget(item.saved.sessionId);
       item.saved = result.saved;
@@ -282,15 +307,16 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
     if (saved) forget(saved.sessionId);
   }
 
-  live.add(() => {
+  onStopAll(forgetHashes => {
     generation++;
     const running = items.flatMap(item => (item.run ? [item.run] : []));
-    for (const item of items) { item.run = null; item.file = null; item.saved = null; }
+    for (const item of items) { item.run = null; item.file = null; item.saved = null; item.sent = null; }
     items = [];
     listed = [];
+    claimed.clear();
     active = null;
     for (const run of running) run.abort();
-    writeHashes(storage, {});
+    if (forgetHashes) writeHashes(storage, {});
     publish();
   });
 
@@ -308,7 +334,7 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
         const problem = fileProblem(file);
         return {
           id: `phone-${++lastId}`, name: file.name, kind: file.type.startsWith("video/") ? "video" : "photo", uploadedVia,
-          file: problem ? null : file, saved: null, run: null, state: problem ? failed(problem, false) : { status: "waiting" },
+          file: problem ? null : file, saved: null, sent: null, run: null, state: problem ? failed(problem, false) : { status: "waiting" },
         };
       })];
       publish();
@@ -366,7 +392,7 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
       if (!same) return { code: "wrong_file", message: words.wrongFile };
       if (items.some(item => item.saved?.sessionId === sessionId)) return null; // chosen twice
       items = [...items, {
-        id: `phone-${++lastId}`, name: file.name, kind: "video", uploadedVia: "picker", file, run: null, state: { status: "waiting" },
+        id: `phone-${++lastId}`, name: file.name, kind: "video", uploadedVia: "picker", file, sent: null, run: null, state: { status: "waiting" },
         saved: { sessionId, assetId: row.assetId, partSize: row.partSize, partCount: row.partCount, name: file.name, size: file.size, firstPartHash: hash },
       }];
       publish();

@@ -219,11 +219,15 @@ export const allowed = query({
   },
 });
 
-/** Rows looked at for each state, newest first. Expired ones wait for the sweeper, so there can be more than the open-session limit. */
-const OPEN_SCAN = MAX_OPEN_SESSIONS + 8;
 /**
- * The caller's own unfinished uploads, newest first, so that after a reload they can be carried on or stopped. A query has no clock, so one that has
- * run out but was not swept yet can still be here: the app compares `expiresAt`. Live ones are the newest, so the cut never drops one for it.
+ * Rows looked at for each state, newest first. An upload that is over stays in the scan until the sweeper ends it, so a live one can be older than
+ * many of those. The sweeper runs twice an hour (convex/crons.ts), so what lies between two sweeps reaches into two hourly start windows at most; the
+ * open uploads themselves come on top, one more than the limit when a refused cancel reopens one.
+ */
+const OPEN_SCAN = 2 * (START_LIMIT_PER_HOUR + MAX_OPEN_SESSIONS);
+/**
+ * The caller's own unfinished uploads, newest first, so that after a reload they can be carried on or stopped. All of them in the scan, which can be
+ * more than the open-session limit. A query has no clock, so one that has run out but was not swept yet can still be here: the app compares `expiresAt`.
  */
 export const mine = query({
   args: {},
@@ -241,7 +245,6 @@ export const mine = query({
       // A session whose asset is no longer `uploading` is over and only waits for the sweeper to end it on R2 (`failUpload`).
       .flatMap(({ session, state, asset }) => (asset?.state === "uploading" ? [{ session, state, name: asset.name }] : []))
       .sort((a, b) => b.session.createdAt - a.session.createdAt)
-      .slice(0, MAX_OPEN_SESSIONS)
       .map(({ session, state, name }) => ({
         sessionId: session._id, assetId: session.assetId, name, bytes: session.bytes, partSize: session.partSize, partCount: session.partCount,
         savedParts: session.parts.map(part => part.partNumber), state, expiresAt: session.expiresAt,

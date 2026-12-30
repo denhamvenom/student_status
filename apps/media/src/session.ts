@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { useAuthActions } from "@convex-dev/auth/react";
+import { stopAll as stopUploads } from "./upload/liveUploads";
 
 /** Tab-only storage for the development sign-in key. Defined here, not in the development panel, so signing out clears it from production code too. */
 export const DEV_KEY_STORAGE = "venom-media:dev-key";
@@ -171,6 +172,7 @@ export async function signOutOfPage(signOut: () => Promise<unknown>, page: Page 
   become("signingOut");
   setSigningOutFlag(page, true);
   showStartAddress(page);
+  stopUploads(page);
   await signOutWithin({
     signOut,
     clearKey: () => removeDevKey(page),
@@ -199,6 +201,7 @@ export function guardSignOut(page: Page = window): void {
   const unfinished = readItem(page, SIGNING_OUT_FLAG);
   if (unfinished !== null) {
     clearNow();
+    stopUploads(page); // nothing is under way this early; this forgets the saved upload hashes
     setSigningOutFlag(page, false);
     if (unfinished !== "marked") writeMark(page); // the other windows have not heard of it
     clearAfterRenewal(page); // another window may still be renewing
@@ -225,6 +228,7 @@ export function guardSignOut(page: Page = window): void {
   page.addEventListener("storage", event => {
     if ((event as StorageEvent).key !== SIGNED_OUT_MARK || state !== "none") return;
     become("following");
+    stopUploads(page);
     removeDevKey(page);
     clearAfterRenewal(page);
     loadStartPage(page);
@@ -233,6 +237,7 @@ export function guardSignOut(page: Page = window): void {
   page.addEventListener("pageshow", event => {
     if (!(event as PageTransitionEvent).persisted || (state === "none" && readItem(page, SIGNED_OUT_MARK) === markAtLoad)) return;
     become("kept");
+    stopUploads(null); // the saved hashes may be the next person's by now
     // A renewal this page began before it was kept would write the earlier person's keys over those there now.
     const refresh = storedRefresh(page);
     clearIfReplaced = () => { if (storedRefresh(page) !== refresh) clearAuthKeys(page.localStorage); };

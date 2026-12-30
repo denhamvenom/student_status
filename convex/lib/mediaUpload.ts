@@ -23,6 +23,8 @@ export const CHECK_BUDGET_MS = 8 * 60 * 1000;
 /** After this a `checking` asset is treated as crashed or timed out by the sweeper. */
 export const CHECK_STALE_MS = 15 * 60 * 1000;
 export const MAX_NAME_LENGTH = 120;
+/** What `library.uploadPhoto` keeps of a file name before it does anything with it: far more than any file name has. */
+export const MAX_SENT_NAME_LENGTH = 1_000;
 export const MAX_ETAG_LENGTH = 128;
 /** Failed abort attempts before the sweeper gives up on a session (R2's lifecycle rule then removes it). */
 export const MAX_SWEEP_FAILURES = 5;

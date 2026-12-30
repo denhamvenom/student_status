@@ -36,7 +36,7 @@ export const preparePhoto = (photo: Blob, target: PhotoTarget, signal?: AbortSig
 
 export const preparePhonePhoto = (photo: Blob, signal?: AbortSignal) => finished({ kind: "phone", photo }, signal);
 
-export const renderGraphic =(graphic: Graphic, pictures: ReadonlyMap<string, Blob>, signal?: AbortSignal) => finished({ kind: "graphic", graphic, pictures }, signal);
+export const renderGraphic = (graphic: Graphic, pictures: ReadonlyMap<string, Blob>, signal?: AbortSignal) => finished({ kind: "graphic", graphic, pictures }, signal);
 
 export async function openPreviewPicture(picture: Blob, use: PictureUse, signal?: AbortSignal): Promise<ImageBitmap> {
   const output = await run({ kind: "preview", picture, use }, signal);
