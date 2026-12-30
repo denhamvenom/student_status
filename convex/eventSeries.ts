@@ -21,7 +21,7 @@ import { addDays, firstOccurrence, isLocalDate, MAX_OCCURRENCES_PER_QUERY, occur
 import { assignSubteamMember, isSubteamMandatory } from "./lib/subteamEnrollment";
 import { onsiteLocation, teamTransportEnabled } from "./lib/transportation";
 import { assignWholeTeamMember } from "./lib/wholeTeam";
-import { newRequiredChoice, withChoiceFrom } from "./lib/requiredChoice";
+import { newRequiredChoice, seriesChoice, withChoiceFrom } from "./lib/requiredChoice";
 import { remarkAssistantJob } from "./lib/assistantAudit";
 
 /**
@@ -102,6 +102,21 @@ function seriesEditBlocker(user: AppUser, series: Doc<"eventSeries">): string | 
 function requireSeriesEditor(user: AppUser, series: Doc<"eventSeries">) {
   const blocker = seriesEditBlocker(user, series);
   if (blocker) throw new ConvexError(blocker);
+}
+const REQUIRED_COACH_ONLY = "A Coach marked these meetings Required, so only a Coach can add more of them. Ask a Coach to make this change.";
+/** Of the meetings on these dates, the ones the series' choice would make Required (`name`: the series' name once they are added). */
+export const requiredAmong = (series: Doc<"eventSeries">, name: string, keys: string[]) =>
+  keys.filter(key => seriesChoice({ ...series, name }, key, { ...series.template, name }) === true);
+
+/** Dates from `fromKey` on that "this and following" adds: on the new rule, not on the current one, and with no meeting yet. */
+export function futureMeetingsToAdd(rule: SeriesRule, after: SeriesRule, rows: Doc<"events">[], fromKey: string): string[] {
+  const known = new Set(rows.map(row => row.seriesOccurrenceKey));
+  // Just over a year: a series that ends does so within one, and a rule without an end repeats its pattern well before.
+  return ruleKeys(after, fromKey, addDays(fromKey, 400)).filter(key => !known.has(key) && !isOccurrence(rule, key));
+}
+/** The series grows by its own rule for everyone, but only a Coach may give it more meetings that would be Required. */
+function requiredAddBlocker(user: AppUser, series: Doc<"eventSeries">, name: string, keys: string[]): string | null {
+  return user.role !== "coach" && requiredAmong(series, name, keys).length ? REQUIRED_COACH_ONLY : null;
 }
 const COACH_CHANGED_MEETING = "A Coach changed a meeting in this series. Ask a Coach to make this change.";
 /**
@@ -211,9 +226,10 @@ async function insertSeries(ctx: MutationCtx, user: AppUser, args: CreateSeriesA
   const name = rawName.trim();
   const built = await buildTemplate(ctx, user, season, name, template);
   if (isPlainMentor(user)) requireMentorMeetingFields(built.template); // the stored (mapped) template must still be Mentor-safe
+  const choice = newSeriesChoice(user, countsRequired, built.template, name);
   const seriesId = await ctx.db.insert("eventSeries", {
     seasonId: season._id, createdBy: user._id, createdAt: now, name, status: "active", origin: "created", template: built.template, ...seriesFieldsFromRule(rule), templateRevision: 1,
-    mentorInviteIds: built.mentorInviteIds, subteamMentorInviteIds: built.subteamMentorInviteIds, audienceStudentIds: built.audienceStudentIds, generatedThrough: 0, ...newSeriesChoice(user, countsRequired, built.template, name),
+    mentorInviteIds: built.mentorInviteIds, subteamMentorInviteIds: built.subteamMentorInviteIds, audienceStudentIds: built.audienceStudentIds, generatedThrough: 0, ...choice,
     ...(addToCalendar ? { calendarSyncState: "pending" as const } : {}),
   });
   const series = (await ctx.db.get(seriesId))!;
@@ -230,7 +246,7 @@ async function insertSeries(ctx: MutationCtx, user: AppUser, args: CreateSeriesA
     await queueMentorMeetingOpenDigest(ctx, { eventId: first._id }); // M4, once for the series (its first meeting)
   }
   if (addToCalendar) await ctx.scheduler.runAfter(0, internal.eventSeriesCalendar.createMaster, { seriesId });
-  await audit(ctx, user, "eventSeries", seriesId, "create", null, { name, rule, addToCalendar: addToCalendar ?? false });
+  await audit(ctx, user, "eventSeries", seriesId, "create", null, { name, rule, addToCalendar: addToCalendar ?? false, ...choice });
   return { seriesId, firstEventId: first?._id ?? null };
 }
 
@@ -442,6 +458,8 @@ export function editedMeeting(row: Doc<"events">, after: SeriesRule, name: strin
 export async function editFutureFor(ctx: MutationCtx, actor: AppUser, args: EditFutureArgs): Promise<{ seriesId: Id<"eventSeries"> }> {
   const { user, series, rule, rows } = await requireFutureSplit(ctx, actor, args.seriesId, args.fromKey);
   const { split, after, name, destination } = plannedFutureEdit(series, rule, args);
+  const blocker = requiredAddBlocker(user, series, name, futureMeetingsToAdd(rule, after, rows, args.fromKey));
+  if (blocker) throw new ConvexError(blocker);
   const now = Date.now();
   const { _id: _oldId, _creationTime: _ct, calendarMasterId: oldMasterId, calendarEtag: _etag, calendarRecurrence: _rec, calendarSyncState: _state, calendarError: _err, calendarRevision: _rev, calendarProviderUpdatedAt: _upd, untilDate: _u, count: _c, ...copy } = series;
   // The new series is generated as the editor (who just passed requireSeriesEditor), not the original creator.
@@ -683,6 +701,8 @@ export async function requireEndDateChange(ctx: QueryCtx | MutationCtx, user: Ap
   const plan = endDatePlan(series, endDate, today, await successorStart(ctx, series));
   if (plan.problem !== null) throw new ConvexError(plan.problem);
   if (series.calendarMasterId && !writeEnabled()) throw new ConvexError("Calendar updates are turned off in this copy of Venom Status, so this Team Calendar series can't be changed here.");
+  const blocker = plan.shortening || plan.unchanged ? null : requiredAddBlocker(user, series, series.name, await meetingsToAdd(ctx, series, plan.rule, endDate, now));
+  if (blocker) throw new ConvexError(blocker);
   const rows = plan.shortening ? await rowsFrom(ctx, series._id, addDays(endDate, 1)) : [];
   await requireMentorOwnsRows(ctx, user, rows);
   if (await sessionsExistOn(ctx, rows)) throw new ConvexError("Attendance has already been taken for a meeting after that date. Choose a later end date.");
@@ -751,7 +771,7 @@ export const endDateDetails = query({
       } else if (plan.problem === null && !plan.unchanged) added = await meetingsToAdd(ctx, series, plan.rule, args.endDate, now);
       const windowEnd = windowEndKey(now);
       preview = {
-        endDate: args.endDate, problem: plan.problem, lastMeetingDate: plan.lastMeetingDate ?? null, cancelCount: removed.length, cancelDates: removed.slice(0, 3), addCount: added.length,
+        endDate: args.endDate, problem: plan.problem ?? requiredAddBlocker(user, series, series.name, added), lastMeetingDate: plan.lastMeetingDate ?? null, cancelCount: removed.length, cancelDates: removed.slice(0, 3), addCount: added.length,
         shortening: plan.shortening ?? false, unchanged: plan.unchanged ?? false,
         // Some added meetings fall after the 8-week window: they appear on the schedule as their dates get closer.
         laterAddedAutomatically: added.some(key => key >= windowEnd),
@@ -844,14 +864,15 @@ export const insertAdopted = internalMutation({
     const name = args.name.trim().slice(0, MAX_NAME) || "Team meeting";
     const built = await buildTemplate(ctx, user, season, name, args.template);
     const now = Date.now();
+    const choice = newSeriesChoice(user, args.countsRequired, built.template, name);
     const seriesId = await ctx.db.insert("eventSeries", {
       seasonId: season._id, createdBy: user._id, createdAt: now, name, status: "active", origin: "adopted", template: built.template,
       startDate: args.date, weekdays: args.weekdays, intervalWeeks: args.intervalWeeks, localStartTime: args.time, durationMinutes: args.durationMinutes, untilDate: args.untilDate, count: args.count, timeZone: TEAM_TIME_ZONE,
       templateRevision: 1, mentorInviteIds: built.mentorInviteIds, subteamMentorInviteIds: built.subteamMentorInviteIds, audienceStudentIds: built.audienceStudentIds, generatedThrough: 0,
-      calendarMasterId: args.calendarMasterId, calendarEtag: args.etag, calendarRecurrence: args.recurrence, calendarSyncState: "synced", ...newSeriesChoice(user, args.countsRequired, built.template, name),
+      calendarMasterId: args.calendarMasterId, calendarEtag: args.etag, calendarRecurrence: args.recurrence, calendarSyncState: "synced", ...choice,
     });
     await ctx.db.insert("eventSeriesCalendarClaims", { calendarMasterId: args.calendarMasterId, seriesId });
-    await audit(ctx, user, "eventSeries", seriesId, "adoptGoogleSeries", null, { calendarMasterId: args.calendarMasterId });
+    await audit(ctx, user, "eventSeries", seriesId, "adoptGoogleSeries", null, { calendarMasterId: args.calendarMasterId, ...choice });
     return seriesId;
   },
 });

@@ -536,7 +536,7 @@ export type AssistantActivityItem = {
   kind: "alert"; alertId: string; alertKind: AssistantAlertKind; message: string; autoPaused: boolean; at: number;
 };
 /** Operations whose approval starts work that finishes in the background. */
-export const ASSISTANT_BACKGROUND_OPERATIONS: readonly AssistantOperationName[] = ["fundraisers.postTotals", "fees.correctCharge", "events.editStudents"];
+export const ASSISTANT_BACKGROUND_OPERATIONS: readonly AssistantOperationName[] = ["fundraisers.postTotals", "fees.correctCharge", "events.editStudents", "attendance.setRequiredChoice"];
 
 /*
  * CONNECTED APPS (Claude custom connector; owner decisions December 3, 2026).

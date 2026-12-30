@@ -197,7 +197,8 @@ export function jobNotice(job: ChoiceJob | null, { now, coach, seen }: { now: nu
     const left = job.skipped ? ` ${meetings(job.skipped)} ${job.skipped === 1 ? 'was left as it was' : 'were left as they were'}.` : ''
     return { kind: 'finished', text: `Saved for the series. ${changed}${left}` }
   }
-  if (job.state === 'running' && now - job.updatedAt <= STALLED_AFTER) return { kind: 'running', text: `Saving for the series: ${progress}.` }
-  if (!coach) return { kind: 'stopped', text: `Saving for the series stopped: ${progress}. A Coach can try again.`, retry: false }
-  return { kind: 'stopped', text: job.error ? `${job.error} (${progress}.)` : `Saving for the series stopped: ${progress}.`, retry: true }
+  if (job.state === 'running' && now - job.updatedAt <= STALLED_AFTER) return { kind: 'running', text: `Changing the series to ${word(job.required)}: ${progress}.` }
+  const stopped = `The change of the series to ${word(job.required)} stopped: ${progress}.`
+  if (!coach) return { kind: 'stopped', text: `${stopped} A Coach can try again.`, retry: false }
+  return { kind: 'stopped', text: job.error ? `${stopped} ${job.error}` : stopped, retry: true }
 }

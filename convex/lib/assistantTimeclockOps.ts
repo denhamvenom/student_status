@@ -162,6 +162,17 @@ export async function requireCountsRequiredAccess(ctx: QueryCtx, args: Args, met
   if (args.countsRequired === undefined || levelAllows((await scopesOf(ctx, meta)).attendance, "write")) return;
   throw assistantError("forbidden", "This assistant key can't choose whether a meeting counts as Required, so nothing was created.", "Leave out countsRequired, or ask the Coach who owns the key to give it See and change on Attendance in Venom Status.");
 }
+/** A change that adds meetings the series makes Required needs the same access, in the preview and again when it is made. */
+export async function requireAddRequiredAccess(ctx: QueryCtx, count: number, meta: RunMeta) {
+  if (!count || levelAllows((await scopesOf(ctx, meta)).attendance, "write")) return;
+  throw assistantError("forbidden", "This change adds meetings that count as Required, and this assistant key can't add those. Nothing was changed.", "Ask the Coach who owns the key to give it See and change on Attendance in Venom Status, or to make this change there.");
+}
+/** Starts the note of a new event or series, which the Coach sees without opening the details; empty when countsRequired was left out. */
+export function countsRequiredNote(args: Args, one: boolean) {
+  if (args.countsRequired === undefined) return "";
+  return args.countsRequired ? `${one ? "This meeting counts" : "These meetings count"} toward required attendance and the 80% goal. `
+    : `${one ? "This meeting doesn't" : "These meetings don't"} count toward required attendance or the 80% goal. `;
+}
 /** The preview's line for countsRequired; none when it was left out. */
 export const countsRequiredLines = (args: Args) => args.countsRequired === undefined ? []
   : [args.countsRequired ? "Attendance: Required. It counts toward required attendance for every student." : "Attendance: Not required. It doesn't count toward required attendance."];
@@ -299,8 +310,8 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
       return JSON.stringify([(await activeSeason(ctx))._id, series?.requiredChoices ?? null, (await scopeFacts(ctx, eventId, args.scope as RequiredScope)).map(row => [row.event._id, row.state, row.startsAt, row.choice, row.required, row.refusal])]);
     },
     run: async (ctx, actor, args, meta) => {
-      const { change, plan } = await choicePlan(ctx, actor, args, meta);
-      const { meetings, jobId } = await setRequiredChoiceFor(ctx, actor, change, plan);
+      const { change, plan } = await choicePlan(ctx, actor, args, meta), scopes = await scopesOf(ctx, meta);
+      const { meetings, jobId } = await setRequiredChoiceFor(ctx, actor, change, plan, (title, sessionId) => shownTitle(ctx, scopes, title, sessionId));
       return { meetingsChanging: meetings, finished: jobId === null };
     },
   },
@@ -311,9 +322,12 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
       if (!details) throw assistantError("not_found", "That event isn't in the current season.", "Use events.list to see this season's events.");
       const { choice, required, state, decidedBy, canChange, blocker, seriesBlocker, later, splitBefore, splitAfter, job } = details;
       const counts = (scope: typeof details.series) => scope && { meetings: scope.meetings, held: scope.held, toRequired: scope.toRequired, toNotRequired: scope.toNotRequired, cannotBeRequired: scope.cannotBeRequired, oneWay: scope.oneWay, canBeRequired: scope.requiredBlocker === null };
+      // Counts and progress of a series would tell a key about meetings it can't see.
+      let hidden = seriesBlocker !== null && !levelAllows(scopes.events, "read");
+      if (details.series) for (const meeting of await scopeFacts(ctx, eventId, "series")) if ((meeting.state === "held" || meeting.state === "upcoming") && await meetingName(ctx, scopes, meeting) === null) hidden = true;
       return {
-        eventId, name, choice, required, state, decidedBy, canChange, blocker, this: counts(details.thisMeeting), thisAndLater: counts(details.thisAndLater), series: counts(details.series), seriesBlocker, laterChoice: later?.choice ?? null, splitBefore, splitAfter,
-        job: job && { scope: job.scope, required: job.required, state: job.state, total: job.total, done: job.done, changed: job.changed, skipped: job.skipped, error: job.error },
+        eventId, name, choice, required, state, decidedBy, canChange, blocker, this: counts(details.thisMeeting), thisAndLater: hidden ? null : counts(details.thisAndLater), series: hidden ? null : counts(details.series), seriesBlocker, laterChoice: later?.choice ?? null, splitBefore, splitAfter,
+        job: hidden ? null : job && { scope: job.scope, required: job.required, state: job.state, total: job.total, done: job.done, changed: job.changed, skipped: job.skipped, error: job.error },
       };
     },
   },

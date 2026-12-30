@@ -138,13 +138,14 @@ describe('the Change dialog', () => {
 describe('the progress of a change to a series', () => {
   const now = 1_000_000 + 1_000
   it.each<[string, ChoiceJob, { now?: number; coach?: boolean; seen?: boolean }, unknown]>([
-    ['running', job(), {}, { kind: 'running', text: 'Saving for the series: 3 of 12 meetings done.' }],
-    ['not moved for two minutes', job(), { now: 1_000_000 + STALLED_AFTER + 1 }, { kind: 'stopped', text: 'Saving for the series stopped: 3 of 12 meetings done.', retry: true }],
-    ['answered while it had stopped, but it has moved since', job({ canRetry: true }), {}, { kind: 'running', text: 'Saving for the series: 3 of 12 meetings done.' }],
+    ['running', job(), {}, { kind: 'running', text: 'Changing the series to Required: 3 of 12 meetings done.' }],
+    ['not moved for two minutes', job(), { now: 1_000_000 + STALLED_AFTER + 1 }, { kind: 'stopped', text: 'The change of the series to Required stopped: 3 of 12 meetings done.', retry: true }],
+    ['answered while it had stopped, but it has moved since', job({ canRetry: true }), {}, { kind: 'running', text: 'Changing the series to Required: 3 of 12 meetings done.' }],
+    ['running, Not required', job({ required: false }), {}, { kind: 'running', text: 'Changing the series to Not required: 3 of 12 meetings done.' }],
     ['failed', job({ state: 'failed', canRetry: true, error: 'Some meetings were not changed. Choose Try again to finish the rest.' }), {},
-      { kind: 'stopped', text: 'Some meetings were not changed. Choose Try again to finish the rest. (3 of 12 meetings done.)', retry: true }],
+      { kind: 'stopped', text: 'The change of the series to Required stopped: 3 of 12 meetings done. Some meetings were not changed. Choose Try again to finish the rest.', retry: true }],
     ['failed, for a Travel Lead', job({ state: 'failed', canRetry: true, error: 'Choose Try again.' }), { coach: false },
-      { kind: 'stopped', text: 'Saving for the series stopped: 3 of 12 meetings done. A Coach can try again.', retry: false }],
+      { kind: 'stopped', text: 'The change of the series to Required stopped: 3 of 12 meetings done. A Coach can try again.', retry: false }],
     ['finished', job({ state: 'complete', done: 12, changed: 1, skipped: 2 }), {}, { kind: 'finished', text: 'Saved for the series. 1 meeting changed to Required. 2 meetings were left as they were.' }],
     ['finished long ago', job({ state: 'complete' }), { now: 1_000_000 + SHOW_FINISHED_FOR + 1 }, null],
     ['finished long ago, but watched here', job({ state: 'complete', changed: 0 }), { now: 1_000_000 + SHOW_FINISHED_FOR + 1, seen: true }, { kind: 'finished', text: 'Saved for the series. No meeting needed to change.' }],

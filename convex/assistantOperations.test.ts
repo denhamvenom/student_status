@@ -249,7 +249,7 @@ const CASES: Case[] = [
   {
     operation: "events.create", args: f => ({ name: "Synthetic Library Demo", type: "Outreach", startsAt: Date.now() + 20 * DAY, endsAt: Date.now() + 20 * DAY + 2 * 60 * 60 * 1000, location: "elsewhere", destination: "Synthetic Public Library", feeCents: 0, audience: "students", studentIds: [f.ids.ava], required: false, allowWithdrawal: true, permissionRequired: false, firstRequired: false, requestKey: "library-demo-01" }),
     summary: /^Can I create the Outreach event “Synthetic Library Demo” on .+\?$/,
-    note: ["Optional for Ava Synthetic. No fee.", "Students and Parents it is for are told. It is not added to Team Calendar."],
+    note: ["Optional signup for Ava Synthetic. No fee.", "Students and Parents it is for are told. It is not added to Team Calendar."],
     lines: ["Place: “Synthetic Public Library”", /^Ends: /, "Students may withdraw: yes", "Permission form: not required", "FIRST registration: not required", "Transportation: None"],
     effect: async f => {
       const created = await f.t.run(ctx => ctx.db.query("events").take(10));

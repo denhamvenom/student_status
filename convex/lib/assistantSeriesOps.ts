@@ -1,8 +1,8 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import {
-  cancelFutureFor, createSeriesFor, currentEndKey, editedMeeting, editFutureFor, meetingsToAdd, normalizedRule, plannedFutureEdit,
-  requireEndDateChange, requireFutureSplit, ruleFromArgs, ruleKeys, setEndDateFor, type CreateSeriesArgs, type EditFutureArgs,
+  cancelFutureFor, createSeriesFor, currentEndKey, editedMeeting, editFutureFor, futureMeetingsToAdd, meetingsToAdd, normalizedRule, plannedFutureEdit,
+  requiredAmong, requireEndDateChange, requireFutureSplit, ruleFromArgs, ruleKeys, setEndDateFor, type CreateSeriesArgs, type EditFutureArgs,
 } from "../eventSeries";
 import { ConvexError } from "convex/values";
 import { ASSISTANT_WEEKDAYS } from "../../shared/assistant-keys";
@@ -12,7 +12,7 @@ import { isOccurrence, occurrenceStart, ruleOf, todayKey } from "./seriesGenerat
 import { addDays, occurrencesBetween, type SeriesRule } from "./seriesRecurrence";
 import { requireConnected } from "./assistantEventOps";
 import type { RegistryPart } from "./assistantOperations";
-import { countsRequiredLines, requireCountsRequiredAccess } from "./assistantTimeclockOps";
+import { countsRequiredLines, countsRequiredNote, requireAddRequiredAccess, requireCountsRequiredAccess } from "./assistantTimeclockOps";
 
 /** Repeating meetings for assistants: list, create, change, cancel and change the end date. */
 
@@ -94,7 +94,7 @@ async function seriesState(ctx: QueryCtx, seriesId: Id<"eventSeries">, fromKey: 
   });
   return JSON.stringify([
     series.seasonId, endedCountsAsActive && series.status === "ended" ? "active" : series.status, series.templateRevision, series.calendarRevision ?? null, series.calendarMasterId ?? null,
-    series.name, series.startDate, series.weekdays, series.intervalWeeks, series.localStartTime, series.durationMinutes, series.untilDate ?? null, series.count ?? null,
+    series.name, series.startDate, series.weekdays, series.intervalWeeks, series.localStartTime, series.durationMinutes, series.untilDate ?? null, series.count ?? null, series.requiredChoices ?? null,
     template.destination, template.onsite ?? false, template.mandatory ?? false, template.feeCents, template.permissionRequired,
     changed.map(row => [row._id, row.cancelled ?? false, row.seriesDetached ?? false, row.startsAt, row.endsAt, row.name, row.destination]),
   ]);
@@ -157,8 +157,8 @@ async function createPreview(ctx: QueryCtx, args: Args, meta: RunMeta) {
   for (const id of fields.audienceStudentIds ?? []) studentNames.push(await studentName(ctx, id));
   const who = fields.audienceKind === "students" ? studentsOrName(studentNames)
     : fields.audienceKind === "subteams" ? `students in ${listText(fields.audienceSubteams ?? [])}` : "all students";
-  const signup = fields.mandatory ? `Required: ${who} ${studentNames.length === 1 ? "is" : "are"} signed up automatically.`
-    : `Optional: ${who} can sign up.${fields.signupMode === "approval" ? " A Coach or Travel Lead approves each signup." : ""}`;
+  const signup = fields.mandatory ? `Required signup: ${who} ${studentNames.length === 1 ? "is" : "are"} signed up automatically.`
+    : `Optional signup: ${who} can sign up.${fields.signupMode === "approval" ? " A Coach or Travel Lead approves each signup." : ""}`;
   const days = fields.rule.intervalWeeks === 1 ? `every ${daysText(rule.weekdays)}` : `${everyText(fields.rule.intervalWeeks)} on ${daysText(rule.weekdays)}`;
   const dates = ruleDates(rule, rule.anchorDate);
   const size = hasEnd(rule) ? `${plural(dates.length, "meeting")}, ${dates.length === 1 ? "on" : "through"} ${dateText(dates.at(-1)!)}.` : "It has no end date.";
@@ -167,7 +167,7 @@ async function createPreview(ctx: QueryCtx, args: Args, meta: RunMeta) {
   const typedPlace = args.location === "elsewhere" && fields.destination.trim();
   return {
     summary: `Can I create the repeating meeting ${quoted(fields.name)} ${days} at ${timeText(rule.startLocalTime)}, starting ${dateText(rule.anchorDate)}? ${size}`,
-    note: [signup, "Its students and their Parents are told once. It is not added to Team Calendar."],
+    note: [`${countsRequiredNote(args, false)}${signup}`, "Its students and their Parents are told once. It is not added to Team Calendar."],
     lines: [
       ...(studentNames.length > 1 ? [`Students: ${studentNames.join(", ")}`] : []),
       ...countsRequiredLines(args), `Type: ${fields.type}`, `Place: ${typedPlace ? quoted(typedPlace) : placeText(fields)}`, `Length: ${rule.durationMinutes} minutes`,
@@ -203,8 +203,12 @@ function requireMeetingsSettled(series: Doc<"eventSeries">, rows: Doc<"events">[
   if (series.calendarMasterId && rows.some(row => !row.cancelled && todayKey(row.startsAt) === today)) throw new ConvexError(`One of these meetings was moved to today and is on Team Calendar, so an assistant can't change it here. Choose ${next}, or ask again tomorrow.`);
 }
 
+const addedRequired = (count: number, ends = true) => count > 0 && (ends
+  ? `${plural(count, "added meeting is", "added meetings are")} Required, so ${count === 1 ? "it counts" : "they count"} toward required attendance and the 80% goal.`
+  : "Added meetings are Required, so they count toward required attendance and the 80% goal.");
+
 /** The app's checks for "this and following", what would be different, and a refusal when nothing would be. */
-async function changePlan(ctx: QueryCtx, actor: AppUser, args: Args) {
+async function changePlan(ctx: QueryCtx, actor: AppUser, args: Args, meta: RunMeta) {
   const edit = futureEdit(args);
   const { series, rule, rows } = await requireFutureSplit(ctx, actor, edit.seriesId, edit.fromKey);
   requireMeetingsSettled(series, rows, "a later meeting to start from");
@@ -225,11 +229,13 @@ async function changePlan(ctx: QueryCtx, actor: AppUser, args: Args) {
   add(daysText(after.weekdays) !== daysText(series.weekdays), "days", daysText(series.weekdays), daysText(after.weekdays), false);
   add(after.intervalWeeks !== series.intervalWeeks, "repeat", everyText(series.intervalWeeks), everyText(after.intervalWeeks), false);
   if (!differences.length) throw nothingToChange(`Nothing to change: ${quoted(series.name)} already has these details.`);
-  return { series, rule, rows, planned, differences };
+  const required = requiredAmong(series, name, futureMeetingsToAdd(rule, after, rows, edit.fromKey)).length;
+  await requireAddRequiredAccess(ctx, required, meta);
+  return { series, rule, rows, planned, differences, required };
 }
 
-async function changePreview(ctx: QueryCtx, actor: AppUser, args: Args) {
-  const { series, rule, rows, planned: { after, name, destination }, differences } = await changePlan(ctx, actor, args);
+async function changePreview(ctx: QueryCtx, actor: AppUser, args: Args, meta: RunMeta) {
+  const { series, rule, rows, planned: { after, name, destination }, differences, required } = await changePlan(ctx, actor, args, meta);
   const fromKey = String(args.fromDate);
   const ends = hasEnd(rule);
   const byKey = new Map(rows.map(row => [row.seriesOccurrenceKey!, row]));
@@ -282,6 +288,7 @@ async function changePreview(ctx: QueryCtx, actor: AppUser, args: Args) {
   return {
     summary: [question, counts, !ends && meetingDiffers && "It has no end date, so later meetings change too."].filter(Boolean).join(" "),
     note: notes(notice(told, forms && "these meetings"), [
+      addedRequired(required, ends),
       series.calendarMasterId && CALENDAR_UPDATED,
       kept && "Meetings changed on their own keep their changes.",
       fee > 0 && added > 0 && `New meetings have the ${dollars(fee)} fee.`,
@@ -327,29 +334,32 @@ async function cancelSeries(ctx: MutationCtx, actor: AppUser, args: Args) {
 
 // ---------- events.changeSeriesEnd ----------
 
-async function endPlan(ctx: QueryCtx, actor: AppUser, args: Args) {
+async function endPlan(ctx: QueryCtx, actor: AppUser, args: Args, meta: RunMeta) {
   const endDate = String(args.endDate);
   const change = await requireEndDateChange(ctx, actor, seriesIdOf(args), endDate);
   // Only an earlier end covers any meetings.
   requireMeetingsSettled(change.series, change.rows, "a later end date");
   if (change.plan.unchanged) throw nothingToChange(`Nothing to change: ${quoted(change.series.name)} already ends on ${dateText(endDate)}.`);
-  return { ...change, endDate };
+  const { series, plan, now } = change;
+  const added = plan.shortening ? [] : await meetingsToAdd(ctx, series, plan.rule, endDate, now), required = requiredAmong(series, series.name, added).length;
+  await requireAddRequiredAccess(ctx, required, meta);
+  return { ...change, endDate, added, required };
 }
 
 /**
  * The app's new end. As with cancelSeries, a series that had an end reports the number the question gave: the app's own
  * count has only the meetings already on the schedule.
  */
-async function changeSeriesEnd(ctx: MutationCtx, actor: AppUser, args: Args) {
-  const { series, plan, rows, endDate } = await endPlan(ctx, actor, args);
+async function changeSeriesEnd(ctx: MutationCtx, actor: AppUser, args: Args, meta: RunMeta) {
+  const { series, plan, rows, endDate } = await endPlan(ctx, actor, args, meta);
   const rule = ruleOf(series);
   const count = plan.shortening && hasEnd(rule) ? canceledMeetings(rule, rows, addDays(endDate, 1)).length : null;
   const result = await setEndDateFor(ctx, actor, { seriesId: seriesIdOf(args), endDate });
   return count === null ? result : { ...result, cancelled: count };
 }
 
-async function endPreview(ctx: QueryCtx, actor: AppUser, args: Args) {
-  const { series, plan, rows, now, endDate } = await endPlan(ctx, actor, args);
+async function endPreview(ctx: QueryCtx, actor: AppUser, args: Args, meta: RunMeta) {
+  const { series, plan, rows, endDate, added, required } = await endPlan(ctx, actor, args, meta);
   const current = currentEndKey(series);
   const fee = series.template.feeCents;
   const calendar = series.calendarMasterId && CALENDAR_UPDATED;
@@ -366,13 +376,12 @@ async function endPreview(ctx: QueryCtx, actor: AppUser, args: Args) {
       lines: [...meetings.map(canceledLine), ...(current === null ? [LATER_CANCELED] : [])],
     };
   }
-  const added = await meetingsToAdd(ctx, series, plan.rule, endDate, now);
   // Meetings an earlier, shorter end canceled are not brought back.
   const stayCanceled = (await rowsBetween(ctx, series._id, addDays(current!, 1))).some(row => row.cancelled && row.seriesOccurrenceKey! <= endDate);
   const signedUp = series.template.mandatory ? `Students are signed up for the added meetings${fee > 0 ? ` and charged ${dollars(fee)} for each` : ""}.` : fee > 0 ? `Students who sign up are charged ${dollars(fee)} for each meeting.` : "";
   return {
     summary: `Can I move the end of ${quoted(series.name)} from ${dateText(current!)} to ${dateText(endDate)}? ${added.length ? `${plural(added.length, "meeting is", "meetings are")} added.` : "No meetings are added."}`,
-    note: notes(added.length ? `${NO_NOTICE} about added meetings.` : `${NO_NOTICE}.`, [added.length > 0 && signedUp, calendar, stayCanceled && "Meetings canceled earlier stay canceled."]),
+    note: notes(added.length ? `${NO_NOTICE} about added meetings.` : `${NO_NOTICE}.`, [addedRequired(required), added.length > 0 && signedUp, calendar, stayCanceled && "Meetings canceled earlier stay canceled."]),
     lines: added.map(meetingText),
   };
 }
@@ -404,8 +413,8 @@ export const SERIES_OPERATIONS: RegistryPart<"events.series" | "events.createSer
   "events.changeSeries": {
     preview: changePreview,
     fingerprint: async (ctx, args) => seriesState(ctx, seriesIdOf(args), String(args.fromDate)),
-    run: async (ctx, actor, args) => {
-      await changePlan(ctx, actor, args);
+    run: async (ctx, actor, args, meta) => {
+      await changePlan(ctx, actor, args, meta);
       return await editFutureFor(ctx, actor, futureEdit(args));
     },
   },
