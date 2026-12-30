@@ -7,7 +7,7 @@ export const DEV_KEY_STORAGE = "venom-media:dev-key";
 const AUTH_STORAGE_PREFIX = "__convexAuth";
 /** @convex-dev/auth renews the sign-in while it holds a browser lock of this name (react/client.tsx, browserMutex), so asking for the lock runs our step after that renewal has written its keys. */
 const RENEWAL_LOCK = "__convexAuthRefreshToken";
-/** Changes at every sign-out, so a page the browser kept from before one knows not to show itself again. It says nothing about who. */
+/** Changes at every sign-out, which tells other windows, and pages the browser kept from before. It says nothing about who. */
 const SIGNED_OUT_MARK = "venom-media:signed-out";
 /** The server sign-out goes over the live connection. If that connection is stuck, the library's signOut never settles, so waiting has a limit. */
 export const SIGN_OUT_TIMEOUT_MS = 8000;
@@ -16,6 +16,7 @@ type KeyStorage = Pick<Storage, "length" | "key" | "removeItem">;
 
 /** The parts of the window that signing out uses. */
 export type Page = Pick<Window, "addEventListener" | "localStorage" | "sessionStorage"> & {
+  document: Pick<Document, "addEventListener" | "visibilityState">;
   location: Pick<Location, "replace">;
   history: Pick<History, "replaceState">;
   navigator: { locks?: Pick<LockManager, "request"> };
@@ -49,7 +50,7 @@ export type SignOutSteps = {
   clearKey: () => void;
   /** Removes this browser's sign-in keys. */
   clearTokens: () => void;
-  /** Loads the app again at the start page, so nothing left in memory stays and the address of the screen the person left is not shown. */
+  /** Loads the app again at the start page, so nothing left in memory stays. */
   restart: () => void;
   timeoutMs?: number;
 };
@@ -69,49 +70,38 @@ export async function signOutWithin({ signOut, clearKey, clearTokens, restart, t
   return signedOut ? "signedOut" : "forced";
 }
 
-/** Enough for the browser to have started the page load. While a question of the browser's is open, the page's clock stands still. */
-const STILL_HERE_MS = 2000;
-let signingOut = false;
-let stillHere: ReturnType<typeof setTimeout> | undefined;
-/** True from the tap on Sign out until shortly after the page load is asked for. Questions about leaving stay silent meanwhile: on a shared device they must never hold up signing out. */
-export const isSigningOut = () => signingOut;
-
-/** `signOutWithin` with those questions off. If the page is still there a moment after the load was asked for, they are back on. */
-export async function signOutUnasked({ restart, ...steps }: SignOutSteps): Promise<void> {
-  clearTimeout(stillHere);
-  signingOut = true;
-  const restartUnasked = () => {
-    signingOut = true;
-    clearTimeout(stillHere);
-    stillHere = setTimeout(() => { signingOut = false; }, STILL_HERE_MS);
-    restart();
-  };
-  await signOutWithin({ ...steps, restart: restartUnasked });
-}
-
-/** What this page has to do with signing out. Once "left", it never shows the app again. */
-let departure: "none" | "started" | "left" = "none";
+/**
+ * Where this page stands. It never goes back to "none": the app stays hidden until a new page loads.
+ * signingOut: waiting for the server. signedOut: this page's sign-out has written the mark. following: another window signed out.
+ * kept: the browser brought back a page from before a sign-out, so someone else may be signed in by now.
+ */
+type State = "none" | "signingOut" | "signedOut" | "following" | "kept";
+let state: State = "none";
 const watchers = new Set<() => void>();
 function watch(tell: () => void) {
   watchers.add(tell);
   return () => { watchers.delete(tell); };
 }
-function leave() {
-  departure = "left";
+function become(next: State) {
+  state = next;
   for (const tell of watchers) tell();
 }
-export const hasLeft = () => departure === "left";
-export const useHasLeft = () => useSyncExternalStore(watch, hasLeft);
+/** True once this page has anything to do with a sign-out. The app is hidden then, and nothing asks before leaving: on a shared device that must never hold up signing out. */
+export const isSigningOut = () => state !== "none";
+export const useIsSigningOut = () => useSyncExternalStore(watch, isSigningOut, isSigningOut);
 
 function readMark(page: Page): string | null {
   try {
     return page.localStorage.getItem(SIGNED_OUT_MARK);
   } catch {
-    return null; // Storage is blocked, so no sign-in is saved for a kept page to show.
+    return null; // Storage is blocked, so no sign-in is saved either.
   }
 }
 
-function writeMark(page: Page) {
+/** Writes the mark once for each sign-out, at the first moment the page may not get another: a second write would sign out whoever signed in since. */
+function markSignedOut(page: Page) {
+  if (state !== "signingOut") return;
+  become("signedOut");
   try {
     page.localStorage.setItem(SIGNED_OUT_MARK, String(Date.now()));
   } catch {
@@ -119,43 +109,75 @@ function writeMark(page: Page) {
   }
 }
 
+/** A renewal on its way writes its keys when it ends. This removes them right then, even if no new page ever arrives. */
+function clearAfterRenewal(page: Page) {
+  void page.navigator.locks?.request(RENEWAL_LOCK, () => { if (state !== "kept") clearAuthKeys(page.localStorage); });
+}
+
 function loadStartPage(page: Page) {
   page.history.replaceState(null, "", "/");
   page.location.replace("/");
 }
 
-/** The end of a sign-out: the app leaves the screen, so nothing that arrives late can show it again, and it loads again at the start page. */
-function loadSignedOut(page: Page) {
-  writeMark(page);
-  leave();
-  // A renewal still on its way writes its keys when it ends. Remove them right then, even if the new page never arrives.
-  void page.navigator.locks?.request(RENEWAL_LOCK, () => { clearAuthKeys(page.localStorage); });
-  loadStartPage(page);
+/**
+ * Signs out. The app is hidden from the tap, and "/" replaces the address so a reload meanwhile does not come back to it.
+ * The keys stay until the server has answered or the wait has ended: a renewal the server sign-out needs must still work.
+ */
+export async function signOutOfPage(signOut: () => Promise<unknown>, page: Page = window): Promise<void> {
+  if (state !== "none") return;
+  become("signingOut");
+  page.history.replaceState(null, "", "/");
+  await signOutWithin({
+    signOut,
+    clearKey: () => removeDevKey(page),
+    // A kept page leaves the sign-in alone, even when its wait ends late.
+    clearTokens: () => { if (state !== "kept") clearAuthKeys(page.localStorage); },
+    restart: () => {
+      if (state === "kept") return;
+      markSignedOut(page);
+      clearAfterRenewal(page);
+      loadStartPage(page);
+    },
+  });
 }
 
-/** Signs out, and forgets the tab's development key so the next person at this tab has to type it again. */
-export function signOutOfPage(signOut: () => Promise<unknown>, page: Page = window): Promise<void> {
-  departure = "started";
-  return signOutUnasked({ signOut, clearKey: () => removeDevKey(page), clearTokens: () => clearAuthKeys(page.localStorage), restart: () => loadSignedOut(page) });
-}
-
-/** Call once, before the app renders: the "beforeunload" listener here has to be added before the sign-in library adds its own. */
+/**
+ * Call once, before the app renders: the "beforeunload" listener here has to be added before the sign-in library adds its own.
+ * A page or window that wakes long after a sign-out may sign out whoever signed in since. That is accepted: it fails safe.
+ */
 export function guardSignOut(page: Page = window): void {
   const markAtLoad = readMark(page);
-  // The library asks "leave this page?" while it renews the sign-in. Stopping the event here keeps that question away from signing out.
-  page.addEventListener("beforeunload", event => { if (isSigningOut()) event.stopImmediatePropagation(); });
-  // The last moment this page can act: keys written since they were cleared, or while the server had not answered, go now.
-  page.addEventListener("pagehide", () => {
-    if (departure === "none") return;
-    writeMark(page);
+  const clearNow = () => {
     removeDevKey(page);
     clearAuthKeys(page.localStorage);
-    leave();
+  };
+  // The library asks "leave this page?" while it renews the sign-in. Stopping the event here keeps that question away from signing out.
+  page.addEventListener("beforeunload", event => { if (isSigningOut()) event.stopImmediatePropagation(); });
+  // Keys written since they were cleared, or while the server had not answered, go with the page.
+  page.addEventListener("pagehide", () => {
+    if (state === "none" || state === "kept") return;
+    markSignedOut(page);
+    clearNow();
+  });
+  // A phone may end a hidden app without "pagehide", so a sign-out still waiting cleans up as soon as it is hidden.
+  page.document.addEventListener("visibilitychange", () => {
+    if (state !== "signingOut" || page.document.visibilityState !== "hidden") return;
+    markSignedOut(page);
+    clearNow();
+    clearAfterRenewal(page);
+  });
+  // Another window signed out. A renewal here could write the keys back, so this window follows. It never writes the mark.
+  page.addEventListener("storage", event => {
+    if ((event as StorageEvent).key !== SIGNED_OUT_MARK || state !== "none") return;
+    become("following");
+    removeDevKey(page);
+    clearAfterRenewal(page);
+    loadStartPage(page);
   });
   // A page the browser kept (back/forward cache) comes back showing what it showed. The keys are left alone: someone else may have signed in since.
   page.addEventListener("pageshow", event => {
-    if (!(event as PageTransitionEvent).persisted || (departure === "none" && readMark(page) === markAtLoad)) return;
-    leave();
+    if (!(event as PageTransitionEvent).persisted || (state === "none" && readMark(page) === markAtLoad)) return;
+    become("kept");
     loadStartPage(page);
   });
 }
