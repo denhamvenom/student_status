@@ -38,7 +38,7 @@ describe.each([["New post", newPost], ["the graphic editor", graphicEditor]])("s
     router.getBlocker("leave", guard.blocks);
     router.initialize();
     const at = () => router.state.location.pathname + router.state.location.search;
-    const steps = { clearKey: vi.fn(), clearTokens: vi.fn(), goHome: () => router.navigate("/", { replace: true }) };
+    const steps = { clearKey: vi.fn(), clearTokens: vi.fn() };
     return { guard, router, at, steps };
   }
 
@@ -48,16 +48,24 @@ describe.each([["New post", newPost], ["the graphic editor", graphicEditor]])("s
     expect([at(), guard.holdsPage()]).toEqual([guard.address, true]);
   });
 
-  it("ends at the start page without a question, and asks again afterwards", async () => {
+  it("lets the person leave without a question from the tap on", async () => {
     const { guard, router, at, steps } = open();
-    const restart = vi.fn();
-    const done = signOutUnasked({ ...steps, signOut: async () => null, restart });
-    expect(guard.holdsPage()).toBe(false); // from the tap on
-    await done;
+    void signOutUnasked({ ...steps, signOut: never, restart: vi.fn() });
+    expect(guard.holdsPage()).toBe(false);
+    await router.navigate("/mine");
     await settled();
-    expect([at(), restart.mock.calls.length]).toEqual(["/", 0]);
-    expect(guard.holdsPage()).toBe(true);
+    expect(at()).toBe("/mine");
+    await vi.runAllTimersAsync();
     router.dispose();
+  });
+
+  it("loads the app again without the browser’s question when the server sign-out finishes", async () => {
+    const { guard, steps } = open();
+    const heldAtRestart: boolean[] = [];
+    await signOutUnasked({ ...steps, signOut: async () => null, restart: () => { heldAtRestart.push(guard.holdsPage()); } });
+    expect(heldAtRestart).toEqual([false]);
+    await vi.runAllTimersAsync();
+    expect(guard.holdsPage()).toBe(true);
   });
 
   it("loads the app again without the browser’s question when the server never answers", async () => {
@@ -95,7 +103,7 @@ it("starts each forced reload silent when a second tap outlasts the first one's 
   vi.useFakeTimers();
   try {
     const silentAtRestart: boolean[] = [];
-    const forced = { signOut: never, clearKey: vi.fn(), clearTokens: vi.fn(), goHome: vi.fn(), restart: () => { silentAtRestart.push(isSigningOut()); } };
+    const forced = { signOut: never, clearKey: vi.fn(), clearTokens: vi.fn(), restart: () => { silentAtRestart.push(isSigningOut()); } };
     void signOutUnasked(forced);
     await vi.advanceTimersByTimeAsync(3000);
     void signOutUnasked(forced); // while the first is still waiting, so it cannot stop the first one's two seconds
