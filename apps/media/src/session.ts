@@ -127,8 +127,14 @@ function storedRefresh(page: Page): string {
 function markSignedOut(page: Page) {
   if (state !== "signingOut") return;
   become("signedOut");
+  writeMark(page);
+}
+
+/** Also notes in the flag, if it is still there, that the next load need not write the mark again. Without Web Locks that load is the first to remove the flag. */
+function writeMark(page: Page) {
   try {
     page.localStorage.setItem(SIGNED_OUT_MARK, String(Date.now()));
+    if (page.localStorage.getItem(SIGNING_OUT_FLAG) !== null) page.localStorage.setItem(SIGNING_OUT_FLAG, "marked");
   } catch {
     // Storage is blocked; see readItem.
   }
@@ -184,18 +190,21 @@ export async function signOutOfPage(signOut: () => Promise<unknown>, page: Page 
  * A page or window that wakes long after a sign-out may sign out whoever signed in since. That is accepted: it fails safe.
  */
 export function guardSignOut(page: Page = window): void {
-  const markAtLoad = readItem(page, SIGNED_OUT_MARK);
   const clearNow = () => {
     removeDevKey(page);
     clearAuthKeys(page.localStorage);
   };
   let clearIfReplaced = () => {};
   // A sign-out was never finished: the app ended without warning. This runs before the sign-in library reads its keys.
-  if (readItem(page, SIGNING_OUT_FLAG) !== null) {
+  const unfinished = readItem(page, SIGNING_OUT_FLAG);
+  if (unfinished !== null) {
     clearNow();
     setSigningOutFlag(page, false);
+    if (unfinished !== "marked") writeMark(page); // the other windows have not heard of it
     clearAfterRenewal(page); // another window may still be renewing
   }
+  // Read after the write above, so this page does not take its own mark for another window's.
+  const markAtLoad = readItem(page, SIGNED_OUT_MARK);
   // The library asks "leave this page?" while it renews the sign-in. Stopping the event here keeps that question away from signing out.
   page.addEventListener("beforeunload", event => { if (isSigningOut()) event.stopImmediatePropagation(); });
   // Keys written since they were cleared, or while the server had not answered, go with the page.

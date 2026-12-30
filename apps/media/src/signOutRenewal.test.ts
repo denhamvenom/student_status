@@ -490,6 +490,46 @@ describe.each(locking)("an app that ends during a sign-out without warning, %s",
     expect([next.devKey(), next.loads, next.session.isSigningOut()]).toEqual([null, [], false]);
     expect(shared.data.has(FLAG)).toBe(false);
   });
+
+  it("tells a second window that never heard of the sign-out, so its renewal cannot write over the next person", async () => {
+    const shared = browser({ webLocks });
+    const first = await shared.open();
+    const second = await shared.open();
+    const renewalEnds = second.startRenewal();
+    first.tapSignOut();
+    first.kill(); // crashes during the wait, before anything wrote the mark
+    const next = await shared.open();
+    await flush();
+    if (second.loads.length > 0) second.close(); // a window that asked for a new page is gone once it arrives, its renewal with it
+    next.close(); // off to Google
+    shared.signIn("B");
+    await renewalEnds();
+    expect([shared.data.get(JWT), shared.data.get(REFRESH)]).toEqual(["B", "B"]);
+    expect([second.loads, next.loads]).toEqual([["/"], []]);
+    expect(shared.markWrites()).toBe(1);
+  });
+
+  it.each([["one after the other", false], ["both finding the flag", true]])("does not keep two windows opened at once reloading each other, %s", async (_case, bothFindFlag) => {
+    const shared = browser({ webLocks });
+    const app = await shared.open();
+    app.tapSignOut();
+    app.kill();
+    const one = await shared.open();
+    if (bothFindFlag) shared.data.set(FLAG, "1"); // the second read it before the first removed it
+    await flush(); // a later time, so its mark differs from the first one's
+    const two = await shared.open();
+    await flush();
+    expect([one.loads, two.loads]).toEqual([bothFindFlag ? ["/"] : [], []]);
+    expect(shared.authKeys()).toEqual([]);
+    // Each new page finds no flag, so it writes no mark and moves nobody.
+    const writes = shared.markWrites();
+    one.close();
+    two.close();
+    const again = [await shared.open(), await shared.open()];
+    await flush();
+    expect(again.map(window => [window.loads, window.session.isSigningOut()])).toEqual([[[], false], [[], false]]);
+    expect(shared.markWrites()).toBe(writes);
+  });
 });
 
 describe.each(locking)("the next person after a sign-out, %s", (_locking, webLocks) => {
@@ -502,6 +542,7 @@ describe.each(locking)("the next person after a sign-out, %s", (_locking, webLoc
     await shared.open();
     await flush();
     expect([shared.data.get(JWT), shared.data.get(REFRESH)]).toEqual(["second person", "second person"]);
+    expect(shared.markWrites()).toBe(1);
   }
 
   it.each(endings)("stays signed in across reloads when %s", async (_ending, finish) => {
