@@ -22,8 +22,10 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-const NOT_ADDED = "This photo couldn’t be added. Choose it again. If it keeps happening, contact a Coach.";
-const WRONG_SIZE = "This photo is too small, or too long and narrow, to use in a post. Choose another one.";
+const NOT_ADDED = "This photo couldn’t be added. Try again. If it keeps happening, contact a Coach.";
+/** For bytes that would be refused again, where the tile offers only Remove. */
+const REFUSED = "This photo couldn’t be added. Remove it, then add it again. If it keeps happening, contact a Coach.";
+const WRONG_SIZE = "This photo is too small, or too long and narrow, to use in a post. Remove it, then add another one.";
 const OFF = "Phone uploads aren’t turned on for you. Ask a Coach.";
 const NO_ACCESS = "You do not have access to this. Ask a Coach.";
 const HOURLY = "You’ve reached your hourly limit for saving pictures. Try again in an hour, or ask a Coach to raise it.";
@@ -106,6 +108,9 @@ describe("uploadPhoto", () => {
     const { assetId } = await upload(f, "editor", undefined, { name: long });
     expect((await f.row(assetId))!.name).toBe(long.slice(0, 120));
     expect(passedOn).toEqual([long.slice(0, 1000)]);
+    // A plain slice, which costs nothing for a huge name: 1,000 code units are 500 of these, not 1,000.
+    await upload(f, "editor", undefined, { name: `${"😀".repeat(600)}/a.jpg` });
+    expect(passedOn[1]).toBe("😀".repeat(500));
   });
 
   const app = (marker: number, text: string) => canvasJpeg(3000, 4000, jpegSegment(marker, ascii(text)));
@@ -114,9 +119,9 @@ describe("uploadPhoto", () => {
     ["APP13 (Photoshop, IPTC)", app(0xed, "Photoshop 3.0\0"), "metadata_found", NOT_ADDED],
     ["a comment", app(0xfe, "synthetic"), "metadata_found", NOT_ADDED],
     ["something after the end", concat(canvasJpeg(3000, 4000), ascii("extra")), "metadata_found", NOT_ADDED],
-    ["a PNG", png(3000, 4000), "bad_header", NOT_ADDED],
-    ["a broken header", canvasJpeg(3000, 4000).slice(1), "bad_header", NOT_ADDED],
-    ["a photo cut short", canvasJpeg(3000, 4000).slice(0, -2), "bad_header", NOT_ADDED],
+    ["a PNG", png(3000, 4000), "bad_header", REFUSED],
+    ["a broken header", canvasJpeg(3000, 4000).slice(1), "bad_header", REFUSED],
+    ["a photo cut short", canvasJpeg(3000, 4000).slice(0, -2), "bad_header", REFUSED],
     ["a side of 4097", canvasJpeg(3000, 4097), "bad_dimensions", WRONG_SIZE],
     ["a width of 4097", canvasJpeg(4097, 3000), "bad_dimensions", WRONG_SIZE],
     ["a short side of 319", canvasJpeg(4000, 319), "bad_dimensions", WRONG_SIZE],

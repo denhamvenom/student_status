@@ -24,8 +24,8 @@ function DriveLine({ updatedAt }: { updatedAt: number | undefined }) {
 
 type Check = { status: "idle" } | { status: "asking" } | { status: "refused"; message: string; updatedAt: number | undefined };
 
-/** The line about the Drive folder, the way to it, and for an Admin the way to read it again now. */
-function TopLine({ status, admin }: { status: LibraryStatus | undefined; admin: boolean }) {
+/** The line about the Drive folder, the way to it, and for an Admin the way to read it again now. What is already chosen goes along with photos from the phone. */
+function TopLine({ status, admin, chosen }: { status: LibraryStatus | undefined; admin: boolean; chosen: DriveChoice[] }) {
   const refresh = useMutation(api.media.library.refreshIndex);
   const navigate = useNavigate();
   const [check, setCheck] = useState<Check>({ status: "idle" });
@@ -51,7 +51,7 @@ function TopLine({ status, admin }: { status: LibraryStatus | undefined; admin: 
         <div className="row">
           {offered ? <button type="button" className="btn" aria-disabled={busy} aria-describedby={busy ? "lib-busy" : undefined} onClick={() => { void checkNow(); }}>{copy.checkNow}</button> : null}
           <a className="btn" href={DRIVE_URL} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden="true" strokeWidth={1.75} />{copy.openDrive}<span className="sr">{copy.newTab}</span></a>
-          <AddFromPhone multiple onFiles={files => openComposeFromPhone(navigate, files)} />
+          <AddFromPhone multiple onFiles={files => openComposeFromPhone(navigate, files, chosen)} />
         </div>
       </div>
       {offered ? <p id="lib-busy" className="lib-reason" role="status">{busy ? copy.updating : ""}</p> : null}
@@ -79,7 +79,7 @@ function LibraryScreen() {
 
   return (
     <div ref={screen} tabIndex={-1} className="lib-screen">
-      <TopLine status={status} admin={admin} />
+      <TopLine status={status} admin={admin} chosen={chosen} />
       <LibraryBrowser admin={admin} accept="both" max={MAX_POST_ITEMS} chosen={chosen} onChange={setChosen} />
       <p className="sr" role="status">{count}</p>
       {chosen.length > 0 ? (

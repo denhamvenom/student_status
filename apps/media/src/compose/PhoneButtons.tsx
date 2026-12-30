@@ -19,25 +19,27 @@ export function takeChosen(input: Pick<HTMLInputElement, "files" | "value">): Fi
 type PickProps = {
   accept: string; multiple: boolean; onFiles: (files: File[]) => void; children: ReactNode;
   className?: string; label?: string; hidden?: boolean; ref?: Ref<HTMLButtonElement>;
+  /** Asked at the press, before the picker opens. */
+  mayOpen?: () => boolean;
 };
 
-export function PickButton({ accept, multiple, onFiles, children, className = "btn", label, hidden = false, ref }: PickProps) {
+export function PickButton({ accept, multiple, onFiles, children, className = "btn", label, hidden = false, mayOpen, ref }: PickProps) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
-      <button ref={ref} type="button" className={hidden ? `${className} np-unseen` : className} aria-label={label} onClick={() => input.current?.click()}>{children}</button>
+      <button ref={ref} type="button" className={hidden ? `${className} np-unseen` : className} aria-label={label} onClick={() => { if (mayOpen?.() !== false) input.current?.click(); }}>{children}</button>
       <input ref={input} type="file" accept={accept} multiple={multiple} hidden onChange={event => { const chosen = takeChosen(event.currentTarget); if (chosen.length > 0) onFiles(chosen); }} />
     </>
   );
 }
 
 /** "Add from phone", for those the team lets upload. While that is not known its place is kept, so nothing moves when it appears. */
-export function AddFromPhone({ accept = PHONE_TYPES, multiple, onFiles }: { accept?: string; multiple: boolean; onFiles: (files: File[]) => void }) {
+export function AddFromPhone({ accept = PHONE_TYPES, multiple, replace = false, onFiles }: { accept?: string; multiple: boolean; replace?: boolean; onFiles: (files: File[]) => void }) {
   const answer = useQuery(api.media.uploads.allowed, {});
   if (answer && !answer.allowed) return null;
   return (
     <PickButton accept={accept} multiple={multiple} onFiles={onFiles} hidden={!answer}>
-      <Smartphone aria-hidden="true" strokeWidth={1.75} />{copy.phone.add}
+      <Smartphone aria-hidden="true" strokeWidth={1.75} />{replace ? copy.phone.replace : copy.phone.add}
     </PickButton>
   );
 }

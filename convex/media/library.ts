@@ -11,7 +11,7 @@ import {
   phonePhotoError, phonePhotoFits, pictureAllowance, pictureError, pictureLimitError, pictureLimitProblem, sourceKind, type ImageTarget, type LibraryErrorData, type PictureRejection,
 } from "../lib/mediaLibrary";
 import { CANVAS_JPEG_MAX_BYTES, checkCanvasJpeg, IMAGE_SOURCE_MAX_BYTES } from "../lib/mediaSpec";
-import { CHECK_STALE_MS, cleanAssetName, cutText, DAY_MS, HOUR_MS, isVideoType, MAX_SENT_NAME_LENGTH, MAX_VIDEO_BYTES } from "../lib/mediaUpload";
+import { CHECK_STALE_MS, cleanAssetName, DAY_MS, HOUR_MS, isVideoType, MAX_SENT_NAME_LENGTH, MAX_VIDEO_BYTES } from "../lib/mediaUpload";
 import { mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaMimeTypeValidator, mediaVariantTargetValidator, type MediaVariantTarget } from "../lib/mediaValidators";
 import { MAX_LAYERS } from "../lib/graphicLayers";
 import { usableParentName } from "../lib/parentDisplayName";
@@ -183,7 +183,8 @@ export const uploadPhoto = action({
   handler: async (ctx, args): Promise<{ assetId: Id<"mediaAssets">; width: number; height: number }> => {
     try {
       const bytes = args.image.byteLength;
-      const name = cutText(args.name, MAX_SENT_NAME_LENGTH);
+      // A plain slice: this runs before the caller is known to be allowed, so a huge name must cost nothing.
+      const name = args.name.slice(0, MAX_SENT_NAME_LENGTH);
       const userId: Id<"appUsers"> = await ctx.runMutation(internal.media.library.photoGate, { bytes });
       const { picture, result: assetId } = await keepPicture<Id<"mediaAssets">>(ctx, args.image, PHONE_PHOTO, {
         refused: code => ctx.runMutation(internal.media.library.auditRejectedPhoto, { userId, code, bytes }),

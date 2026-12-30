@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate, type Location, type NavigateFunction } from "react-router";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { onStopAll } from "../upload/liveUploads";
 
 // What another screen hands to New post. It travels on the history entry, never in the address, and this module is the only place
 // that writes or reads it. The address says which post: `/compose`, `/compose?post=<id>` or `/compose?tpl=<id>`.
@@ -16,11 +17,13 @@ export type ComposeIncoming = {
 // A File can't be relied on to go on a history entry, so the entry carries only a name for them. After a reload nothing is under that name.
 const handed = new Map<string, File[]>();
 let handovers = 0;
+onStopAll(() => handed.clear()); // files chosen by someone who has left are not for the next person
 
-export function openComposeFromPhone(navigate: NavigateFunction, files: File[]): void {
+/** `driveFiles`: what was already chosen in the library, which goes into the post ahead of the phone's. */
+export function openComposeFromPhone(navigate: NavigateFunction, files: File[], driveFiles: NonNullable<ComposeIncoming["driveFiles"]> = []): void {
   const key = `phone-${Date.now()}-${++handovers}`;
   handed.set(key, files);
-  openCompose(navigate, { phone: key });
+  openCompose(navigate, driveFiles.length > 0 ? { driveFiles, phone: key } : { phone: key });
 }
 
 /** The files that wait under this name, given once. */

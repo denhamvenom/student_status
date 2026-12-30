@@ -1,9 +1,9 @@
 import { ConvexError } from "convex/values";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { isSourceType, libraryError, sourceKind } from "../../../../convex/lib/mediaLibrary";
+import { isSourceType, sourceKind } from "../../../../convex/lib/mediaLibrary";
 import { MAX_POST_ITEMS } from "../../../../convex/lib/mediaPost";
 import { IMAGE_SOURCE_MAX_BYTES } from "../../../../convex/lib/mediaSpec";
-import { cleanAssetName, cutText, MAX_SENT_NAME_LENGTH, MAX_VIDEO_BYTES, uploadMessage } from "../../../../convex/lib/mediaUpload";
+import { cleanAssetName, MAX_SENT_NAME_LENGTH, MAX_VIDEO_BYTES, uploadMessage } from "../../../../convex/lib/mediaUpload";
 import { compose as copy } from "../compose/copy";
 import { canRetry, graphicsCode } from "../compose/retrying";
 import { pictureWords } from "../compose/server";
@@ -43,6 +43,8 @@ export type UnfinishedUpload = {
   sessionId: string; assetId: Id<"mediaAssets">; name: string; bytes: number; sentParts: number; totalParts: number; expiresAt: number;
   /** False where this device can't tell the video again, or the server is already putting it together. Only `discard` is left then. */
   canResume: boolean;
+  /** The server has every part and is putting the video together. Nothing is to be done but wait. */
+  completing: boolean;
 };
 
 /** `list` says whether `unfinished` is what the server said: before the first answer it is "unread", and "failed" when the last question got none. */
@@ -71,6 +73,8 @@ export type PhoneUploadsParts = {
   openUploads(): Promise<readonly OpenUpload[]>;
   /** `api.media.library.myAssets`, asked anew each time: the newest first. */
   myAssets(args: { paginationOpts: { numItems: number; cursor: null } }): Promise<{ page: readonly OwnAsset[] }>;
+  /** `api.media.library.asset`: what has become of a video. Null when there is none. */
+  asset(assetId: Id<"mediaAssets">): Promise<{ state: "uploading" | "checking" | "snapshotting" | "ready" | "failed" } | null>;
   /** Default: the page's localStorage. */
   storage?: HashStorage | null;
   now?: () => number;
@@ -141,8 +145,8 @@ function writeHashes(storage: HashStorage | null, hashes: Record<string, string>
 }
 
 /** The file's own trouble, seen before anything is opened or sent. */
-function fileProblem(file: File): PhoneUploadProblem | null {
-  if (!isSourceType(file.type)) return { code: "type_not_allowed", message: libraryError("type_not_allowed").data.message };
+export function fileProblem(file: File): PhoneUploadProblem | null {
+  if (!isSourceType(file.type)) return { code: "type_not_allowed", message: copy.phone.wrongKind };
   const video = sourceKind(file.type) === "video";
   if (file.size === 0) return video ? { code: "bad_header", message: uploadMessage("bad_header") } : { code: "unreadable", message: copy.picture.unreadable };
   if (video) return file.size > MAX_VIDEO_BYTES ? { code: "too_large", message: uploadMessage("too_large") } : null;
@@ -150,6 +154,14 @@ function fileProblem(file: File): PhoneUploadProblem | null {
 }
 
 const failed = ({ code, message }: PhoneUploadProblem, retry = !HOPELESS.has(code)): PhoneUploadState => ({ status: "failed", code, message, canRetry: retry });
+
+/** A file's name as the screens show it, which is as the server saves it. The file keeps its own. */
+const shownName = (name: string, unnamed: "Video" | "Photo") => cleanAssetName(name.slice(0, MAX_SENT_NAME_LENGTH), unnamed);
+
+/** An MP4 or a MOV starts with a `ftyp` box. A file that only has a video's name is not sent anywhere. */
+async function startsLikeVideo(file: File): Promise<boolean> {
+  return String.fromCharCode(...new Uint8Array(await file.slice(4, 8).arrayBuffer())) === "ftyp";
+}
 
 /** Why a photo was not added: the engine's words, or the server's, or that it could not be saved. */
 function photoFailure(error: unknown): PhoneUploadState {
@@ -161,6 +173,19 @@ function photoFailure(error: unknown): PhoneUploadState {
 }
 
 export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
+  /** An upload being ended is not listed again, even by an answer asked for before; if the server would not end it, it can be. */
+  const videos: UploadApi = {
+    ...parts.videos,
+    abort: async args => {
+      gone.add(args.sessionId);
+      try {
+        return await parts.videos.abort(args);
+      } catch (error) {
+        if (!ENDED.has(readUploadError(error).code)) { gone.delete(args.sessionId); publish(); }
+        throw error;
+      }
+    },
+  };
   const storage = parts.storage === undefined ? pageStorage() : parts.storage;
   const now = parts.now ?? Date.now;
   const listeners = new Set<() => void>();
@@ -192,7 +217,7 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
         .filter(row => !gone.has(row.sessionId) && !items.some(item => item.saved?.sessionId === row.sessionId && item.state.status !== "failed"))
         .map(row => ({
           sessionId: row.sessionId, assetId: row.assetId as Id<"mediaAssets">, name: row.name, bytes: row.bytes, sentParts: row.savedParts.length, totalParts: row.partCount, expiresAt: row.expiresAt,
-          canResume: row.state === "uploading" && hashes[row.sessionId] !== undefined,
+          canResume: row.state === "uploading" && hashes[row.sessionId] !== undefined, completing: row.state === "completing",
         })),
     };
     for (const listener of listeners) listener();
@@ -244,7 +269,7 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
       if (!current()) return;
       set(item, { status: "sending", parts: null });
       const image = picture.bytes.slice().buffer;
-      const sending: Sent = { name: cleanAssetName(cutText(file.name, MAX_SENT_NAME_LENGTH), "Photo"), bytes: image.byteLength, width: picture.width, height: picture.height };
+      const sending: Sent = { name: shownName(file.name, "Photo"), bytes: image.byteLength, width: picture.width, height: picture.height };
       try {
         const { assetId } = await parts.uploadPhoto({ name: file.name, uploadedVia: item.uploadedVia, image });
         if (current()) added(item, assetId);
@@ -262,7 +287,22 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
     const current = () => item.run === controller;
     const resume = item.saved ?? undefined;
     set(item, resume ? { status: "sending", parts: { sent: 0, total: resume.partCount } } : { status: "preparing" });
-    const result = await uploadVideo(file, parts.videos, {
+    let video: boolean;
+    try {
+      video = await startsLikeVideo(file);
+    } catch {
+      if (current()) set(item, failed({ code: "unknown", message: words.failed }, true)); // the phone did not give the file
+      return;
+    }
+    if (current() && !video) {
+      item.run = null;
+      set(item, failed({ code: "bad_header", message: uploadMessage("bad_header") }, false));
+      return;
+    }
+    // Stopped while the file was read. An upload the server already holds still goes through `uploadVideo`, which ends it.
+    if (!current() && !resume) return;
+    let finishing = false;
+    const result = await uploadVideo(file, videos, {
       ...parts.video,
       uploadedVia: item.uploadedVia,
       resume,
@@ -276,20 +316,48 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
       onState: state => {
         if (!current()) return;
         if (state.status === "sending") set(item, { status: "sending", parts: { sent: state.sentParts, total: state.totalParts } });
-        else if (state.status === "finishing") set(item, { status: "finishing" });
+        else if (state.status === "finishing") { finishing = true; set(item, { status: "finishing" }); }
       },
     });
     if (!current()) return;
     item.run = null; // over: from here, stopping or removing it is for the store to tell the server
+    const { saved } = item;
     if (result.ok) {
-      if (item.saved) { gone.add(item.saved.sessionId); forget(item.saved.sessionId); }
-      item.saved = null;
-      added(item, result.assetId as Id<"mediaAssets">); // `uploadVideo` is typed for any server; ours gives an asset id
+      finished(item, result.assetId as Id<"mediaAssets">); // `uploadVideo` is typed for any server; ours gives an asset id
+    } else if (saved && (finishing || result.code === "session_closed")) {
+      await settle(item, saved, result);
     } else {
       if (item.saved && !result.saved) forget(item.saved.sessionId);
       item.saved = result.saved;
       set(item, failed(result));
     }
+  }
+
+  /** The server has the video. */
+  function finished(item: Item, assetId: Id<"mediaAssets">): void {
+    if (item.saved) { gone.add(item.saved.sessionId); forget(item.saved.sessionId); }
+    item.saved = null;
+    added(item, assetId);
+  }
+
+  /**
+   * The answer to the last step was lost, or the upload had already ended: the library says what became of the video. A video the server finished is
+   * added. One it may still be working on keeps what is saved. One it has not got is forgotten, so trying again starts over with the file.
+   */
+  async function settle(item: Item, saved: SavedUpload, problem: PhoneUploadProblem): Promise<void> {
+    const assetId = saved.assetId as Id<"mediaAssets">;
+    set(item, { status: "finishing" });
+    let state: string | null | undefined; // undefined: the library could not be asked
+    try {
+      state = (await parts.asset(assetId))?.state ?? null;
+    } catch {
+      state = undefined;
+    }
+    if (item.saved !== saved) return; // signed out meanwhile
+    if (state === "checking" || state === "ready") { finished(item, assetId); return; }
+    if (state === null || state === "failed") { forget(saved.sessionId); item.saved = null; }
+    // The tile offers Try again, so an upload that "already ended" is not said here.
+    set(item, failed(problem.code === "session_closed" ? { code: "session_closed", message: words.failed } : problem, true));
   }
 
   /** Starts the first waiting upload, when none is under way. */
@@ -312,8 +380,9 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
     item.run = null;
     item.saved = null;
     if (run) run.abort(); // `uploadVideo` then stops its own session
-    else if (saved) void parts.videos.abort({ sessionId: saved.sessionId }).catch(() => undefined); // best effort: the server ends what is left open
-    if (saved) forget(saved.sessionId);
+    else if (saved) void videos.abort({ sessionId: saved.sessionId }).catch(() => undefined); // best effort: the server ends what is left open
+    // Gone from the list at once: a transfer that has not noticed the stop yet has not told the server.
+    if (saved) { gone.add(saved.sessionId); forget(saved.sessionId); }
   }
 
   onStopAll(forgetHashes => {
@@ -343,7 +412,7 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
       items = [...items, ...taken.map((file): Item => {
         const problem = fileProblem(file);
         return {
-          id: `phone-${++lastId}`, name: file.name, kind: file.type.startsWith("video/") ? "video" : "photo", uploadedVia,
+          id: `phone-${++lastId}`, name: shownName(file.name, file.type.startsWith("video/") ? "Video" : "Photo"), kind: file.type.startsWith("video/") ? "video" : "photo", uploadedVia,
           file: problem ? null : file, saved: null, sent: null, run: null, state: problem ? failed(problem, false) : { status: "waiting" },
         };
       })];
@@ -396,15 +465,16 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
     async resume(sessionId, file) {
       const born = generation;
       const row = listed.find(entry => entry.sessionId === sessionId);
-      if (!row || gone.has(sessionId)) return { code: "session_not_found", message: uploadMessage("session_not_found") };
+      // There is no Try again where these are read, so they say to add the video again.
+      if (!row || gone.has(sessionId)) return { code: "session_not_found", message: copy.phone.notFound };
       if (row.expiresAt <= now()) {
         forget(sessionId);
         publish();
-        return { code: "upload_expired", message: uploadMessage("upload_expired") };
+        return { code: "upload_expired", message: copy.phone.expired };
       }
       if (row.state !== "uploading") return { code: "session_closed", message: uploadMessage("session_closed") };
       const hash = readHashes(storage)[sessionId];
-      const same = hash !== undefined && cleanAssetName(file.name) === row.name && file.size === row.bytes && hash === await firstPartHash(file, row.partSize);
+      const same = hash !== undefined && shownName(file.name, "Video") === row.name && file.size === row.bytes && hash === await firstPartHash(file, row.partSize);
       if (born !== generation || gone.has(sessionId)) return null;
       if (!same) return { code: "wrong_file", message: words.wrongFile };
       const held = items.find(item => item.saved?.sessionId === sessionId);
@@ -414,7 +484,7 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
         return null;
       }
       items = [...items, {
-        id: `phone-${++lastId}`, name: file.name, kind: "video", uploadedVia: "picker", file, sent: null, run: null, state: { status: "waiting" },
+        id: `phone-${++lastId}`, name: row.name, kind: "video", uploadedVia: "picker", file, sent: null, run: null, state: { status: "waiting" },
         saved: { sessionId, assetId: row.assetId, partSize: row.partSize, partCount: row.partCount, name: file.name, size: file.size, firstPartHash: hash },
       }];
       publish();

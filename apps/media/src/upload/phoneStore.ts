@@ -28,6 +28,7 @@ export function phoneStore(convex: ConvexReactClient, page: Pick<Window, "addEve
     preparePhonePhoto: async (photo, signal) => (await import("../graphics")).preparePhonePhoto(photo, signal),
     openUploads: () => convex.query(uploads.mine, {}),
     myAssets: args => convex.query(library.myAssets, args),
+    asset: assetId => convex.query(library.asset, { assetId }),
   });
   page.addEventListener("beforeunload", event => {
     if (store.getSnapshot().uploads.some(upload => UNDER_WAY.has(upload.state.status))) event.preventDefault();

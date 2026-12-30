@@ -7,7 +7,7 @@ import { audit } from "../lib/access";
 import { canPhoneUpload, requireMediaRole, type PhoneUploadSetting } from "../lib/mediaAccess";
 import {
   checkStart, DAILY_BYTES, DAY_MS, HOUR_MS, isPlausibleEtag, listedPartsMatch, MAX_OPEN_SESSIONS, MAX_PARTS_PER_CALL, MAX_SWEEP_FAILURES, PART_SIZE, partLength,
-  CHECK_STALE_MS, SESSION_MS, START_LIMIT_PER_HOUR, SWEEP_BATCH, sweepBackoffMs, uploadError,
+  CHECK_STALE_MS, MAX_SENT_NAME_LENGTH, SESSION_MS, START_LIMIT_PER_HOUR, SWEEP_BATCH, sweepBackoffMs, uploadError,
 } from "../lib/mediaUpload";
 import { mediaAssetErrorCodeValidator, type MediaAssetErrorCode } from "../lib/mediaValidators";
 import { mapR2Failure, newR2Key, PART_URL_SECONDS, type R2Client, type R2Part } from "../lib/r2";
@@ -97,7 +97,8 @@ export const start = action({
   returns: v.object({ sessionId: v.id("uploadSessions"), assetId: v.id("mediaAssets"), partSize: v.number(), partCount: v.number(), expiresAt: v.number() }),
   handler: async (ctx, args): Promise<StartResult> => {
     // Access, the declared file, the open-session limit and the start limit are all decided before R2 is touched.
-    const check: StartGate = await ctx.runMutation(internal.media.uploads.startGate, { name: args.name, mimeType: args.mimeType, bytes: args.bytes });
+    // Cut first, so a huge name costs nothing to carry or to clean.
+    const check: StartGate = await ctx.runMutation(internal.media.uploads.startGate, { name: args.name.slice(0, MAX_SENT_NAME_LENGTH), mimeType: args.mimeType, bytes: args.bytes });
     const r2 = r2OrRefuse();
     const r2Key = newR2Key();
     const r2UploadId = await viaR2(() => r2.createMultipartUpload(r2Key, check.mimeType));
@@ -192,7 +193,7 @@ export const abort = action({
   args: { sessionId: v.id("uploadSessions") },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
-    const session: OwnSession = await ctx.runQuery(internal.media.uploads.ownSession, { sessionId: args.sessionId, now: Date.now() });
+    const session: OwnSession = await ctx.runQuery(internal.media.uploads.ownSession, { sessionId: args.sessionId, now: Date.now(), ending: true });
     const r2 = r2OrRefuse();
     // Claim the session first, the way `complete` does: from here a `complete` is refused, so the object this deletes cannot be one it just finished.
     await ctx.runMutation(internal.media.uploads.claimAbort, { sessionId: args.sessionId });
@@ -291,11 +292,12 @@ const sessionForAction = v.object({
 });
 /** The caller's own live `uploading` session. The server-only fields go to the action, not to a client. */
 export const ownSession = internalQuery({
-  args: { sessionId: v.id("uploadSessions"), now: v.number() },
+  args: { sessionId: v.id("uploadSessions"), now: v.number(), ending: v.optional(v.boolean()) },
   returns: sessionForAction,
   handler: async (ctx, args) => {
     const { user, role } = await requireMediaRole(ctx, "editor");
-    await requirePhoneUpload(ctx, user, role);
+    // Ending an upload only takes away, so it stays open to someone whose phone uploads have been turned off.
+    if (!args.ending) await requirePhoneUpload(ctx, user, role);
     const session = await ownLiveSession(ctx, user._id, args.sessionId, args.now, ["uploading"]);
     return { sessionId: session._id, r2Key: session.r2Key, r2UploadId: session.r2UploadId, bytes: session.bytes, partCount: session.partCount, savedParts: session.parts.map(part => part.partNumber) };
   },

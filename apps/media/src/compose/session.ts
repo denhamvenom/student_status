@@ -2,10 +2,11 @@ import { createStore } from "zustand/vanilla";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import type { DriveChoice } from "../library/choosing";
 import { upload as uploadWords } from "../copy";
-import type { PhoneUploads } from "../upload/phoneUploads";
+import { fileProblem, type PhoneUploads } from "../upload/phoneUploads";
 import { compose as copy } from "./copy";
 import { takeHanded, type ComposeIncoming } from "./incoming";
 import { createFiles, type FileWork, type PostFile } from "./files";
+import { endsUpload } from "./phoneFiles";
 import { contentOf, filesThatFit, maxFiles, type Editing, type PostContent, type PostStatus, type Words } from "./post";
 import { createSaver, type PostServer, type SaveView } from "./saving";
 import { pictureTargetFor } from "../../../../convex/lib/mediaPost";
@@ -138,13 +139,27 @@ export function createSession({ stored, saved, words, files: startFiles, server,
     return problem ? (problem.code === "unknown" ? copy.phone.notRemoved : problem.message) : null;
   }
 
+  /**
+   * Files that are not in the draft yet and still could be: in line, a photo not added, a copy not answered, or a phone file that failed and can be
+   * tried again. A video the server has taken on is in the draft.
+   */
+  function waitingFiles(): boolean {
+    const { status } = saver.view();
+    return status !== "sent" && status !== "removed" && files.get().some(file => !file.assetId && (!file.failure || (file.upload !== null && file.failure.again)));
+  }
+
   return {
     store,
     update,
     setType,
     phone,
     discard,
-    readList: files.readList,
+    waitingFiles,
+    unsavedWords: () => saver.unsaved(),
+    /** The person leaves without them: what is not in the draft yet stops. A video that is in the draft goes on. */
+    abandon() {
+      for (const { upload, assetId } of files.get()) if (upload && !assetId) phone?.remove(upload.id);
+    },
     /** Like `addDrive`, for photos and videos from this phone. */
     addPhone(chosen: readonly File[]): number {
       const { type } = store.getState().words;
@@ -152,6 +167,15 @@ export function createSession({ stored, saved, words, files: startFiles, server,
       const room = maxFiles(type) - (single ? 0 : files.get().length);
       const sorted = chosen.map(file => ({ file, kind: file.type.startsWith("video/") ? "video" as const : "image" as const }));
       const fitting = filesThatFit(sorted, type).slice(0, Math.max(room, 0));
+      if (single && fitting.length > 0 && files.get().length > 0) {
+        // The one there is stays when the new one would be refused at once.
+        const problem = fileProblem(fitting[0].file);
+        if (problem) {
+          const { code } = problem;
+          onPhoneProblem?.(copy.phone.notReplaced[code === "type_not_allowed" || code === "too_large" || code === "file_too_large" ? code : "other"]);
+          return chosen.length - fitting.length;
+        }
+      }
       if (single && fitting.length > 0) files.setType(type, []);
       files.addPhone(fitting.map(one => one.file));
       return chosen.length - fitting.length;
@@ -162,16 +186,25 @@ export function createSession({ stored, saved, words, files: startFiles, server,
     async resumeUpload(sessionId: string, assetId: Id<"mediaAssets">, file: File): Promise<string | null> {
       if (!phone || saver.sending()) return null;
       const held = () => files.get().some(other => other.assetId === assetId);
-      const { type } = store.getState().words;
-      if (!held() && files.get().length >= maxFiles(type)) return copy.didNotFit[type](1);
+      const full = this.noRoom(assetId);
+      if (full) return full;
       try {
         const problem = await phone.resume(sessionId, file);
         if (problem) return problem.message;
       } catch {
         return uploadWords.failed; // the video could not be read from the phone
       }
-      if (!held()) files.addUpload(assetId);
+      // The post may have filled up, or be on its way, since the question was asked. The video goes on all the same.
+      if (saver.sending() || held()) return null;
+      const since = this.noRoom(assetId);
+      if (since) return since;
+      files.addUpload(assetId);
       return null;
+    },
+    /** Why this video can't have a tile here, or null when it can, or has one. */
+    noRoom(assetId: Id<"mediaAssets">): string | null {
+      const { type } = store.getState().words;
+      return files.get().length >= maxFiles(type) && !files.get().some(other => other.assetId === assetId) ? copy.phone.full[type] : null;
     },
     /** Adds the chosen files, as many as fit. A Reel and a Story hold one, so there the new one takes the old one's place. Returns how many did not fit. */
     addDrive(chosen: readonly DriveChoice[]): number {
@@ -206,9 +239,9 @@ export function createSession({ stored, saved, words, files: startFiles, server,
       if (!file || saver.sending()) return null;
       files.remove(key);
       // A video this device can't carry on is of no more use. It still counts against the two that may be unfinished, so it is taken off the server.
-      if (file.cutOff && !file.cutOff.canResume) {
-        const { sessionId } = file.cutOff;
-        if (sessionId) void discard(sessionId).then(problem => { if (problem) onPhoneProblem?.(problem); });
+      // The person was asked first (MediaPart), and there is nothing to bring back.
+      if (endsUpload(file)) {
+        void discard(file.cutOff!.sessionId!).then(problem => { if (problem) onPhoneProblem?.(problem); });
         return null;
       }
       return removalOf(file, before);
@@ -218,10 +251,15 @@ export function createSession({ stored, saved, words, files: startFiles, server,
     setCover: files.setCover,
     editing: (): Editing => saver.editing(),
     /** Whether leaving now would lose something: words, or a file Drive has not answered about yet. */
-    unsettled: () => saver.unsaved() || (saver.view().status !== "sent" && saver.view().status !== "removed" && files.get().some(file => !file.assetId && !file.failure)),
+    unsettled: () => saver.unsaved() || waitingFiles(),
     flush: saver.flush,
     send: saver.send,
-    remove: saver.remove,
+    /** Deleting the draft stops its uploads, once it is gone. */
+    async remove() {
+      await saver.remove();
+      if (saver.view().status !== "removed") return;
+      for (const { upload } of files.get()) if (upload) phone?.remove(upload.id);
+    },
     see: saver.see,
     setOnline: saver.setOnline,
     start() { files.start(); saver.start(); showSaving(); },

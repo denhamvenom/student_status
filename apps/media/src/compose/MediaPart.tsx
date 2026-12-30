@@ -18,6 +18,7 @@ import { compose as copy } from "./copy";
 import { coverOf, coverTimes, dayCountOf, stageOf, wasCropped, type PostFile } from "./files";
 import { AddFromPhone, PHONE_TYPES, PHONE_VIDEO_TYPES, PickButton } from "./PhoneButtons";
 import { progressWords } from "./phoneFiles";
+import { removeTile } from "./removing";
 import { PhoneUnfinished, type UploadProblems } from "./PhoneUnfinished";
 import { maxFiles, plannedOf, type Words } from "./post";
 import type { Removal, Session } from "./session";
@@ -42,6 +43,24 @@ function AddDialog({ type, room, onAdd, onClose }: { type: PostType; room: numbe
             <button type="button" className="btn primary" aria-disabled={chosen.length === 0} aria-describedby={chosen.length === 0 ? "np-pick-why" : undefined} onClick={() => { if (chosen.length > 0) { onAdd(chosen); close(); } }}>{copy.addChosen(chosen.length)}</button>
           </div>
         </div>
+      )}
+    </Dialog>
+  );
+}
+
+/** Asked before a removal that ends an upload on the server, which nothing brings back. */
+export function RemoveQuestion({ onRemove, onClose }: { onRemove: () => void; onClose: () => void }) {
+  const words = copy.phone.removeQuestion;
+  return (
+    <Dialog title={words.title} onClose={onClose}>
+      {({ close }) => (
+        <>
+          <p className="muted">{words.note}</p>
+          <div className="row">
+            <button type="button" className="btn" data-autofocus onClick={close}>{words.keep}</button>
+            <button type="button" className="btn quiet-danger" onClick={() => { close(); onRemove(); }}>{copy.file.remove}</button>
+          </div>
+        </>
       )}
     </Dialog>
   );
@@ -173,7 +192,6 @@ function Strip({ files, type, session, problems, onRemove, onRetry, onResume }: 
               {stage.at === "failed" ? (
                 <>
                   <span className="np-tile-why">{stage.message}</span>
-                  {problem ? <span className="np-tile-why" role="status">{problem}</span> : null}
                   <span className="np-tile-fix">
                     {file.cutOff?.canResume
                       ? <PickButton accept={PHONE_VIDEO_TYPES} multiple={false} className="btn sm" label={copy.phone.chooseVideoFor(name)} onFiles={([video]) => onResume(file, video)}>{copy.phone.chooseVideo}</PickButton>
@@ -183,10 +201,11 @@ function Strip({ files, type, session, problems, onRemove, onRetry, onResume }: 
                   </span>
                 </>
               ) : (
-                <span className="np-tile-state">{progress?.shown ?? (stage.at === "adding" ? copy.file.adding : stage.at === "preparing" ? copy.file.preparing : wasCropped(file.asset, file.pictures[pictureTargetFor(type)]) ? copy.file.cropped : "")}</span>
+                <span className="np-tile-state">{progress ?? (stage.at === "adding" ? copy.file.adding : stage.at === "preparing" ? copy.file.preparing : wasCropped(file.asset, file.pictures[pictureTargetFor(type)]) ? copy.file.cropped : "")}</span>
               )}
-              {/* Read out once when it changes; the percent is left out. */}
-              {fromPhone ? <span className="sr" role="status">{stage.at === "failed" ? copy.phone.said(name, stage.message) : progress ? copy.phone.said(name, progress.said) : ""}</span> : null}
+              {/* Both stay here and only their words change. A tile reads out what went wrong; how far it has got is only shown. */}
+              <span className={problem ? "np-tile-why" : "sr"} role="status">{problem ?? ""}</span>
+              <span className="sr" role="status">{fromPhone && stage.at === "failed" ? copy.phone.said(name, stage.message) : ""}</span>
             </li>
           );
         })}
@@ -239,6 +258,11 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
   const section = useRef<HTMLElement>(null);
   /** What went wrong with an unfinished video, by session. */
   const [problems, setProblems] = useState<UploadProblems>({});
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set<string>());
+  /** A removal waiting for its answer. */
+  const [asking, setAsking] = useState<{ remove: () => void } | null>(null);
+  /** The tile that gets the focus once it is on the screen. */
+  const [focusOn, setFocusOn] = useState<{ key: string } | null>(null);
   const single = maxFiles(type) === 1;
   const room = maxFiles(type) - (single ? 0 : files.length);
   const reel = type === "reel" ? files.at(0) : undefined;
@@ -257,17 +281,32 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
     (tile ?? addButton.current ?? section.current?.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true });
   }
   const note = (sessionId: string, problem: string | null) => setProblems(all => ({ ...all, [sessionId]: problem ?? "" }));
-  async function resume(sessionId: string, assetId: NonNullable<PostFile["assetId"]>, video: File, key?: string) {
+  useEffect(() => { if (focusOn) keepFocus(focusOn.key); }, [focusOn]);
+  async function resume(sessionId: string, assetId: NonNullable<PostFile["assetId"]>, video: File) {
     note(sessionId, null);
     const problem = await session.resumeUpload(sessionId, assetId, video);
     note(sessionId, problem);
-    if (!problem) keepFocus(key);
+    if (problem) {
+      // An upload that has run out has no row left to say it on.
+      if (!session.phone?.getSnapshot().unfinished.some(row => row.sessionId === sessionId)) say(problem, "error");
+      return;
+    }
+    const tile = session.store.getState().files.find(file => file.assetId === assetId);
+    if (tile) setFocusOn({ key: tile.key });
   }
   async function discard(sessionId: string) {
     note(sessionId, null);
+    setRemoving(all => new Set([...all, sessionId]));
     const problem = await session.discard(sessionId);
+    setRemoving(all => new Set([...all].filter(id => id !== sessionId)));
     note(sessionId, problem);
     if (!problem) keepFocus();
+  }
+  /** At the press of Choose video, before the picker: a full post says so on the row. */
+  function mayChoose(sessionId: string, assetId: NonNullable<PostFile["assetId"]>): boolean {
+    const full = session.noRoom(assetId);
+    note(sessionId, full);
+    return full === null;
   }
   function retry(file: PostFile) {
     session.retryFile(file.key);
@@ -285,9 +324,7 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
     });
   }
   function remove(file: PostFile) {
-    const removal = session.removeFile(file.key);
-    if (removal) offerUndo(removal);
-    addButton.current?.focus({ preventScroll: true });
+    removeTile(file, { session, offerUndo, say, ask: run => setAsking({ remove: run }), after: () => addButton.current?.focus({ preventScroll: true }) });
   }
   /** The next worker's screen gives the graphic back to this post, so what is written goes there first. */
   async function makeGraphic() {
@@ -310,22 +347,24 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
       {files.length > 0 ? (
         <Strip
           files={files} type={type} session={session} problems={problems} onRemove={remove} onRetry={retry}
-          onResume={(file, video) => { if (file.cutOff?.sessionId && file.assetId) void resume(file.cutOff.sessionId, file.assetId, video, file.key); }}
+          onResume={(file, video) => { if (file.cutOff?.sessionId && file.assetId) void resume(file.cutOff.sessionId, file.assetId, video); }}
         />
       ) : null}
       <div className="row">
         {room > 0 ? <button ref={addButton} type="button" className="btn" data-fix aria-label={single && files.length > 0 ? undefined : copy.addTitle} onClick={() => setAdding(true)}><Plus aria-hidden="true" strokeWidth={1.75} />{single && files.length > 0 ? copy.replace : copy.add}</button> : null}
-        {room > 0 && session.phone ? <AddFromPhone accept={type === "reel" ? PHONE_VIDEO_TYPES : PHONE_TYPES} multiple={!single} onFiles={addFromPhone} /> : null}
+        {room > 0 && session.phone ? <AddFromPhone accept={type === "reel" ? PHONE_VIDEO_TYPES : PHONE_TYPES} multiple={!single} replace={single && files.length > 0} onFiles={addFromPhone} /> : null}
         {type !== "reel" && room > 0 ? <button type="button" className="btn" onClick={() => { void makeGraphic(); }}>{copy.makeGraphic}</button> : null}
       </div>
       {session.phone ? (
         <PhoneUnfinished
-          phone={session.phone} files={files} problems={problems} onReadAgain={() => { session.readList(); keepFocus(); }}
-          onResume={(row, video) => { void resume(row.sessionId, row.assetId, video); }} onRemove={row => { void discard(row.sessionId); }}
+          phone={session.phone} files={files} problems={problems} removing={removing} onRead={() => keepFocus()}
+          mayChoose={row => mayChoose(row.sessionId, row.assetId)} onResume={(row, video) => { void resume(row.sessionId, row.assetId, video); }}
+          onRemove={row => setAsking({ remove: () => { void discard(row.sessionId); } })}
         />
       ) : null}
       {reel?.kind === "video" && reel.assetId && stageOf(reel, type).at === "ready" ? <CoverPicker key={reel.key} file={reel} videos={videos} onPick={at => session.setCover(reel.key, at)} /> : null}
       {adding ? <AddDialog type={type} room={room} onAdd={add} onClose={() => setAdding(false)} /> : null}
+      {asking ? <RemoveQuestion onRemove={asking.remove} onClose={() => setAsking(null)} /> : null}
     </section>
   );
 }

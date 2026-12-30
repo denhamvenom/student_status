@@ -245,8 +245,10 @@ export type PictureRejection = "too_large" | "bad_header" | "metadata_found" | "
  * that cannot be made to fit; anything else is worth one more try.
  */
 export function phonePhotoError(code: PictureRejection | "unknown"): ConvexError<LibraryErrorData> {
-  const message = code === "bad_dimensions" ? "This photo is too small, or too long and narrow, to use in a post. Choose another one."
-    : "This photo couldn’t be added. Choose it again. If it keeps happening, contact a Coach.";
+  // A tile offers Try again for what may work next time, and only Remove for bytes that will be refused again.
+  const message = code === "bad_dimensions" ? "This photo is too small, or too long and narrow, to use in a post. Remove it, then add another one."
+    : code === "too_large" || code === "bad_header" ? "This photo couldn’t be added. Remove it, then add it again. If it keeps happening, contact a Coach."
+    : "This photo couldn’t be added. Try again. If it keeps happening, contact a Coach.";
   return new ConvexError({ code, message });
 }
 

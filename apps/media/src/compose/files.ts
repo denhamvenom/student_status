@@ -8,7 +8,7 @@ import type { DriveChoice } from "../library/choosing";
 import type { PhoneUploads, PhoneUploadState } from "../upload/phoneUploads";
 import { chicagoDateString } from "../../../../shared/chicago-time";
 import { compose as copy } from "./copy";
-import { linked, release, restored } from "./phoneFiles";
+import { assetFailure, linked, release, restored } from "./phoneFiles";
 import type { Planned, ServerPost } from "./post";
 import { canRetry, copyCanRetry } from "./retrying";
 
@@ -35,8 +35,11 @@ export type PostFile = {
   failure: Failure | null;
   /** A photo or video from this phone while the upload store has it: its id there and where it is. */
   upload: { id: string; state: PhoneUploadState } | null;
-  /** A video of a draft that a reload cut off. `sessionId` is null when the server has no upload left to carry on. */
-  cutOff: { sessionId: string | null; canResume: boolean } | null;
+  /**
+   * A video of a draft that a reload cut off. `sessionId` is null when the server has no upload left to carry on. While `completing`, the server is
+   * putting it together and there is only to wait.
+   */
+  cutOff: { sessionId: string | null; canResume: boolean; completing: boolean } | null;
 };
 /** `again` is false when trying again can't help: the file has to be removed. */
 export type Failure = { message: string; again: boolean };
@@ -45,10 +48,12 @@ export type Stage = { at: "adding" } | { at: "preparing" } | { at: "ready" } | (
 
 export function stageOf(file: PostFile, type: PostType): Stage {
   if (file.failure) return { at: "failed", ...file.failure };
-  if (file.cutOff) return { at: "failed", message: file.cutOff.canResume ? copy.phone.cutOff : copy.phone.cantCarryOn, again: false };
+  if (file.cutOff && !file.cutOff.completing) return { at: "failed", message: cutOffWords(file.cutOff), again: false };
   if (file.upload || file.asset?.state !== "ready") return { at: "adding" };
   return file.kind === "video" || file.pictures[pictureTargetFor(type)] ? { at: "ready" } : { at: "preparing" };
 }
+
+const cutOffWords = ({ sessionId, canResume }: NonNullable<PostFile["cutOff"]>) => (canResume ? copy.phone.cutOff : sessionId ? copy.phone.cantCarryOn : copy.phone.lost);
 
 /** A tenth, half and nine tenths of the way in: far enough apart to differ, and clear of a black first frame. */
 export const coverTimes = (durationMs: number): [number, number, number] => [Math.round(durationMs * 0.1), Math.round(durationMs * 0.5), Math.round(durationMs * 0.9)];
@@ -143,8 +148,8 @@ export function createFiles({ work, type: startType, files: startFiles, phone, o
   const patch = (key: string, change: Partial<PostFile>) => set(files.map(file => (file.key === key ? { ...file, ...change } : file)));
 
   function needs(file: PostFile): Task | null {
-    // While it is being uploaded, the store says where it is.
-    if (file.failure || file.upload) return null;
+    // While it is being uploaded, the store says where it is. Once it is added, its asset is watched.
+    if (file.failure || (file.upload && file.upload.state.status !== "added")) return null;
     if (!file.assetId) return { kind: "copy" };
     if (file.asset?.state !== "ready") return { kind: "watch" };
     const target = pictureTargetFor(type);
@@ -208,7 +213,7 @@ export function createFiles({ work, type: startType, files: startFiles, phone, o
     const stop = work.watch(assetId, asset => {
       if (signal.aborted) return;
       if (!asset) finish(key, signal, { failure: { message: work.gone, again: false } });
-      else if (asset.state === "failed") finish(key, signal, { asset, failure: { message: asset.message ?? work.gone, again: again && copyCanRetry(asset.message) } });
+      else if (asset.state === "failed") finish(key, signal, { asset, failure: { message: assetFailure(asset, work.gone), again: again && copyCanRetry(asset.message) } });
       else if (asset.state === "ready") finish(key, signal, { asset, name: asset.name, ...firstPicture(key, asset) });
       else patch(key, { asset, name: asset.name });
     }, error => finish(key, signal, { failure: { message: work.explain(error, "copy"), again: canRetry(error) } }));
@@ -284,7 +289,6 @@ export function createFiles({ work, type: startType, files: startFiles, phone, o
     },
     /** Ends all work of this screen. Answers still on their way are dropped. Uploads go on. */
     stop() { open = false; unsubscribe(); advance(); },
-    readList,
     /** Hands photos and videos from this phone to the upload store, each with its tile at once, in the order chosen. */
     addPhone(chosen: readonly File[]) {
       if (!phone || chosen.length === 0) return;
@@ -348,7 +352,7 @@ export function filesOf(post: Pick<ServerPost, "type" | "items">, gone: string):
     return {
       key: `saved${index}`, name: asset?.name ?? "", kind: asset?.kind ?? (item.variantIds.length > 0 ? "image" : "video"), driveFileId: null, assetId: item.assetId, asset,
       pictures: variantId && picture ? { [shapeOf(picture)]: { variantId, ...picture } } : {},
-      coverMs: item.coverMs, failure: asset === null ? { message: gone, again: false } : asset.state === "failed" ? { message: asset.message ?? gone, again: false } : null,
+      coverMs: item.coverMs, failure: asset === null ? { message: gone, again: false } : asset.state === "failed" ? { message: assetFailure(asset, gone), again: false } : null,
       upload: null, cutOff: null,
     };
   });

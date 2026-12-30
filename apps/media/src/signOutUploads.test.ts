@@ -48,6 +48,7 @@ async function open({ before = (_data: Map<string, string>) => {}, broken = fals
     uploadPhoto: never,
     videos: { start: never, partUrls: never, recordPart: never, complete: never, abort: never },
     openUploads: never,
+    asset: never,
     myAssets: never,
     storage,
   });

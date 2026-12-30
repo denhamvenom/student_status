@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { libraryError } from "../../../../convex/lib/mediaLibrary";
 import { uploadError } from "../../../../convex/lib/mediaUpload";
 import { upload as uploadWords } from "../copy";
 import type { FinishedPicture } from "../graphics";
@@ -13,21 +12,32 @@ import { firstPartHash, type PartUrl, type StartResult } from "../upload/multipa
 import { createPhoneUploads, type OpenUpload, type PhoneUploadsParts } from "../upload/phoneUploads";
 import { sendBlock } from "./checks";
 import { compose as copy } from "./copy";
-import { stageOf, type Asset, type PostFile } from "./files";
+import type { DriveChoice } from "../library/choosing";
+import { filesOf, stageOf, type Asset, type PostFile } from "./files";
 import { openComposeFromPhone, type ComposeIncoming } from "./incoming";
-import { MediaPart } from "./MediaPart";
+import { MediaPart, RemoveQuestion } from "./MediaPart";
+import { removeTile } from "./removing";
 import { takeChosen } from "./PhoneButtons";
+import { PhoneUnfinished } from "./PhoneUnfinished";
 import { createLeaving } from "./leaving";
 import { progressWords } from "./phoneFiles";
 import type { PostContent, Words } from "./post";
 import { createVideoAddresses } from "./video";
 import { SAVE_AFTER_MS } from "./saving";
-import { createSession } from "./session";
+import { createSession, type Session } from "./session";
 import { asset, calls, id, readyPhoto, readyVideo, settled, videoAsset, words } from "./testing";
+
+type PhoneUnfinishedProps = Parameters<typeof import("./PhoneUnfinished").PhoneUnfinished>[0];
 
 /** What `api.media.uploads.allowed` answers on the screen: undefined while it is asked. */
 const permission = vi.hoisted(() => ({ answer: undefined as { allowed: boolean } | undefined }));
 vi.mock("convex/react", async importOriginal => ({ ...await importOriginal<typeof import("convex/react")>(), useQuery: () => permission.answer }));
+/** The list of unfinished videos as the screen was given it, so that its buttons can be pressed. It is drawn as it is. */
+const list = vi.hoisted(() => ({ given: null as null | PhoneUnfinishedProps }));
+vi.mock("./PhoneUnfinished", async importOriginal => {
+  const real = await importOriginal<typeof import("./PhoneUnfinished")>();
+  return { PhoneUnfinished: (props: PhoneUnfinishedProps) => { list.given = props; return createElement(real.PhoneUnfinished, props); } };
+});
 
 // Photos and videos from the phone as tiles of New post. The upload store is the real one; the server, the picture engine and the network are
 // stand-ins that answer when the test says so.
@@ -39,7 +49,12 @@ const PART = 10;
 const NOW = 1_000_000;
 const PICTURE: FinishedPicture = { bytes: Uint8Array.from([1, 2, 3]), width: 4000, height: 3000 };
 const photo = (name: string) => new File([new Uint8Array(3)], name, { type: "image/jpeg" });
-const video = (name: string, fill = 7) => new File([new Uint8Array(2 * PART).fill(fill)], name, { type: "video/mp4" });
+/** Made-up bytes that start as a video does, with `ftyp` at bytes 4 to 7. */
+const video = (name: string, fill = 7) => {
+  const bytes = new Uint8Array(2 * PART).fill(fill);
+  bytes.set(new TextEncoder().encode("ftyp"), 4);
+  return new File([bytes], name, { type: "video/mp4" });
+};
 const session1 = (n = 1): StartResult => ({ sessionId: `session-${n}`, assetId: `asset-${n}`, partSize: PART, partCount: 2, expiresAt: NOW + 1 });
 const sent = { ok: true, headers: new Headers({ etag: '"e"' }) };
 
@@ -60,6 +75,8 @@ function phoneServer(hashes: Record<string, string> = {}) {
   const complete = calls<[string], { assetId: string; state: "checking" }>();
   const open = { rows: [] as OpenUpload[], asked: 0, fails: false };
   const abort = vi.fn<(args: { sessionId: string }) => Promise<null>>(() => Promise.resolve(null));
+  /** What the library says of a video. */
+  const library: { video: "uploading" | "checking" | null } = { video: "uploading" };
   const values = new Map<string, string>(Object.keys(hashes).length ? [[HASHES_KEY, JSON.stringify(hashes)]] : []);
   const parts: PhoneUploadsParts = {
     preparePhonePhoto: file => prepare.call(file),
@@ -73,12 +90,13 @@ function phoneServer(hashes: Record<string, string> = {}) {
     },
     openUploads: () => { open.asked++; return open.fails ? Promise.reject(new Error("no connection")) : Promise.resolve([...open.rows]); },
     myAssets: () => Promise.resolve({ page: [] }),
+    asset: () => Promise.resolve(library.video === null ? null : { state: library.video }),
     storage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value); }, removeItem: key => { values.delete(key); } },
     now: () => NOW,
     // Like fetch, a transfer that is stopped ends at once.
     video: { fetchFn: (url, init) => Promise.race([put.call(url), new Promise<never>((_, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted"))))]), attempts: 1 },
   };
-  return { store: createPhoneUploads(parts), prepare, upload, start, put, complete, open, abort };
+  return { store: createPhoneUploads(parts), prepare, upload, start, put, complete, open, abort, library };
 }
 type Server = ReturnType<typeof phoneServer>;
 
@@ -99,7 +117,7 @@ function screen(server: Server, startFiles: PostFile[] = [], extra: Partial<Word
   /** What each tile says under it. */
   const says = () => files().map(file => {
     const stage = stageOf(file, session.store.getState().words.type);
-    return stage.at === "failed" ? stage.message : progressWords(file)?.shown ?? stage.at;
+    return stage.at === "failed" ? stage.message : progressWords(file) ?? stage.at;
   });
   const answer = (name: string, extra_: Partial<Asset> = {}) => watched.get(name)?.(asset(name, { id: id(name), source: "upload", ...extra_ }));
   return { session, create, update, watched, problems, files, at, names, says, answer };
@@ -131,12 +149,14 @@ describe("a tile from the phone", () => {
     expect(session.unsettled()).toBe(true);
     expect(sendBlock(session.store.getState().words, session.store.getState().files, NOW)?.words).toBe(copy.block.adding);
     await server.prepare.made[0].resolve(PICTURE);
-    expect(says()).toEqual([copy.phone.sending, copy.phone.inLine]);
+    expect(says()).toEqual([copy.phone.uploading, copy.phone.inLine]);
     expect(create.made).toHaveLength(0);
     await server.upload.made[0].resolve({ assetId: id("asset-1") });
-    expect(at().upload).toBeNull();
     expect(at().assetId).toBe("asset-1");
+    // Until the library has said what it has, the tile does not go back to "Adding…".
+    expect(says()[0]).toBe(copy.phone.checking);
     answer("asset-1", { state: "checking" });
+    expect(at().upload).toBeNull();
     expect(says()[0]).toBe(copy.phone.checking);
     answer("asset-1");
     await settled();
@@ -152,18 +172,18 @@ describe("a tile from the phone", () => {
     expect(says()).toEqual([copy.file.preparing]);
     expect(session.unsettled()).toBe(true);
     await sending(server);
-    expect(says()).toEqual(["Sending 0%"]);
-    expect(progressWords(at())?.said).toBe(copy.phone.sending);
+    expect(says()).toEqual([copy.phone.uploadingPercent(0)]);
     expect(at().assetId).toBe("asset-1");
     await server.put.made[0].resolve(sent);
     await until(() => server.put.made.length === 2);
-    expect(says()).toEqual(["Sending 50%"]);
+    expect(says()).toEqual([copy.phone.uploadingPercent(50)]);
     await vi.advanceTimersByTimeAsync(SAVE_AFTER_MS);
     expect(create.made[0].args[0].items).toEqual([{ assetId: "asset-1", variantIds: [] }]);
     await server.put.made[1].resolve(sent);
     await until(() => server.complete.made.length === 1);
     expect(says()).toEqual([copy.phone.checking]);
     await server.complete.made[0].resolve({ assetId: "asset-1", state: "checking" });
+    expect(says()).toEqual([copy.phone.checking]);
     answer("asset-1", { state: "checking", kind: "video" });
     expect(says()).toEqual([copy.phone.checking]);
     answer("asset-1", { kind: "video", durationMs: 20_000 });
@@ -187,7 +207,7 @@ describe("a tile from the phone", () => {
     const { session, names, at, says } = screen(server);
     session.addPhone([photo("a.jpg"), new File(["x"], "live.heic", { type: "image/heic" }), video("c.mp4")]);
     expect(names()).toEqual(["a.jpg", "live.heic", "c.mp4"]);
-    expect(says()).toEqual([copy.file.preparing, libraryError("type_not_allowed").data.message, copy.phone.inLine]);
+    expect(says()).toEqual([copy.file.preparing, copy.phone.wrongKind, copy.phone.inLine]);
     expect(at(1).failure?.again).toBe(false);
     session.moveFile(at(2).key, 0);
     expect(names()).toEqual(["c.mp4", "a.jpg", "live.heic"]);
@@ -265,7 +285,7 @@ describe("removing a tile and Undo", () => {
     expect(at().assetId).toBeNull();
     await sending(server, 2);
     expect(at().assetId).toBe("asset-2");
-    expect(says()).toEqual(["Sending 0%"]);
+    expect(says()).toEqual([copy.phone.uploadingPercent(0)]);
   });
 
   it("after a failure: the server is told, and after Undo it starts again", async () => {
@@ -294,7 +314,7 @@ describe("removing a tile and Undo", () => {
     await server.upload.made[0].resolve({ assetId: id("asset-1") });
     expect(names()).toEqual([]);
     removal.undo();
-    expect(at()).toMatchObject({ assetId: "asset-1", upload: null, failure: null });
+    expect(at()).toMatchObject({ assetId: "asset-1", upload: { state: { status: "added" } }, failure: null });
   });
 
   it("when the type changes during an upload: the video that no longer fits stops, and Undo starts it", async () => {
@@ -304,11 +324,11 @@ describe("removing a tile and Undo", () => {
     await sending(server);
     const change = session.setType("reel");
     expect([change.removed, names()]).toEqual([1, ["a.mp4"]]);
-    expect(says()).toEqual(["Sending 0%"]);
+    expect(says()).toEqual([copy.phone.uploadingPercent(0)]);
     expect(server.store.getSnapshot().uploads[1].state).toEqual({ status: "stopped" });
     change.undo();
     expect(names()).toEqual(["a.mp4", "b.mp4"]);
-    expect(says()).toEqual(["Sending 0%", copy.phone.inLine]);
+    expect(says()).toEqual([copy.phone.uploadingPercent(0), copy.phone.inLine]);
   });
 });
 
@@ -345,7 +365,7 @@ describe("leaving and coming back", () => {
     first.session.stop();
     const reopened = readyVideo("asset-1", { id: id("asset-1"), source: "upload", state: "uploading" });
     const again = screen(server, [{ ...reopened, assetId: id("asset-1") }]);
-    expect(again.says()).toEqual(["Sending 0%"]);
+    expect(again.says()).toEqual([copy.phone.uploadingPercent(0)]);
     await finish(server);
     await until(() => again.at().upload === null);
     again.answer("asset-1", { kind: "video" });
@@ -369,13 +389,13 @@ describe("after a reload", () => {
     const { session, at, says } = screen(server, [draft]);
     await settled();
     expect(says()).toEqual([copy.phone.cutOff]);
-    expect(at().cutOff).toEqual({ sessionId: "session-1", canResume: true });
+    expect(at().cutOff).toEqual({ sessionId: "session-1", canResume: true, completing: false });
     expect(sendBlock(session.store.getState().words, session.store.getState().files, NOW)?.words).toBe(copy.block.failed);
     await expect(session.resumeUpload("session-1", id("asset-1"), video("a.mp4", 3))).resolves.toBe(uploadWords.wrongFile);
     expect(says()).toEqual([copy.phone.cutOff]);
     await expect(session.resumeUpload("session-1", id("asset-1"), file)).resolves.toBeNull();
     await until(() => server.put.made.length === 1);
-    expect(says()).toEqual(["Sending 0%"]);
+    expect(says()).toEqual([copy.phone.uploadingPercent(0)]);
     expect(at().cutOff).toBeNull();
     expect(server.start.made).toHaveLength(0);
   });
@@ -397,8 +417,10 @@ describe("after a reload", () => {
     server.open.rows = [];
     const { session, at, says } = screen(server, [draft]);
     await settled();
-    expect(says()).toEqual([copy.phone.cantCarryOn]);
-    session.removeFile(at().key);
+    expect(says()).toEqual([copy.phone.lost]);
+    // Nothing on the server ends with it, so it can be had back.
+    const removal = session.removeFile(at().key);
+    expect(removal).not.toBeNull();
     expect(server.abort).not.toHaveBeenCalled();
   });
 
@@ -429,7 +451,7 @@ describe("after a reload", () => {
     const { server, file } = await cutOff(true);
     const full = screen(server, Array.from({ length: 10 }, (_, n) => readyPhoto(`p${n}`)));
     await settled();
-    await expect(full.session.resumeUpload("session-1", id("asset-1"), file)).resolves.toBe(copy.didNotFit.post(1));
+    await expect(full.session.resumeUpload("session-1", id("asset-1"), file)).resolves.toBe(copy.phone.full.post);
     expect(server.store.getSnapshot().uploads).toEqual([]);
     full.session.stop();
     const room = screen(server);
@@ -450,8 +472,6 @@ describe("after a reload", () => {
     await until(() => server.store.getSnapshot().uploads[0].state.status === "added");
     await settled();
     expect(server.open.asked).toBe(2);
-    session.readList();
-    expect(server.open.asked).toBe(3);
   });
 
   it("says nothing about a draft’s video when the list can’t be read", async () => {
@@ -464,13 +484,253 @@ describe("after a reload", () => {
   });
 });
 
+describe("a video the server has finished", () => {
+  it("stays in the draft when the answer that said so is lost", async () => {
+    const server = phoneServer();
+    const { session, at, says, create, update, answer } = screen(server);
+    session.addPhone([video("a.mp4")]);
+    await sending(server);
+    await vi.advanceTimersByTimeAsync(SAVE_AFTER_MS);
+    await create.made[0].resolve({ postId: id("p"), revision: 1 });
+    await server.put.made[0].resolve(sent);
+    await until(() => server.put.made.length === 2);
+    await server.put.made[1].resolve(sent);
+    await until(() => server.complete.made.length === 1);
+    server.library.video = "checking";
+    await server.complete.made[0].reject(new Error("Connection lost while action was in flight"));
+    await until(() => server.store.getSnapshot().uploads[0].state.status === "added");
+    answer("asset-1", { state: "checking", kind: "video" });
+    await vi.advanceTimersByTimeAsync(SAVE_AFTER_MS);
+    expect(at()).toMatchObject({ assetId: "asset-1", failure: null });
+    expect(says()).toEqual([copy.phone.checking]);
+    expect(update.made).toHaveLength(0); // nothing of the draft changed
+  });
+});
+
+describe("removing what would end an upload on the server", () => {
+  function remove(session: Session, file: PostFile) {
+    const asked: (() => void)[] = [], undos: unknown[] = [], said: string[] = [];
+    removeTile(file, { session, ask: run => asked.push(run), offerUndo: removal => undos.push(removal), say: message => said.push(message), after() {} });
+    return { asked, undos, said };
+  }
+
+  it("asks first about a video that can’t be carried on here, and then says it is gone, with no Undo", async () => {
+    const { server, draft } = await cutOff(false);
+    const { session, at, names } = screen(server, [draft]);
+    await settled();
+    const { asked, undos, said } = remove(session, at());
+    expect(asked).toHaveLength(1);
+    expect(names()).toEqual(["a.mp4"]);
+    expect(server.abort).not.toHaveBeenCalled();
+    asked[0]();
+    await settled();
+    expect(names()).toEqual([]);
+    expect(server.abort.mock.calls).toEqual([[{ sessionId: "session-1" }]]);
+    expect([undos, said]).toEqual([[], [copy.file.removed("a.mp4")]]);
+  });
+
+  it.each([["the server has no upload left for", false, []], ["can be carried on", true, null]] as const)("asks nothing about a video that %s, and offers Undo", async (_name, kept, rows) => {
+    const { server, draft } = await cutOff(kept);
+    if (rows) server.open.rows = [...rows];
+    const { session, at, names } = screen(server, [draft]);
+    await settled();
+    const { asked, undos, said } = remove(session, at());
+    expect([asked.length, undos.length, said.length, names().length]).toEqual([0, 1, 0, 0]);
+    expect(server.abort).not.toHaveBeenCalled();
+  });
+
+  it("asks it as written, with the safe answer first and focused", () => {
+    const html = renderToStaticMarkup(createElement(RemoveQuestion, { onRemove() {}, onClose() {} }));
+    expect(html).toContain("Remove this video?");
+    expect(html).toContain("You can’t undo this. If another draft or another device is using this video, it’s removed there too.");
+    expect(html.indexOf("Keep it")).toBeLessThan(html.indexOf(">Remove</button>"));
+    expect(html).toMatch(/<button[^>]*data-autofocus[^>]*>Keep it<\/button>/);
+  });
+});
+
+describe("leaving before the files are in the post", () => {
+  const here = { pathname: "/compose", search: "" }, there = { pathname: "/mine", search: "" };
+
+  it("asks in its own words, and on Leave stops what is not in the draft", async () => {
+    const server = phoneServer();
+    const { session, create } = screen(server);
+    session.addPhone([video("a.mp4"), video("b.mp4", 1), photo("c.jpg")]);
+    await sending(server);
+    await vi.advanceTimersByTimeAsync(SAVE_AFTER_MS);
+    await create.made[0].resolve({ postId: id("p"), revision: 1 });
+    const leaving = createLeaving(session);
+    expect(leaving.asks(here, there)).toBe(true);
+    expect(leaving.step()).toBeNull();
+    expect(leaving.question()).toEqual({ title: "Leave before your files are added?", notes: ["Some photos or videos aren’t in this post yet. If you leave now, they won’t be added."] });
+    leaving.leave();
+    // The video the draft has goes on; the two in line never start.
+    expect(server.store.getSnapshot().uploads.map(entry => entry.name)).toEqual(["a.mp4"]);
+    expect(server.abort).not.toHaveBeenCalled();
+    await finish(server);
+    await until(() => server.store.getSnapshot().uploads[0].state.status === "added");
+    expect(server.start.made).toHaveLength(1);
+    expect(server.prepare.made).toHaveLength(0);
+  });
+
+  it("keeps the usual title, with both notes, while words are unsaved too", () => {
+    const { session } = screen(phoneServer());
+    session.addPhone([photo("a.jpg")]);
+    session.update({ caption: "Kickoff" });
+    expect(createLeaving(session).question()).toEqual({ title: copy.leave.title, notes: [copy.leave.note, copy.leave.filesNote] });
+  });
+
+  it("asks about a file that failed and could be tried again, and not about one that can’t be", async () => {
+    const server = phoneServer();
+    const { session, at } = screen(server);
+    session.addPhone([new File(["x"], "live.heic", { type: "image/heic" })]);
+    expect(session.waitingFiles()).toBe(false);
+    session.addPhone([photo("a.jpg")]);
+    await server.prepare.made[0].resolve(PICTURE);
+    await server.upload.made[0].reject(new ConvexError({ code: "daily_picture_limit", message: "Too many today." }));
+    expect(at(1).failure?.again).toBe(true);
+    expect(session.waitingFiles()).toBe(true);
+    createLeaving(session).leave();
+    expect(server.store.getSnapshot().uploads).toEqual([]);
+  });
+
+  it("stops the uploads of a draft that is deleted", async () => {
+    const server = phoneServer();
+    const { session, create } = screen(server);
+    session.addPhone([video("a.mp4")]);
+    await sending(server);
+    await vi.advanceTimersByTimeAsync(SAVE_AFTER_MS);
+    await create.made[0].resolve({ postId: id("p"), revision: 1 });
+    await session.remove();
+    expect(server.store.getSnapshot().uploads).toEqual([]);
+    await server.put.made[0].resolve(sent);
+    await until(() => server.abort.mock.calls.length === 1);
+  });
+});
+
+describe("a file that would be refused, in a post that holds one", () => {
+  it.each([
+    ["story", readyPhoto("old"), new File(["x"], "live.heic", { type: "image/heic" }), "type_not_allowed"],
+    ["story", readyPhoto("old"), new File([], "empty.jpg", { type: "image/jpeg" }), "other"],
+    ["reel", readyVideo("old"), Object.defineProperty(video("long.mp4"), "size", { value: 300_000_001 }), "too_large"],
+    ["story", readyPhoto("old"), Object.defineProperty(photo("huge.jpg"), "size", { value: 25_000_001 }), "file_too_large"],
+  ] as const)("keeps the one a %s has and says why (%#)", (type, held, refused, code) => {
+    const server = phoneServer();
+    const { session, names, problems } = screen(server, [held], { type });
+    expect(session.addPhone([refused])).toBe(0);
+    expect(names()).toEqual(["old"]);
+    expect(problems).toEqual([copy.phone.notReplaced[code]]);
+    expect(server.store.getSnapshot().uploads).toEqual([]);
+  });
+});
+
+describe("a video the server is putting together", () => {
+  it("shows Checking…, with nothing to remove and no question, on its tile", async () => {
+    const { server, draft } = await cutOff(true, { state: "completing" });
+    const { session, at, says } = screen(server, [draft]);
+    await settled();
+    expect(says()).toEqual([copy.phone.checking]);
+    session.removeFile(at().key);
+    expect(server.abort).not.toHaveBeenCalled();
+  });
+});
+
+describe("a draft whose video is uploading on another device", () => {
+  it("says what can be done, and shows the video once that device finishes", async () => {
+    const { server, draft } = await cutOff(false, { savedParts: [1] });
+    const { says, answer, at } = screen(server, [draft]);
+    await settled();
+    expect(says()).toEqual(["This video was started on another device or was cut off. If it’s still uploading there, wait. If not, remove it and add it again."]);
+    answer("asset-1", { kind: "video", durationMs: 20_000 });
+    expect(says()).toEqual(["ready"]);
+    expect(at().cutOff).toBeNull();
+  });
+});
+
+describe("a draft whose video the server gave up on", () => {
+  it.each(["upload_expired", "size_mismatch"] as const)("says to remove it and add it again, not to try again (%s)", code => {
+    const gaveUp = { state: "failed" as const, message: uploadError(code).data.message };
+    const draft: PostFile = { ...readyVideo("gone", { id: id("gone"), source: "upload", state: "uploading" }), assetId: id("gone") };
+    const { says, answer } = screen(phoneServer(), [draft]);
+    answer("gone", { kind: "video", ...gaveUp });
+    expect(says()).toEqual([copy.phone.lost]);
+    // The same when the draft is opened and the server says it at once.
+    const post = { type: "post" as const, items: [{ assetId: id("gone") as Id<"mediaAssets">, variantIds: [], coverMs: null, picture: null, asset: asset("gone", { id: id("gone"), source: "upload", kind: "video", ...gaveUp }) }] };
+    expect(filesOf(post, "gone")[0].failure).toEqual({ message: copy.phone.lost, again: false });
+  });
+});
+
+describe("carrying on from the list", () => {
+  it("looks at the post again after the video is checked: full now, or on its way", async () => {
+    const full = await cutOff(true);
+    const nine = screen(full.server, Array.from({ length: 9 }, (_, n) => readyPhoto(`p${n}`)));
+    await settled();
+    const late = nine.session.resumeUpload("session-1", id("asset-1"), full.file);
+    nine.session.addDrive([{ driveFileId: "d1", name: "d.jpg", kind: "image" }]);
+    await expect(late).resolves.toBe("This Post is full. Remove a file, then choose the video again.");
+    expect(nine.files()).toHaveLength(10);
+
+    const other = await cutOff(true);
+    const sendingIt = screen(other.server, [readyPhoto("p")]);
+    sendingIt.session.update({ caption: "Kickoff" });
+    await settled();
+    const answer = sendingIt.session.resumeUpload("session-1", id("asset-1"), other.file);
+    void sendingIt.session.send();
+    expect(sendingIt.session.store.getState().sending).toBe(true);
+    await expect(answer).resolves.toBeNull();
+    expect(sendingIt.names()).toEqual(["p"]);
+  });
+
+  it("gives one tile to a video chosen twice at once", async () => {
+    const { server, file } = await cutOff(true);
+    const { session, names } = screen(server);
+    await settled();
+    await Promise.all([session.resumeUpload("session-1", id("asset-1"), file), session.resumeUpload("session-1", id("asset-1"), file)]);
+    expect(names()).toEqual(["a.mp4"]);
+    expect(server.store.getSnapshot().uploads).toHaveLength(1);
+  });
+
+  it.each([["post", "This Post is full. Remove a file, then choose the video again."], ["reel", "This Reel already has a video. Remove it, then choose the video again."], ["story", "This Story already has a file. Remove it, then choose the video again."]] as const)("has no room in a full %s, and says so", (type, words_) => {
+    const held = type === "reel" ? [readyVideo("v")] : Array.from({ length: type === "post" ? 10 : 1 }, (_, n) => readyPhoto(`p${n}`));
+    const { session } = screen(phoneServer(), held, { type });
+    expect(session.noRoom(id("asset-1"))).toBe(words_);
+    expect(screen(phoneServer(), [], { type }).session.noRoom(id("asset-1"))).toBeNull();
+  });
+});
+
+describe("a screen that stops and starts again", () => {
+  it("follows the uploads once, and reads the list again", async () => {
+    const server = phoneServer();
+    const { session, at, says } = screen(server);
+    session.addPhone([video("a.mp4")]);
+    await sending(server);
+    session.stop();
+    session.start();
+    session.stop();
+    session.start();
+    await settled();
+    expect(server.open.asked).toBe(3);
+    await server.put.made[0].resolve(sent);
+    await until(() => server.put.made.length === 2);
+    expect(says()).toEqual([copy.phone.uploadingPercent(50)]);
+    expect(at().assetId).toBe("asset-1");
+    expect(server.store.getSnapshot().uploads).toHaveLength(1);
+  });
+});
+
 describe("from the Media library", () => {
-  function handOver(chosen: File[]): ComposeIncoming {
+  function handOver(chosen: File[], driveFiles?: DriveChoice[]): ComposeIncoming {
     let handed: ComposeIncoming | null = null;
     const navigate = ((to: string, options: { state: { compose: ComposeIncoming } }) => { expect(to).toBe("/compose"); handed = options.state.compose; }) as never;
-    openComposeFromPhone(navigate, chosen);
+    openComposeFromPhone(navigate, chosen, driveFiles);
     return handed!;
   }
+
+  it("takes along what was chosen in the library, ahead of the phone’s files, and says what did not fit", () => {
+    const { session, names } = screen(phoneServer());
+    const drive: DriveChoice[] = Array.from({ length: 9 }, (_, n) => ({ driveFileId: `d${n}`, name: `drive ${n}`, kind: "image" }));
+    expect(session.receive(handOver([photo("a.jpg"), photo("b.jpg")], drive))).toBe(1);
+    expect(names()).toEqual([...drive.map(choice => choice.name), "a.jpg"]);
+  });
 
   it("adds the chosen files to New post, once, and says how many did not fit", () => {
     const server = phoneServer();
@@ -515,9 +775,9 @@ describe("on the screen", () => {
   beforeEach(() => { permission.answer = { allowed: true }; });
 
   /** The Media part of New post as it is drawn. */
-  function drawn({ session, files }: ReturnType<typeof screen>, type: Words["type"] = "post") {
+  function drawn({ session, files }: ReturnType<typeof screen>, type: Words["type"] = "post", say: (message: string, tone?: "ok" | "error") => void = () => {}) {
     const videos = createVideoAddresses(() => new Promise(() => {}), () => NOW);
-    return renderToStaticMarkup(createElement(MemoryRouter, null, createElement(MediaPart, { files: files(), type, session, videos, say: () => {} })));
+    return renderToStaticMarkup(createElement(MemoryRouter, null, createElement(MediaPart, { files: files(), type, session, videos, say })));
   }
   const picker = (html: string) => html.match(/<input[^>]*type="file"[^>]*>/)?.[0] ?? null;
 
@@ -552,14 +812,19 @@ describe("on the screen", () => {
     expect(takeChosen({ files: null, value: "" })).toEqual([]);
   });
 
-  it("shows the percent of a video, and reads out where it is without it", async () => {
+  it("shows the percent of a video, and a tile reads out only what goes wrong", async () => {
     const server = phoneServer();
     const all = screen(server);
     all.session.addPhone([video("a.mp4")]);
     await sending(server);
     const html = drawn(all);
-    expect(html).toContain(">Sending 0%</span>");
-    expect(html).toContain(`<span class="sr" role="status">${copy.phone.said("a.mp4", copy.phone.sending)}</span>`);
+    expect(html).toContain(`>${copy.phone.uploadingPercent(0)}</span>`);
+    // Its place is there already, so that words put in it are read.
+    expect(html).toContain('<span class="sr" role="status"></span>');
+    expect(html).not.toContain("a.mp4: ");
+    await server.put.made[0].reject(new TypeError("offline"));
+    await until(() => all.at().failure !== null);
+    expect(drawn(all)).toContain(`<span class="sr" role="status">${copy.phone.said("a.mp4", uploadWords.connectionLost)}</span>`);
   });
 
   it("offers to choose a cut-off video again, and only Remove where this device can’t carry on", async () => {
@@ -572,7 +837,7 @@ describe("on the screen", () => {
     expect(drawn(can)).toContain(`aria-label="${copy.phone.chooseVideoFor("a.mp4")}"`);
     // Its tile stands for it, so it is not listed a second time.
     expect(drawn(can)).not.toContain(copy.phone.unfinished);
-    expect(drawn(cannot)).toContain("This video can’t carry on from this device.");
+    expect(drawn(cannot)).toContain(copy.phone.cantCarryOn);
     expect(drawn(cannot)).toContain(`>${copy.file.remove}</button>`);
     expect(drawn(cannot)).not.toContain(copy.phone.chooseVideo);
   });
@@ -586,6 +851,70 @@ describe("on the screen", () => {
     expect(html).toContain(copy.phone.unfinishedNote);
     expect(html).toContain(`aria-label="${copy.phone.chooseVideoFor("a.mp4")}"`);
     expect(html).toContain(`aria-label="${copy.file.removeNamed("a.mp4")}"`);
+  });
+
+  it("removes nothing from the list before the question is answered", async () => {
+    const { server } = await cutOff(true);
+    const all = screen(server);
+    await settled();
+    drawn(all);
+    list.given!.onRemove(server.store.getSnapshot().unfinished[0]);
+    await settled();
+    expect(server.abort).not.toHaveBeenCalled();
+  });
+
+  it("refuses Choose video on a full post at the press", async () => {
+    const { server } = await cutOff(true);
+    const all = screen(server, Array.from({ length: 10 }, (_, n) => readyPhoto(`p${n}`)));
+    await settled();
+    drawn(all);
+    expect(list.given!.mayChoose(server.store.getSnapshot().unfinished[0])).toBe(false);
+    const room = screen(server);
+    await settled();
+    drawn(room);
+    expect(list.given!.mayChoose(server.store.getSnapshot().unfinished[0])).toBe(true);
+  });
+
+  it("says in a message when an upload ran out of time, its row being gone", async () => {
+    const { server, file } = await cutOff(true);
+    const all = screen(server);
+    await settled();
+    const messages: unknown[] = [];
+    drawn(all, "post", (message, tone) => messages.push([message, tone]));
+    const row = server.store.getSnapshot().unfinished[0];
+    server.open.rows = [];
+    await server.store.refresh();
+    list.given!.onResume(row, file);
+    await until(() => messages.length === 1);
+    expect(messages).toEqual([[copy.phone.notFound, "error"]]);
+  });
+
+  it("names a long video in full on its row, says what to do, and shows that it is being removed", async () => {
+    const { server } = await cutOff(true);
+    const all = screen(server);
+    await settled();
+    const html = drawn(all);
+    expect(html).toContain('<span class="np-tile-name" title="a.mp4">a.mp4</span>');
+    expect(html).toContain("Choose the same video to finish it.");
+    expect(html).toContain("Finish or remove these. With two unfinished videos, you can’t upload another.");
+    const busy = renderToStaticMarkup(createElement(PhoneUnfinished, { ...list.given!, removing: new Set(["session-1"]) }));
+    expect(busy).toMatch(/aria-disabled="true">Removing…<\/button>/);
+  });
+
+  it("shows only Checking… on the row of a video the server is putting together", async () => {
+    const { server } = await cutOff(true, { state: "completing" });
+    const all = screen(server);
+    await settled();
+    const html = drawn(all);
+    expect(html).toContain(`>${copy.phone.checking}</span>`);
+    expect(html).not.toContain(`>${copy.file.remove}</button>`);
+    expect(html).not.toContain(copy.phone.chooseVideo);
+  });
+
+  it.each(["reel", "story"] as const)("says Replace from phone on a %s that has a file", type => {
+    const held = type === "reel" ? readyVideo("v") : readyPhoto("p");
+    expect(drawn(screen(phoneServer(), [held], { type }), type)).toContain("Replace from phone");
+    expect(drawn(screen(phoneServer(), [], { type }), type)).not.toContain("Replace from phone");
   });
 
   it("says when the list could not be read, with Try again", async () => {

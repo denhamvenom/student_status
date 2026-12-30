@@ -19,7 +19,7 @@ const page = {
 
 /** A server that never answers, so whatever is started stays under way. */
 const convex = { action: () => new Promise(() => {}), mutation: () => new Promise(() => {}), query: () => new Promise(() => {}) } as unknown as ConvexReactClient;
-const video = () => new File([new Uint8Array(4)], "a.mp4", { type: "video/mp4" });
+const video = () => new File(["\0\0\0\0ftyp"], "a.mp4", { type: "video/mp4" });
 
 /** Whether the browser would ask "leave this page?". */
 function asks() {

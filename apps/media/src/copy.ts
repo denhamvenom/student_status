@@ -189,9 +189,9 @@ export const backToReview = "Back to Review queue";
 
 // Phone video upload (convex/media/uploads.ts). The server sends its own plain message with every refusal; these are the ones only the browser knows.
 export const upload = {
-  connectionLost: "The connection was lost. Choose the same video to pick up where it stopped.",
-  wrongFile: "This isn’t the video you started with. Choose the same video to pick up where it stopped.",
-  stopped: "The upload was stopped. Choose the video to start again.",
+  connectionLost: "The connection was lost. Check your signal, then try again.",
+  wrongFile: "That’s a different video. Choose the one you started with.",
+  stopped: "This video’s upload was stopped. Try again.",
   /** The same words as the server's `unknown` message (convex/lib/mediaUpload.ts); multipart.test.ts checks they match. */
   failed: "The upload failed. Try again. If it keeps happening, contact a Coach.",
 } as const;

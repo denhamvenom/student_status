@@ -600,8 +600,7 @@ body:has(.selbar) .fab { display: none; }
 .np-tile-state { font-variant-numeric: tabular-nums; }
 .np-unfinished { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .np-unfinished ul { list-style: none; margin: 0; padding: 0; }
-.np-unfinished-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.np-unfinished-row .np-tile-name { flex: 1 1 140px; min-width: 0; }
+.np-unfinished .row .np-tile-name { flex: 1 1 140px; min-width: 0; }
 .np-unfinished p { margin: 0; }
 
 .np-cover { display: flex; flex-direction: column; gap: 8px; max-width: 480px; }
@@ -689,7 +688,7 @@ dialog.modal:has(.np-pick) { width: min(960px, calc(100% - 32px)); }
 /* Every finger gets 44px, also on a wide tablet. */
 @media (pointer: coarse), (max-width: 860px) {
   .seg button, .np-link { min-height: 44px; }
-  .np-text .insfield summary, .np-missing .btn, .np-tile-fix .btn, .np-unfinished-row .btn, .np-cover-off .btn, .np-frame-off .btn, .np-bar-save .btn, .np-post .iconbtn { height: 44px; min-height: 44px; }
+  .np-text .insfield summary, .np-missing .btn, .np-tile-fix .btn, .np-unfinished .btn, .np-cover-off .btn, .np-frame-off .btn, .np-bar-save .btn, .np-post .iconbtn { height: 44px; min-height: 44px; }
   .np-post .iconbtn { width: 44px; }
   .np .btn, .np .inp:not(.tokfield), .np-pick .btn { min-height: 44px; }
   .np-grip, .np-tile-remove, .np-tile-menu summary { width: 44px; height: 44px; }
