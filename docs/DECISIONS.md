@@ -387,7 +387,7 @@ The owner asked for an efficiency score to benchmark against, and an audit of Ve
 
 - **Unscheduled events (owner).** One person can create at most 10 per Chicago day, ended ones included.
 - **Month stop (lead, reported to the owner).** Nobody can create an unscheduled event once the Chicago month holds 100 VenomTime sessions of any kind. The monthly attendance page shows at most 150, so the rest is kept for Team Calendar meetings.
-  - December 28, 2026, in source, not yet released: meetings made in Venom Status that Team Calendar doesn't list don't count toward the 100. The stop still applies once the month holds 150 sessions of any kind.
+  - December 28, 2026, released December 30, 2026: meetings made in Venom Status that Team Calendar doesn't list don't count toward the 100. The stop still applies once the month holds 150 sessions of any kind.
 - **Length (owner).** An unscheduled event, or an all-day event from the moment it is opened, lasts at most 18 hours. Timed Team Calendar events keep their own length. The 4-hour extension limit is unchanged and may go on top.
 - **End event (owner).** A Coach can end an open event early with the operator PIN. Everyone still clocked in is clocked out then, and the event cannot be reopened. It also works while a season change is in progress, like clocking out. An event cannot be ended before its scheduled start.
 - **Ended early is not leaving early (lead, reported to the owner).** When a Coach ends a meeting early, leaving early is judged against the time it ended. The one-hour attendance rule is unchanged.
@@ -431,7 +431,7 @@ Owner decisions of December 28, 2026 unless marked lead; released December 28, 2
 
 ## Meetings made in Venom Status on VenomTime (December 28, 2026)
 
-In source, not yet released. (owner) and (lead) mark whose decision a rule is; the rest is how it was built. How it works: [EVENT_CALENDAR_SYNC.md](EVENT_CALENDAR_SYNC.md#meetings-from-venom-status-on-venomtime--december-28-2026).
+Released December 30, 2026 ([receipt](releases/RELEASE_2026-12-30_APP_MEETINGS_ON_VENOMTIME.md)). (owner) and (lead) mark whose decision a rule is; the rest is how it was built. How it works: [EVENT_CALENDAR_SYNC.md](EVENT_CALENDAR_SYNC.md#meetings-from-venom-status-on-venomtime--december-28-2026).
 
 - **Listed when saved.** A timed event of the active season that lasts at most 18 hours and has not ended is on VenomTime from the same save, on Team Calendar or not. Edits and cancellations follow at once. Longer and all-day events are listed only through Team Calendar. VenomTime staff also see Mentors-only events and events for chosen students there, as they already do for Team Calendar entries.
 - **One meeting (lead).** When Team Calendar learns of the event, or listed the entry first, the two become one meeting and keep attendance and the Required mark. If both had been opened, both stay. A chosen existing entry counts as connected only after Google confirms it; until then it stays Team Calendar's own, and both are listed.

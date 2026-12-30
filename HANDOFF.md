@@ -1,11 +1,11 @@
 # Handoff
 
-December 28, 2026 | main (#189)
+December 30, 2026 | main (#191)
 
 ## Student Status
 
-- Built, in review, not released: meetings saved in Venom Status show on VenomTime at once (branch `feat/app-meetings-on-venomtime`). [Decisions](docs/DECISIONS.md#meetings-made-in-venom-status-on-venomtime-december-28-2026).
-- Latest: December 28, running meetings and Team Calendar (#189, main `81ee398`; production Convex deployed the same day): a calendar change no longer ends or shortens a running meeting, Team Calendar is checked every 15 minutes, and one-time VenomTime events start as Not required. [Receipt](docs/releases/RELEASE_2026-12-28_RUNNING_MEETINGS.md), [decisions](docs/DECISIONS.md#team-calendar-and-running-meetings-december-28-2026).
+- Latest: December 30, meetings made in Venom Status on VenomTime (#191, main `46315f0`; production Convex deployed the same day): a timed meeting of up to 18 hours is on VenomTime as soon as it is saved, on Team Calendar or not. [Receipt](docs/releases/RELEASE_2026-12-30_APP_MEETINGS_ON_VENOMTIME.md), [decisions](docs/DECISIONS.md#meetings-made-in-venom-status-on-venomtime-december-28-2026).
+- December 28, running meetings and Team Calendar (#189, main `81ee398`; production Convex deployed the same day): a calendar change no longer ends or shortens a running meeting, Team Calendar is checked every 15 minutes, and one-time VenomTime events start as Not required. [Receipt](docs/releases/RELEASE_2026-12-28_RUNNING_MEETINGS.md), [decisions](docs/DECISIONS.md#team-calendar-and-running-meetings-december-28-2026).
 - December 28, Required meetings after the fact (#187, main `9b6b7a7`; production Convex deployed the same day): a Coach, or the Coach's assistant, can mark held meetings Required or Not required, and every attendance number counts them the same way. [Receipt](docs/releases/RELEASE_2026-12-28_REQUIRED_MEETINGS.md), [decisions](docs/DECISIONS.md#required-meetings-after-the-fact-december-28-2026).
 - December 25, assistant meetings, Past events and VenomTime (#185, main `3b6d960`; production Convex deployed the same day): AI assistants can manage repeating meetings, read signups, Past events and VenomTime, and start a one-time VenomTime event; they can't clock anyone in or out. [Receipt](docs/releases/RELEASE_2026-12-25_ASSISTANT_MEETINGS.md), [decisions](docs/DECISIONS.md#assistant-meetings-past-events-and-venomtime-december-25-2026).
 - December 24, Coach Home (#181, main `9ec7753`; production Convex deployed the same day): a Coach’s first page is now Home, and the roster is on Team. [Receipt](docs/releases/RELEASE_2026-12-24_COACH_HOME.md).
