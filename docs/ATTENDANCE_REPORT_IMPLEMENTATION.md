@@ -4,7 +4,7 @@ Updated October 13, 2026. Stored projections, durable workers, aggregate counter
 
 ## Public report contract
 
-`convex/dashboardReports.ts` exposes `familyAttendance({studentId, asOf, paginationOpts?})` to an active current-season student, actively linked parent or Coach. Ordinary Mentors and Travel Leads cannot use this family endpoint. The response contains minimized session cards and counters, not raw intervals, correction reasons, acting-account IDs or health data. In source, not yet released: session cards and legacy meeting history go to Coaches only; students and parents get the counters and an empty card list.
+`convex/dashboardReports.ts` exposes `familyAttendance({studentId, asOf, paginationOpts?})` to an active current-season student, actively linked parent or Coach. Ordinary Mentors and Travel Leads cannot use this family endpoint. The response contains minimized session cards and counters, not raw intervals, correction reasons, acting-account IDs or health data. Released December 30, 2026: session cards and legacy meeting history go to Coaches only; students and parents get the counters and an empty card list.
 
 Session cards paginate the season's `timeclockSessions` index by scheduled start, including absences. The default and server maximum are ten cards. The app requests none (`includeHistory: false`). Closed/cancelled cards use materialized summaries. A missing summary means zero only when the session report is ready and current. Open cards compute provisional evidence using the latest corrections and the elapsed `asOf` cutoff.
 
