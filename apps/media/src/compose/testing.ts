@@ -11,7 +11,7 @@ export const asset = (name: string, extra: Partial<Asset> = {}): Asset => ({
 });
 export const videoAsset = (name: string, extra: Partial<Asset> = {}) => asset(name, { kind: "video", mimeType: "video/mp4", durationMs: 30_000, previewUrl: null, ...extra });
 
-export const file = (name: string, extra: Partial<PostFile> = {}): PostFile => ({ key: name, name, kind: "image", driveFileId: null, assetId: id("a-" + name), asset: asset(name), pictures: {}, coverMs: null, failure: null, ...extra });
+export const file = (name: string, extra: Partial<PostFile> = {}): PostFile => ({ key: name, name, kind: "image", driveFileId: null, assetId: id("a-" + name), asset: asset(name), pictures: {}, coverMs: null, failure: null, upload: null, cutOff: null, ...extra });
 export const readyPhoto = (name: string) => file(name, { pictures: { ig_feed: { variantId: id("v-" + name), url: "", width: 1000, height: 1000 } } });
 export const readyVideo = (name: string, extra: Partial<Asset> = {}) => file(name, { kind: "video", asset: videoAsset(name, extra) });
 

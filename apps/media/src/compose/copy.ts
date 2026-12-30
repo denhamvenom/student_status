@@ -103,6 +103,25 @@ export const compose = {
     other: "This photo couldn’t be prepared. Try again. If it keeps happening, contact a Coach.",
   },
 
+  // Photos and videos from this phone.
+  phone: {
+    add: "Add from phone",
+    inLine: "In line",
+    sending: "Sending…",
+    sendingPercent: (percent: number) => `Sending ${percent}%`,
+    checking: "Checking…",
+    said: (name: string, state: string) => `${name}: ${state}`,
+    photoStopped: "This photo’s upload was stopped. Try again.",
+    cutOff: "This video didn’t finish uploading. Choose the same video to carry on.",
+    cantCarryOn: "This video can’t carry on from this device. Remove it, then add it again.",
+    chooseVideo: "Choose video",
+    chooseVideoFor: (name: string) => `Choose video: ${name}`,
+    unfinished: "Unfinished videos",
+    unfinishedNote: "Two unfinished videos stop new video uploads for up to a day.",
+    listFailed: "We couldn’t check for unfinished videos. Check your connection and try again.",
+    notRemoved: "This video couldn’t be removed. Check your connection and try again.",
+  },
+
   cover: "Cover",
   coverChoice: (place: number, at: string) => `Cover ${place}, at ${at}`,
   videoOff: "The video can’t be shown right now.",

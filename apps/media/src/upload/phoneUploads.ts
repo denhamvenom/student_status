@@ -32,16 +32,21 @@ export type PhoneUploadState =
   | ({ status: "failed"; canRetry: boolean } & PhoneUploadProblem)
   | { status: "stopped" };
 
-export type PhoneUpload = { id: string; name: string; kind: "photo" | "video"; state: PhoneUploadState };
+/** `assetId`: a video has one from the moment the server takes it on, a photo when it is added. */
+export type PhoneUpload = { id: string; name: string; kind: "photo" | "video"; assetId: Id<"mediaAssets"> | null; state: PhoneUploadState };
 
-/** A video upload the server still holds that is not in the list above: left by a reload. */
+/**
+ * A video upload the server still holds that is not under way here: left by a reload, or failed. A failed one is in the list above too, and is listed
+ * here so it can be reached when no screen shows its entry: it counts against how many may be unfinished.
+ */
 export type UnfinishedUpload = {
-  sessionId: string; name: string; bytes: number; sentParts: number; totalParts: number; expiresAt: number;
+  sessionId: string; assetId: Id<"mediaAssets">; name: string; bytes: number; sentParts: number; totalParts: number; expiresAt: number;
   /** False where this device can't tell the video again, or the server is already putting it together. Only `discard` is left then. */
   canResume: boolean;
 };
 
-export type PhoneUploadsSnapshot = { uploads: readonly PhoneUpload[]; unfinished: readonly UnfinishedUpload[] };
+/** `list` says whether `unfinished` is what the server said: before the first answer it is "unread", and "failed" when the last question got none. */
+export type PhoneUploadsSnapshot = { uploads: readonly PhoneUpload[]; unfinished: readonly UnfinishedUpload[]; list: "unread" | "read" | "failed" };
 
 /** A row of `api.media.uploads.mine`. */
 export type OpenUpload = {
@@ -80,7 +85,7 @@ export type PhoneUploads = {
   add(files: ArrayLike<File> | Iterable<File>, uploadedVia: UploadedVia): number;
   /** A failed upload that can be tried again, or a stopped one. A video the server still has carries on. */
   retry(id: string): void;
-  /** While `canStop`. A stopped video is stopped on the server too. */
+  /** While `canStop`, and after a failure that could be tried again, which `retry` then still can. A stopped video is stopped on the server too. */
   stop(id: string): void;
   /** While `canRemove`. */
   remove(id: string): void;
@@ -110,7 +115,7 @@ const ENDED: ReadonlySet<PhoneUploadCode> = new Set<PhoneUploadCode>(["session_n
 type Sent = { name: string; bytes: number; width: number; height: number };
 
 /** A file as one entry of the store. Its `run` is the attempt under way, and is how a late answer knows it is no longer wanted. */
-type Item = PhoneUpload & { uploadedVia: UploadedVia; file: File | null; saved: SavedUpload | null; sent: Sent | null; run: AbortController | null };
+type Item = Omit<PhoneUpload, "assetId"> & { uploadedVia: UploadedVia; file: File | null; saved: SavedUpload | null; sent: Sent | null; run: AbortController | null };
 
 function pageStorage(): HashStorage | null {
   try { return globalThis.localStorage ?? null; } catch { return null; } // a browser that blocks storage throws on reading the property
@@ -163,6 +168,7 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
   let items: Item[] = [];
   /** What the server listed last. */
   let listed: readonly OpenUpload[] = [];
+  let list: PhoneUploadsSnapshot["list"] = "unread";
   /** Sessions the server has ended since this page loaded, so an older list can't bring one back. */
   const gone = new Set<string>();
   /** Assets that are an entry's, or were one's: none of them answers for another entry. */
@@ -173,16 +179,19 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
   let generation = 0;
   let asked = 0;
   let lastId = 0;
-  let snapshot: PhoneUploadsSnapshot = { uploads: [], unfinished: [] };
+  let snapshot: PhoneUploadsSnapshot = { uploads: [], unfinished: [], list };
 
   function publish(): void {
     const hashes = listed.length ? readHashes(storage) : {};
     snapshot = {
-      uploads: items.map(({ id, name, kind, state }) => ({ id, name, kind, state })),
+      uploads: items.map(({ id, name, kind, state, saved }) => ({
+        id, name, kind, state, assetId: state.status === "added" ? state.assetId : saved ? saved.assetId as Id<"mediaAssets"> : null,
+      })),
+      list,
       unfinished: listed
-        .filter(row => !gone.has(row.sessionId) && !items.some(item => item.saved?.sessionId === row.sessionId))
+        .filter(row => !gone.has(row.sessionId) && !items.some(item => item.saved?.sessionId === row.sessionId && item.state.status !== "failed"))
         .map(row => ({
-          sessionId: row.sessionId, name: row.name, bytes: row.bytes, sentParts: row.savedParts.length, totalParts: row.partCount, expiresAt: row.expiresAt,
+          sessionId: row.sessionId, assetId: row.assetId as Id<"mediaAssets">, name: row.name, bytes: row.bytes, sentParts: row.savedParts.length, totalParts: row.partCount, expiresAt: row.expiresAt,
           canResume: row.state === "uploading" && hashes[row.sessionId] !== undefined,
         })),
     };
@@ -313,6 +322,7 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
     for (const item of items) { item.run = null; item.file = null; item.saved = null; item.sent = null; }
     items = [];
     listed = [];
+    list = "unread";
     claimed.clear();
     active = null;
     for (const run of running) run.abort();
@@ -350,7 +360,7 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
     },
     stop(id) {
       const item = items.find(entry => entry.id === id);
-      if (!item || !canStop(item)) return;
+      if (!item || !(canStop(item) || (item.state.status === "failed" && item.state.canRetry))) return;
       letGo(item);
       set(item, { status: "stopped" });
     },
@@ -365,8 +375,15 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
       const born = generation, mine = ++asked;
       // Only a hash saved before the question can be judged by the answer.
       const before = Object.keys(readHashes(storage));
-      const rows = await parts.openUploads();
+      let rows: readonly OpenUpload[];
+      try {
+        rows = await parts.openUploads();
+      } catch (error) {
+        if (born === generation && mine === asked) { list = "failed"; publish(); }
+        throw error;
+      }
       if (born !== generation || mine !== asked) return;
+      list = "read";
       listed = rows.filter(row => row.expiresAt > now());
       const hashes = readHashes(storage);
       const dropped = before.filter(id => !listed.some(row => row.sessionId === id) && !items.some(item => item.saved?.sessionId === id));
@@ -390,7 +407,12 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
       const same = hash !== undefined && cleanAssetName(file.name) === row.name && file.size === row.bytes && hash === await firstPartHash(file, row.partSize);
       if (born !== generation || gone.has(sessionId)) return null;
       if (!same) return { code: "wrong_file", message: words.wrongFile };
-      if (items.some(item => item.saved?.sessionId === sessionId)) return null; // chosen twice
+      const held = items.find(item => item.saved?.sessionId === sessionId);
+      if (held) {
+        // A failed one carries on; anything else is under way already, as when the video was chosen twice.
+        if (held.state.status === "failed") { held.run = null; set(held, { status: "waiting" }); pump(); }
+        return null;
+      }
       items = [...items, {
         id: `phone-${++lastId}`, name: file.name, kind: "video", uploadedVia: "picker", file, sent: null, run: null, state: { status: "waiting" },
         saved: { sessionId, assetId: row.assetId, partSize: row.partSize, partCount: row.partCount, name: file.name, size: file.size, firstPartHash: hash },
@@ -410,6 +432,7 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
       if (born !== generation) return null;
       gone.add(sessionId);
       forget(sessionId);
+      items = items.filter(item => !(item.saved?.sessionId === sessionId && item.state.status === "failed"));
       publish();
       return null;
     },

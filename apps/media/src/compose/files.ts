@@ -5,13 +5,17 @@ import { pictureTargetFor } from "../../../../convex/lib/mediaPost";
 import type { PostType } from "../../../../convex/lib/mediaValidators";
 import type { PhotoTarget } from "../graphics/jobs";
 import type { DriveChoice } from "../library/choosing";
+import type { PhoneUploads, PhoneUploadState } from "../upload/phoneUploads";
 import { chicagoDateString } from "../../../../shared/chicago-time";
+import { compose as copy } from "./copy";
+import { linked, release, restored } from "./phoneFiles";
 import type { Planned, ServerPost } from "./post";
 import { canRetry, copyCanRetry } from "./retrying";
 
-// The photos and videos of the post being written. Each goes its own way: copied from Drive, watched until the copy is ready, and for a photo made
-// into the picture that is posted. What a file still needs follows from what it has, so leaving, coming back, a new type and Try again are all the
-// same step: look at what is missing and do that. One file's failure never touches another.
+// The photos and videos of the post being written. Each goes its own way: copied from Drive or uploaded from this phone, watched until it is ready, and
+// for a photo made into the picture that is posted. What a file still needs follows from what it has, so leaving, coming back, a new type and Try again
+// are all the same step: look at what is missing and do that. One file's failure never touches another. An upload itself is the upload store's work
+// (upload/phoneUploads.ts), which goes on when this screen closes; phoneFiles.ts says how a file follows it.
 
 export type Asset = NonNullable<FunctionReturnType<typeof api.media.library.asset>>;
 export type SavedPicture = { variantId: Id<"mediaVariants">; url: string; width: number; height: number };
@@ -29,6 +33,10 @@ export type PostFile = {
   pictures: Partial<Record<PhotoTarget, SavedPicture>>;
   coverMs: number | null;
   failure: Failure | null;
+  /** A photo or video from this phone while the upload store has it: its id there and where it is. */
+  upload: { id: string; state: PhoneUploadState } | null;
+  /** A video of a draft that a reload cut off. `sessionId` is null when the server has no upload left to carry on. */
+  cutOff: { sessionId: string | null; canResume: boolean } | null;
 };
 /** `again` is false when trying again can't help: the file has to be removed. */
 export type Failure = { message: string; again: boolean };
@@ -37,7 +45,8 @@ export type Stage = { at: "adding" } | { at: "preparing" } | { at: "ready" } | (
 
 export function stageOf(file: PostFile, type: PostType): Stage {
   if (file.failure) return { at: "failed", ...file.failure };
-  if (file.asset?.state !== "ready") return { at: "adding" };
+  if (file.cutOff) return { at: "failed", message: file.cutOff.canResume ? copy.phone.cutOff : copy.phone.cantCarryOn, again: false };
+  if (file.upload || file.asset?.state !== "ready") return { at: "adding" };
   return file.kind === "video" || file.pictures[pictureTargetFor(type)] ? { at: "ready" } : { at: "preparing" };
 }
 
@@ -94,9 +103,13 @@ type Running = { task: Task; stop: AbortController };
 
 const sameTask = (a: Task, b: Task | null) => a.kind === b?.kind && (a.kind !== "picture" || (b.kind === "picture" && a.target === b.target));
 
-type Options = { work: FileWork; type: PostType; files: readonly PostFile[]; onChange: (files: readonly PostFile[]) => void; onDuplicate: (name: string) => void };
+/** `progressOnly`: nothing changed but how far an upload is, so there is nothing to save. */
+type Options = {
+  work: FileWork; type: PostType; files: readonly PostFile[]; phone?: PhoneUploads;
+  onChange: (files: readonly PostFile[], progressOnly?: boolean) => void; onDuplicate: (name: string) => void;
+};
 
-export function createFiles({ work, type: startType, files: startFiles, onChange, onDuplicate }: Options) {
+export function createFiles({ work, type: startType, files: startFiles, phone, onChange, onDuplicate }: Options) {
   let files: readonly PostFile[] = startFiles;
   let type = startType;
   let open = false;
@@ -105,18 +118,33 @@ export function createFiles({ work, type: startType, files: startFiles, onChange
   /** The saved picture that came with a graphic, by file, until its asset says how large it is. */
   const graphicPictures = new Map<string, Id<"mediaVariants">>();
   let lastPicture: Promise<unknown> = Promise.resolve();
+  let unsubscribe = () => {};
+  /** Uploads that have ended, one way or the other, so each is noticed once. */
+  const ended = new Set<string>();
 
   const find = (key: string) => files.find(file => file.key === key);
 
-  function set(next: readonly PostFile[]) {
-    files = next;
+  /** Every change of the list goes through here: each file is tied to its upload, and a tile that left or came back stops or starts it. */
+  function set(next: readonly PostFile[], progressOnly = false) {
+    const before = files;
+    const again: string[] = [];
+    const snapshot = phone?.getSnapshot();
+    files = snapshot ? next.map(file => {
+      const back = before.some(old => old.key === file.key) ? null : restored(file, snapshot);
+      if (back?.upload) again.push(back.upload.id);
+      return back ?? linked(file, snapshot);
+    }) : next;
     advance();
-    onChange(files);
+    onChange(files, progressOnly);
+    if (!phone) return;
+    for (const id of again) phone.retry(id);
+    for (const { key, upload } of before) if (upload && !find(key)) release(phone, upload.id);
   }
   const patch = (key: string, change: Partial<PostFile>) => set(files.map(file => (file.key === key ? { ...file, ...change } : file)));
 
   function needs(file: PostFile): Task | null {
-    if (file.failure) return null;
+    // While it is being uploaded, the store says where it is.
+    if (file.failure || file.upload) return null;
     if (!file.assetId) return { kind: "copy" };
     if (file.asset?.state !== "ready") return { kind: "watch" };
     const target = pictureTargetFor(type);
@@ -216,14 +244,58 @@ export function createFiles({ work, type: startType, files: startFiles, onChange
 
   function remove(key: string) { set(files.filter(file => file.key !== key)); }
 
-  const blank = (file: Pick<PostFile, "name" | "kind">): PostFile => ({ key: `new${nextKey++}`, driveFileId: null, assetId: null, asset: null, pictures: {}, coverMs: null, failure: null, ...file });
+  /** Asks the server what is unfinished. When it can't be read, the store says so and the screen offers Try again. */
+  const readList = () => { phone?.refresh().catch(() => undefined); };
+
+  function hear() {
+    if (!phone) return;
+    const snapshot = phone.getSnapshot();
+    const next = files.map(file => linked(file, snapshot));
+    if (next.some((file, at) => file !== files[at])) {
+      set(next, next.every((file, at) => {
+        const old = files[at];
+        return file === old || (file.assetId === old.assetId && file.asset === old.asset && file.upload?.id === old.upload?.id && !file.failure && !old.failure && !file.cutOff && !old.cutOff);
+      }));
+    }
+    // After a video's upload ends, what the server holds is different: it is read once more.
+    let videoEnded = false;
+    for (const { id, kind, state } of snapshot.uploads) {
+      if (state.status !== "added" && state.status !== "failed") ended.delete(id);
+      else if (!ended.has(id)) { ended.add(id); videoEnded ||= kind === "video"; }
+    }
+    if (videoEnded) readList();
+  }
+
+  const blank = (file: Pick<PostFile, "name" | "kind">): PostFile => ({ key: `new${nextKey++}`, driveFileId: null, assetId: null, asset: null, pictures: {}, coverMs: null, failure: null, upload: null, cutOff: null, ...file });
+  const uploading = ({ id, name, kind, state }: ReturnType<PhoneUploads["getSnapshot"]>["uploads"][number]): PostFile => ({ ...blank({ name, kind: kind === "video" ? "video" : "image" }), upload: { id, state } });
 
   return {
     get: () => files,
     /** Starts, or carries on after `stop`. */
-    start() { open = true; advance(); },
-    /** Ends all work. Answers still on their way are dropped. */
-    stop() { open = false; advance(); },
+    start() {
+      open = true;
+      if (phone) {
+        for (const { id, state } of phone.getSnapshot().uploads) if (state.status === "added" || state.status === "failed") ended.add(id);
+        unsubscribe = phone.subscribe(hear);
+        hear();
+        readList();
+      }
+      advance();
+    },
+    /** Ends all work of this screen. Answers still on their way are dropped. Uploads go on. */
+    stop() { open = false; unsubscribe(); advance(); },
+    readList,
+    /** Hands photos and videos from this phone to the upload store, each with its tile at once, in the order chosen. */
+    addPhone(chosen: readonly File[]) {
+      if (!phone || chosen.length === 0) return;
+      const left = phone.add(chosen, "picker");
+      set([...files, ...phone.getSnapshot().uploads.slice(left - chosen.length).map(uploading)]);
+    },
+    /** A video the store carries on that has no tile here yet. */
+    addUpload(assetId: Id<"mediaAssets">) {
+      const entry = phone?.getSnapshot().uploads.find(other => other.assetId === assetId);
+      if (entry && !files.some(file => file.assetId === assetId || file.upload?.id === entry.id)) set([...files, uploading(entry)]);
+    },
     addDrive(chosen: readonly DriveChoice[]) {
       const fresh = chosen.filter(choice => !files.some(file => file.driveFileId === choice.driveFileId));
       set([...files, ...fresh.map(({ driveFileId, name, kind }) => ({ ...blank({ name, kind }), driveFileId }))]);
@@ -239,6 +311,8 @@ export function createFiles({ work, type: startType, files: startFiles, onChange
     retry(key: string) {
       const file = find(key);
       if (!file?.failure?.again) return;
+      // The store's answer then changes the tile.
+      if (file.upload) { phone?.retry(file.upload.id); return; }
       // A copy that failed is made anew; a photo whose copy is there only needs its picture.
       patch(key, file.asset?.state === "ready" ? { failure: null } : file.driveFileId ? { failure: null, assetId: null, asset: null } : { failure: null });
     },
@@ -275,6 +349,7 @@ export function filesOf(post: Pick<ServerPost, "type" | "items">, gone: string):
       key: `saved${index}`, name: asset?.name ?? "", kind: asset?.kind ?? (item.variantIds.length > 0 ? "image" : "video"), driveFileId: null, assetId: item.assetId, asset,
       pictures: variantId && picture ? { [shapeOf(picture)]: { variantId, ...picture } } : {},
       coverMs: item.coverMs, failure: asset === null ? { message: gone, again: false } : asset.state === "failed" ? { message: asset.message ?? gone, again: false } : null,
+      upload: null, cutOff: null,
     };
   });
 }

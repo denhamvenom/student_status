@@ -497,6 +497,84 @@ describe("stopping, trying again and removing", () => {
   });
 });
 
+describe("what a screen needs to follow an upload", () => {
+  it("names a video’s asset once the server takes it on, keeps it through a lost connection, and lets go when stopped", async () => {
+    const { store, start, put, abort, id, becomes, session } = setup();
+    const asset = () => store.getSnapshot().uploads[0].assetId;
+    store.add([videoFile("a.mp4")], "picker");
+    expect(asset()).toBeNull();
+    (await start.next()).resolve(session());
+    const one = await put.next();
+    expect(asset()).toBe("asset-1");
+    one.reject(new TypeError("offline"));
+    await becomes(0, "failed");
+    expect(asset()).toBe("asset-1");
+    store.stop(id());
+    expect(store.getSnapshot().uploads[0]).toMatchObject({ assetId: null, state: { status: "stopped" } });
+    expect(abort.mock.calls).toEqual([[{ sessionId: "session-1" }]]);
+    // Stopped after a failure, it can still be started again, as a new upload.
+    store.retry(id());
+    (await start.next()).resolve(session(2));
+    expect((await put.next()).args.url).toContain("session-2");
+    expect(asset()).toBe("asset-2");
+  });
+
+  it("does not stop a failure that trying again can’t help", async () => {
+    const { store, id, states } = setup();
+    store.add([sized("long.mov", "video/quicktime", 400_000_000)], "picker");
+    store.stop(id());
+    expect(states()).toEqual(["failed"]);
+  });
+
+  it("lists a failed video the server still holds, which can be carried on or removed from there", async () => {
+    const { store, start, put, open, abort, becomes, states, session } = setup();
+    const file = videoFile("a.mp4");
+    const { row } = await unfinishedRow(file);
+    store.add([file], "picker");
+    (await start.next()).resolve(session());
+    (await put.next()).reject(new TypeError("offline"));
+    await becomes(0, "failed");
+    const read = store.refresh();
+    (await open.next()).resolve([row]);
+    await read;
+    expect(store.getSnapshot().unfinished).toMatchObject([{ sessionId: "session-1", canResume: true }]);
+    await expect(store.resume("session-1", file)).resolves.toBeNull();
+    await put.next();
+    expect(states()).toEqual(["sending"]);
+    expect(store.getSnapshot().unfinished).toEqual([]);
+    expect(start.count).toBe(1);
+    expect(abort).not.toHaveBeenCalled();
+  });
+
+  it("drops a failed entry when its video is removed from that list", async () => {
+    const { store, start, put, open, abort, becomes, states, session } = setup();
+    const { row } = await unfinishedRow(videoFile("a.mp4"));
+    store.add([videoFile("a.mp4")], "picker");
+    (await start.next()).resolve(session());
+    (await put.next()).reject(new TypeError("offline"));
+    await becomes(0, "failed");
+    const read = store.refresh();
+    (await open.next()).resolve([row]);
+    await read;
+    await expect(store.discard("session-1")).resolves.toBeNull();
+    expect([states(), store.getSnapshot().unfinished]).toEqual([[], []]);
+    expect(abort.mock.calls).toEqual([[{ sessionId: "session-1" }]]);
+  });
+
+  it("says whether the list of unfinished videos is what the server said", async () => {
+    const { store, open } = setup();
+    expect(store.getSnapshot().list).toBe("unread");
+    const refused = store.refresh();
+    (await open.next()).reject(new Error("no connection"));
+    await expect(refused).rejects.toThrow("no connection");
+    expect(store.getSnapshot().list).toBe("failed");
+    const answered = store.refresh();
+    (await open.next()).resolve([]);
+    await answered;
+    expect(store.getSnapshot().list).toBe("read");
+  });
+});
+
 describe("after a reload", () => {
   it("lists what the server says is unfinished, leaves out what has run out, and drops hashes it no longer lists", async () => {
     const file = videoFile("a.mp4");
@@ -506,8 +584,8 @@ describe("after a reload", () => {
       { "session-1": hash, old: hash, "long-gone": hash },
     );
     expect(store.getSnapshot().unfinished).toEqual([
-      { sessionId: "session-1", name: "a.mp4", bytes: 20, sentParts: 1, totalParts: 2, expiresAt: NOW + 1, canResume: true },
-      { sessionId: "other-device", name: "a.mp4", bytes: 20, sentParts: 1, totalParts: 2, expiresAt: NOW + 1, canResume: false },
+      { sessionId: "session-1", assetId: "asset-1", name: "a.mp4", bytes: 20, sentParts: 1, totalParts: 2, expiresAt: NOW + 1, canResume: true },
+      { sessionId: "other-device", assetId: "asset-1", name: "a.mp4", bytes: 20, sentParts: 1, totalParts: 2, expiresAt: NOW + 1, canResume: false },
     ]);
     expect(hashes()).toEqual({ "session-1": hash });
     expect(storage.values.size).toBe(1);
@@ -581,7 +659,7 @@ describe("after a reload", () => {
 describe("stopAll, at sign-out", () => {
   /** Everything is gone and stays gone: no entry, no saved hash, no new work and no write. */
   function expectSilent(all: ReturnType<typeof setup>) {
-    expect(all.store.getSnapshot()).toEqual({ uploads: [], unfinished: [] });
+    expect(all.store.getSnapshot()).toEqual({ uploads: [], unfinished: [], list: "unread" });
     expect(all.storage.values.size).toBe(0);
     expect(all.storage.setItem).toHaveBeenCalledTimes(0);
   }

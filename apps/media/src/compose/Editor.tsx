@@ -30,6 +30,7 @@ import { fileWork, postServer, watchOnline } from "./server";
 import { createSession, type Session } from "./session";
 import { TagsPart } from "./TagsPart";
 import { createVideoAddresses } from "./video";
+import { phoneStore } from "../upload/phoneStore";
 import { WherePart } from "./WherePart";
 
 const TYPES: readonly PostType[] = ["post", "reel", "story"];
@@ -96,6 +97,7 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLo
     const files = fileWork(convex);
     const made = createSession({
       ...opened, server: postServer(convex, opened.stored?.status === "changes"), work: files, online: true, onDuplicate: name => outside.current.show(copy.duplicate(name)),
+      phone: phoneStore(convex), onPhoneProblem: message => outside.current.show(message, "error"),
     });
     return { work: files, session: made, leaving: createLeaving(made) };
   });

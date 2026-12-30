@@ -16,6 +16,9 @@ import type { useToasts } from "../Toasts";
 import { useNow } from "../useNow";
 import { compose as copy } from "./copy";
 import { coverOf, coverTimes, dayCountOf, stageOf, wasCropped, type PostFile } from "./files";
+import { AddFromPhone, PHONE_TYPES, PHONE_VIDEO_TYPES, PickButton } from "./PhoneButtons";
+import { progressWords } from "./phoneFiles";
+import { PhoneUnfinished, type UploadProblems } from "./PhoneUnfinished";
 import { maxFiles, plannedOf, type Words } from "./post";
 import type { Removal, Session } from "./session";
 import { useVideo, type VideoAddresses } from "./video";
@@ -90,7 +93,9 @@ function DayCount({ file, words }: { file: PostFile; words: Words }) {
 
 type Drag = { key: string; over: number };
 
-function Strip({ files, type, session, onRemove }: { files: readonly PostFile[]; type: PostType; session: Session; onRemove: (file: PostFile) => void }) {
+type StripProps = { files: readonly PostFile[]; type: PostType; session: Session; problems: UploadProblems; onRemove: (file: PostFile) => void; onRetry: (file: PostFile) => void; onResume: (file: PostFile, video: File) => void };
+
+function Strip({ files, type, session, problems, onRemove, onRetry, onResume }: StripProps) {
   const list = useRef<HTMLUListElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [said, setSaid] = useState("");
@@ -144,7 +149,9 @@ function Strip({ files, type, session, onRemove }: { files: readonly PostFile[];
     <>
       <ul ref={list} className="np-tiles" aria-label={copy.mediaList}>
         {files.map((file, at) => {
-          const stage = stageOf(file, type), name = nameOf(file);
+          const stage = stageOf(file, type), name = nameOf(file), progress = progressWords(file);
+          const fromPhone = file.upload !== null || file.cutOff !== null || file.asset?.source === "upload";
+          const problem = file.cutOff?.sessionId ? problems[file.cutOff.sessionId] : undefined;
           return (
             <li key={file.key} data-key={file.key} className={`np-tile${stage.at === "failed" ? " np-tile-failed" : ""}${drag?.key === file.key ? " np-dragging" : ""}${mark(at)}`}>
               <div className={stage.at === "ready" || stage.at === "failed" ? "np-tile-pic" : "np-tile-pic np-busy"}><TilePicture file={file} type={type} /></div>
@@ -166,15 +173,20 @@ function Strip({ files, type, session, onRemove }: { files: readonly PostFile[];
               {stage.at === "failed" ? (
                 <>
                   <span className="np-tile-why">{stage.message}</span>
+                  {problem ? <span className="np-tile-why" role="status">{problem}</span> : null}
                   <span className="np-tile-fix">
-                    {stage.again
-                      ? <button type="button" className="btn sm" aria-label={copy.file.tryAgainNamed(name)} onClick={() => session.retryFile(file.key)}>{copy.file.tryAgain}</button>
+                    {file.cutOff?.canResume
+                      ? <PickButton accept={PHONE_VIDEO_TYPES} multiple={false} className="btn sm" label={copy.phone.chooseVideoFor(name)} onFiles={([video]) => onResume(file, video)}>{copy.phone.chooseVideo}</PickButton>
+                      : stage.again
+                      ? <button type="button" className="btn sm" aria-label={copy.file.tryAgainNamed(name)} onClick={() => onRetry(file)}>{copy.file.tryAgain}</button>
                       : <button type="button" className="btn sm" aria-label={copy.file.removeNamed(name)} onClick={() => onRemove(file)}>{copy.file.remove}</button>}
                   </span>
                 </>
               ) : (
-                <span className="np-tile-state">{stage.at === "adding" ? copy.file.adding : stage.at === "preparing" ? copy.file.preparing : wasCropped(file.asset, file.pictures[pictureTargetFor(type)]) ? copy.file.cropped : ""}</span>
+                <span className="np-tile-state">{progress?.shown ?? (stage.at === "adding" ? copy.file.adding : stage.at === "preparing" ? copy.file.preparing : wasCropped(file.asset, file.pictures[pictureTargetFor(type)]) ? copy.file.cropped : "")}</span>
               )}
+              {/* Read out once when it changes; the percent is left out. */}
+              {fromPhone ? <span className="sr" role="status">{stage.at === "failed" ? copy.phone.said(name, stage.message) : progress ? copy.phone.said(name, progress.said) : ""}</span> : null}
             </li>
           );
         })}
@@ -224,6 +236,9 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
   const [toGraphic, setToGraphic] = useState<object | null>(null);
   const gone = useRef<object | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
+  const section = useRef<HTMLElement>(null);
+  /** What went wrong with an unfinished video, by session. */
+  const [problems, setProblems] = useState<UploadProblems>({});
   const single = maxFiles(type) === 1;
   const room = maxFiles(type) - (single ? 0 : files.length);
   const reel = type === "reel" ? files.at(0) : undefined;
@@ -231,6 +246,32 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
   function add(chosen: DriveChoice[]) {
     const left = session.addDrive(chosen);
     if (left > 0) say(copy.didNotFit[type](left));
+  }
+  function addFromPhone(chosen: File[]) {
+    const left = session.addPhone(chosen);
+    if (left > 0) say(copy.didNotFit[type](left));
+  }
+  /** For when the button that was pressed goes away: the focus goes to its tile, or to Add. */
+  function keepFocus(key?: string) {
+    const tile = key === undefined ? null : section.current?.querySelector<HTMLElement>(`[data-key="${key}"] :is(.np-grip, .np-tile-remove)`);
+    (tile ?? addButton.current ?? section.current?.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true });
+  }
+  const note = (sessionId: string, problem: string | null) => setProblems(all => ({ ...all, [sessionId]: problem ?? "" }));
+  async function resume(sessionId: string, assetId: NonNullable<PostFile["assetId"]>, video: File, key?: string) {
+    note(sessionId, null);
+    const problem = await session.resumeUpload(sessionId, assetId, video);
+    note(sessionId, problem);
+    if (!problem) keepFocus(key);
+  }
+  async function discard(sessionId: string) {
+    note(sessionId, null);
+    const problem = await session.discard(sessionId);
+    note(sessionId, problem);
+    if (!problem) keepFocus();
+  }
+  function retry(file: PostFile) {
+    session.retryFile(file.key);
+    if (file.upload) keepFocus(file.key);
   }
   function offerUndo(removal: Removal) {
     say(copy.file.removed(nameOf(removal.file)), "ok", {
@@ -264,13 +305,25 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
   }, [toGraphic, hasAddress, postId, navigate]);
 
   return (
-    <section id="np-media" className="np-part">
+    <section ref={section} id="np-media" className="np-part">
       <h2 className="np-head">{copy.media}</h2>
-      {files.length > 0 ? <Strip files={files} type={type} session={session} onRemove={remove} /> : null}
+      {files.length > 0 ? (
+        <Strip
+          files={files} type={type} session={session} problems={problems} onRemove={remove} onRetry={retry}
+          onResume={(file, video) => { if (file.cutOff?.sessionId && file.assetId) void resume(file.cutOff.sessionId, file.assetId, video, file.key); }}
+        />
+      ) : null}
       <div className="row">
         {room > 0 ? <button ref={addButton} type="button" className="btn" data-fix aria-label={single && files.length > 0 ? undefined : copy.addTitle} onClick={() => setAdding(true)}><Plus aria-hidden="true" strokeWidth={1.75} />{single && files.length > 0 ? copy.replace : copy.add}</button> : null}
+        {room > 0 && session.phone ? <AddFromPhone accept={type === "reel" ? PHONE_VIDEO_TYPES : PHONE_TYPES} multiple={!single} onFiles={addFromPhone} /> : null}
         {type !== "reel" && room > 0 ? <button type="button" className="btn" onClick={() => { void makeGraphic(); }}>{copy.makeGraphic}</button> : null}
       </div>
+      {session.phone ? (
+        <PhoneUnfinished
+          phone={session.phone} files={files} problems={problems} onReadAgain={() => { session.readList(); keepFocus(); }}
+          onResume={(row, video) => { void resume(row.sessionId, row.assetId, video); }} onRemove={row => { void discard(row.sessionId); }}
+        />
+      ) : null}
       {reel?.kind === "video" && reel.assetId && stageOf(reel, type).at === "ready" ? <CoverPicker key={reel.key} file={reel} videos={videos} onPick={at => session.setCover(reel.key, at)} /> : null}
       {adding ? <AddDialog type={type} room={room} onAdd={add} onClose={() => setAdding(false)} /> : null}
     </section>

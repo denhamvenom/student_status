@@ -9,7 +9,26 @@ export type ComposeIncoming = {
   /** Files chosen in the team library. Nothing has been copied from Drive yet: New post does that when it adds them. */
   driveFiles?: { driveFileId: string; name: string; kind: "image" | "video" }[];
   graphic?: { assetId: Id<"mediaAssets">; variantId: Id<"mediaVariants"> };
+  /** Where the photos and videos chosen from this phone wait, in memory. */
+  phone?: string;
 };
+
+// A File can't be relied on to go on a history entry, so the entry carries only a name for them. After a reload nothing is under that name.
+const handed = new Map<string, File[]>();
+let handovers = 0;
+
+export function openComposeFromPhone(navigate: NavigateFunction, files: File[]): void {
+  const key = `phone-${Date.now()}-${++handovers}`;
+  handed.set(key, files);
+  openCompose(navigate, { phone: key });
+}
+
+/** The files that wait under this name, given once. */
+export function takeHanded(key: string): File[] {
+  const files = handed.get(key) ?? [];
+  handed.delete(key);
+  return files;
+}
 
 type Entry = Pick<Location, "pathname" | "search" | "hash" | "state">;
 
