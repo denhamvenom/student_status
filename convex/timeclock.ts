@@ -9,7 +9,7 @@ import { requireTimeclockSeasonWritable, timeclockTransitionLocked } from "./lib
 import { invalidateAttendanceSession, invalidateAttendanceSessionAfterTap, outreachFromTitle } from "./lib/attendanceReports";
 import { effectiveIntervals } from "./lib/effectiveIntervals";
 import { addedEntryId, claimingEvent, eventCalendarIds, eventForOccurrence, eventOccurrences } from "./lib/timeclockReads";
-import { openingMarks } from "./lib/requiredChoice";
+import { openingMarks, requiredRefusal } from "./lib/requiredChoice";
 import { notifyMeetingStillRunning } from "./lib/notificationTriggers";
 
 const occurrenceId = v.id("timeclockOccurrences");
@@ -250,6 +250,20 @@ async function joinOccurrences(ctx: MutationCtx, event: Doc<"events">, own: Doc<
   return (await ctx.db.get(own._id))!;
 }
 
+/**
+ * A meeting opened before VenomTime knew its event takes the choice saved on the event, as it would have when opening. Only a
+ * saved choice, and only while nobody marked the meeting itself. Clock times and the session's revision stay as they are.
+ */
+export async function applySavedChoice(ctx: MutationCtx, event: Doc<"events">, row: Doc<"timeclockOccurrences">) {
+  const { countsRequired } = event;
+  if (countsRequired === undefined || countsRequired && requiredRefusal(event, row.title)) return;
+  const session = await sessionOf(ctx, row._id);
+  if (!session || session.state === "cancelled" || session.requiredOverride !== undefined || await timeclockTransitionLocked(ctx, session.seasonId)) return;
+  const { outreachOverride } = openingMarks(event, row);
+  await ctx.db.patch(session._id, { requiredOverride: countsRequired, ...(session.outreachOverride === undefined && outreachOverride !== undefined ? { outreachOverride } : {}) });
+  await invalidateAttendanceSession(ctx, session._id);
+}
+
 const calendarArgs = {
   sourceKey: v.string(), title: v.string(), allDay: v.boolean(), scheduledStart: v.optional(v.number()), scheduledEnd: v.optional(v.number()), allDayStartDate: v.optional(v.string()), allDayEndDate: v.optional(v.string()), recurringEventId: v.optional(v.string()), originalStartTime: v.optional(v.string()), providerVersion: v.optional(v.string()), providerUpdatedAt: v.optional(v.number()), cancelled: v.boolean(), observedAt: v.number(), generation: v.number(),
 };
@@ -284,6 +298,7 @@ export const applyCalendarOccurrence = internalMutation({
       recurringEventId: args.recurringEventId ?? existing.recurringEventId, originalStartTime: args.originalStartTime ?? existing.originalStartTime, providerVersion: args.providerVersion, providerUpdatedAt: args.providerUpdatedAt,
       observedAt: args.observedAt, lastSeenGeneration: args.generation, ...(owner ? { eventId: owner._id } : {}),
     });
+    if (owner && existing.eventId !== owner._id) await applySavedChoice(ctx, owner, (await ctx.db.get(existing._id))!);
     return existing._id;
   },
 });
@@ -328,7 +343,10 @@ export async function alignEventOccurrence(ctx: MutationCtx, eventId: Id<"events
   const current = rows.filter(row => row.seasonId === event.seasonId);
   const isEntry = (row: Doc<"timeclockOccurrences">) => row.source === "calendar" && entries.has(row.sourceKey);
   const kept = current.filter(isEntry);
-  for (const row of kept) if (row.eventId !== eventId) await ctx.db.patch(row._id, { eventId });
+  for (const row of kept) if (row.eventId !== eventId) {
+    await ctx.db.patch(row._id, { eventId });
+    await applySavedChoice(ctx, event, row);
+  }
   for (const own of current.filter(row => !isEntry(row))) {
     const entry = kept.find(isEntry);
     if (entry) {

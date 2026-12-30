@@ -70,7 +70,15 @@ describe('Required meetings rules', () => {
     ['undoing Required', [id('a'), id('b')], true, { sessionIds: ['a', 'b'], required: false }],
     ['nothing changed, nothing to undo', [], true, null],
   ])('%s', (_name, changed, required, expected) => {
-    expect(undoArgs(changed, required)).toEqual(expected)
+    expect(undoArgs(changed, required, [])).toEqual(expected)
+  })
+
+  it.each<[string, boolean, string[] | null]>([
+    ['Undo leaves out a meeting that can\'t be Required again', false, ['b']],
+    ['undoing Required is always possible', true, ['a', 'b']],
+  ])('%s', (_name, required, expected) => {
+    expect(undoArgs([id('a'), id('b')], required, [id('a')])?.sessionIds).toEqual(expected)
+    expect(undoArgs([id('a')], required, [id('a')]) === null).toBe(!required)
   })
 
   it('offers no more at once than the server takes, and shows the Central Time day', () => {
@@ -109,6 +117,19 @@ describe('Required meetings section', () => {
     expect(container.textContent).toContain("The change wasn't undone. That meeting was canceled. To change it back, choose the meeting, then select Mark required.")
     // Only what Undo was for is chosen again, so one press sends just that.
     expect(button('Mark required (1)')).toBeDefined()
+  })
+
+  it("says which meetings can't be changed back, and offers no Undo for them", async () => {
+    mocks.setRequired.mockResolvedValue({ changedSessionIds: ['a'] })
+    await mount([meeting('a', { oneWay: true }), meeting('b')])
+    await press('a')
+    await press('b')
+    await press('Mark not required (2)')
+    expect(container.textContent).toContain("a, Tue, Nov 10, 2026 (can't be changed back)")
+    expect(container.textContent).not.toContain("b, Tue, Nov 10, 2026 (can't")
+    expect(container.textContent).toContain("1 of these meetings can't be changed back: it is Outreach or only for some people, so it can't be Required again.")
+    await press('Mark not required')
+    expect(mocks.success.mock.calls[0]).toEqual([expect.stringContaining('1 meeting marked Not required'), { duration: 8_000 }])
   })
 
   it('blocks only the button that would change more than 7', async () => {

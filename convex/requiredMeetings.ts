@@ -3,11 +3,12 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { changeRequired, MAX_REQUIRED_CHANGES, setRequiredFor } from "./attendanceOperations";
+import { seriesSplits } from "./eventSeries";
 import { activeSeason, audit, isCoachOrTravelLead, maybeViewer, requireRole, viewer, type AppUser } from "./lib/access";
 import { assistantJobFields, remarkAssistantJob } from "./lib/assistantAudit";
 import { quoted } from "./lib/assistantOpKit";
 import { publicErrorMessage, savedPublicError } from "./lib/publicErrors";
-import { choiceForKey, meetingFacts, needsSaving, requiredRefusal, takeFromUnfinishedJobs, unfinishedRequiredJobs, withChoiceFrom, wouldChange, type MeetingFacts } from "./lib/requiredChoice";
+import { choiceForKey, isOneWay, meetingFacts, needsSaving, requiredRefusal, takeFromUnfinishedJobs, unfinishedRequiredJobs, withChoiceFrom, wouldChange, type MeetingFacts } from "./lib/requiredChoice";
 import { verifiedKickoffAt } from "./lib/requiredMeetingDay";
 import { MAX_SERIES_ROWS_SCAN } from "./lib/seriesGenerate";
 import { requireTimeclockSeasonWritable, timeclockTransitionLocked } from "./lib/timeclockTransition";
@@ -101,7 +102,8 @@ export async function setRequiredChoiceFor(ctx: MutationCtx, actor: AppUser, arg
   if (scope === "this" || !series) {
     const [facts] = meetings;
     if (facts.state === "held") await setRequiredFor(ctx, actor, { sessionIds: facts.sessions.map(session => session.sessionId), required });
-    else await saveChoice(ctx, actor, facts, required);
+    // Required on an event that can't be: it isn't saved, because that alone could end the Required it counts as now.
+    else if (needsSaving(facts, required)) await saveChoice(ctx, actor, facts, required);
     return { meetings: changes, jobId: null };
   }
   const requiredChoices = withChoiceFrom(series.requiredChoices, fromKey, required);
@@ -208,6 +210,8 @@ const scopeCounts = v.object({
   toRequired: v.number(), toRequiredHeld: v.number(), toNotRequired: v.number(), toNotRequiredHeld: v.number(),
   /** Meetings Required would leave as they are, because they are Outreach or only for some people. */
   cannotBeRequired: v.number(),
+  /** Of the ones Not required would change, those that couldn't be marked Required again. */
+  oneWay: v.number(),
   /** Why Required can't be chosen for this scope, or null. Not required always can. */
   requiredBlocker: v.union(v.string(), v.null()),
 });
@@ -217,7 +221,7 @@ function countsOf(rows: MeetingFacts[], requiredBlocker: string | null): Infer<t
   const changing = (required: boolean) => counted.filter(row => wouldChange(row, required));
   const heldIn = (list: MeetingFacts[]) => list.filter(row => row.state === "held").length;
   const on = requiredBlocker ? [] : changing(true), off = changing(false);
-  return { meetings: counted.length, held: heldIn(counted), toRequired: on.length, toRequiredHeld: heldIn(on), toNotRequired: off.length, toNotRequiredHeld: heldIn(off), cannotBeRequired: counted.filter(row => row.refusal && !row.required).length, requiredBlocker };
+  return { meetings: counted.length, held: heldIn(counted), toRequired: on.length, toRequiredHeld: heldIn(on), toNotRequired: off.length, toNotRequiredHeld: heldIn(off), cannotBeRequired: counted.filter(row => row.refusal && !row.required).length, oneWay: off.filter(isOneWay).length, requiredBlocker };
 }
 
 const details = v.object({
@@ -226,6 +230,10 @@ const details = v.object({
   decidedBy: v.union(v.literal("choice"), v.literal("weekday"), v.literal("notOnTeamCalendar"), v.literal("outreach"), v.literal("audience"), v.literal("doesNotCount")),
   canChange: v.boolean(), blocker: v.union(v.string(), v.null()),
   thisMeeting: scopeCounts, thisAndLater: v.union(scopeCounts, v.null()), series: v.union(scopeCounts, v.null()), seriesBlocker: v.union(v.string(), v.null()),
+  /** What meetings the series still adds will get (`choice`: null when no one has chosen), or null when it adds none. */
+  later: v.union(v.object({ choice: v.union(v.boolean(), v.null()) }), v.null()),
+  /** "This and following" split the series here (YYYY-MM-DD): this part begins on `splitBefore` and ends before `splitAfter`. The scopes stop there. */
+  splitBefore: v.union(v.string(), v.null()), splitAfter: v.union(v.string(), v.null()),
   job: v.union(v.null(), v.object({
     jobId: v.id("requiredChoiceJobs"), scope: v.union(v.literal("thisAndLater"), v.literal("series")), required: v.boolean(), state: v.union(v.literal("running"), v.literal("failed"), v.literal("complete")),
     total: v.number(), done: v.number(), changed: v.number(), skipped: v.number(), error: v.union(v.string(), v.null()), canRetry: v.boolean(), updatedAt: v.number(),
@@ -261,11 +269,14 @@ export async function requiredDetailsFor(ctx: QueryCtx, actor: AppUser, eventId:
   const all = rows && await factsFor(ctx, rows, season);
   const key = event.seriesOccurrenceKey ?? "";
   const refusal = (fromKey: string) => { const found = series && seriesRefusal(series, fromKey); return found ? refusalSentence(series.name, found) : null; };
+  const splits = series ? await seriesSplits(ctx, series) : { before: null, after: null };
   const blocker = actor.role !== "coach" ? COACH_ONLY : await timeclockTransitionLocked(ctx, season._id) ? "The season is being updated, so this can't change right now. Try again after the season change is finished." : null;
   return {
     choice: facts.choice, required: facts.required, state: facts.state, decidedBy: decidedBy(facts), canChange: blocker === null, blocker,
     thisMeeting: countsOf([facts], meetingRefusal(facts, facts.title)),
     thisAndLater: all && countsOf(all.filter(row => (row.event.seriesOccurrenceKey ?? "") >= key), refusal(key)), series: all && countsOf(all, refusal("")), seriesBlocker: series && !rows ? TOO_MANY : null,
+    later: series && series.status !== "ended" && series.status !== "cancelled" ? { choice: series.requiredChoices?.at(-1)?.required ?? null } : null,
+    splitBefore: splits.before, splitAfter: splits.after,
     job: await jobFor(ctx, event),
   };
 }

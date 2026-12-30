@@ -2,7 +2,6 @@ import { useId, useRef, useState } from 'react'
 import { useMutation } from 'convex/react'
 import { toast } from 'sonner'
 import { api } from '../../../convex/_generated/api'
-import type { Id } from '../../../convex/_generated/dataModel'
 import { userFacingError } from '@/lib/error-message'
 import { Button } from '../../components/ui/button'
 import { Checkbox } from '../../components/ui/checkbox'
@@ -41,9 +40,8 @@ export function RequiredMeetings({ sessions, status, onShowMore }: { sessions: r
     setChosen(next)
   }
 
-  async function undo(changed: Id<'timeclockSessions'>[], required: boolean) {
-    const args = undoArgs(changed, required)
-    if (!args) return
+  async function undo(args: NonNullable<ReturnType<typeof undoArgs>>) {
+    const { sessionIds: changed } = args, required = !args.required
     setBusy(true); setUndoError('')
     try {
       await setRequired(args)
@@ -68,7 +66,8 @@ export function RequiredMeetings({ sessions, status, onShowMore }: { sessions: r
       returnFocus.current = heading.current
       setOpen(false)
       setChosen(new Set())
-      if (changedSessionIds.length) toast.success(text.saved(required, changedSessionIds.length), { duration: 8_000, action: { label: copy.undo, onClick: () => void undo(changedSessionIds, required) } })
+      const back = undoArgs(changedSessionIds, required, review.meetings.filter(meeting => meeting.oneWay).map(meeting => meeting.sessionId))
+      if (changedSessionIds.length) toast.success(text.saved(required, changedSessionIds.length), { duration: 8_000, ...(back ? { action: { label: copy.undo, onClick: () => void undo(back) } } : {}) })
       else toast.success(copy.nothingChanged)
     } catch (cause) {
       setSaveError(userFacingError(cause, text.saveFailed(required)))
@@ -97,8 +96,8 @@ export function RequiredMeetings({ sessions, status, onShowMore }: { sessions: r
     <Dialog open={open} disablePointerDismissal onOpenChange={next => { if (!next && !busy) setOpen(false) }}>
       <DialogContent showCloseButton={false} finalFocus={() => returnFocus.current} className="max-h-[calc(100dvh-2rem)] overflow-y-auto">{review && <>
         <DialogTitle>{text.confirmTitle(review.required, review.meetings.length)}</DialogTitle>
-        <ul className="m-0 grid list-disc gap-1 pl-5">{review.meetings.map(meeting => <li key={meeting.sessionId} className="wrap-anywhere">{meeting.title}, {meetingDay(meeting.scheduledStart)}</li>)}</ul>
-        <DialogDescription render={<div />}>{text.effects(review.required, review.meetings.length).map(line => <p key={line}>{line}</p>)}</DialogDescription>
+        <ul className="m-0 grid list-disc gap-1 pl-5">{review.meetings.map(meeting => <li key={meeting.sessionId} className="wrap-anywhere">{meeting.title}, {meetingDay(meeting.scheduledStart)}{!review.required && meeting.oneWay ? text.notBack : ''}</li>)}</ul>
+        <DialogDescription render={<div />}>{[...text.effects(review.required, review.meetings.length), ...(review.required ? [] : text.oneWay(review.meetings.filter(meeting => meeting.oneWay).length, review.meetings.length))].map(line => <p key={line}>{line}</p>)}</DialogDescription>
         {saveError && <p role="alert" className="open-text wrap-anywhere">{saveError}</p>}
         <div className="flex flex-wrap gap-2">
           {/* aria-disabled, not disabled: a disabled button drops focus out of the dialog. */}

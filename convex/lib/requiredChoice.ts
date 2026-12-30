@@ -47,6 +47,7 @@ export function openingMarks(event: Doc<"events"> | null, occurrence: Doc<"timec
   return { ...(outreach !== undefined ? { outreachOverride: outreach } : {}), ...(required !== undefined ? { requiredOverride: required } : {}) };
 }
 
+const OUTREACH = "is an Outreach meeting, and Outreach is never Required.";
 const WHOLE_TEAM_ONLY = "Required counts toward the whole team's 80% goal, so only a meeting for everyone can be Required.";
 
 /** Why a meeting for only some people can't be Required, as the end of a sentence that starts with its name. Null when it is for everyone. */
@@ -61,8 +62,15 @@ export function audienceRefusal(event: AudienceEventFields): string | null {
 
 /** Why a meeting (or a series) that isn't opened yet can't be Required, worded as audienceRefusal is; null when it can. */
 export function requiredRefusal(event: ChoiceFields, title: string): string | null {
-  if (event.isOutreach ?? (event.type === "Outreach" || upcomingOutreach(event, title))) return "is an Outreach meeting, and Outreach is never Required.";
+  if (event.isOutreach ?? (event.type === "Outreach" || upcomingOutreach(event, title))) return OUTREACH;
   return audienceRefusal(event);
+}
+
+/** Why a meeting VenomTime opened can't be marked Required, worded as audienceRefusal is; null when it can. `outreach`: what its session counts as. */
+export function heldRefusal(event: ChoiceFields | null, outreach: boolean): string | null {
+  // An event of type Outreach is refused before it opens, so opening it doesn't allow it. A Coach's isOutreach: false does.
+  if (outreach || event?.type === "Outreach" && event.isOutreach === undefined) return OUTREACH;
+  return event && audienceRefusal(event);
 }
 
 /**
@@ -115,7 +123,7 @@ export async function meetingFacts(ctx: QueryCtx, event: Doc<"events">, season: 
     const outreach = held.some(({ session, title }) => outreachForSession(session, title));
     return {
       event, state: "held", sessions, title: held[0].title, startsAt: held[0].session.scheduledStart, occurrenceId: held[0].session.occurrenceId, choice: held[0].session.requiredOverride ?? null, outreach,
-      required: sessions.some(session => session.required), refusal: outreach ? "is an Outreach meeting, and Outreach is never Required." : audienceRefusal(event),
+      required: sessions.some(session => session.required), refusal: heldRefusal(event, outreach),
     };
   }
   const row = occurrences.find(occurrence => !occurrence.cancelled);
@@ -136,6 +144,9 @@ export function needsSaving(facts: MeetingFacts, required: boolean): boolean {
   if (required && facts.refusal) return false;
   return facts.state === "held" ? wouldChange(facts, required) : facts.event.countsRequired !== required;
 }
+
+/** Counts as Required now, and couldn't be marked Required again after Not required. */
+export const isOneWay = (facts: MeetingFacts) => facts.refusal !== null && wouldChange(facts, false);
 
 const UNFINISHED = ["running", "failed"] as const;
 

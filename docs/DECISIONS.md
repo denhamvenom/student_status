@@ -422,7 +422,10 @@ Released December 28, 2026 (PR #187, [receipt](releases/RELEASE_2026-12-28_REQUI
 Branch `feat/required-series`. Code: `convex/requiredMeetings.ts`, `convex/lib/requiredChoice.ts`, `src/features/operations/RequiredChoice.tsx`.
 
 - **One, later or all (owner).** A Coach can choose Required or Not required for one meeting, for it and all later meetings of its series, or for the whole series, in the app and through their assistant. Only a Coach chooses; a Travel Lead sees the choice.
-- **Whole team only (owner).** A meeting for certain subteams, certain students or Mentors only never counts in the team's 80%, so it can't be Required.
+- **Whole team only (owner).** A meeting for certain subteams, certain students or Mentors only never counts in the team's 80%, so it can't be Required. This also changes meetings from Team Calendar that no one has opened yet: one for certain subteams, certain students or Mentors only stops counting as Required on the regular day (Tuesday, or Monday from kickoff). A meeting already opened keeps what it counts as.
+- **One way.** Such a held meeting that counts as Required can be marked Not required, but not back. The same goes for an event of type Outreach without the Outreach mark. The screens and the assistant say so before it happens.
+- **A split series is two series.** An edit to "This and all future meetings" splits a series, and a choice stops at the split. The screen and the assistant name the date and say to change the other part from one of its own meetings.
+- **Opened before its event was connected.** A Team Calendar meeting that VenomTime opened first takes its event's saved choice once they are connected, unless a Coach already marked the meeting itself. With no saved choice nothing changes.
 - **Not the same as signup.** Required signup (`events.mandatory`) is separate and unchanged; this is `events.countsRequired`, kept on the series for meetings added later.
 
 ## Team Calendar and running meetings (December 28, 2026)

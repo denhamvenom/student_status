@@ -437,6 +437,12 @@ export const operationsText = {
         ? [`Every student who wasn't there is marked down as missing ${it}.`, `Students who came get credit for ${it}.`, "Clock times and hours don't change."]
         : [`Students who missed ${it} are no longer marked down.`, `Students who came no longer get required attendance credit for ${it}. ${count === 1 ? 'It moves' : 'They move'} to Other meetings.`, "Clock times and hours don't change."]
     },
+    /** Before marking Not required: how many of the `all` meetings couldn't be marked Required again. Also on the event page. */
+    oneWay: (count: number, all: number) => !count ? [] : all === 1
+      ? ["This can't be changed back: the meeting is Outreach or only for some people, so it can't be Required again."]
+      : [`${count} of these meetings can't be changed back: ${count === 1 ? 'it is' : 'they are'} Outreach or only for some people, so ${count === 1 ? 'it' : 'they'} can't be Required again.`],
+    /** After such a meeting in the list of what will change. */
+    notBack: " (can't be changed back)",
     saved: (required: boolean, count: number) => `${count} meeting${count === 1 ? '' : 's'} marked ${required ? 'Required' : 'Not required'}. Totals can take a moment to update.`,
     undone: (required: boolean, count: number) => `Undone. ${count} meeting${count === 1 ? ' is' : 's are'} ${required ? 'Required' : 'Not required'} again. Totals can take a moment to update.`,
     saveFailed: (required: boolean) => `That change was not saved. Select ${required ? 'Mark required' : 'Mark not required'} to try again. If it keeps happening, contact the person who set up Venom Status.`,

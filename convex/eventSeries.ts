@@ -522,7 +522,7 @@ function oneYearAfter(date: string): string {
 }
 
 /** "May 31, 2027" for a YYYY-MM-DD date (no time zone shift). */
-function longDate(key: string): string {
+export function longDate(key: string): string {
   return new Date(`${key}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
@@ -532,12 +532,8 @@ function longDate(key: string): string {
  * records in the audit log in the same transaction as the split; the successor's first meeting can be later when the split
  * changed the weekdays, so it (and the successor's earliest row) only serve as a fallback. Bounded scans.
  */
-async function successorStart(ctx: QueryCtx, series: Doc<"eventSeries">): Promise<string | null> {
-  const successors: Doc<"eventSeries">[] = [];
-  for (const status of SERIES_STATUSES) {
-    const rows = await ctx.db.query("eventSeries").withIndex("by_seasonId_and_status", q => q.eq("seasonId", series.seasonId).eq("status", status)).take(200);
-    successors.push(...rows.filter(row => row.predecessorSeriesId === series._id));
-  }
+async function successorStart(ctx: QueryCtx, series: Doc<"eventSeries">, all?: Doc<"eventSeries">[]): Promise<string | null> {
+  const successors = (all ?? await seasonSeries(ctx, series.seasonId)).filter(row => row.predecessorSeriesId === series._id);
   if (!successors.length) return null;
   const ids = new Set<string>(successors.map(row => row._id));
   const dates: string[] = successors.map(row => row.startDate);
@@ -545,15 +541,50 @@ async function successorStart(ctx: QueryCtx, series: Doc<"eventSeries">): Promis
     const first = await ctx.db.query("events").withIndex("by_seriesId_and_seriesOccurrenceKey", q => q.eq("seriesId", successor._id)).first();
     if (first?.seriesOccurrenceKey) dates.push(first.seriesOccurrenceKey);
   }
-  const entries = await ctx.db.query("audit").withIndex("by_entity_and_entityId", q => q.eq("entity", "eventSeries").eq("entityId", series._id)).take(500);
-  for (const entry of entries) {
-    if (entry.action !== "editFuture" || !entry.afterJson) continue;
-    try {
-      const after = JSON.parse(entry.afterJson) as { newSeriesId?: unknown; fromKey?: unknown };
-      if (typeof after.newSeriesId === "string" && ids.has(after.newSeriesId) && typeof after.fromKey === "string" && isLocalDate(after.fromKey)) dates.push(after.fromKey);
-    } catch { /* an unreadable entry adds nothing; the successor dates still apply */ }
-  }
+  dates.push(...(await splitsOff(ctx, series._id)).filter(split => ids.has(split.newSeriesId)).map(split => split.fromKey));
   return dates.reduce((earliest, date) => date < earliest ? date : earliest);
+}
+
+/** The splits editFuture recorded for this series: the date, and the series that got the meetings from then on. */
+async function splitsOff(ctx: QueryCtx, seriesId: Id<"eventSeries">): Promise<{ newSeriesId: string; fromKey: string }[]> {
+  const entries = await ctx.db.query("audit").withIndex("by_entity_and_entityId", q => q.eq("entity", "eventSeries").eq("entityId", seriesId)).take(500);
+  return entries.flatMap(entry => {
+    if (entry.action !== "editFuture" || !entry.afterJson) return [];
+    try {
+      const { newSeriesId, fromKey } = JSON.parse(entry.afterJson) as { newSeriesId?: unknown; fromKey?: unknown };
+      return typeof newSeriesId === "string" && typeof fromKey === "string" && isLocalDate(fromKey) ? [{ newSeriesId, fromKey }] : [];
+    } catch { return []; /* an unreadable entry adds nothing; the series' own dates still apply */ }
+  });
+}
+
+async function seasonSeries(ctx: QueryCtx, seasonId: Id<"seasons">): Promise<Doc<"eventSeries">[]> {
+  return (await Promise.all(SERIES_STATUSES.map(status => ctx.db.query("eventSeries").withIndex("by_seasonId_and_status", q => q.eq("seasonId", seasonId).eq("status", status)).take(200)))).flat();
+}
+
+/**
+ * Where "this and following" split this series: `before` is the date this part begins, `after` the date it ends before. Null
+ * when it wasn't split there, or when no meeting that isn't canceled is left on that side.
+ */
+export async function seriesSplits(ctx: QueryCtx, series: Doc<"eventSeries">): Promise<{ before: string | null; after: string | null }> {
+  const all = await seasonSeries(ctx, series.seasonId);
+  const hasMeetings = async (seriesId: Id<"eventSeries">) => {
+    for await (const row of ctx.db.query("events").withIndex("by_seriesId_and_seriesOccurrenceKey", q => q.eq("seriesId", seriesId))) if (!row.cancelled) return true;
+    return false;
+  };
+  const { predecessorSeriesId } = series;
+  let earlier = all.find(row => row._id === predecessorSeriesId);
+  while (earlier && !await hasMeetings(earlier._id)) { const next = earlier.predecessorSeriesId; earlier = all.find(row => row._id === next); }
+  const later = all.filter(row => row.predecessorSeriesId === series._id);
+  let laterMeetings = false;
+  // The list grows while it is read: a later part may have been split again.
+  for (const part of later) {
+    if (await hasMeetings(part._id)) { laterMeetings = true; break; }
+    later.push(...all.filter(row => row.predecessorSeriesId === part._id));
+  }
+  return {
+    before: earlier && predecessorSeriesId ? (await splitsOff(ctx, predecessorSeriesId)).find(split => split.newSeriesId === series._id)?.fromKey ?? series.startDate : null,
+    after: laterMeetings ? await successorStart(ctx, series, all) : null,
+  };
 }
 
 /** Latest allowed end: one year after the start, and the day before a successor series starts. */

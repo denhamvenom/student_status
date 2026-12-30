@@ -5,7 +5,7 @@ import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/s
 import { activeSeason, audit, requireRole, viewer, type AppUser } from "./lib/access";
 import { quoted } from "./lib/assistantOpKit";
 import { invalidateAttendanceSession, outreachForSession, requiredForSession } from "./lib/attendanceReports";
-import { audienceRefusal, takeSessionsFromUnfinishedJobs } from "./lib/requiredChoice";
+import { heldRefusal, takeSessionsFromUnfinishedJobs } from "./lib/requiredChoice";
 import { eventForOccurrence } from "./lib/timeclockReads";
 import { requireTimeclockSeasonWritable } from "./lib/timeclockTransition";
 
@@ -25,12 +25,15 @@ export const students = query({
   },
 });
 
-/** One meeting as the list shows it, with its event's title and whether it counts as Required or Outreach. */
+/**
+ * One meeting as the list shows it, with its event's title and whether it counts as Required or Outreach. `oneWay`: it counts as
+ * Required, and once marked Not required it couldn't be marked Required again.
+ */
 export async function sessionRow(ctx: QueryCtx, s: Doc<"timeclockSessions">, season?: Doc<"seasons">) {
-  const title = (await ctx.db.get(s.occurrenceId))?.title;
+  const occurrence = await ctx.db.get(s.occurrenceId), title = occurrence?.title;
   const outreach = outreachForSession(s, title ?? "");
   const required = await requiredForSession(ctx, s, outreach, season);
-  return { sessionId: s._id, title: title ?? "Unavailable event", state: s.state, scheduledStart: s.scheduledStart, scheduledEnd: s.scheduledEnd, effectiveEnd: s.effectiveEnd, needsReview: s.needsReview, required, outreach };
+  return { sessionId: s._id, title: title ?? "Unavailable event", state: s.state, scheduledStart: s.scheduledStart, scheduledEnd: s.scheduledEnd, effectiveEnd: s.effectiveEnd, needsReview: s.needsReview, required, outreach, oneWay: required && !!occurrence && heldRefusal(await eventForOccurrence(ctx, occurrence), outreach) !== null };
 }
 
 // Meetings of the active season, newest first, one page at a time. Titles are looked up only for the page returned.
@@ -43,7 +46,7 @@ export async function sessionsFor(ctx: QueryCtx, actor: AppUser, paginationOpts:
 
 export const sessions = query({
   args: { paginationOpts: paginationOptsValidator },
-  returns: paginationResultValidator(v.object({ sessionId: v.id("timeclockSessions"), title: v.string(), state: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled")), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), needsReview: v.boolean(), required: v.boolean(), outreach: v.boolean() })),
+  returns: paginationResultValidator(v.object({ sessionId: v.id("timeclockSessions"), title: v.string(), state: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled")), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), needsReview: v.boolean(), required: v.boolean(), outreach: v.boolean(), oneWay: v.boolean() })),
   handler: async (ctx, args) => await sessionsFor(ctx, await viewer(ctx), args.paginationOpts),
 });
 
@@ -83,7 +86,7 @@ export async function changeRequired(ctx: MutationCtx, actor: AppUser, args: Req
     const outreach = outreachForSession(session, title);
     if (args.required && outreach) throw new ConvexError(`${quoted(await shownTitle(title, sessionId))} is an Outreach meeting, and Outreach is never Required. Nothing was changed. Leave it out and try again. If it isn't really Outreach, unmark Outreach on its event first.`);
     if (await requiredForSession(ctx, session, outreach, season) === args.required) continue;
-    const event = args.required ? await eventForOccurrence(ctx, occurrence) : null, refusal = event && audienceRefusal(event);
+    const event = args.required ? await eventForOccurrence(ctx, occurrence) : null, refusal = args.required ? heldRefusal(event, outreach) : null;
     if (refusal) throw new ConvexError(`${quoted(await shownTitle(title, sessionId))} ${refusal} Nothing was changed. Leave it out and try again.`);
     changes.push(sessionId);
   }

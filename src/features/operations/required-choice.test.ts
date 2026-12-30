@@ -7,7 +7,7 @@ import type { Id } from '../../../convex/_generated/dataModel'
 import { installMiniDom, MiniNode } from '../events-list/miniDom'
 import {
   canSave, changeCountText, checkText, jobNotice, lineSentences, meaningSentence, offersChange, pickScope, requiredUnavailable, SHOW_FINISHED_FOR, STALLED_AFTER, stepsFor,
-  type ChoiceJob, type RequiredDetails, type RequiredScope, type ScopeCounts,
+  splitText, type ChoiceJob, type RequiredDetails, type RequiredScope, type ScopeCounts,
 } from './required-choice'
 
 const container = installMiniDom()
@@ -32,14 +32,16 @@ vi.mock('../../components/ui/dialog', async () => {
 
 const { EventAttendance } = await import('./RequiredChoice')
 
-const counts = (over: Partial<ScopeCounts> = {}): ScopeCounts => ({ meetings: 1, held: 0, toRequired: 1, toRequiredHeld: 0, toNotRequired: 0, toNotRequiredHeld: 0, cannotBeRequired: 0, requiredBlocker: null, ...over })
+const counts = (over: Partial<ScopeCounts> = {}): ScopeCounts => ({ meetings: 1, held: 0, toRequired: 1, toRequiredHeld: 0, toNotRequired: 0, toNotRequiredHeld: 0, cannotBeRequired: 0, oneWay: 0, requiredBlocker: null, ...over })
 const details = (over: Partial<RequiredDetails> = {}): RequiredDetails => ({
-  choice: null, required: false, state: 'upcoming', decidedBy: 'weekday', canChange: true, blocker: null, thisMeeting: counts(), thisAndLater: null, series: null, seriesBlocker: null, job: null, ...over,
+  choice: null, required: false, state: 'upcoming', decidedBy: 'weekday', canChange: true, blocker: null, thisMeeting: counts(), thisAndLater: null, series: null, seriesBlocker: null, later: null, splitBefore: null, splitAfter: null, job: null, ...over,
 })
-const series = (over: Partial<RequiredDetails> = {}) => details({ thisAndLater: counts({ meetings: 8, toRequired: 8 }), series: counts({ meetings: 12, held: 4, toRequired: 10, toRequiredHeld: 3 }), ...over })
+const series = (over: Partial<RequiredDetails> = {}) => details({ thisAndLater: counts({ meetings: 8, toRequired: 8 }), series: counts({ meetings: 12, held: 4, toRequired: 10, toRequiredHeld: 3 }), later: { choice: null }, ...over })
 const job = (over: Partial<ChoiceJob> = {}): ChoiceJob => ({ jobId: 'job1' as ChoiceJob['jobId'], scope: 'series', required: true, state: 'running', total: 12, done: 3, changed: 3, skipped: 0, error: null, canRetry: false, updatedAt: 1_000_000, ...over })
 const OUTREACH = '“Food drive” is an Outreach meeting, and Outreach is never Required.'
 const CANCELED = '“Team meeting” was canceled, so it never counts.'
+const before = "This series was split on November 10, 2026. Meetings before that day are a separate series and don't change here. To change them, open one of those meetings and change it there."
+const after = "This series was split on December 1, 2026. Meetings from that day on are a separate series and don't change here. To change them, open one of those meetings and change it there."
 const blockedCounts = (reason: string) => counts({ toRequired: 0, requiredBlocker: reason })
 
 describe('the Attendance line', () => {
@@ -94,7 +96,20 @@ describe('the Change dialog', () => {
     [5, 1, '5 meetings would change. 1 was already held.'],
     [5, 5, '5 meetings would change. All were already held.'],
   ])('counts %i changing, %i held', (toRequired, toRequiredHeld, text) => {
-    expect(changeCountText(counts({ toRequired, toRequiredHeld }), true)).toBe(text)
+    expect(changeCountText(details({ series: counts({ toRequired, toRequiredHeld }) }), true, 'series')).toBe(text)
+  })
+
+  it('says when only meetings added later would change', () => {
+    const value = series({ series: counts({ meetings: 12, toRequired: 0 }) })
+    expect(changeCountText(value, true, 'series')).toBe('Only meetings added later would change.')
+    expect(changeCountText({ ...value, later: { choice: true } }, true, 'series')).toBe('No meeting would change.')
+    expect(changeCountText({ ...value, later: null }, true, 'series')).toBe('No meeting would change.')
+  })
+
+  it.each<[RequiredScope | undefined, string[]]>([[undefined, [before, after]], ['this', []], ['thisAndLater', [after]], ['series', [before, after]]])('says where the series was split: %s', (scope, lines) => {
+    const value = series({ splitBefore: '2026-11-10', splitAfter: '2026-12-01' })
+    expect(splitText(value, scope)).toEqual(lines)
+    if (scope) expect(checkText(value, true, scope).slice(2)).toEqual(lines)
   })
 
   const unchanged = "Clock times and signups don't change, and nobody gets a notice."
@@ -105,8 +120,14 @@ describe('the Change dialog', () => {
     ['a whole series with held meetings and some that cannot be', series({ series: counts({ meetings: 12, held: 4, toRequired: 10, toRequiredHeld: 3, cannotBeRequired: 2 }) }), true, 'series', true,
       ["10 meetings will change to Required, and meetings added to the series later will be Required too. 3 were already held: students who weren't there are marked down, and students who came get credit.", unchanged, "2 meetings can't be Required (Outreach, or only for some people), so they stay Not required."]],
     ['already so', details({ required: true, thisMeeting: counts({ toRequired: 0, toNotRequired: 1 }) }), true, 'this', false, ['Nothing would change. This meeting already counts as Required.']],
-    ['a series already so', series({ series: counts({ meetings: 12, toRequired: 0 }) }), true, 'series', false, ['Nothing would change. All 12 meetings already count as Required.']],
-    ['stopping an unfinished change', series({ job: job({ state: 'failed' }), series: counts({ meetings: 12, toNotRequired: 0 }) }), false, 'series', true,
+    ['a series already so', series({ later: { choice: true }, splitAfter: '2026-12-01', series: counts({ meetings: 12, toRequired: 0 }) }), true, 'series', false, ['Nothing would change. All 12 meetings already count as Required.', after]],
+    ['a series where only later meetings differ', series({ later: { choice: false }, series: counts({ meetings: 12, toRequired: 0 }) }), true, 'series', true,
+      ['Only meetings added to the series later are affected: they will be Required. No meeting there now changes.', unchanged]],
+    ['one held meeting that can never go back', details({ required: true, state: 'held', thisMeeting: counts({ held: 1, toRequired: 0, toNotRequired: 1, toNotRequiredHeld: 1, oneWay: 1 }) }), false, 'this', true,
+      ['Students who missed this meeting are no longer marked down, and students who came lose their required attendance credit for it.', "This can't be changed back: the meeting is Outreach or only for some people, so it can't be Required again.", unchanged]],
+    ['several, of which two can never go back', series({ later: { choice: true }, series: counts({ meetings: 5, toNotRequired: 5, oneWay: 2 }) }), false, 'series', true,
+      ['5 meetings will change to Not required, and meetings added to the series later will be Not required too.', "2 of these meetings can't be changed back: they are Outreach or only for some people, so they can't be Required again.", unchanged]],
+    ['stopping an unfinished change', series({ later: { choice: false }, job: job({ state: 'failed' }), series: counts({ meetings: 12, toNotRequired: 0 }) }), false, 'series', true,
       ['No meeting counts differently, and the unfinished change stops for the meetings you chose.', unchanged]],
   ])('says what saving does: %s', (_name, value, required, scope, saves, lines) => {
     expect(canSave(value, required, scope)).toBe(saves)
@@ -119,6 +140,7 @@ describe('the progress of a change to a series', () => {
   it.each<[string, ChoiceJob, { now?: number; coach?: boolean; seen?: boolean }, unknown]>([
     ['running', job(), {}, { kind: 'running', text: 'Saving for the series: 3 of 12 meetings done.' }],
     ['not moved for two minutes', job(), { now: 1_000_000 + STALLED_AFTER + 1 }, { kind: 'stopped', text: 'Saving for the series stopped: 3 of 12 meetings done.', retry: true }],
+    ['answered while it had stopped, but it has moved since', job({ canRetry: true }), {}, { kind: 'running', text: 'Saving for the series: 3 of 12 meetings done.' }],
     ['failed', job({ state: 'failed', canRetry: true, error: 'Some meetings were not changed. Choose Try again to finish the rest.' }), {},
       { kind: 'stopped', text: 'Some meetings were not changed. Choose Try again to finish the rest. (3 of 12 meetings done.)', retry: true }],
     ['failed, for a Travel Lead', job({ state: 'failed', canRetry: true, error: 'Choose Try again.' }), { coach: false },
@@ -184,6 +206,35 @@ describe('on the event page', () => {
     await submit()
     expect(container.textContent).toContain('Nothing would change.')
     expect(buttons()).toEqual(['Change', 'Back', 'Close'])
+  })
+
+  it('offers Try again on an open page once a change has stopped moving', async () => {
+    vi.useFakeTimers()
+    ;(globalThis.window as unknown as { setTimeout: unknown }).setTimeout = setTimeout
+    try {
+      await show(series({ job: job({ updatedAt: Date.now() }) }))
+      expect(buttons()).toEqual(['Change'])
+      await act(async () => { vi.advanceTimersByTime(STALLED_AFTER + 2_000) })
+      expect(buttons()).toEqual(['Try again', 'Change'])
+      // It moves on, and stops again.
+      await show(series({ job: job({ done: 6, updatedAt: Date.now() }) }))
+      expect(buttons()).toEqual(['Change'])
+      await act(async () => { vi.advanceTimersByTime(STALLED_AFTER + 2_000) })
+      expect(buttons()).toEqual(['Try again', 'Change'])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('saves the choice for meetings added later when nothing else changes', async () => {
+    await show(series({ later: { choice: false }, splitAfter: '2026-12-01', series: counts({ meetings: 12, toRequired: 0 }) }))
+    await press('Change')
+    await choose(0)
+    await submit()
+    expect(container.textContent).toContain(after)
+    await choose(2)
+    await submit()
+    expect(container.textContent).toContain('Only meetings added to the series later are affected')
+    await submit()
+    expect(mocks.save).toHaveBeenCalledExactlyOnceWith({ eventId, required: true, scope: 'series' })
   })
 
   it('tries a stopped change again', async () => {

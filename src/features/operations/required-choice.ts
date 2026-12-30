@@ -2,6 +2,7 @@
 // "Required" here is required attendance (convex/requiredMeetings.ts), not required signup.
 import type { FunctionArgs, FunctionReturnType } from 'convex/server'
 import type { api } from '../../../convex/_generated/api'
+import { operationsText } from '../../lib/operations-copy'
 import { audienceCopy } from '../event-setup/audience/audience-copy'
 
 export type RequiredDetails = NonNullable<FunctionReturnType<typeof api.requiredMeetings.forEvent>>
@@ -106,10 +107,25 @@ export function changesIn(counts: ScopeCounts, required: boolean): { count: numb
   return required ? { count: counts.toRequired, held: counts.toRequiredHeld } : { count: counts.toNotRequired, held: counts.toNotRequiredHeld }
 }
 
+/** Whether meetings the series still adds would get something else than they will now. */
+const laterDiffers = (details: RequiredDetails, required: boolean, scope: RequiredScope) => scope !== 'this' && details.later !== null && details.later.choice !== required
+
+/** "November 10, 2026" for a YYYY-MM-DD date. */
+const longDate = (key: string) => new Date(`${key}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })
+
+/** The meetings an earlier "This and all future meetings" edit split off, which no choice here reaches. Without `scope`: all of them. */
+export function splitText({ splitBefore, splitAfter }: RequiredDetails, scope: RequiredScope = 'series'): string[] {
+  const line = (date: string, which: string) => `This series was split on ${longDate(date)}. Meetings ${which} are a separate series and don't change here. To change them, open one of those meetings and change it there.`
+  return [
+    ...(splitBefore && scope === 'series' ? [line(splitBefore, 'before that day')] : []),
+    ...(splitAfter && scope !== 'this' ? [line(splitAfter, 'from that day on')] : []),
+  ]
+}
+
 /** Under each choice of meetings: how many would change, and how many of those were already held. */
-export function changeCountText(counts: ScopeCounts, required: boolean): string {
-  const { count, held } = changesIn(counts, required)
-  if (!count) return 'No meeting would change.'
+export function changeCountText(details: RequiredDetails, required: boolean, scope: RequiredScope): string {
+  const { count, held } = changesIn(countsFor(details, scope) ?? details.thisMeeting, required)
+  if (!count) return laterDiffers(details, required, scope) ? 'Only meetings added later would change.' : 'No meeting would change.'
   const total = `${meetings(count)} would change.`
   if (count === 1) return `${total} ${held ? 'It was already held.' : "It hasn't been held yet."}`
   if (!held) return `${total} None were held yet.`
@@ -117,10 +133,10 @@ export function changeCountText(counts: ScopeCounts, required: boolean): string 
   return `${total} ${held} ${held === 1 ? 'was' : 'were'} already held.`
 }
 
-/** Save is offered when a meeting would count differently, or when it would stop an unfinished change from finishing. */
+/** Save is offered when a meeting would count differently, now or once it is added, or when it would stop an unfinished change from finishing. */
 export function canSave(details: RequiredDetails, required: boolean, scope: RequiredScope): boolean {
   const counts = countsFor(details, scope)
-  return details.canChange && !!counts && !blocked(counts, required) && (changesIn(counts, required).count > 0 || unfinished(details.job))
+  return details.canChange && !!counts && !blocked(counts, required) && (changesIn(counts, required).count > 0 || laterDiffers(details, required, scope) || unfinished(details.job))
 }
 
 function nothingText(details: RequiredDetails, required: boolean, scope: RequiredScope, counts: ScopeCounts): string {
@@ -137,12 +153,15 @@ function nothingText(details: RequiredDetails, required: boolean, scope: Require
 export function checkText(details: RequiredDetails, required: boolean, scope: RequiredScope): string[] {
   const counts = countsFor(details, scope)
   if (!counts) return []
-  if (!canSave(details, required, scope)) return [nothingText(details, required, scope, counts)]
+  if (!canSave(details, required, scope)) return [nothingText(details, required, scope, counts), ...splitText(details, scope)]
   const { count, held } = changesIn(counts, required)
   const left = required && scope !== 'this' && counts.cannotBeRequired
     ? [`${meetings(counts.cannotBeRequired)} can't be Required (Outreach, or only for some people), so ${counts.cannotBeRequired === 1 ? 'it stays' : 'they stay'} Not required.`]
     : []
-  return [effectText(required, scope, count, held), requiredChoiceCopy.unchanged, ...left]
+  const effect = !count && laterDiffers(details, required, scope)
+    ? `Only meetings added to the series later are affected: they will be ${word(required)}. No meeting there now changes.${unfinished(details.job) ? ' The unfinished change stops for the meetings you chose.' : ''}`
+    : effectText(required, scope, count, held)
+  return [effect, ...(required ? [] : operationsText.requiredMeetings.oneWay(counts.oneWay, count)), requiredChoiceCopy.unchanged, ...left, ...splitText(details, scope)]
 }
 
 function effectText(required: boolean, scope: RequiredScope, count: number, held: number): string {
@@ -165,7 +184,8 @@ export type JobNotice =
   | { kind: 'finished'; text: string }
 
 /**
- * What to say about the latest change to a series. `now`: this device's clock, to notice one that stopped without saying so.
+ * What to say about the latest change to a series. `now`: this device's clock, to notice one that stopped without
+ * saying so. The server's canRetry was true only when it answered, so it isn't used here.
  * `coach`: who can try again. `seen`: this screen saw it unfinished, so its end is reported however long it took.
  */
 export function jobNotice(job: ChoiceJob | null, { now, coach, seen }: { now: number; coach: boolean; seen: boolean }): JobNotice | null {
@@ -177,7 +197,7 @@ export function jobNotice(job: ChoiceJob | null, { now, coach, seen }: { now: nu
     const left = job.skipped ? ` ${meetings(job.skipped)} ${job.skipped === 1 ? 'was left as it was' : 'were left as they were'}.` : ''
     return { kind: 'finished', text: `Saved for the series. ${changed}${left}` }
   }
-  if (job.state === 'running' && !job.canRetry && now - job.updatedAt <= STALLED_AFTER) return { kind: 'running', text: `Saving for the series: ${progress}.` }
+  if (job.state === 'running' && now - job.updatedAt <= STALLED_AFTER) return { kind: 'running', text: `Saving for the series: ${progress}.` }
   if (!coach) return { kind: 'stopped', text: `Saving for the series stopped: ${progress}. A Coach can try again.`, retry: false }
   return { kind: 'stopped', text: job.error ? `${job.error} (${progress}.)` : `Saving for the series stopped: ${progress}.`, retry: true }
 }

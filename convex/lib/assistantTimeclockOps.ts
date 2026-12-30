@@ -2,6 +2,7 @@ import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { effectiveScopes, emptyAssistantScopes, levelAllows, type AssistantScopes } from "../../shared/assistant-keys";
+import { longDate, seriesSplits } from "../eventSeries";
 import { sessionRow, sessionsFor, setRequiredFor } from "../attendanceOperations";
 import { requiredDetailsFor, requiredPlan, scopeFacts, setRequiredChoiceFor, type RequiredScope } from "../requiredMeetings";
 import { createUnscheduledFor, todayEventsFor } from "../timeclock";
@@ -11,7 +12,7 @@ import type { RegistryPart } from "./assistantOperations";
 import { intervalMinutes } from "./attendanceReportView";
 import { effectiveIntervalRows } from "./effectiveIntervals";
 import { tokenHash } from "./invitationIdentity";
-import { needsSaving, withChoiceFrom, wouldChange, type MeetingFacts } from "./requiredChoice";
+import { isOneWay, needsSaving, withChoiceFrom, wouldChange, type MeetingFacts } from "./requiredChoice";
 import { clockedInNow, sessionStudentsPage } from "./timeclockReads";
 
 /**
@@ -88,6 +89,22 @@ function requiredEffect(required: boolean, one: boolean) {
     : `${they} will stop counting toward required attendance for every student, both those who came and those who missed, and become ${one ? "an Other meeting" : "Other meetings"}.`;
 }
 
+const NOT_BACK = ", can't be changed back";
+/** Said before marking Not required meetings that couldn't be marked Required again; empty when there are none. */
+function oneWayNote(count: number, all: number) {
+  if (!count) return "";
+  if (all === 1) return " This can't be changed back: the meeting is Outreach or only for some people, so it can't be Required again.";
+  return ` ${count} of these meetings can't be changed back: ${count === 1 ? "it is" : "they are"} Outreach or only for some people, so ${count === 1 ? "it" : "they"} can't be Required again.`;
+}
+
+/** The meetings a split keeps out of this scope; empty when there are none. */
+async function splitNote(ctx: QueryCtx, series: Doc<"eventSeries"> | null, scope: RequiredScope) {
+  if (!series || scope === "this") return "";
+  const { before, after } = await seriesSplits(ctx, series);
+  const line = (date: string, which: string) => ` This series was split on ${longDate(date)}. Meetings ${which} are a separate series and don't change here. To change them, choose one of those meetings.`;
+  return `${before && scope === "series" ? line(before, "before that day") : ""}${after ? line(after, "from that day on") : ""}`;
+}
+
 /** What this key may call a meeting that may not have been opened yet; null when it may not know of it. */
 const meetingName = async (ctx: QueryCtx, scopes: AssistantScopes, meeting: MeetingFacts) =>
   levelAllows(scopes.events, "read") ? meeting.title : meeting.occurrenceId && await shownTitle(ctx, scopes, meeting.title, meeting.sessions[0]?.sessionId ?? meeting.occurrenceId);
@@ -120,7 +137,8 @@ async function choicePreview(ctx: QueryCtx, actor: AppUser, args: Args, meta: Ru
   const words = requiredWords(required), changes = meetings.filter(meeting => wouldChange(meeting, required));
   const newRule = scope !== "this" && !!series && JSON.stringify(withChoiceFrom(series.requiredChoices, fromKey, required)) !== JSON.stringify(series.requiredChoices ?? []);
   if (scope === "this" && !meetings.length) throw nothingToChange("Nothing to change: that meeting was canceled or never opened, so it doesn't count.");
-  if (!newRule && !all.some(meeting => needsSaving(meeting, required))) throw nothingToChange(`Nothing to change: ${scope === "this" ? "that meeting is" : "those meetings are"} already ${words}.`);
+  const split = await splitNote(ctx, series, scope);
+  if (!newRule && !all.some(meeting => needsSaving(meeting, required))) throw nothingToChange(`Nothing to change: ${scope === "this" ? "that meeting is" : "those meetings are"} already ${words}.${split}`);
   const from = `${quoted(name)} on ${meetingDay(all.find(meeting => meeting.event._id === event._id)?.startsAt ?? event.startsAt)}`;
   const reach = scope === "series" ? `every meeting in the series of ${from}` : `${from} and all later meetings of its series`;
   const left = required ? meetings.filter(meeting => meeting.refusal && !meeting.required).length : 0;
@@ -129,10 +147,10 @@ async function choicePreview(ctx: QueryCtx, actor: AppUser, args: Args, meta: Ru
     summary: scope === "this" ? changes.length ? requiredQuestion([{ title: name, scheduledStart: changes[0].startsAt }], required) : `Can I keep ${from} ${words}, also if it moves to another day?`
       : `Can I mark ${reach} ${words}? ${changes.length ? `${plural(changes.length, "meeting")} will change.` : "No meeting there now will change."}`,
     note: [
-      `${changes.length ? requiredEffect(required, changes.length === 1) : "It counts the same as now."}${follow}`,
-      `No clock times, signups or fees change, and nobody is notified.${left ? ` ${plural(left, "meeting")} can't be Required (Outreach, or only for some people) and will stay as ${left === 1 ? "it is" : "they are"}.` : ""}`,
+      `${changes.length ? requiredEffect(required, changes.length === 1) : "It counts the same as now."}${follow}${required ? "" : oneWayNote(changes.filter(isOneWay).length, changes.length)}`,
+      `No clock times, signups or fees change, and nobody is notified.${left ? ` ${plural(left, "meeting")} can't be Required (Outreach, or only for some people) and will stay as ${left === 1 ? "it is" : "they are"}.` : ""}${split}`,
     ],
-    lines: changes.map(meeting => `${quoted(meeting.name)} · ${meetingDay(meeting.startsAt)}${meeting.state === "held" ? ", already held or in progress" : ""}: ${requiredWords(!required)} → ${words}`),
+    lines: changes.map(meeting => `${quoted(meeting.name)} · ${meetingDay(meeting.startsAt)}${meeting.state === "held" ? ", already held or in progress" : ""}: ${requiredWords(!required)} → ${words}${!required && isOneWay(meeting) ? NOT_BACK : ""}`),
   };
 }
 
@@ -226,7 +244,8 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
           totalMinutes: intervalMinutes(visits), adjustedByCoach: corrected,
         });
       }
-      return { event: await shownRow(ctx, scopes, session), items, nextCursor: isDone ? null : `u:${students[students.length - 1].studentId}` };
+      const { oneWay: _oneWay, ...event } = await shownRow(ctx, scopes, session);
+      return { event, items, nextCursor: isDone ? null : `u:${students[students.length - 1].studentId}` };
     },
   },
   "timeclock.createEvent": {
@@ -263,11 +282,11 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
       }
       return {
         summary: requiredQuestion(changes, required),
-        note: [requiredEffect(required, changes.length === 1), "No clock-in or clock-out times change."],
-        lines: meetings.map(meeting => `${quoted(meeting.title)} · ${meetingDay(meeting.scheduledStart)}${meeting.state === "open" ? ", in progress" : ""}: ${meeting.required === required ? `${requiredWords(required)}, stays the same` : `${requiredWords(meeting.required)} → ${requiredWords(required)}`}`),
+        note: [`${requiredEffect(required, changes.length === 1)}${required ? "" : oneWayNote(changes.filter(meeting => meeting.oneWay).length, changes.length)}`, "No clock-in or clock-out times change."],
+        lines: meetings.map(meeting => `${quoted(meeting.title)} · ${meetingDay(meeting.scheduledStart)}${meeting.state === "open" ? ", in progress" : ""}: ${meeting.required === required ? `${requiredWords(required)}, stays the same` : `${requiredWords(meeting.required)} → ${requiredWords(required)}${!required && meeting.oneWay ? NOT_BACK : ""}`}`),
       };
     },
-    fingerprint: async (ctx, args) => JSON.stringify([(await activeSeason(ctx))._id, (await chosenMeetings(ctx, args)).map(meeting => [meeting.sessionId, meeting.state, meeting.required, meeting.outreach])]),
+    fingerprint: async (ctx, args) => JSON.stringify([(await activeSeason(ctx))._id, (await chosenMeetings(ctx, args)).map(meeting => [meeting.sessionId, meeting.state, meeting.required, meeting.outreach, meeting.oneWay])]),
     run: async (ctx, actor, args, meta) => {
       const scopes = await scopesOf(ctx, meta);
       return await setRequiredFor(ctx, actor, { sessionIds: args.sessionIds as Id<"timeclockSessions">[], required: args.required as boolean }, (title, sessionId) => shownTitle(ctx, scopes, title, sessionId));
@@ -290,10 +309,10 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
       requireRole(actor, "coach");
       const { eventId, name } = await choiceEvent(ctx, args, scopes), details = await requiredDetailsFor(ctx, actor, eventId);
       if (!details) throw assistantError("not_found", "That event isn't in the current season.", "Use events.list to see this season's events.");
-      const { choice, required, state, decidedBy, canChange, blocker, seriesBlocker, job } = details;
-      const counts = (scope: typeof details.series) => scope && { meetings: scope.meetings, held: scope.held, toRequired: scope.toRequired, toNotRequired: scope.toNotRequired, cannotBeRequired: scope.cannotBeRequired, canBeRequired: scope.requiredBlocker === null };
+      const { choice, required, state, decidedBy, canChange, blocker, seriesBlocker, later, splitBefore, splitAfter, job } = details;
+      const counts = (scope: typeof details.series) => scope && { meetings: scope.meetings, held: scope.held, toRequired: scope.toRequired, toNotRequired: scope.toNotRequired, cannotBeRequired: scope.cannotBeRequired, oneWay: scope.oneWay, canBeRequired: scope.requiredBlocker === null };
       return {
-        eventId, name, choice, required, state, decidedBy, canChange, blocker, this: counts(details.thisMeeting), thisAndLater: counts(details.thisAndLater), series: counts(details.series), seriesBlocker,
+        eventId, name, choice, required, state, decidedBy, canChange, blocker, this: counts(details.thisMeeting), thisAndLater: counts(details.thisAndLater), series: counts(details.series), seriesBlocker, laterChoice: later?.choice ?? null, splitBefore, splitAfter,
         job: job && { scope: job.scope, required: job.required, state: job.state, total: job.total, done: job.done, changed: job.changed, skipped: job.skipped, error: job.error },
       };
     },

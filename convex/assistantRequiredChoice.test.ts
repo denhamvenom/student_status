@@ -84,6 +84,43 @@ it("asks again when a meeting changed after the request, and says when there is 
   expect((await f.run(token, SET, { eventId: second._id, required: true, scope: "this" })).body.error?.message).toBe("Nothing to change: that meeting is already Required.");
 });
 
+it("says where the series was split, also when nothing there would change", async () => {
+  const f = await fixture(), [first, second] = await f.rows(), { token } = await f.newKey(FULL, "all");
+  await f.coach.mutation(api.eventSeries.editFuture, { seriesId: f.seriesId, fromKey: second.seriesOccurrenceKey!, localStartTime: "19:00" });
+  await f.drain();
+  const after = "This series was split on November 17, 2026. Meetings from that day on are a separate series and don't change here. To change them, choose one of those meetings.";
+  const before = "This series was split on November 17, 2026. Meetings before that day are a separate series and don't change here. To change them, choose one of those meetings.";
+  const ask = async (eventId: Id<"events">, scope: string, required = true) => (await f.run(token, SET, { eventId, required, scope }, true)).body;
+  for (const scope of ["series", "thisAndLater"]) expect((await ask(first._id, scope)).previewNote?.join(" ")).toContain(after);
+  expect((await ask(second._id, "series")).previewNote?.join(" ")).toContain(before);
+  for (const [eventId, scope] of [[first._id, "this"], [second._id, "thisAndLater"]] as const) expect((await ask(eventId, scope)).previewNote?.join(" ")).not.toContain("was split");
+  await f.coach.mutation(api.requiredMeetings.setForEvent, { eventId: first._id, required: true, scope: "series" });
+  await f.drain();
+  expect((await ask(first._id, "series")).error?.message).toBe(`Nothing to change: those meetings are already Required. ${after}`);
+  expect((await f.run(token, LOOK, { eventId: first._id })).body.result).toMatchObject({ splitBefore: null, splitAfter: "2026-11-17", laterChoice: true });
+});
+
+it.each<[string, string]>([["attendance.setRequired", "a held meeting"], [SET, "the choice for its event"]])("%s says before it happens that %s can't be Required again", async operation => {
+  const f = await fixture(), [first] = await f.rows(), { token } = await f.newKey(FULL, "all");
+  const sessionId = await f.open(first._id);
+  await f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds: [sessionId], required: true });
+  const args = operation === SET ? { eventId: first._id, required: false, scope: "this" } : { sessionIds: [sessionId], required: false };
+  const warning = "This can't be changed back: the meeting is Outreach or only for some people, so it can't be Required again.";
+  expect((await f.run(token, operation, args, true)).body.previewNote?.join(" ")).not.toContain(warning);
+  await f.t.run(ctx => ctx.db.patch(first._id, { audienceKind: "subteams", audienceSubteams: ["Build"] }));
+  const { previewNote, previewLines } = (await f.run(token, operation, args, true)).body;
+  expect(previewNote?.join(" ")).toContain(warning);
+  expect(previewLines?.[0]).toMatch(/Required → Not required, can't be changed back$/);
+});
+
+it("refuses Required for a held event of type Outreach", async () => {
+  const f = await fixture(), [first] = await f.rows(), { token } = await f.newKey(FULL);
+  const sessionId = await f.open(first._id);
+  await f.t.run(ctx => ctx.db.patch(first._id, { type: "Outreach" }));
+  for (const [operation, args] of [[SET, { eventId: first._id, required: true, scope: "this" }], ["attendance.setRequired", { sessionIds: [sessionId], required: true }]] as const)
+    expect((await f.run(token, operation, args)).body.error?.message).toContain("is an Outreach meeting, and Outreach is never Required.");
+});
+
 it.each<[string, Partial<AssistantScopes>]>([["See on Attendance only", { attendance: "read", events: "write" }], ["no Attendance", { events: "write" }]])("a key with %s can't change it", async (_name, scopes) => {
   const f = await fixture(), [first] = await f.rows(), { token } = await f.newKey(scopes);
   expect((await f.run(token, SET, { eventId: first._id, required: true, scope: "this" })).status).toBe(403);

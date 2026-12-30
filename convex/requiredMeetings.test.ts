@@ -7,6 +7,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { choiceForKey, withChoiceFrom } from "./lib/requiredChoice";
 import { HOUR_MS } from "./lib/timeclock";
+import { alignEventOccurrence } from "./timeclock";
 
 // Owner decision December 28, 2026: a Coach chooses whether one, later or all meetings of a series count as Required. All data is synthetic.
 const modules = import.meta.glob("./**/*.ts");
@@ -40,8 +41,8 @@ type Fixture = Awaited<ReturnType<typeof fixture>>;
 type Who = "coach" | "lead" | "mentor" | "member" | "parent";
 type Scope = "this" | "thisAndLater" | "series";
 
-const template = { type: "Team" as "Team" | "Outreach", destination: "Lab", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, allowWithdrawal: true, permissionRequired: false, firstRequired: false };
-type Extra = { name?: string; type?: "Team" | "Outreach"; isOutreach?: boolean; countsRequired?: boolean; audienceKind?: "everyone" | "subteams" | "students" | "mentorsOnly"; audienceSubteams?: string[]; audienceStudentIds?: Id<"students">[]; mentorInviteUserIds?: Id<"appUsers">[] };
+const template = { type: "Team" as "Team" | "Outreach" | "Fundraiser", destination: "Lab", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, allowWithdrawal: true, permissionRequired: false, firstRequired: false };
+type Extra = { name?: string; type?: "Team" | "Outreach" | "Fundraiser"; isOutreach?: boolean; countsRequired?: boolean; audienceKind?: "everyone" | "subteams" | "students" | "mentorsOnly"; audienceSubteams?: string[]; audienceStudentIds?: Id<"students">[]; mentorInviteUserIds?: Id<"appUsers">[] };
 const create = (f: Fixture, date: string, extra: Extra = {}, who: "coach" | "lead" = "coach") => f[who].mutation(api.admin.createEvent, { name: TITLE, ...template, startsAt: evening(date), endsAt: evening(date) + 2 * HOUR_MS, signupMode: "open", requirements: [], audienceKind: "everyone", ...extra });
 const tuesdays = { startDate: "2026-11-10", weekdays: [2], intervalWeeks: 1, localStartTime: "18:00", durationMinutes: 120 };
 async function drain(f: Fixture, ms = 0) { for (let i = 0; i < 60; i++) { if (ms || i < 40) vi.advanceTimersByTime(ms); await f.t.finishInProgressScheduledFunctions(); } }
@@ -233,6 +234,99 @@ describe("one meeting", () => {
     expect(await mark(false)).toEqual({ changedSessionIds: [sessionId] });
     await expect(mark(true)).rejects.toThrow("is for certain subteams");
   });
+
+  it("says before it happens that a held meeting for one subteam can't be Required again", async () => {
+    const f = await fixture();
+    const eventId = await create(f, "2026-11-17", { countsRequired: true }), sessionId = await open(f, eventId, true);
+    const listed = async () => (await f.coach.query(api.attendanceOperations.sessions, { paginationOpts: { numItems: 10, cursor: null } })).page.find(row => row.sessionId === sessionId);
+    expect([(await details(f, eventId)).thisMeeting.oneWay, (await listed())?.oneWay]).toEqual([0, false]);
+    await f.t.run(ctx => ctx.db.patch(eventId, { audienceKind: "subteams", audienceSubteams: ["Build"] }));
+    expect([(await details(f, eventId)).thisMeeting.oneWay, (await listed())?.oneWay]).toEqual([1, true]);
+    await set(f, eventId, false, "this");
+    expect([(await details(f, eventId)).thisMeeting.oneWay, (await listed())?.oneWay]).toEqual([0, false]);
+  });
+
+  it("a held event of type Outreach without the Outreach mark can't become Required, but keeps the Required mark it has", async () => {
+    const f = await fixture();
+    const eventId = await create(f, "2026-11-18", { type: "Outreach" }), sessionId = await open(f, eventId, true);
+    const mark = (required: boolean) => f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds: [sessionId], required });
+    expect((await details(f, eventId)).thisMeeting).toMatchObject({ toRequired: 0, requiredBlocker: expect.stringContaining("is an Outreach meeting") });
+    await expect(set(f, eventId, true, "this")).rejects.toThrow("is an Outreach meeting");
+    await expect(mark(true)).rejects.toThrow("is an Outreach meeting");
+    await f.t.run(ctx => ctx.db.patch(sessionId, { requiredOverride: true }));
+    expect(await mark(true)).toEqual({ changedSessionIds: [] });
+    expect((await details(f, eventId)).thisMeeting.oneWay).toBe(1);
+    // Marked as not Outreach by a Coach: an ordinary meeting.
+    await f.t.run(async ctx => { await ctx.db.patch(sessionId, { requiredOverride: false }); await ctx.db.patch(eventId, { isOutreach: false }); });
+    expect(await mark(true)).toEqual({ changedSessionIds: [sessionId] });
+  });
+
+  it("choosing Required for an upcoming event of type Outreach that already counts leaves it as it is", async () => {
+    const f = await fixture(), eventId = await create(f, "2026-11-17", { type: "Outreach" });
+    await connect(f, eventId);
+    expect((await details(f, eventId)).required).toBe(true);
+    expect(await set(f, eventId, true, "this")).toEqual({ meetings: 0, jobId: null });
+    expect((await details(f, eventId)).required).toBe(true);
+    expect((await doc(f, eventId)).countsRequired).toBeUndefined();
+  });
+
+  it("a Fundraiser with outreach in its name can be created as Required", async () => {
+    const f = await fixture();
+    const eventId = await create(f, "2026-11-17", { type: "Fundraiser", name: "Synthetic outreach dinner", countsRequired: true });
+    expect((await details(f, eventId)).required).toBe(true);
+  });
+});
+
+describe("a meeting VenomTime opened from Team Calendar before its event was connected", () => {
+  /** Tonight's Team Calendar entry, opened before any event has it. Required by the weekday rule. */
+  async function opened(f: Fixture) {
+    const occurrenceId = await google(f), at = evening("2026-11-10") + 60_000;
+    vi.setSystemTime(at);
+    const { sessionId } = await f.mentor.mutation(api.timeclock.openOccurrence, { occurrenceId, key: `synthetic-key-${++keys}` });
+    return (await f.t.run(ctx => ctx.db.get(sessionId!)))!;
+  }
+  const google = (f: Fixture) => f.t.mutation(internal.timeclock.applyCalendarOccurrence, { sourceKey: ENTRY, title: TITLE, allDay: false, scheduledStart: evening("2026-11-10"), scheduledEnd: evening("2026-11-10") + 2 * HOUR_MS, cancelled: false, observedAt: Date.now(), generation: 1 });
+  const claim = (f: Fixture, eventId: Id<"events">) => f.t.run(async ctx => {
+    await ctx.db.insert("eventCalendarClaims", { calendarEventId: ENTRY, eventId });
+    await ctx.db.patch(eventId, { calendarChoice: "link", calendarEventId: ENTRY, calendarEtag: "synthetic", calendarSyncState: "synced", calendarRevision: 1 });
+  });
+  const align = (f: Fixture, eventId: Id<"events">) => f.t.run(ctx => alignEventOccurrence(ctx, eventId));
+
+  it.each<[string, Extra, (f: Fixture, eventId: Id<"events">) => Promise<unknown>, boolean | undefined]>([
+    ["the event is connected", { countsRequired: false }, align, false],
+    ["the next Calendar check finds the event", { countsRequired: false }, google, false],
+    ["no choice was saved, so nothing is guessed", {}, align, undefined],
+    ["Required was chosen, and the event is now for one subteam", { countsRequired: true, audienceKind: "subteams", audienceSubteams: ["Build"] }, align, undefined],
+  ])("%s", async (_name, { audienceKind, audienceSubteams, ...extra }, join, expected) => {
+    const f = await fixture(), before = await opened(f);
+    const eventId = await create(f, "2026-11-10", extra);
+    if (audienceKind) await f.t.run(ctx => ctx.db.patch(eventId, { audienceKind, audienceSubteams }));
+    await claim(f, eventId);
+    await join(f, eventId);
+    const after = (await f.t.run(ctx => ctx.db.get(before._id)))!;
+    expect(after.requiredOverride).toBe(expected);
+    expect({ ...after, requiredOverride: undefined }).toEqual({ ...before, requiredOverride: undefined });
+    expect((await f.t.run(ctx => ctx.db.query("timeclockOccurrences").take(5))).map(row => row.eventId)).toEqual([eventId]);
+    expect((await details(f, eventId)).required).toBe(expected ?? true);
+    if (expected !== undefined) expect((await f.t.run(ctx => ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId", q => q.eq("sessionId", before._id)).unique()))?.required).toBe(expected);
+  });
+
+  it("keeps a mark the Coach already gave it", async () => {
+    const f = await fixture(), { _id } = await opened(f);
+    await f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds: [_id], required: false });
+    const eventId = await create(f, "2026-11-10", { countsRequired: true });
+    await claim(f, eventId);
+    await align(f, eventId);
+    expect((await f.t.run(ctx => ctx.db.get(_id)))?.requiredOverride).toBe(false);
+  });
+
+  it.each([["as a new meeting", false], ["as an event that was already connected", true]])("a series taken over while it is open gives it the choice: %s", async (_name, connected) => {
+    const f = await fixture(), { _id } = await opened(f);
+    if (connected) { const eventId = await create(f, "2026-11-10"); await claim(f, eventId); await align(f, eventId); }
+    const seriesId = await f.coach.mutation(internal.eventSeries.insertAdopted, { calendarMasterId: "syntheticmaster", recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=TU"], name: TITLE, date: "2026-11-10", time: "18:00", durationMinutes: 120, weekdays: [2], intervalWeeks: 1, template: { ...template, audienceKind: "everyone" }, countsRequired: false });
+    await f.t.mutation(internal.eventSeriesCalendar.linkInstances, { seriesId, instances: [{ id: ENTRY, etag: "synthetic", key: "2026-11-10", startsAt: evening("2026-11-10"), endsAt: evening("2026-11-10") + 2 * HOUR_MS, cancelled: false, title: TITLE, location: "Lab" }], fromKey: "2026-11-10", toKey: "2026-11-11", refreshEtags: false });
+    expect((await f.t.run(ctx => ctx.db.get(_id)))?.requiredOverride).toBe(false);
+  });
 });
 
 describe("a series", () => {
@@ -249,7 +343,7 @@ describe("a series", () => {
   it("whole series: held and upcoming meetings change, at most 7 held ones at a time, and a second time changes nothing", async () => {
     const { f, seriesId, list } = await withHeld(8);
     expect(list).toHaveLength(8);
-    expect((await details(f, list[2]._id)).series).toEqual({ meetings: 8, held: 8, toRequired: 8, toRequiredHeld: 8, toNotRequired: 0, toNotRequiredHeld: 0, cannotBeRequired: 0, requiredBlocker: null });
+    expect((await details(f, list[2]._id)).series).toEqual({ meetings: 8, held: 8, toRequired: 8, toRequiredHeld: 8, toNotRequired: 0, toNotRequiredHeld: 0, cannotBeRequired: 0, oneWay: 0, requiredBlocker: null });
     expect((await details(f, list[2]._id)).thisAndLater).toMatchObject({ meetings: 6, toRequired: 6 });
     const { meetings, jobId } = await set(f, list[2]._id, true, "series");
     expect(meetings).toBe(8);
@@ -310,6 +404,30 @@ describe("a series", () => {
     await f.t.mutation(internal.eventSeries.generate, { seriesId: next, toKey: "2027-02-01" });
     await drain(f);
     expect((await truth(f, next)).slice(2).some(Boolean)).toBe(false);
+  });
+
+  it("says where the series was split, until no meeting is left on the other side", async () => {
+    const { f, list, seriesId } = await withHeld(0), split = list[3].seriesOccurrenceKey!;
+    expect(await details(f, list[0]._id)).toMatchObject({ splitBefore: null, splitAfter: null });
+    // Moved to Thursdays: the split is still where the Coach made it, not at the first new meeting.
+    const { seriesId: next } = await f.coach.mutation(api.eventSeries.editFuture, { seriesId, fromKey: split, weekdays: [4] });
+    await drain(f);
+    const [later] = await rows(f, next);
+    expect(await details(f, list[0]._id)).toMatchObject({ splitBefore: null, splitAfter: split, series: { meetings: 3 } });
+    expect(await details(f, later._id)).toMatchObject({ splitBefore: split, splitAfter: null });
+    await f.t.run(async ctx => { for (const row of await ctx.db.query("events").withIndex("by_seriesId_and_seriesOccurrenceKey", q => q.eq("seriesId", next)).take(200)) await ctx.db.patch(row._id, { cancelled: true }); });
+    expect((await details(f, list[0]._id)).splitAfter).toBeNull();
+  });
+
+  it("the choice for meetings added later can be saved when every meeting there now already has it", async () => {
+    const { f, list, seriesId } = await withHeld(0);
+    expect((await details(f, list[0]._id)).later).toEqual({ choice: null });
+    for (const row of list) await set(f, row._id, true, "this");
+    expect(await details(f, list[0]._id)).toMatchObject({ later: { choice: null }, series: { toRequired: 0 } });
+    expect(await set(f, list[0]._id, true, "series")).toEqual({ meetings: 0, jobId: null });
+    expect((await details(f, list[0]._id)).later).toEqual({ choice: true });
+    await f.t.run(ctx => ctx.db.patch(seriesId, { status: "ended" }));
+    expect((await details(f, list[0]._id)).later).toBeNull();
   });
 
   it("a series taken over from Team Calendar gives its choice to new and already connected meetings, except one with its own", async () => {

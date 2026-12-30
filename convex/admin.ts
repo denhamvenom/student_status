@@ -149,8 +149,9 @@ export async function createEventFor(ctx: MutationCtx, user: AppUser, raw: NewEv
     // A Coach or Travel Lead can connect the event later with eventCalendar.connect.
     const { requirements, assignedStudentIds, calendarChoice: rawCalendarChoice, onsite, shifts: _shifts, questions: _questions, audienceStudentIds: _audienceStudentIds, mentorInviteUserIds: _mentorInviteUserIds, inviteSubteamMentors: _inviteSubteamMentors, countsRequired: _countsRequired, ...fields } = args;
     // A Fundraiser counts as Outreach only when the flag is set, so the title-based Outreach fallback never applies.
-    const countsRequired = newRequiredChoice(user, args.countsRequired, args, args.name);
-    const eventFields = { ...fields, ...(countsRequired !== undefined ? { countsRequired } : {}), createdBy: user._id, ...(onsite ? { onsite: true, destination: onsiteLocation, travel: onsiteLocation } : {}), ...(args.type === "Fundraiser" ? { isOutreach: args.isOutreach ?? false } : {}) };
+    const isOutreach = args.type === "Fundraiser" ? args.isOutreach ?? false : args.isOutreach;
+    const countsRequired = newRequiredChoice(user, args.countsRequired, { ...args, isOutreach }, args.name);
+    const eventFields = { ...fields, ...(countsRequired !== undefined ? { countsRequired } : {}), createdBy: user._id, ...(onsite ? { onsite: true, destination: onsiteLocation, travel: onsiteLocation } : {}), ...(isOutreach !== undefined ? { isOutreach } : {}) };
     let assigned = [...new Set(assignedStudentIds ?? [])];
     if (args.assignmentScope === "travelTeam" || args.assignmentScope === "wholeTeam") {
       const students = await ctx.db.query("students").withIndex("by_seasonId", q => q.eq("seasonId", season._id)).take(501);

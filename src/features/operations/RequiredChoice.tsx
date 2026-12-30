@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../com
 import { RadioChoice } from '../event-setup/audience/RadioChoice'
 import {
   blocked, canSave, changeCountText, checkText, jobNotice, lineSentences, offersChange, pickScope, requiredChoiceCopy as copy, requiredUnavailable,
-  scopesFor, STALLED_AFTER, stepsFor, unfinished, type ChangeStep, type RequiredDetails, type RequiredScope,
+  scopesFor, splitText, STALLED_AFTER, stepsFor, unfinished, type ChangeStep, type RequiredDetails, type RequiredScope,
 } from './required-choice'
 import styles from './Operations.module.css'
 
@@ -45,7 +45,7 @@ function AttendanceLine({ eventId, eventName, when, isCoach, details }: Props & 
   if (job && unfinished(job) && seen !== job.jobId) setSeen(job.jobId)
 
   // A change that stops without saying so sends nothing new, so look at the clock once when it would count as stopped.
-  const staleAt = job?.state === 'running' && !job.canRetry ? job.updatedAt + STALLED_AFTER : null
+  const staleAt = job?.state === 'running' ? job.updatedAt + STALLED_AFTER : null
   useEffect(() => {
     if (staleAt === null) return
     const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, staleAt - Date.now()) + 1000)
@@ -145,9 +145,10 @@ function ChangeForm({ eventId, details, busy, setBusy, onClose, onSaved }: {
     {step === 'which' && choice !== null && <>
       <div role="radiogroup" aria-label={copy.scopeLegend} className="grid gap-2">
         {scopesFor(details).map(({ scope: value, counts }) => <RadioChoice key={value} name={`${id}-scope`} value={value} checked={scope === value} disabled={blocked(counts, choice)}
-          label={copy.scopes[value]} helper={blocked(counts, choice) ? copy.cannotChoose : changeCountText(counts, choice)} describedBy={blocked(counts, choice) ? `${id}-reasons` : undefined} onSelect={() => setChosenScope(value)} />)}
+          label={copy.scopes[value]} helper={blocked(counts, choice) ? copy.cannotChoose : changeCountText(details, choice, value)} describedBy={blocked(counts, choice) ? `${id}-reasons` : undefined} onSelect={() => setChosenScope(value)} />)}
       </div>
       {reasons.length > 0 && <div id={`${id}-reasons`} className="grid gap-1 text-muted-foreground">{reasons.map(reason => <p key={reason} className="m-0">{reason}</p>)}</div>}
+      {splitText(details).map(line => <p key={line} className="m-0 text-muted-foreground">{line}</p>)}
       {details.seriesBlocker && <p className="m-0 text-muted-foreground">{details.seriesBlocker}</p>}
     </>}
     {last && choice !== null && <div className="grid gap-2 text-base">
