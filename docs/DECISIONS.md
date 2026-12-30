@@ -442,6 +442,20 @@ Released December 30, 2026 ([receipt](releases/RELEASE_2026-12-30_APP_MEETINGS_O
 - **Forms after an undone cancellation.** When an announced cancellation is undone, Parents whose student's permission form it reset are told once to sign again.
 - **Older Google versions.** An edit saved in Venom Status wins over an older Google version. A later Google edit still applies.
 
+## Subteam attendance and who a meeting is for (December 28 and 30, 2026)
+
+Why: to encourage students to be there with their own subteam. The owner gave the go-ahead to build on December 30, 2026; going live needs the owner's OK. (owner) and (lead) mark whose decision a rule is; the rest is how it was built. Lead defaults were told to the owner on December 30. How it works: [ATTENDANCE_REPORT_IMPLEMENTATION.md](ATTENDANCE_REPORT_IMPLEMENTATION.md#subteam-attendance).
+
+- **Every subteam meeting counts (owner, December 28).** All meetings for a subteam count in its subteam percentage, impromptu ones too. No goal or target is shown.
+- **Other subteams (owner, December 28).** A student from another subteam gets attendance for being there, but it doesn't count toward that subteam.
+- **Switching (owner, December 28).** A student who switches is measured only on meetings held while on each subteam.
+- **Not the team rate (lead, December 30).** A meeting for certain subteams counts only in the subteam percentage, never in the 80% team rate.
+- **One line per group (lead, December 30).** Each group a student is in (subteam, CAD, Leadership) has its own line. There is no blended number.
+- **Counting starts when this goes live (lead, December 30).** Who was on which subteam earlier was never stored, so meetings opened before can't count.
+- **Who is this meeting for.** The tablet asks when a person starts an unscheduled meeting: the whole team, or one or more groups. Nothing is chosen at first. Anyone can still clock in. A meeting from an event for certain subteams takes the event's subteams.
+- **Corrections.** A Coach can change who an opened meeting was for, on the Attendance page or through an assistant key. It never changes a clock time, and it uses who was in each group when the meeting opened. A canceled meeting can't be changed.
+- **Assistant keys (owner).** An assistant can do what its Coach can, except clocks: it never clocks anyone in or out and never opens, extends or ends a meeting. Starting a one-time VenomTime event, which it could already do, can name subteams.
+
 ## Retention
 
 - Bulk adult invitation upload records (emails, including skipped people) are deleted automatically 30 days after creation (owner decision, November 30, 2026). Invitations are not affected and keep their own rules. This is separate from the five-year review below.

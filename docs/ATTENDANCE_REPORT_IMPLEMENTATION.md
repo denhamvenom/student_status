@@ -52,6 +52,21 @@ Root reports full lint/build and 145 tests across 25 files passing for this wave
 Development synchronization, live synthetic multi-role rehearsal, phone/desktop and light/dark visual checks remain distinct evidence steps owned by the integration agent. There is no production deployment, real signing approval, final visual approval or full G4/G5 completion implied by this document.
 
 
+## Subteam attendance
+
+Added December 30, 2026. Rules: [DECISIONS.md](DECISIONS.md#subteam-attendance-and-who-a-meeting-is-for-december-28-and-30-2026). Code: `convex/subteamAttendance.ts`, `convex/lib/subteamAttendance.ts`, `src/features/subteam-attendance/`.
+
+- `timeclockSessions.subteams` names the groups a meeting was for (absent: not for certain subteams). Opening a meeting takes them from its event; the tablet or an assistant names them for an unscheduled one. Index `by_seasonId_and_subteams` reads only the meetings that have them.
+- `timeclockSubteamRosters` records who was in each group when a meeting opened (`subteamRosterId`). Meetings share a record until someone's groups change. A meeting opened before this existed, or in a season with more than 1,000 active students, has no record and can't count for a subteam.
+- A finished projection of a subteam meeting stores `qualifiedStudentIds` on its report state: everyone who qualified, by the same one-hour rule, from any group.
+- `student({studentId?})` (the student, a linked parent or a Coach) returns one line per group the student is or was in: `{group,attended,held,percentage|null,current}`. `overview({})` (Coach) returns each group's meeting count and members. `meetings({paginationOpts})` (Coach) lists opened meetings with who each was for. `setMeetingSubteams({sessionId,subteams})` (Coach; an empty list means the whole team) invalidates the meeting's projection and writes an audit entry.
+- A meeting for certain subteams is not to count in the team's required rate. The Required rule (`requiredForSession` in `convex/lib/attendanceReports.ts`) does not read `subteams` yet; that is joined with the Required meetings work before this goes live.
+- Held means closed, not needing review and totals ready. A student's count for a group covers only that group's meetings held while the student was in it.
+- `student` and `overview` return `state` (`ready`, `updating`, `failed`). The screens show no numbers unless it is `ready`, because a meeting still being worked out is left out of them.
+- Bounds: 1,000 subteam meetings in a season and 500 students in the Coach's overview; more is refused, not cut short.
+- The screens and the tablet are published before the backend. On a backend without these functions the screens show nothing new, and the tablet starts no meeting for certain subteams and says why; a whole-team meeting sends no `subteams` argument.
+- After redeploying over a backend rollback, run Recalculate attendance. Meetings opened while the older version ran have no record.
+
 ## October 13 confirmed season boundary
 
 The Coach selected automatic FIRST kickoff day as the start of build season, superseding the proposed Coach-configured date. Official 2027 kickoff is January 9, 2027, verified October 13, 2026 from https://www.firstinspires.org/programs/frc/game-and-season . Use the kickoff calendar day in the application's America/Chicago reporting zone, with an explicit competition year and source provenance. Unknown future years must remain unavailable until an official date is verified; do not infer a recurring weekday rule or parse arbitrary season labels. The isolated calendar helper and three tests are implemented (verified 2026/2027 dates, Chicago date boundary, unknown-year unavailable); report/schema integration is not yet implemented. Outreach classification decision remains pending.

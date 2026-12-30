@@ -12,6 +12,7 @@ import { eventQueryTime, eventAvailableAt, calendarStaleAt, skippedEntriesNotice
 import { createRosterSnapshot, rosterSnapshotScope } from "./rosterSnapshot";
 import { prepareTypography } from "./prepare-typography";
 import { clockRowFor, clockSingle, previewAgain, singleTapRequest } from "./tapFlow";
+import { backendKnowsSubteams, MEETING_GROUPS, meetingForText, subteamArgs, toggleMeetingGroup } from "./meetingFor";
 import "./theme.css";
 import "./style.css";
 
@@ -36,11 +37,13 @@ const errors: Record<string, string> = {
   UNSCHEDULED_DAY_LIMIT: "You have created 10 unscheduled events today, the most one person can create in a day. Choose an event under Today's events, or ask another Coach, Mentor, or Travel Lead to sign in and create one.",
   UNSCHEDULED_MONTH_LIMIT: "No more unscheduled events can be created this month. A Coach or Travel Lead needs to add this event to the Team Calendar. Then choose Refresh Calendar.",
   EVENT_TOO_LONG: "Unscheduled and all-day events can last up to 18 hours (1080 minutes). Choose an earlier end time or a shorter duration.",
+  UNKNOWN_SUBTEAM: "One of those subteams isn't on the list, so no event was created. Reload VenomTime and choose again.",
   COACH_ONLY: "Only a Coach can end an event. Ask a Coach to end it from their own phone or computer.",
   NOT_STARTED: "This event has not started yet, so it cannot be ended. Choose Change event to leave it."
 };
 // The server enforces this limit; checking here gives the message before anything is sent.
 const MAX_EVENT_MINUTES = 18 * 60;
+const SUBTEAMS_NOT_READY = "No event was created. VenomTime is still finishing an update and can't start a meeting for certain subteams yet. Wait a few minutes and try again. If it keeps happening, contact the Coach.";
 const errorText = (code?: string) => errors[code ?? ""] ?? `The action could not finish (${code ?? "unknown"}). Review the current state and try again.`;
 
 function useNow() {
@@ -93,6 +96,13 @@ function Dialog({ title, children, close, feedback }: { title: string; children:
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
   }} onCancel={event => { event.preventDefault(); close(); }}><h2>{title}</h2>{children}{feedback}</dialog>;
+}
+// Step 1 of creating an unscheduled event. Nothing is chosen at first; "Whole team" moves straight on.
+function MeetingFor({ certain, groups, chooseWholeTeam, chooseCertain, toggle, next, cancel }: { certain: boolean; groups: string[]; chooseWholeTeam: () => void; chooseCertain: () => void; toggle: (group: string) => void; next: () => void; cancel: () => void }) {
+  return <><p className="tc-step">Step 1 of 2</p><h3 className="tc-question">Who is this meeting for?</h3><p>Anyone can still clock in. Only students in the chosen subteams have it counted for their subteam.</p>
+    <div className="tc-choices tc-choices-main" role="group" aria-label="Who is this meeting for?"><button type="button" className="tc-button tc-choice" onClick={chooseWholeTeam}>Whole team</button><button type="button" className="tc-button tc-choice" aria-pressed={certain} onClick={chooseCertain}>Certain subteams</button></div>
+    {certain && <><p className="tc-meta tc-choices-label">Choose one or more.</p><div className="tc-choices" role="group" aria-label="Subteams">{MEETING_GROUPS.map(group => <button type="button" key={group} className="tc-button tc-choice" aria-pressed={groups.includes(group)} onClick={() => toggle(group)}>{group}</button>)}</div></>}
+    <div className="tc-dialog-actions"><Button onClick={cancel}>Cancel</Button>{certain && <Button primary disabled={!groups.length} onClick={next}>Next</Button>}</div></>;
 }
 function Pin({ value, change }: { value: string; change: (value: string) => void }) {
   return <label className="tc-label">Operator PIN<input className="tc-input" type="password" inputMode="numeric" autoComplete="off" value={value} onChange={e => change(e.target.value)} /></label>;
@@ -206,6 +216,14 @@ function Timeclock({ role }: { role: "coach" | "mentor" }) {
   const [allDayEnd, setAllDayEnd] = useState("");
   const [title, setTitle] = useState("");
   const [duration, setDuration] = useState(60);
+  // Who the new event is for: nothing chosen, then the whole team (no groups) or certain subteams.
+  const [certain, setCertain] = useState(false);
+  const [groups, setGroups] = useState<string[]>([]);
+  const [createStep, setCreateStep] = useState<1 | 2>(1);
+  const nameInput = useRef<HTMLInputElement>(null);
+  // Closing the dialog while the backend is being checked stops the event from being created.
+  const createAttempt = useRef(0);
+  useEffect(() => { if (createStep === 2) nameInput.current?.focus(); }, [createStep]);
   const [halfHours, setHalfHours] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -242,7 +260,7 @@ function Timeclock({ role }: { role: "coach" | "mentor" }) {
   const groupLocked = groupStatus !== undefined && !groupStatus.unlocked;
   // A lost unlock (event ended, console switched elsewhere) returns the roster to individual clocking.
   useEffect(() => { if (groupLocked) { setRosterMode(mode => mode === "group" ? "individual" : mode); setChecked(previous => previous.size ? new Set() : previous); } }, [groupLocked]);
-  const close = () => { setDialog(null); setTransfer(null); setEarlyOut(null); setPin(""); setError(""); };
+  const close = () => { createAttempt.current++; setDialog(null); setTransfer(null); setEarlyOut(null); setPin(""); setError(""); };
   const openGroup = () => {
     setError("");
     if (groupUnlocked) { setRosterMode("group"); return; }
@@ -292,12 +310,21 @@ function Timeclock({ role }: { role: "coach" | "mentor" }) {
     const commandKey = newKey();
     void run("Event opening", () => openMutation({ occurrenceId: item.occurrenceId, key: commandKey }), async result => { close(); if (result.sessionId) await select(result.sessionId); });
   };
-  const create = () => {
+  const startCreating = () => { setTitle(""); setDuration(60); setCertain(false); setGroups([]); setCreateStep(1); setError(""); setDialog("unscheduled"); };
+  const create = async () => {
     const cleaned = title.trim();
     if (!cleaned || cleaned.length > 160 || !Number.isInteger(duration) || duration <= 0) { setError("Enter a title and a positive whole-minute duration."); return; }
     if (duration > MAX_EVENT_MINUTES) { setError(errorText("EVENT_TOO_LONG")); return; }
+    if (groups.length) {
+      const attempt = ++createAttempt.current;
+      setBusy(true); setError("");
+      const ready = await backendKnowsSubteams(() => convex.query(api.subteamAttendance.student, {}));
+      setBusy(false);
+      if (createAttempt.current !== attempt) return;
+      if (!ready) { setError(SUBTEAMS_NOT_READY); return; }
+    }
     const commandKey = newKey();
-    void run("Unscheduled event creation", () => createMutation({ title: cleaned, durationMs: duration * 60000, key: commandKey }), async result => { close(); if (result.sessionId) await select(result.sessionId); });
+    void run("Unscheduled event creation", () => createMutation({ title: cleaned, durationMs: duration * 60000, ...subteamArgs(groups), key: commandKey }), async result => { close(); if (result.sessionId) await select(result.sessionId); });
   };
   // Matches the one-hour attendance rule. The minute of slack covers an event created since the last screen tick.
   const startedAgo = consoleState?.session ? now - consoleState.session.scheduledStart : null;
@@ -364,7 +391,7 @@ function Timeclock({ role }: { role: "coach" | "mentor" }) {
     {skippedNotice && <p className="tc-banner" role="status">{skippedNotice}</p>}
     {error && !dialogOpen && <p className="tc-banner" role="alert">{error}</p>}{notice && <p className="tc-banner" role="status">{notice}</p>}
     {retry && !dialogOpen && <div className="tc-banner">The last request may have reached the server. <Button disabled={busy || !connection.isWebSocketConnected} onClick={() => void retry.execute()}>Retry same {retry.label.toLowerCase()} request</Button></div>}
-    {!profileId || !consoleState ? <section className="tc-panel"><p>Loading your event selection…</p></section> : !active ? <section className="tc-panel"><div className="tc-title"><div><p className="eyebrow">Event selection</p><h2>Today's events</h2></div><Button primary disabled={commandLocked} onClick={() => { setTitle(""); setDuration(60); setDialog("unscheduled"); }}>Create unscheduled event</Button></div>
+    {!profileId || !consoleState ? <section className="tc-panel"><p>Loading your event selection…</p></section> : !active ? <section className="tc-panel"><div className="tc-title"><div><p className="eyebrow">Event selection</p><h2>Today's events</h2></div><Button primary disabled={commandLocked} onClick={startCreating}>Create unscheduled event</Button></div>
       {elapsed && <p className="tc-banner" role="status">The selected event has ended. Select another event to continue.</p>}
       {events === undefined ? <p>Loading events…</p> : events.length === 0 ? <p>No events are listed for today. You can create an unscheduled event.</p> : <div className="tc-card-grid">{events.map(item => <article className="tc-card" key={item.occurrenceId}><p className="eyebrow">{item.allDay ? "All day" : "Scheduled"} · {item.state}</p><h3>{item.title}</h3><p className="tc-meta">{item.allDay && item.scheduledStart === null ? "Set an end time when opening" : `${time(item.scheduledStart)} – ${time(item.effectiveEnd ?? item.scheduledEnd)}`}</p>{item.needsReview && <p className="tc-banner">Calendar change needs review</p>}<Button primary disabled={!item.available || commandLocked} onClick={() => open(item)}>{item.sessionId && item.state === "open" ? "Select event" : "Open event"}</Button></article>)}</div>}
     </section> : <><section className="tc-panel tc-event-panel"><div className="tc-title"><div><h2>{consoleState.session?.title ?? "Selected event"}</h2><p className="tc-meta">Scheduled {time(consoleState.session?.scheduledStart ?? null)} – {time(consoleState.session?.scheduledEnd ?? null)} · Closes {time(consoleState.session?.effectiveEnd ?? null)} (Chicago time)</p></div><div className="tc-event-tools"><span className="tc-status">{inCount} clocked in</span>{themeSwitch}</div></div><div className="tc-actions"><Button disabled={commandLocked} onClick={() => choose()}>Change event</Button><Button disabled={commandLocked} onClick={() => { setPin(""); setHalfHours(1); setDialog("extend"); }}>Extend event</Button><Button danger disabled={commandLocked || inCount === 0} onClick={() => setDialog("outAll")}>Clock out all</Button>{consoleState.canEndEvent && <Button danger disabled={commandLocked} onClick={() => { setPin(""); setDialog("endEvent"); }}>End event</Button>}</div></section>
@@ -372,7 +399,7 @@ function Timeclock({ role }: { role: "coach" | "mentor" }) {
         {roster === undefined || clock === undefined ? <p>Loading live roster…</p> : roster.students.length === 0 ? <p>No reviewed students are available for clocking.</p> : <div className="tc-roster">{roster.students.map(student => { const state = statusFor(student.studentId); const isIn = state?.status === "in"; return <div className="tc-roster-row" key={student.studentId}>{rosterMode === "group" ? <label className="tc-check"><input type="checkbox" disabled={student.collision} checked={checked.has(student.studentId)} onChange={() => setChecked(previous => { const next = new Set(previous); if (next.has(student.studentId)) next.delete(student.studentId); else next.add(student.studentId); return next; })} aria-label={`Select ${student.displayName}${student.subteam ? ` · ${student.subteam}` : ""}`} /><span><strong>{student.displayName}</strong>{student.subteam && <small> · {student.subteam}</small>}{student.collision && <small> · Name collision needs review</small>}</span></label> : <span><strong>{student.displayName}</strong>{student.subteam && <small> · {student.subteam}</small>}{student.collision && <small> · Name collision needs review</small>}</span>}<span className="tc-status">{isIn ? "In" : state?.status === "out" ? "Out" : "No activity"}{state?.hasConflict ? " · In another event" : ""}</span>{rosterMode === "individual" && <Button disabled={commandLocked || !!retry || !state || student.collision} onClick={() => clockIndividual(student.studentId, student.displayName, isIn)}>{isIn ? "Clock out" : state?.hasConflict ? "Transfer in" : "Clock in"}</Button>}</div>; })}</div>}
       </section></>}
     {dialog === "allDay" && opening && <Dialog title="Open all-day event" close={close} feedback={dialogFeedback}><p>{opening.title} starts when you confirm. Choose an end time in Chicago time, up to 18 hours from now.</p><label className="tc-label">Event end (Chicago)<input className="tc-input" type="datetime-local" value={allDayEnd} onChange={e => setAllDayEnd(e.target.value)} /></label><div className="tc-dialog-actions"><Button onClick={close}>Cancel</Button><Button primary disabled={commandLocked || !allDayEnd} onClick={() => { const end = chicagoInputToEpoch(allDayEnd); if (end === null || end <= Date.now()) { setError("Choose a future Chicago end time."); return; } if (end - Date.now() > MAX_EVENT_MINUTES * 60000) { setError(errorText("EVENT_TOO_LONG")); return; } const commandKey = newKey(); void run("Event opening", () => openMutation({ occurrenceId: opening.occurrenceId, allDayEnd: end, key: commandKey }), async result => { close(); if (result.sessionId) await select(result.sessionId); }); }}>Open event</Button></div></Dialog>}
-    {dialog === "unscheduled" && <Dialog title="Create unscheduled event" close={close} feedback={dialogFeedback}><p>Starts as Not required. A Coach can change this in Venom Status, under Attendance.</p><label className="tc-label">Event name<input className="tc-input" maxLength={160} value={title} onChange={e => setTitle(e.target.value)} /></label><label className="tc-label">Duration in minutes<input className="tc-input" type="number" min={1} max={MAX_EVENT_MINUTES} step={1} value={duration} onChange={e => setDuration(Number(e.target.value))} /></label><div className="tc-dialog-actions"><Button onClick={close}>Cancel</Button><Button primary disabled={commandLocked || !title.trim() || duration <= 0} onClick={create}>Create event</Button></div></Dialog>}
+    {dialog === "unscheduled" && <Dialog title="Create unscheduled event" close={close} feedback={dialogFeedback}>{createStep === 1 ? <MeetingFor certain={certain} groups={groups} chooseWholeTeam={() => { setCertain(false); setGroups([]); setError(""); setCreateStep(2); }} chooseCertain={() => setCertain(true)} toggle={group => setGroups(previous => toggleMeetingGroup(previous, group))} next={() => { setError(""); setCreateStep(2); }} cancel={close} /> : <><p className="tc-step">Step 2 of 2</p><p className="tc-for">For: <strong>{meetingForText(groups)}</strong></p><p>{groups.length ? "Starts as Not required. It counts toward subteam attendance." : "Starts as Not required. A Coach can change this in Venom Status, under Attendance."}</p><label className="tc-label">Event name<input ref={nameInput} className="tc-input" maxLength={160} value={title} onChange={e => setTitle(e.target.value)} /></label><label className="tc-label">Duration in minutes<input className="tc-input" type="number" min={1} max={MAX_EVENT_MINUTES} step={1} value={duration} onChange={e => setDuration(Number(e.target.value))} /></label><div className="tc-dialog-actions"><Button onClick={close}>Cancel</Button><Button disabled={busy || !!retry} onClick={() => { setError(""); setCreateStep(1); }}>Back</Button><Button primary disabled={commandLocked || !title.trim() || duration <= 0} onClick={() => void create()}>Create event</Button></div></>}</Dialog>}
     {dialog === "switch" && <Dialog title="Change selected event" close={close} feedback={dialogFeedback}><p>Enter the operator PIN to leave this active event. This changes the selected event in all tabs of this browser.</p><Pin value={pin} change={setPin} /><div className="tc-dialog-actions"><Button onClick={close}>Cancel</Button><Button primary disabled={commandLocked || !pin} onClick={() => void select(target ?? undefined, pin)}>Confirm change</Button></div></Dialog>}
     {transfer && <Dialog title="Confirm student transfer" close={close} feedback={dialogFeedback}><p>The following students are clocked into another event. Confirming clocks them out there and into this event. Selected students who are not already clocked in will also be clocked in.</p><ul>{transfer.preview.conflicts.map(conflict => { const student = roster?.students.find(row => row.studentId === conflict.studentId); return <li key={conflict.studentId}>{student ? `${student.displayName}${student.subteam ? ` · ${student.subteam}` : ""}` : "Selected student"}</li>; })}</ul><Pin value={pin} change={setPin} /><div className="tc-dialog-actions"><Button onClick={close}>Cancel</Button><Button danger disabled={commandLocked || !!retry || !pin || !active} onClick={() => void submitClock(transfer, pin)}>Confirm transfer</Button></div></Dialog>}
     {dialog === "groupUnlock" && <Dialog title="Unlock Group clock-in" close={close} feedback={dialogFeedback}><p>Enter the operator PIN to open Group clock-in. It stays unlocked for you on this device until this event ends or the selected event changes.</p><Pin value={pin} change={setPin} /><div className="tc-dialog-actions"><Button onClick={close}>Cancel</Button><Button primary disabled={commandLocked || !!retry || !pin || !active} onClick={unlockGroup}>Unlock Group clock-in</Button></div></Dialog>}

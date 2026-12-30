@@ -1,0 +1,100 @@
+import { ConvexError } from 'convex/values'
+import { describe, expect, test } from 'vitest'
+import { backendKnowsSubteams, meetingForText, subteamArgs, toggleMeetingGroup } from '../../../apps/timeclock/src/meetingFor'
+import { subteamCopy as copy } from './copy'
+import { changeEffects, chosen, isChange, lineText, lockedReason, sortMembers, startingChoice, stateMessage, toggleGroup, whoFor, type MeetingFor, type Member } from './logic'
+
+const member = (name: string, percentage: number | null): Member => ({ studentId: name, name, current: true, attended: 0, held: percentage === null ? 0 : 10, percentage })
+
+describe('a group line', () => {
+  test.each([
+    [{ attended: 7, held: 9, percentage: 78 }, 'Build: 7 of 9 meetings (78%)'],
+    [{ attended: 1, held: 1, percentage: 100 }, 'Build: 1 of 1 meeting (100%)'],
+    [{ attended: 0, held: 2, percentage: 0 }, 'Build: 0 of 2 meetings (0%)'],
+    [{ attended: 0, held: 0, percentage: null }, 'No Build meetings have been held yet.'],
+  ])('%o', (counts, text) => expect(lineText('Build', counts)).toBe(text))
+})
+
+test('numbers that leave meetings out are not shown', () => {
+  expect(stateMessage('ready', copy.lines)).toBeNull()
+  expect(stateMessage('updating', copy.lines)).toBe(copy.lines.updating)
+  expect(stateMessage('failed', copy.lines)).toBe(copy.lines.failed)
+})
+
+test('members sort by name, or by percentage with no meetings last', () => {
+  const members = [member('Cy', null), member('Bo', 40), member('Di', 90), member('Al', 40), member('Ed', 0)]
+  expect(sortMembers(members, 'name').map(m => m.name)).toEqual(['Al', 'Bo', 'Cy', 'Di', 'Ed'])
+  expect(sortMembers(members, 'percentage').map(m => m.name)).toEqual(['Di', 'Al', 'Bo', 'Ed', 'Cy'])
+})
+
+test.each<[MeetingFor, string]>([
+  [{ forWhom: 'everyone', subteams: [] }, 'Whole team'],
+  [{ forWhom: 'subteams', subteams: ['Build'] }, 'Build'],
+  [{ forWhom: 'subteams', subteams: ['Build', 'CAD'] }, 'Build and CAD'],
+  [{ forWhom: 'students', subteams: [] }, 'Specific students'],
+  [{ forWhom: 'mentorsOnly', subteams: [] }, 'Mentors only'],
+])('who a meeting was for: %o', (meeting, text) => expect(whoFor(meeting)).toBe(text))
+
+test('a meeting that cannot be changed says why', () => {
+  expect(lockedReason({ state: 'closed', canChooseSubteams: true })).toBeNull()
+  expect(lockedReason({ state: 'cancelled', canChooseSubteams: false })).toBe(copy.meetings.canceledReason)
+  expect(lockedReason({ state: 'closed', canChooseSubteams: false })).toBe(copy.meetings.tooOldReason)
+})
+
+describe('changing who a meeting was for', () => {
+  const build: MeetingFor = { forWhom: 'subteams', subteams: ['Build'] }
+  const team: MeetingFor = { forWhom: 'everyone', subteams: [] }
+  const students: MeetingFor = { forWhom: 'students', subteams: [] }
+
+  test('nothing is picked for a meeting that is neither the whole team nor subteams', () => {
+    expect(startingChoice(students)).toEqual({ wholeTeam: null, groups: [] })
+    expect(chosen(startingChoice(students))).toBeNull()
+  })
+
+  test('certain subteams needs at least one group', () => {
+    expect(chosen({ wholeTeam: false, groups: [] })).toBeNull()
+    expect(chosen({ wholeTeam: true, groups: ['Build'] })).toEqual([])
+    expect(chosen({ wholeTeam: false, groups: ['CAD'] })).toEqual(['CAD'])
+  })
+
+  test('only a different answer is a change', () => {
+    expect(isChange(build, ['Build'])).toBe(false)
+    expect(isChange(build, [])).toBe(true)
+    expect(isChange(build, ['Build', 'CAD'])).toBe(true)
+    expect(isChange(team, [])).toBe(false)
+    expect(isChange(students, [])).toBe(false)
+    expect(isChange(students, ['CAD'])).toBe(true)
+    expect(isChange(team, null)).toBe(false)
+  })
+
+  test('groups keep the app order whichever is tapped first', () => {
+    expect(toggleGroup(toggleGroup([], 'Leadership'), 'Build')).toEqual(['Build', 'Leadership'])
+    expect(toggleGroup(['Build', 'CAD'], 'Build')).toEqual(['CAD'])
+  })
+
+  test('the check step says what changes', () => {
+    expect(changeEffects({ ...team, state: 'open' }, ['Build', 'CAD'])).toEqual([
+      'It will count toward subteam attendance for the students who were in Build or CAD when it started.',
+      copy.change.notRequired, copy.change.inProgress, copy.change.clockTimes,
+    ])
+    expect(changeEffects({ ...build, state: 'closed' }, [])).toEqual([copy.change.willStop, copy.change.keepsMark, copy.change.clockTimes])
+  })
+})
+
+describe('the VenomTime question', () => {
+  test('a whole-team meeting sends no subteams argument', () => {
+    expect(subteamArgs([])).toEqual({})
+    expect(subteamArgs(['Build'])).toEqual({ subteams: ['Build'] })
+  })
+
+  test('names who the meeting is for', () => {
+    expect(meetingForText([])).toBe('Whole team')
+    expect(meetingForText(toggleMeetingGroup(toggleMeetingGroup([], 'CAD'), 'Electrical'))).toBe('Electrical and CAD')
+  })
+
+  test.each([
+    ['answers', () => Promise.resolve({}), true],
+    ['refuses on purpose', () => Promise.reject(new ConvexError('Choose a student to see their attendance.')), true],
+    ['has no such function', () => Promise.reject(new Error('[CONVEX Q(subteamAttendance:student)] Server Error')), false],
+  ])('a backend that %s', async (_name, probe, ready) => expect(await backendKnowsSubteams(probe)).toBe(ready))
+})

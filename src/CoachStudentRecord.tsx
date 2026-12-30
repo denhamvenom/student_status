@@ -18,6 +18,7 @@ import { CoachRosterBoundary } from './CoachRosterBoundary'
 import { StudentGroupsEditor, studentGroupsSummary, type StudentGroupFields } from './StudentGroups'
 import { EditStudentProfileButton, LinkedParentProfileEditors } from './CoachProfileEdit'
 import { ArchiveStudentMediaNote, StudentMediaAccess } from './MediaAccess'
+import { SubteamMeetings } from './features/subteam-attendance/SubteamMeetings'
 
 const date=(at:number)=>new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',year:'numeric'}).format(at)
 const value=(text:string|null)=>text?.trim()||'Not provided'
@@ -59,7 +60,7 @@ function RecordContent({studentId}:{studentId:Id<'students'>}){
     <StudentMediaAccess studentId={studentId} name={data.name} facts={{rosterActive:data.active,signIn:account.linkage,signInAccess:account.access}}/>
     <Card><CardHeader><CardTitle>Permission form</CardTitle></CardHeader><CardContent><Link to="/permissions">Open permission forms</Link></CardContent></Card></div>
     {data.active&&<FirstStudentVerification studentId={studentId}/>}
-    <section>{data.active?<><FamilyAttendanceSummary studentId={studentId} headingLabel="Attendance"/><Link to="/attendance">Open Attendance</Link></>:<><h2>Attendance</h2><p>Attendance reporting for an archived profile is unavailable in the current season. Existing records are retained.</p></>}</section>
+    <section>{data.active?<><FamilyAttendanceSummary studentId={studentId} headingLabel="Attendance"/><SubteamMeetings studentId={studentId} coach/><Link to="/attendance">Open Attendance</Link></>:<><h2>Attendance</h2><p>Attendance reporting for an archived profile is unavailable in the current season. Existing records are retained.</p></>}</section>
     <Dialog open={open} onOpenChange={next=>{if(!next&&!busy)setOpen(false)}}><DialogContent showCloseButton={!busy} finalFocus={()=>archiveTrigger.current?.isConnected?archiveTrigger.current:null}><DialogHeader><DialogTitle>{data.active?copy.archive:copy.reactivate}: {data.name}</DialogTitle><DialogDescription>{data.active?copy.archiveDescription:copy.reactivateDescription}</DialogDescription></DialogHeader>{data.active&&<ArchiveStudentMediaNote studentId={studentId}/>}<label className="form-grid">{copy.reason}<Input value={reason} maxLength={1000} disabled={busy||stale} onChange={e=>setReason(e.target.value)} required/></label>{stale&&<p role="status" className="open-text">{copy.changed}</p>}{error&&<p role="alert" className="open-text">{error}</p>}<div className="action-row"><Button type="button" variant="outline" disabled={busy} onClick={()=>setOpen(false)}>{copy.cancel}</Button>{stale&&<Button ref={archiveTrigger} type="button" variant="outline" onClick={()=>{setSelectedRevision(data.profileRevision);setError('')}}>{copy.reviewLatest}</Button>}<Button type="button" disabled={busy||stale||!reason.trim()} onClick={()=>void submit()}>{busy?copy.saving:data.active?copy.archive:copy.reactivate}</Button></div></DialogContent></Dialog>
   </div>
 }

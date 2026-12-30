@@ -81,7 +81,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/lib/` money helpers: financeChanges, financeRow, financeRows, financeSummaries, financialAllocation, financialSources, financialWithdrawal, feeBulkMoney, feeDefinitions, chargeCorrection, chargeObligation, seasonFinance, seasonTransitionFinance | Money helpers | - |
 | `src/TeamMoney.tsx`, `PaymentAdministration.tsx`, `ChargeAdministration.tsx`, `FinanceExport.tsx`, `FeePaymentImport.tsx`, `FundraiserLinks.tsx`, `Fundraising.tsx`, `HistoricalFinancialCorrections.tsx`, `WithdrawnEventFee.tsx`, `CoachFinanceTable.tsx` (all under `src/`) | Money UIs | - |
 
-## 5 Personal data: minors, contact, health, emergency, parent links, exports (13)
+## 5 Personal data: minors, contact, health, emergency, parent links, exports (14)
 | Path | What it does | Evidence |
 |---|---|---|
 | `convex/schema.ts` | All PII tables (students, appUsers, consent profiles, permission drafts) | - |
@@ -91,6 +91,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/coachRoster.ts`, `historicalRoster.ts`, `profileSetup.ts`, `adultProfile.ts`, `coachProfileEdit.ts`, `lib/profileCorrections.ts`, `lib/contactEntry.ts`, `lib/contactValidation.ts`, `shared/contact-format.ts` | Student/adult profile and contact data | - |
 | `convex/coachHome.ts` | Coach Home lookups, Coach only: `whoIsHere` returns at most five short names of students (minors) clocked in now; `summary` returns counts, event facts and volunteer totals | `requireCoachHome`, `shortName`, `summary`, `whoIsHere` |
 | `convex/seasonFamilyLinks.ts`, `convex/lib/seasonFamilyLinks.ts`, `convex/familyLinkSeasonMigration.ts` | Parent-student links per season | - |
+| `convex/subteamAttendance.ts`, `convex/lib/subteamAttendance.ts` | Subteam attendance (added 2026-12-30): a student's own or a linked student's counts, the Coach's per-group list of students (minors) with their attendance, and the Coach's correction of which groups a meeting was for | `student` (`studentAccess`), `overview`, `meetings`, `setMeetingSubteams` (Coach only) |
 | `convex/travel.ts`, `convex/rooms.ts`, `convex/lib/transportation.ts` | Travel, rooming, drivers (minors' locations) | - |
 | `convex/setupWizard.ts`, `firstRegistration.ts`, `studentHome.ts`, `app.ts`, `workflowSummaries.ts`, `admin.ts` (under `convex/`) | Wizards and home queries returning PII | medical/emergency grep hits |
 | `convex/retentionReview.ts`, `convex/retentionSchema.ts`, `convex/lib/retention.ts` | Data-retention review / deletion | - |

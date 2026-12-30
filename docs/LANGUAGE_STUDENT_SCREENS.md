@@ -64,3 +64,15 @@ Students and Parents. Strings live in `src/features/attendance/copy.ts`. The pag
 | Event settings and New event (Coach, Travel Lead) | Outreach event; Students see this event under Outreach on their Attendance page, not under Other meetings. | |
 
 The Team spreadsheets card, Google Drive connection and spreadsheet words that used to sit under this heading are in [LANGUAGE_SPREADSHEETS.md](LANGUAGE_SPREADSHEETS.md).
+
+## Subteam meetings (December 30)
+
+On the attendance report, below the tiles, for Students and Parents; the Coach's student record shows the same lines. Strings live in `src/features/subteam-attendance/copy.ts` (`lines`). Encouraging and neutral: no goal or target, no red or warning colors, and no one number across groups. Hidden for a student who has never been in a group.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Heading and note | Subteam meetings; This is separate from required attendance, and only meetings held while in the group count. | goal, target, required, behind |
+| One line per group the student is or was in | {group}: {a} of {h} meeting(s) ({p}%); Earlier (tag on a group the student has left) | former, removed, absent, missed |
+| No meetings yet | No {group} meetings have been held yet. | 0%, 0 of 0 |
+| Numbers not ready | Subteam meeting numbers are being worked out. Check back in a few minutes. | rebuilding, projection |
+| Numbers could not be worked out | Subteam meeting numbers couldn’t be worked out. Ask a Coach to check Attendance. On the Coach's student record: … Open Attendance to recalculate them. | error, failed |

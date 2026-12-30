@@ -11,6 +11,7 @@ import { dashboardButtonVariants, focusRing, inset } from '@/components/dashboar
 import { hoursMinutesLine } from '../attendance/logic'
 import { formatLongDate, formatShortDate } from '../student-home/format'
 import { useNow } from '../student-home/useNow'
+import { SubteamMeetings } from '../subteam-attendance/SubteamMeetings'
 import { reportCopy as copy } from './copy'
 import { calendarWeeks, chicagoMonth, DEFAULT_VIEW, clampMonth, dayStatus, formatMonth, formatTime, formatTimeRange, monthLimits, neutralKey, statusBadges, statusWord, timesLine, visibleEvents, type AttendanceMonth, type CalendarDay, type Month, type ReportEvent } from './logic'
 
@@ -198,6 +199,7 @@ export function AttendanceReport({ studentId }: { studentId: Id<'students'> }) {
         : view === 'calendar' ? <CalendarView month={month} events={events} now={now} onOpen={openDay} /> : <ListView events={events} now={now} onOpen={event => setSelection({ title: eventTitle(event), events: [event] })} />)}
       <Legend />
     </DashboardTile>
+    <SubteamMeetings studentId={studentId} />
     <DetailsSheet open={selection !== null} onOpenChange={open => { if (!open) setSelection(null) }} title={selection?.title ?? ''}>
       {selection && <div className="flex flex-col gap-5">{selection.events.map(event => <section key={event.key} aria-label={eventTitle(event)} className="flex flex-col gap-2">
         {selection.events.length > 1 && <h3 className="m-0! text-[16px]! font-semibold! text-vs-heading">{eventTitle(event)}</h3>}
