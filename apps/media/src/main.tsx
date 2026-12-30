@@ -1,4 +1,4 @@
-import { StrictMode, type ReactNode } from "react";
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
 import { ConvexReactClient } from "convex/react";
@@ -9,13 +9,14 @@ import { UpdatePrompt } from "./pwa/UpdatePrompt";
 import { captureInstallPrompt } from "./pwa/useInstallPrompt";
 import { registerServiceWorker } from "./pwa/register";
 import { router } from "./router";
-import { guardSignOut, useHasLeft } from "./session";
+import { guardSignOut, useIsSigningOut } from "./session";
 import "./theme";
 import "./index.css";
 
-/** After a sign-out the app is gone from this page while the start page loads. */
-function UntilSignedOut({ children }: { children: ReactNode }) {
-  return useHasLeft() ? <Loading /> : children;
+/** From the tap on Sign out this page never shows the app again. The auth provider around it stays: the server sign-out still goes through it. */
+function Screens() {
+  if (useIsSigningOut()) return <Loading />;
+  return <><RouterProvider router={router} /><UpdatePrompt /></>;
 }
 
 const convexUrl: string | undefined = import.meta.env.VITE_CONVEX_URL;
@@ -33,12 +34,9 @@ if (!convexUrl) {
   guardSignOut(); // Before the app renders, so it hears "beforeunload" before the sign-in library does.
   createRoot(root).render(
     <StrictMode>
-      <UntilSignedOut>
-        <ConvexAuthProvider client={client} storageNamespace={`media:${convexUrl}`}>
-          <RouterProvider router={router} />
-          <UpdatePrompt />
-        </ConvexAuthProvider>
-      </UntilSignedOut>
+      <ConvexAuthProvider client={client} storageNamespace={`media:${convexUrl}`}>
+        <Screens />
+      </ConvexAuthProvider>
     </StrictMode>,
   );
 }
