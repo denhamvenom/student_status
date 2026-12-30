@@ -49,9 +49,9 @@ export async function loadPhoto(url: string, signal: AbortSignal): Promise<Blob>
   }
 }
 
-function pictureWords(code: GraphicsErrorCode): string {
+export function pictureWords(code: GraphicsErrorCode): string {
   switch (code) {
-    case "file_too_large": case "too_many_pixels": case "unreadable": case "unsupported": return copy.picture[code];
+    case "file_too_large": case "too_many_pixels": case "bad_dimensions": case "unreadable": case "unsupported": return copy.picture[code];
     case "assets_failed": return copy.pictureNotLoaded;
     case "cancelled": case "refused": case "failed": return copy.picture.other;
     default: { const unreachable: never = code; throw new Error(`Unknown code: ${String(unreachable)}`); }

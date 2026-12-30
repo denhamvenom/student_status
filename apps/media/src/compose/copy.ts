@@ -97,6 +97,7 @@ export const compose = {
   picture: {
     file_too_large: "This photo is over 25 MB. Remove it and choose a smaller one.",
     too_many_pixels: "This photo is too large to open here. Remove it and choose a smaller one.",
+    bad_dimensions: "This photo is too small, or too long and narrow, to use in a post. Choose another one.",
     unreadable: "This photo didn’t open. Export it again as a JPG or PNG, or choose another one.",
     unsupported: "This browser is too old to prepare photos. Update it, or use another browser.",
     other: "This photo couldn’t be prepared. Try again. If it keeps happening, contact a Coach.",

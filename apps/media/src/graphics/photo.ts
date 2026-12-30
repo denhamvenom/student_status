@@ -1,3 +1,4 @@
+import { PHONE_PHOTO_LIMITS, phonePhotoFits } from "../../../../convex/lib/mediaLibrary";
 import type { ImageSize } from "../../../../convex/lib/mediaSpec";
 import type { PhotoTarget } from "./jobs";
 
@@ -24,6 +25,17 @@ export function photoFrame(source: ImageSize, target: PhotoTarget): PhotoFrame {
   const height = story ? Math.round((width * 16) / 9) : clamp(Math.round(width / shape), Math.ceil((width * 100) / 191), Math.floor((width * 5) / 4));
   // Cut to the shape of the rounded size, so nothing is stretched.
   return { width, height, crop: centerCrop(source, width / height) };
+}
+
+/**
+ * The whole of a phone photo at the size `library.uploadPhoto` takes: uncropped, at most 4096 on the long side, never enlarged. Each side is rounded
+ * to the nearest pixel, so the long side is exactly 4096 when it was scaled and the shape changes by under a pixel. Null when it can't fit.
+ * The same for a photo turned on its side, so it can be asked before the photo's Exif turn is applied.
+ */
+export function phoneFrame(source: ImageSize): PhotoFrame | null {
+  const scale = Math.min(1, PHONE_PHOTO_LIMITS.maxLongSide / Math.max(source.width, source.height));
+  const size = { width: Math.round(source.width * scale), height: Math.round(source.height * scale) };
+  return phonePhotoFits(size) ? { ...size, crop: { x: 0, y: 0, width: source.width, height: source.height } } : null;
 }
 
 /** The largest part of this shape (width by height) from the middle of a picture. */

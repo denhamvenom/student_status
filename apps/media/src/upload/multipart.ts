@@ -2,7 +2,7 @@ import { upload as words } from "../copy";
 
 // Browser side of the R2 multipart upload (IMPLEMENTATION.md 6.7 steps 2 and 3). It talks only to the five `uploads.*` functions, passed in as `UploadApi`,
 // and PUTs each part to the presigned URL the server gave for exactly that part. The server decides everything that matters: sizes, part numbers,
-// which parts count and when the upload is complete. What this saves for resuming is a hint only. No screen yet; M6a binds it to the compose route.
+// which parts count and when the upload is complete. What this saves for resuming is a hint only. Screens use it through phoneUploads.ts.
 //
 // R2 sends no CORS headers on an error, so the browser cannot read why a PUT failed. A failed PUT is just "try that part again".
 
@@ -129,17 +129,20 @@ export async function uploadVideo(file: File, api: UploadApi, options: UploadOpt
           // The address may have expired during a long wait: ask for a fresh one before the next try.
           urls = (await api.partUrls({ sessionId: session.sessionId, partNumbers: [partNumber] })).urls;
         }
+        checkStopped(); // a PUT that ended after the stop counts for nothing
         if (etag) await api.recordPart({ sessionId: session.sessionId, partNumber, etag });
         sent++;
         set({ status: "sending", sentParts: sent, totalParts: session.partCount });
       }
     }
+    checkStopped(); // once completing has started the video is added, so this is the last moment to stop
     set({ status: "finishing" });
     const done = await api.complete({ sessionId: session.sessionId });
     set({ status: "checking", assetId: done.assetId });
     return { ok: true, assetId: done.assetId };
   } catch (error) {
-    if (error instanceof Stop) {
+    // A call that fails after a stop is part of the stop: the session must not be left open.
+    if (error instanceof Stop || options.signal?.aborted) {
       if (saved) {
         // Best effort: the server's sweeper aborts anything left open, so a failure here changes nothing the user can act on.
         try { await api.abort({ sessionId: saved.sessionId }); } catch { saved = null; }

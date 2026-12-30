@@ -142,6 +142,24 @@ describe("uploadVideo", () => {
   });
 });
 
+describe("uploadVideo, stopped late", () => {
+  it("does not complete when the stop comes while the last part is being sent", async () => {
+    const { api, names } = fakeApi();
+    const controller = new AbortController();
+    const fetchFn = async () => { controller.abort(); return { ok: true, headers: new Headers({ etag: '"e"' }) }; };
+    expect(await uploadVideo(fileOf(PART), api, { fetchFn, sleep: instant, signal: controller.signal })).toMatchObject({ ok: false, saved: null });
+    expect(names()).toEqual(["start", "partUrls", "abort"]);
+  });
+
+  it("stops the session when a call fails after the stop", async () => {
+    const { api, names } = fakeApi();
+    const controller = new AbortController();
+    api.recordPart = async () => { controller.abort(); throw new Error("signed out"); };
+    expect(await uploadVideo(fileOf(PART), api, { fetchFn: okPut([]), sleep: instant, signal: controller.signal })).toMatchObject({ ok: false, saved: null });
+    expect(names().at(-1)).toBe("abort");
+  });
+});
+
 describe("copy shared with the server", () => {
   it("shows the server's own `unknown` text when the browser has to say the upload failed", () => {
     const server = readFileSync(fileURLToPath(new URL("../../../../convex/lib/mediaUpload.ts", import.meta.url)), "utf8");

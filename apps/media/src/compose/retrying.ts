@@ -7,7 +7,7 @@ import type { GraphicsErrorCode } from "../graphics/jobs";
 
 const HOPELESS_COPIES: readonly MediaAssetErrorCode[] = ["type_not_allowed", "too_large", "bad_header", "location_found"];
 const HOPELESS_ANSWERS: ReadonlySet<unknown> = new Set([...HOPELESS_COPIES, "not_in_library", "asset_not_found"]);
-const HOPELESS_PHOTOS: ReadonlySet<GraphicsErrorCode> = new Set(["file_too_large", "too_many_pixels", "unreadable", "unsupported"]);
+const HOPELESS_PHOTOS: ReadonlySet<GraphicsErrorCode> = new Set(["file_too_large", "too_many_pixels", "bad_dimensions", "unreadable", "unsupported"]);
 /** The server gives the sentence of a copy that failed, not its code. */
 const HOPELESS_MESSAGES: ReadonlySet<string> = new Set(HOPELESS_COPIES.map(code => assetMessage("drive", code)));
 

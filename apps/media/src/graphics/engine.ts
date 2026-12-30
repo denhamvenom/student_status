@@ -1,12 +1,12 @@
 import { CANVAS_HEIGHTS, CANVAS_WIDTH } from "../../../../convex/lib/graphicLayers";
-import { checkPictureShape } from "../../../../convex/lib/mediaLibrary";
-import { CANVAS_JPEG_MAX_BYTES, checkCanvasJpeg, checkSourceImage, IMAGE_SOURCE_MAX_BYTES, startsWith } from "../../../../convex/lib/mediaSpec";
+import { checkPictureShape, phonePhotoFits } from "../../../../convex/lib/mediaLibrary";
+import { CANVAS_JPEG_MAX_BYTES, checkCanvasJpeg, checkSourceImage, IMAGE_SOURCE_MAX_BYTES, startsWith, type ImageSize } from "../../../../convex/lib/mediaSpec";
 import { newCanvas, release, type Canvas, type Picture } from "./canvas";
 import { drawGraphic, logoVersions, neededPart, pictureIds, previewPart, textsOf } from "./draw";
 import { loadFonts } from "./fonts";
 import { GraphicsError, type Graphic, type Job, type JobOutput, type JpegOutput, type PhotoTarget, type Step } from "./jobs";
 import { loadLogos } from "./logos";
-import { photoFrame } from "./photo";
+import { phoneFrame, photoFrame, type PhotoFrame } from "./photo";
 import { reduce, sizeAt } from "./reduce";
 import { stripMetadata } from "./strip";
 
@@ -22,6 +22,7 @@ export async function runJob(job: Job, step: Step): Promise<JobOutput> {
   if (typeof createImageBitmap !== "function") throw new GraphicsError("unsupported", "createImageBitmap");
   switch (job.kind) {
     case "photo": return photoJpeg(job.photo, job.target, step);
+    case "phone": return phoneJpeg(job.photo, step);
     case "graphic": return graphicJpeg(job.graphic, job.pictures, step);
     case "preview": {
       const bitmap = await decode(job.picture, step);
@@ -37,7 +38,21 @@ async function photoJpeg(photo: Blob, target: PhotoTarget, step: Step): Promise<
   const bitmap = await decode(photo, step);
   const { crop, width, height } = photoFrame(bitmap, target);
   // White behind a PNG with see-through parts. A JPEG has none, and would show them black.
-  return encode(await reduce(bitmap, crop, { width, height }, "#FFFFFF", step), target, step);
+  return encode(await reduce(bitmap, crop, { width, height }, "#FFFFFF", step), size => checkPictureShape(target, size).ok, step);
+}
+
+async function phoneJpeg(photo: Blob, step: Step): Promise<JpegOutput> {
+  // Asked of the header, so a photo that can't fit is never opened.
+  const bitmap = await decode(photo, step, size => { wholeFrame(size); });
+  let frame: PhotoFrame;
+  try { frame = wholeFrame(bitmap); } catch (error) { bitmap.close(); throw error; }
+  return encode(await reduce(bitmap, frame.crop, { width: frame.width, height: frame.height }, "#FFFFFF", step), phonePhotoFits, step);
+}
+
+function wholeFrame(size: ImageSize): PhotoFrame {
+  const frame = phoneFrame(size);
+  if (!frame) throw new GraphicsError("bad_dimensions", `${size.width}x${size.height}`);
+  return frame;
 }
 
 async function graphicJpeg(graphic: Graphic, files: ReadonlyMap<string, Blob>, step: Step): Promise<JpegOutput> {
@@ -57,13 +72,15 @@ async function graphicJpeg(graphic: Graphic, files: ReadonlyMap<string, Blob>, s
     await step();
     const { canvas, context } = newCanvas(CANVAS_WIDTH, CANVAS_HEIGHTS[graphic.aspect]);
     drawGraphic(context, graphic, pictures, logos, 1);
-    return await encode(canvas, graphic.aspect === "9:16" ? "ig_story" : "ig_feed", step);
+    const target = graphic.aspect === "9:16" ? "ig_story" : "ig_feed";
+    return await encode(canvas, size => checkPictureShape(target, size).ok, step);
   } finally {
     for (const picture of pictures.values()) release(picture);
   }
 }
 
-async function decode(file: Blob, step: Step): Promise<ImageBitmap> {
+/** `accept` may refuse the size in the header, before the picture is opened. */
+async function decode(file: Blob, step: Step, accept?: (size: ImageSize) => void): Promise<ImageBitmap> {
   await step();
   if (file.size > IMAGE_SOURCE_MAX_BYTES) throw new GraphicsError("file_too_large");
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -71,6 +88,7 @@ async function decode(file: Blob, step: Step): Promise<ImageBitmap> {
   if (!size.ok) throw new GraphicsError("unreadable", size.code);
   // Known from the header, so a picture that would fill a phone's memory is never opened.
   if (size.width * size.height > MAX_SOURCE_PIXELS) throw new GraphicsError("too_many_pixels");
+  accept?.(size);
   // No options: every browser turns the photo as its Exif says by itself, and Safari before 17.2 refuses the option that asks for it.
   try { return await createImageBitmap(file); } catch (error) {
     throw new GraphicsError("unreadable", String(error), { cause: error });
@@ -81,7 +99,7 @@ const jpegBlob = (canvas: Canvas, quality: number): Promise<Blob | null> =>
   "convertToBlob" in canvas ? canvas.convertToBlob({ type: "image/jpeg", quality }) : new Promise(resolve => { canvas.toBlob(resolve, "image/jpeg", quality); });
 
 /** Encodes, strips and checks. What the server would refuse never leaves. It uses up the canvas. */
-async function encode(canvas: Canvas, target: PhotoTarget, step: Step): Promise<JpegOutput> {
+async function encode(canvas: Canvas, fits: (size: ImageSize) => boolean, step: Step): Promise<JpegOutput> {
   const { width, height } = canvas;
   try {
     let blob: Blob | null = null;
@@ -97,7 +115,7 @@ async function encode(canvas: Canvas, target: PhotoTarget, step: Step): Promise<
     if (!bytes) throw new GraphicsError("refused", "not a whole JPEG");
     const check = checkCanvasJpeg(bytes);
     if (!check.ok) throw new GraphicsError("refused", check.code);
-    if (check.width !== width || check.height !== height || !checkPictureShape(target, check).ok) throw new GraphicsError("refused", `${check.width}x${check.height}`);
+    if (check.width !== width || check.height !== height || !fits(check)) throw new GraphicsError("refused", `${check.width}x${check.height}`);
     return { kind: "jpeg", bytes, width, height, encoded };
   } finally {
     release(canvas);

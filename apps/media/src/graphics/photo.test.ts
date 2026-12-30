@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { checkPictureShape } from "../../../../convex/lib/mediaLibrary";
-import { photoFrame } from "./photo";
+import { phoneFrame, photoFrame } from "./photo";
 
 describe("the size and crop of a saved photo", () => {
   it.each([
@@ -33,6 +33,36 @@ describe("the size and crop of a saved photo", () => {
       expect(crop.x >= 0 && crop.y >= 0 && crop.x + crop.width <= width + 1e-6 && crop.y + crop.height <= height + 1e-6, name).toBe(true);
       expect(crop.width / crop.height, name).toBeCloseTo(frame.width / frame.height, 6);
       expect(frame.width === 320 || frame.width <= crop.width + 1, name).toBe(true);
+    }
+  });
+});
+
+describe("the size of a whole phone photo", () => {
+  it.each([
+    ["a 48-megapixel landscape", 8064, 6048, [4096, 3072]],
+    ["a 48-megapixel portrait", 6048, 8064, [3072, 4096]],
+    ["exactly the longest side", 4096, 4096, [4096, 4096]],
+    // 319.92 pixels on the short side once scaled: the nearest whole pixel is 320, which the server takes.
+    ["one pixel too long", 4097, 320, [4096, 320]],
+    ["one pixel too tall", 320, 4097, [320, 4096]],
+    ["exactly the shortest side", 320, 320, [320, 320]],
+    ["a small photo, not enlarged", 640, 480, [640, 480]],
+    ["a short side under 320", 319, 500, null],
+    ["long and narrow once scaled", 8064, 600, null],
+  ] as const)("%s", (_name, width, height, expected) => {
+    expect(phoneFrame({ width, height })).toEqual(expected && { width: expected[0], height: expected[1], crop: { x: 0, y: 0, width, height } });
+  });
+
+  it("never has a side over 4096, and keeps the whole photo and its shape to within a pixel", () => {
+    const sides = [320, 321, 799, 1080, 3023, 3024, 4031, 4032, 4095, 4096, 4097, 5000, 6047, 6048, 8063, 8064, 8160];
+    for (const width of sides) for (const height of sides) {
+      const frame = phoneFrame({ width, height }), name = `${width}x${height}`;
+      if (!frame) { expect(Math.min(width, height) * 4096 / Math.max(width, height), name).toBeLessThan(320); continue; }
+      expect(Math.max(frame.width, frame.height), name).toBeLessThanOrEqual(4096);
+      const scale = Math.max(frame.width, frame.height) / Math.max(width, height);
+      expect(scale, name).toBeLessThanOrEqual(1);
+      expect(Math.max(Math.abs(frame.width - width * scale), Math.abs(frame.height - height * scale)), name).toBeLessThan(1);
+      expect(frame.crop, name).toEqual({ x: 0, y: 0, width, height });
     }
   });
 });
