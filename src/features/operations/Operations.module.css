@@ -69,6 +69,12 @@
 .root .meetingRow{display:flex;align-items:center;gap:14px;min-height:56px;margin:0;padding:8px 4px;border-top:1px solid var(--border-default);cursor:pointer}
 .meetingText{display:flex;flex:1 1 0;flex-direction:column;min-width:0;overflow-wrap:anywhere}
 .meetingActions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+/* Event page: the Attendance line (required attendance), one row of the Details box. */
+.attendance{min-width:0;padding:0 0 10px;border-bottom:1px solid var(--border-default);overflow-wrap:anywhere}
+.attendance>:global(.detail){border-bottom:0;padding-bottom:4px}
+.attendance p{margin:0 0 4px}
+.attendanceActions{display:flex;flex-wrap:wrap;gap:8px}
+.attendanceActions:not(:empty){margin-top:6px}
 /* Event page: section anchors as 44px chips, the "?" help toggle and the Team Calendar chip. */
 nav.navChips{gap:8px;padding:8px 0}
 nav.navChips a{min-height:44px;padding:8px 16px;border:1px solid var(--border-default);border-radius:22px;background:var(--surface-card);font-weight:600;text-decoration:none}

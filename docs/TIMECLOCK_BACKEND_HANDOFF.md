@@ -120,7 +120,7 @@ Released December 30, 2026. Behavior: [EVENT_CALENDAR_SYNC.md](EVENT_CALENDAR_SY
 - `alignEventOccurrence` (`convex/timeclock.ts`) brings an event's rows in line with the saved event, and writes nothing when they already are. It acts only for the active season and not during a season change. It adds a row only for a timed, uncanceled event of at most 18 hours that has not ended. A finished meeting's row is not changed, and an open one follows the running meeting rules above.
 - **Rule for new code:** every write of an event's name, time, canceled state, season or Team Calendar connection calls `alignEventOccurrence` in the same transaction. Code that removes a Calendar claim first reads the rows with `eventOccurrences` and passes them as `known`.
 - `alignUpcomingEvents` (internal, 50 events per transaction) is the repair run with each calendar check.
-- `openOccurrence` stores `requiredOverride: false` for an `"app"` row whose event has no `calendarChoice`.
+- `openOccurrence` copies what the event says to the new session (`openingMarks`, `convex/lib/requiredChoice.ts`): a meeting for only some people gets `requiredOverride: false`; otherwise a Coach's saved choice (`events.countsRequired`) becomes the override; with no choice, an `"app"` row whose event has no `calendarChoice` gets `false`, and any other meeting gets none (weekday rule).
 - `attendanceReport` reads at most 250 rows with a start time in one month, from every source, canceled ones included. Above that, the month shows an error.
 
 ## Verification and publication

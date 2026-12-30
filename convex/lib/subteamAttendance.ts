@@ -1,7 +1,7 @@
 import { canonicalSubteam } from "../../src/lib/subteams";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { AUDIENCE_GROUPS, resolveAudience, studentMatchesSubteams, type AudienceKind, type AudienceStudent } from "./eventAudienceRules";
+import { AUDIENCE_GROUPS, resolveAudience, studentMatchesSubteams, type AudienceEventFields, type AudienceKind, type AudienceStudent } from "./eventAudienceRules";
 import { eventForOccurrence } from "./timeclockReads";
 
 /**
@@ -100,11 +100,19 @@ export function countsFor(meetings: HeldMeeting[], studentId: Id<"students">, gr
   return { attended, held: mine.length, percentage: mine.length ? Math.round(attended / mine.length * 100) : null };
 }
 
-/** Who a meeting was for: its own groups, else what its event says when that is only some people. */
-export async function meetingFor(ctx: QueryCtx, session: Doc<"timeclockSessions">, occurrence: Doc<"timeclockOccurrences"> | null): Promise<{ forWhom: AudienceKind; subteams: string[] }> {
+export type MeetingFor = { forWhom: AudienceKind; subteams: string[] };
+
+/** Who an opened meeting was for: its own groups, else what its event says when that is only some people. */
+export function whoFor(session: Pick<Doc<"timeclockSessions">, "subteams" | "subteamRosterId">, event: AudienceEventFields | null): MeetingFor {
   if (isSubteamMeeting(session)) return { forWhom: "subteams", subteams: currentGroups(session.subteams!) };
-  const event = occurrence && await eventForOccurrence(ctx, occurrence);
-  const kind = event ? resolveAudience(event).kind : "everyone";
-  // Its event may be for certain subteams now, but this meeting opened for (or was corrected to) the whole team.
-  return { forWhom: kind === "subteams" ? "everyone" : kind, subteams: [] };
+  const audience = event && resolveAudience(event);
+  if (audience?.kind !== "subteams") return { forWhom: audience?.kind ?? "everyone", subteams: [] };
+  // Opened with a record, it took its event's groups then, so having none means it opened for, or was corrected to, the whole
+  // team, whatever its event says now. Without a record nobody could say, and its event is all there is to go by.
+  return session.subteamRosterId ? { forWhom: "everyone", subteams: [] } : { forWhom: "subteams", subteams: currentGroups(audience.subteams) };
+}
+
+/** whoFor for a caller that hasn't read the meeting's event. */
+export async function meetingFor(ctx: QueryCtx, session: Doc<"timeclockSessions">, occurrence: Doc<"timeclockOccurrences"> | null): Promise<MeetingFor> {
+  return whoFor(session, occurrence && await eventForOccurrence(ctx, occurrence));
 }

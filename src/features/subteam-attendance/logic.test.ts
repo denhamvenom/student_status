@@ -38,7 +38,7 @@ test.each<[MeetingFor, string]>([
 test('a meeting that cannot be changed says why', () => {
   expect(lockedReason({ state: 'closed', canChooseSubteams: true })).toBeNull()
   expect(lockedReason({ state: 'cancelled', canChooseSubteams: false })).toBe(copy.meetings.canceledReason)
-  expect(lockedReason({ state: 'closed', canChooseSubteams: false })).toBe(copy.meetings.tooOldReason)
+  expect(lockedReason({ state: 'closed', canChooseSubteams: false })).toBe(copy.meetings.noRecordReason)
 })
 
 describe('changing who a meeting was for', () => {
@@ -72,16 +72,23 @@ describe('changing who a meeting was for', () => {
     expect(toggleGroup(['Build', 'CAD'], 'Build')).toEqual(['CAD'])
   })
 
+  const notRequired = { required: false, requiredIfWholeTeam: false }
   test('the check step says what changes', () => {
-    expect(changeEffects({ ...team, state: 'open', needsReview: false }, ['Build', 'CAD'])).toEqual([
+    expect(changeEffects({ ...team, ...notRequired, state: 'open', needsReview: false }, ['Build', 'CAD'])).toEqual([
       'It will count toward subteam attendance for the students who were in Build or CAD when it was opened.',
       copy.change.notRequired, copy.change.inProgress, copy.change.clockTimes,
     ])
-    expect(changeEffects({ ...build, state: 'closed', needsReview: false }, [])).toEqual([copy.change.willStop, copy.change.backToMark, copy.change.clockTimes])
+    expect(changeEffects({ ...build, ...notRequired, state: 'closed', needsReview: false }, [])).toEqual([copy.change.willStop, copy.change.staysNotRequired, copy.change.clockTimes])
+  })
+
+  test('the check step says when required attendance changes', () => {
+    const closed = { state: 'closed', needsReview: false } as const
+    expect(changeEffects({ ...team, ...closed, required: true, requiredIfWholeTeam: true }, ['Build'])[1]).toBe('It is Required now. It will become Not required, so it stops counting toward required attendance for every student.')
+    expect(changeEffects({ ...build, ...closed, required: false, requiredIfWholeTeam: true }, [])[1]).toBe('It will be Required, so it counts toward required attendance for every student.')
   })
 
   test.each(['open', 'closed'] as const)('a meeting being reviewed (%s) is not promised to count', state => {
-    const lines = changeEffects({ ...team, state, needsReview: true }, ['CAD'])
+    const lines = changeEffects({ ...team, ...notRequired, state, needsReview: true }, ['CAD'])
     expect(lines).toContain('It is being reviewed, so it does not count yet.')
     expect(lines).not.toContain(copy.change.inProgress)
   })

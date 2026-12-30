@@ -1,9 +1,9 @@
 import { ConvexError, v } from "convex/values";
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
-import type { Id } from "./_generated/dataModel";
-import { mutation, query, type MutationCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { activeSeason, audit, ownStudent, requireRole, studentAccess, viewer, type AppUser } from "./lib/access";
-import { invalidateAttendanceSession } from "./lib/attendanceReports";
+import { invalidateAttendanceSession, outreachForSession, requiredForSession } from "./lib/attendanceReports";
 import { AUDIENCE_GROUPS } from "./lib/eventAudienceRules";
 import { chosenGroups, countsFor, currentGroups, heldSubteamMeetings, meetingFor, studentGroups } from "./lib/subteamAttendance";
 import { requireTimeclockSeasonWritable } from "./lib/timeclockTransition";
@@ -57,14 +57,21 @@ export const overview = query({
   },
 });
 
+/** Whether a meeting would count as Required if it was for these groups (none: the whole team). Only its groups change. */
+export async function requiredWith(ctx: QueryCtx, session: Doc<"timeclockSessions">, occurrence: Doc<"timeclockOccurrences"> | null, subteams: string[] | undefined, season?: Doc<"seasons">) {
+  return await requiredForSession(ctx, { ...session, subteams }, outreachForSession(session, occurrence?.title ?? ""), season);
+}
+
 /** The season's opened meetings, newest first, each with who it was for. */
 export const meetings = query({
   args: { paginationOpts: paginationOptsValidator },
   returns: paginationResultValidator(v.object({
     sessionId: v.id("timeclockSessions"), title: v.string(), state: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled")), scheduledStart: v.number(), scheduledEnd: v.number(), needsReview: v.boolean(),
     forWhom: v.union(v.literal("everyone"), v.literal("subteams"), v.literal("students"), v.literal("mentorsOnly")), subteams: v.array(v.string()),
-    /** False for a canceled meeting, and for one opened before subteam attendance started. */
+    /** False for a canceled meeting, and for one with no record of who was in each group when it opened. */
     canChooseSubteams: v.boolean(),
+    /** Whether it counts as Required now, and whether it would if it was for the whole team. */
+    required: v.boolean(), requiredIfWholeTeam: v.boolean(),
   })),
   handler: async (ctx, args) => {
     requireRole(await viewer(ctx), "coach");
@@ -72,9 +79,11 @@ export const meetings = query({
     const result = await ctx.db.query("timeclockSessions").withIndex("by_seasonId_and_scheduledStart", q => q.eq("seasonId", season._id)).order("desc").paginate(args.paginationOpts);
     return { ...result, page: await Promise.all(result.page.map(async session => {
       const occurrence = await ctx.db.get(session.occurrenceId);
+      const required = (subteams: string[] | undefined) => requiredWith(ctx, session, occurrence, subteams, season);
       return {
         sessionId: session._id, title: occurrence?.title ?? "Unavailable event", state: session.state, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, needsReview: session.needsReview,
         ...await meetingFor(ctx, session, occurrence), canChooseSubteams: session.state !== "cancelled" && session.subteamRosterId !== undefined,
+        required: await required(session.subteams), requiredIfWholeTeam: await required([]),
       };
     })) };
   },
@@ -95,7 +104,7 @@ export async function setMeetingSubteamsFor(ctx: MutationCtx, actor: AppUser, ar
   if (session.state === "cancelled") throw new ConvexError("That meeting was canceled, so it never counts. Nothing was changed.");
   const before = currentGroups(session.subteams ?? []);
   if (before.join() === subteams.join()) return { changed: false, subteams };
-  if (subteams.length && !session.subteamRosterId) throw new ConvexError("That meeting opened before subteam attendance started, so it can't count for a subteam. Nothing was changed. Choose a later meeting.");
+  if (subteams.length && !session.subteamRosterId) throw new ConvexError("Venom Status has no record of who was in each subteam when that meeting was opened, so it can't count for a subteam. Nothing was changed. Choose another meeting.");
   await ctx.db.patch(session._id, { subteams: subteams.length ? subteams : undefined });
   // Works out again who attended, and whether the meeting is Required.
   await invalidateAttendanceSession(ctx, session._id);

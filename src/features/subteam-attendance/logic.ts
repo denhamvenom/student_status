@@ -36,7 +36,7 @@ export function whoFor(meeting: MeetingFor): string {
 /** Why a meeting has no Change button, or null when it has one. */
 export function lockedReason(meeting: { state: 'open' | 'closed' | 'cancelled'; canChooseSubteams: boolean }): string | null {
   if (meeting.canChooseSubteams) return null
-  return meeting.state === 'cancelled' ? copy.meetings.canceledReason : copy.meetings.tooOldReason
+  return meeting.state === 'cancelled' ? copy.meetings.canceledReason : copy.meetings.noRecordReason
 }
 
 /** What a person has picked so far. `wholeTeam` null: nothing yet, so nobody skips the question by accident. */
@@ -68,10 +68,10 @@ export const unchangedText = (meeting: MeetingFor, next: string[]) =>
   !next.length && (meeting.forWhom === 'students' || meeting.forWhom === 'mentorsOnly') ? copy.change.countsForNone : copy.change.pickDifferent
 
 /** The check step's lines. A meeting being reviewed counts for nothing until then, even once it ends. */
-export function changeEffects(meeting: MeetingFor & { state: 'open' | 'closed' | 'cancelled'; needsReview: boolean }, next: string[]): string[] {
+export function changeEffects(meeting: MeetingFor & { state: 'open' | 'closed' | 'cancelled'; needsReview: boolean; required: boolean; requiredIfWholeTeam: boolean }, next: string[]): string[] {
   const words = copy.change
   return [
-    ...(next.length ? [words.willCount(groupList(next, 'disjunction')), words.notRequired] : [words.willStop, words.backToMark]),
+    ...(next.length ? [words.willCount(groupList(next, 'disjunction')), meeting.required ? words.stopsRequired : words.notRequired] : [words.willStop, meeting.requiredIfWholeTeam ? words.becomesRequired : words.staysNotRequired]),
     ...(meeting.needsReview ? [words.underReview] : meeting.state === 'open' ? [words.inProgress] : []),
     words.clockTimes,
   ]

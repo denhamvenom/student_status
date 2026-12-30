@@ -60,12 +60,14 @@ Added December 30, 2026. Rules: [DECISIONS.md](DECISIONS.md#subteam-attendance-a
 - `timeclockSubteamRosters` records who was in each group when a meeting opened (`subteamRosterId`). Meetings share a record until someone's groups change. A meeting opened before this existed, or in a season with more than 1,000 active students, has no record and can't count for a subteam.
 - A finished projection of a subteam meeting stores `qualifiedStudentIds` on its report state: everyone who qualified, by the same one-hour rule, from any group.
 - `student({studentId?})` (the student, a linked parent or a Coach) returns one line per group the student is or was in: `{group,attended,held,percentage|null,current}`. `overview({})` (Coach) returns each group's meeting count and members. `meetings({paginationOpts})` (Coach) lists opened meetings with who each was for. `setMeetingSubteams({sessionId,subteams})` (Coach; an empty list means the whole team) invalidates the meeting's projection and writes an audit entry.
-- A meeting for certain subteams is not to count in the team's required rate. The Required rule (`requiredForSession` in `convex/lib/attendanceReports.ts`) does not read `subteams` yet; that is joined with the Required meetings work before this goes live.
+- A meeting for certain subteams never counts in the team's required rate: `requiredForSession` (`convex/lib/attendanceReports.ts`) answers no before it looks at `requiredOverride` or the weekday. The mark stays, so a meeting changed back to the whole team counts as it did before.
+- Whether an opened meeting can be marked Required depends on who it was for (`whoFor`), not on who its event is for now. A meeting with no `subteamRosterId` and an event for certain subteams is taken as that event's.
+- `meetings` also returns `required` (now) and `requiredIfWholeTeam`, so the check step can say when required attendance changes.
 - Held means closed, not needing review and totals ready. A student's count for a group covers only that group's meetings held while the student was in it.
 - `student` and `overview` return `state` (`ready`, `updating`, `failed`). The screens show no numbers unless it is `ready`, because a meeting still being worked out is left out of them.
 - Bounds: 1,000 subteam meetings in a season and 500 students in the Coach's overview; more is refused, not cut short.
 - The screens and the tablet are published before the backend. On a backend without these functions the screens show nothing new, and the tablet starts no meeting for certain subteams and says why; a whole-team meeting sends no `subteams` argument.
-- After redeploying over a backend rollback, run Recalculate attendance. Meetings opened while the older version ran have no record.
+- Rollback: [DEPLOYMENT.md](DEPLOYMENT.md#recovery-and-open-risks).
 
 ## October 13 confirmed season boundary
 

@@ -12,6 +12,8 @@ export type Meeting = {
   /** Missing while the site is newer than the backend (the site publishes first). */
   required?: boolean
   outreach?: boolean
+  /** Counts as Required now, and the server would refuse to mark it Required again. Missing from an older backend. */
+  oneWay?: boolean
 }
 export type ListedMeeting = Meeting & { required: boolean; outreach: boolean }
 
@@ -39,9 +41,10 @@ export function changeFor(meetings: readonly ListedMeeting[], chosen: ReadonlySe
   return { changes, tooMany: changes.length > MAX_AT_ONCE }
 }
 
-/** Undo sets back only what the server says it changed; nothing changed means there is nothing to undo. */
-export function undoArgs(changedSessionIds: Id<'timeclockSessions'>[], required: boolean) {
-  return changedSessionIds.length ? { sessionIds: changedSessionIds, required: !required } : null
+/** Undo sets back only what the server says it changed, without the meetings (`oneWay`) it would refuse to make Required again. Null: nothing to undo. */
+export function undoArgs(changedSessionIds: Id<'timeclockSessions'>[], required: boolean, oneWay: readonly Id<'timeclockSessions'>[]) {
+  const sessionIds = required ? changedSessionIds : changedSessionIds.filter(sessionId => !oneWay.includes(sessionId))
+  return sessionIds.length ? { sessionIds, required: !required } : null
 }
 
 /** "Tue, Nov 10, 2026", the day in Central Time. */

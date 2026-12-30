@@ -93,7 +93,7 @@ export async function eventForOccurrence(ctx: QueryCtx, occurrence: Doc<"timeclo
 }
 
 /** A meeting made in Venom Status that is neither on Team Calendar nor being added there starts as Not required, whatever the weekday. */
-export function startsNotRequired(occurrence: Doc<"timeclockOccurrences">, event: Doc<"events"> | null) {
+export function startsNotRequired(occurrence: Pick<Doc<"timeclockOccurrences">, "source">, event: Doc<"events"> | null) {
   return occurrence.source === "app" && event?.calendarChoice === undefined;
 }
 

@@ -246,11 +246,71 @@ describe("correcting who a meeting was for", () => {
     const change = (subteams: string[]) => f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId: id, subteams });
     await expect(change(["Robots"])).rejects.toThrow("isn't on the list");
     await f.t.run(ctx => ctx.db.patch(id, { subteamRosterId: undefined }));
-    await expect(change(["Build"])).rejects.toThrow("before subteam attendance started");
+    await expect(change(["Build"])).rejects.toThrow("has no record of who was in each subteam");
     expect((await f.coach.query(api.subteamAttendance.meetings, PAGE)).page).toMatchObject([{ forWhom: "everyone", canChooseSubteams: false }]);
     await f.t.run(ctx => ctx.db.patch(id, { state: "cancelled" }));
     await expect(change(["Build"])).rejects.toThrow("was canceled");
     expect((await get(f, id)).subteams).toBeUndefined();
+  });
+});
+
+describe("Required and who a meeting was for", () => {
+  const SETTINGS = { name: "Planned", type: "Team", destination: "Lab", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, audienceKind: "everyone" } as const;
+  /** A two-hour meeting on Tuesday, November 10, that Ann attends, opened from an event or, without one, from Team Calendar. */
+  async function planned(f: Fixture, event?: { audienceKind?: "subteams" | "students"; audienceSubteams?: string[]; audienceStudentIds?: Id<"students">[]; countsRequired?: boolean }) {
+    const at = Date.now(), end = at + 2 * HOUR_MS;
+    const occurrenceId = event ? (await f.coach.mutation(api.admin.createEvent, { ...SETTINGS, requirements: [], startsAt: at, endsAt: end, ...event }), (await f.t.run(ctx => ctx.db.query("timeclockOccurrences").first()))!._id)
+      : await f.t.run(ctx => ctx.db.insert("timeclockOccurrences", { seasonId: f.ids.season, source: "calendar", sourceKey: "synthetic", title: "Planned", allDay: false, scheduledStart: at, scheduledEnd: end, cancelled: false, observedAt: at, revision: 1, needsReview: false }));
+    const { sessionId } = await f.mentor.mutation(api.timeclock.openOccurrence, { occurrenceId, key: key() });
+    await clockIn(f, sessionId!, [f.ids.annId]);
+    await finish(f, sessionId!);
+    return sessionId!;
+  }
+  const correct = async (f: Fixture, sessionId: Id<"timeclockSessions">, subteams: string[]) => { await f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId, subteams }); await settle(f); };
+  const mark = async (f: Fixture, sessionId: Id<"timeclockSessions">, required: boolean) => { const result = await f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds: [sessionId], required }); await settle(f); return result; };
+  /** What each place says about the one meeting: Ann's month page, Ann's 80% numbers, the Coach's lists and the Build line. */
+  async function everywhere(f: Fixture, sessionId: Id<"timeclockSessions">) {
+    const studentId = f.ids.annId, month = await f.ann.query(api.attendanceReport.month, { year: 2026, month: 11, studentId });
+    const totals = await f.ann.query(api.dashboardReports.attendanceBreakdown, { studentId });
+    const listed = (await f.coach.query(api.attendanceOperations.sessions, PAGE)).page[0], row = (await f.coach.query(api.subteamAttendance.meetings, PAGE)).page[0];
+    expect([listed.sessionId, row.sessionId, month.events.length, totals.state]).toEqual([sessionId, sessionId, 1, "ready"]);
+    return {
+      month: [month.events[0].required, month.summary.requiredAttended, month.summary.requiredHeld], totals: [totals.required.attended, totals.required.held, totals.other.held],
+      lists: [listed.required, row.required], build: (await lines(f, studentId)).Build,
+    };
+  }
+  const REQUIRED = { month: [true, 1, 1], totals: [1, 1, 0], lists: [true, true], build: "0/0 null" };
+  const FOR_BUILD = { month: [false, 0, 0], totals: [0, 0, 1], lists: [false, false], build: "1/1 100" };
+  const NOT_REQUIRED = { ...FOR_BUILD, build: "0/0 null" };
+
+  it.each([["by the weekday rule", undefined], ["by a Coach's choice", { countsRequired: true }]])("a whole-team Tuesday that is Required %s stops counting for the team while it is for Build, and counts again after", async (_name, event) => {
+    const f = await fixture(), id = await planned(f, event);
+    expect(await everywhere(f, id)).toEqual(REQUIRED);
+    await correct(f, id, ["Build"]);
+    expect(await everywhere(f, id)).toEqual(FOR_BUILD);
+    await expect(mark(f, id, true)).rejects.toThrow("is for certain subteams. Required counts toward the whole team's 80% goal");
+    expect((await f.coach.query(api.subteamAttendance.meetings, PAGE)).page[0]).toMatchObject({ required: false, requiredIfWholeTeam: true });
+    await correct(f, id, []);
+    expect(await everywhere(f, id)).toEqual(REQUIRED);
+  });
+
+  it("a Build event's meeting can be marked Required once it is corrected to the whole team", async () => {
+    const f = await fixture(), id = await planned(f, { audienceKind: "subteams", audienceSubteams: ["Build"] });
+    expect(await everywhere(f, id)).toEqual(FOR_BUILD);
+    await expect(mark(f, id, true)).rejects.toThrow("is for certain subteams");
+    await correct(f, id, []);
+    expect(await everywhere(f, id)).toEqual(NOT_REQUIRED);
+    expect(await mark(f, id, true)).toEqual({ changedSessionIds: [id] });
+    expect(await everywhere(f, id)).toEqual(REQUIRED);
+    // It can be marked Required again, so nobody is warned that Not required is for good.
+    expect((await f.coach.query(api.attendanceOperations.sessions, PAGE)).page[0].oneWay).toBe(false);
+  });
+
+  it("a Build event's meeting opened before records began stays Build's and can't be Required", async () => {
+    const f = await fixture(), id = await planned(f, { audienceKind: "subteams", audienceSubteams: ["Build"] });
+    await f.t.run(ctx => ctx.db.patch(id, { subteams: undefined, subteamRosterId: undefined }));
+    expect((await f.coach.query(api.subteamAttendance.meetings, PAGE)).page).toMatchObject([{ forWhom: "subteams", subteams: ["Build"], canChooseSubteams: false }]);
+    await expect(mark(f, id, true)).rejects.toThrow("is for certain subteams");
   });
 });
 
