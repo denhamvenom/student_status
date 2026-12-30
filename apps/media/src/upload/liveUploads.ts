@@ -28,6 +28,12 @@ export function sawUser(userId: string): void {
 }
 
 /**
+ * The person last seen, or null before anyone was. A new upload names them, so the server refuses it if it arrives as somebody else's. It is not
+ * cleared at sign-out: a call still held must go on naming them, and the same person has the same id when they sign in again.
+ */
+export const currentUser = () => user;
+
+/**
  * Stops every upload and lets go of every file, at once. With a page, the saved hashes are removed too; with null they are left, for when someone
  * else may be signed in by now. Safe at any time and more than once, needs no server connection, and never throws. Nothing that answers later
  * brings an upload back.

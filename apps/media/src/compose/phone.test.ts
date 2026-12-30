@@ -400,6 +400,14 @@ describe("after a reload", () => {
     expect(server.start.made).toHaveLength(0);
   });
 
+  it("says when the chosen video can’t be read, and to choose it again", async () => {
+    const { server, draft, file } = await cutOff(true);
+    const { session } = screen(server, [draft]);
+    await settled();
+    Object.defineProperty(file, "slice", { value: () => { throw new Error("The phone did not give the file."); } });
+    await expect(session.resumeUpload("session-1", id("asset-1"), file)).resolves.toBe("This video couldn’t be read. Choose it again. If it keeps happening, contact a Coach.");
+  });
+
   it("says when this device can’t carry it on, and Remove takes it off the server with nothing to undo", async () => {
     const { server, draft } = await cutOff(false);
     const { session, at, says, names, problems } = screen(server, [draft]);

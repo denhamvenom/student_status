@@ -158,9 +158,13 @@ const failed = ({ code, message }: PhoneUploadProblem, retry = !HOPELESS.has(cod
 /** A file's name as the screens show it, which is as the server saves it. The file keeps its own. */
 const shownName = (name: string, unnamed: "Video" | "Photo") => cleanAssetName(name.slice(0, MAX_SENT_NAME_LENGTH), unnamed);
 
-/** An MP4 or a MOV starts with a `ftyp` box. A file that only has a video's name is not sent anywhere. */
+/** The kinds of `ftyp` box that hold pictures (HEIC and AVIF). */
+const PICTURE_KINDS: ReadonlySet<string> = new Set(["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1", "avif", "avis"]);
+
+/** An MP4 or a MOV starts with a `ftyp` box that is not a picture's. A file that only has a video's name is not sent anywhere. */
 async function startsLikeVideo(file: File): Promise<boolean> {
-  return String.fromCharCode(...new Uint8Array(await file.slice(4, 8).arrayBuffer())) === "ftyp";
+  const head = String.fromCharCode(...new Uint8Array(await file.slice(4, 12).arrayBuffer()));
+  return head.startsWith("ftyp") && !PICTURE_KINDS.has(head.slice(4));
 }
 
 /** Why a photo was not added: the engine's words, or the server's, or that it could not be saved. */

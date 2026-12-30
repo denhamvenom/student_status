@@ -882,6 +882,23 @@ describe("what a video has to be", () => {
     expect(state()).toEqual({ status: "failed", code: "bad_header", message: uploadMessage("bad_header"), canRetry: false });
   });
 
+  /** A video's name over a `ftyp` box of this kind. */
+  const boxed = (kind: string) => new File([`\0\0\0\u0018ftyp${kind}\0\0\0\0`], "clip.mp4", { type: "video/mp4" });
+
+  it.each(["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1", "avif", "avis"])("never starts a picture that has a video's name (%s)", async kind => {
+    const { store, start, state } = setup();
+    store.add([boxed(kind), videoFile("b.mp4")], "picker");
+    expect((await start.next()).args.name).toBe("b.mp4");
+    expect(start.count).toBe(1);
+    expect(state()).toMatchObject({ status: "failed", code: "bad_header", canRetry: false });
+  });
+
+  it.each(["qt  ", "mp42", "isom", "M4V "])("starts a video of the kind %s", async kind => {
+    const { store, start } = setup();
+    store.add([boxed(kind)], "picker");
+    expect((await start.next()).args.name).toBe("clip.mp4");
+  });
+
   it("sends nothing of one chosen to carry an upload on", async () => {
     const { row, hash } = await unfinishedRow(disguised());
     const { store, partUrls, state, becomes } = await reloaded([row], { "session-1": hash });

@@ -1,7 +1,6 @@
 import { createStore } from "zustand/vanilla";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import type { DriveChoice } from "../library/choosing";
-import { upload as uploadWords } from "../copy";
 import { fileProblem, type PhoneUploads } from "../upload/phoneUploads";
 import { compose as copy } from "./copy";
 import { takeHanded, type ComposeIncoming } from "./incoming";
@@ -192,7 +191,7 @@ export function createSession({ stored, saved, words, files: startFiles, server,
         const problem = await phone.resume(sessionId, file);
         if (problem) return problem.message;
       } catch {
-        return uploadWords.failed; // the video could not be read from the phone
+        return copy.phone.unreadableVideo;
       }
       // The post may have filled up, or be on its way, since the question was asked. The video goes on all the same.
       if (saver.sending() || held()) return null;

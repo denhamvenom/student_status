@@ -178,14 +178,14 @@ const uploadedVia = v.union(v.literal("share_target"), v.literal("picker"));
  * phone, and the server takes nothing but such a JPEG, within `PHONE_PHOTO_LIMITS`. It is the whole photo: a post saves its own version of it later.
  */
 export const uploadPhoto = action({
-  args: { name: v.string(), uploadedVia, image: v.bytes() },
+  args: { name: v.string(), uploadedVia, image: v.bytes(), as: v.optional(v.id("appUsers")) },
   returns: v.object({ assetId: v.id("mediaAssets"), width: v.number(), height: v.number() }),
   handler: async (ctx, args): Promise<{ assetId: Id<"mediaAssets">; width: number; height: number }> => {
     try {
       const bytes = args.image.byteLength;
       // A plain slice: this runs before the caller is known to be allowed, so a huge name must cost nothing.
       const name = args.name.slice(0, MAX_SENT_NAME_LENGTH);
-      const userId: Id<"appUsers"> = await ctx.runMutation(internal.media.library.photoGate, { bytes });
+      const userId: Id<"appUsers"> = await ctx.runMutation(internal.media.library.photoGate, { bytes, as: args.as });
       const { picture, result: assetId } = await keepPicture<Id<"mediaAssets">>(ctx, args.image, PHONE_PHOTO, {
         refused: code => ctx.runMutation(internal.media.library.auditRejectedPhoto, { userId, code, bytes }),
         save: ({ storageId, width, height, sha256 }) => ctx.runMutation(internal.media.library.savePhoto, { name, uploadedVia: args.uploadedVia, storageId, width, height, bytes, sha256 }),
@@ -839,10 +839,12 @@ async function requirePhotoUploader(ctx: QueryCtx): Promise<Doc<"appUsers">> {
 
 /** Who may add this photo, and their limits: the same ones as for any saved picture. */
 export const photoGate = internalMutation({
-  args: { bytes: v.number() },
+  args: { bytes: v.number(), as: v.optional(v.id("appUsers")) },
   returns: v.id("appUsers"),
   handler: async (ctx, args) => {
     const user = await requirePhotoUploader(ctx);
+    // The app names who a photo is for, so a call held from an earlier sign-in is refused. This can only refuse: who may add is decided above.
+    if (args.as !== undefined && args.as !== user._id) throw phonePhotoError("unknown");
     await chargeBytes(ctx, user, args.bytes, phonePhotoError);
     return user._id;
   },

@@ -114,6 +114,7 @@ export const compose = {
     said: (name: string, problem: string) => `${name}: ${problem}`,
     photoStopped: "This photo’s upload was stopped. Try again.",
     cutOff: "This video didn’t finish uploading. Choose the same video to finish it.",
+    unreadableVideo: "This video couldn’t be read. Choose it again. If it keeps happening, contact a Coach.",
     cantCarryOn: "This video was started on another device or was cut off. If it’s still uploading there, wait. If not, remove it and add it again.",
     /** The server has nothing left of it to carry on. */
     lost: "This video didn’t finish uploading. Remove it, then add it again.",

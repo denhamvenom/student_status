@@ -93,12 +93,12 @@ async function discardUpload(ctx: ActionCtx, r2: R2Client, sessionId: Id<"upload
 // ---------- Public functions ----------
 
 export const start = action({
-  args: { name: v.string(), mimeType: v.string(), bytes: v.number(), uploadedVia: v.optional(v.union(v.literal("share_target"), v.literal("picker"))) },
+  args: { name: v.string(), mimeType: v.string(), bytes: v.number(), uploadedVia: v.optional(v.union(v.literal("share_target"), v.literal("picker"))), as: v.optional(v.id("appUsers")) },
   returns: v.object({ sessionId: v.id("uploadSessions"), assetId: v.id("mediaAssets"), partSize: v.number(), partCount: v.number(), expiresAt: v.number() }),
   handler: async (ctx, args): Promise<StartResult> => {
     // Access, the declared file, the open-session limit and the start limit are all decided before R2 is touched.
     // Cut first, so a huge name costs nothing to carry or to clean.
-    const check: StartGate = await ctx.runMutation(internal.media.uploads.startGate, { name: args.name.slice(0, MAX_SENT_NAME_LENGTH), mimeType: args.mimeType, bytes: args.bytes });
+    const check: StartGate = await ctx.runMutation(internal.media.uploads.startGate, { name: args.name.slice(0, MAX_SENT_NAME_LENGTH), mimeType: args.mimeType, bytes: args.bytes, as: args.as });
     const r2 = r2OrRefuse();
     const r2Key = newR2Key();
     const r2UploadId = await viaR2(() => r2.createMultipartUpload(r2Key, check.mimeType));
@@ -271,11 +271,13 @@ async function failComplete(ctx: ActionCtx, r2: R2Client, session: OwnSession, c
  * A refusal throws, which also undoes the charge: only starts that go on to R2 count.
  */
 export const startGate = internalMutation({
-  args: { name: v.string(), mimeType: v.string(), bytes: v.number() },
+  args: { name: v.string(), mimeType: v.string(), bytes: v.number(), as: v.optional(v.id("appUsers")) },
   returns: v.object({ mimeType: videoTypeValidator, name: v.string(), partCount: v.number() }),
   handler: async (ctx, args) => {
     const { user, role } = await requireMediaRole(ctx, "editor");
     await requirePhoneUpload(ctx, user, role);
+    // The app names who an upload is for, so a call held from an earlier sign-in is refused. This can only refuse: who may start is decided above.
+    if (args.as !== undefined && args.as !== user._id) throw uploadError("unknown");
     // With R2 unset nothing can be started: refuse a person who has access (anyone else was refused above), before anything is charged.
     if (!r2EnvConfigured()) throw uploadError("storage");
     const check = checkStart(args);

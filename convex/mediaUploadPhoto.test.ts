@@ -9,6 +9,7 @@ import { FAKE_R2, FAKE_R2_ENV, FakeR2 } from "../testR2Fake";
 import { canvasJpeg, jpegSegment, png } from "../testImageBytes";
 import { ascii, concat } from "../testVideoBytes";
 import { mediaFixture, refusalOf, type MediaFixture, type Who } from "../testMediaFixture";
+import { START_LIMIT_PER_HOUR } from "./lib/mediaUpload";
 
 // `library.uploadPhoto`, the phone-upload setting in both ways in (`uploads.start` too), and `phoneUpload` on an asset (M6a; IMPLEMENTATION.md 3.5,
 // 6.3 rule 2, 6.6). All bytes are synthetic and the clock stands still. A phone video with location data is in convex/mediaUploads.test.ts.
@@ -351,5 +352,42 @@ describe("after a post is sent", () => {
     expect(await state()).toEqual(before);
     const kept = (await f.files()).map(file => file._id);
     expect(kept).toEqual(expect.arrayContaining([before.asset!.storageId, before.variant!.storageId]));
+  });
+});
+
+describe("a call that names the person it is for", () => {
+  const photoFor = (f: MediaFixture, who: Who, as: Id<"appUsers">) => f.action<Photo>(who, "media/library:uploadPhoto", { ...args(), as });
+  const videoFor = (f: MediaFixture, who: Who, as: Id<"appUsers">) => f.action(who, "media/uploads:start", { name: "clip.mp4", mimeType: "video/mp4", bytes: 1000, uploadedVia: "picker", as });
+
+  it("refuses a photo made for someone else, and stores and charges nothing", async () => {
+    const f = await mediaFixture(modules);
+    for (let i = 0; i < PICTURE_LIMIT_PER_HOUR; i++) expect(await codeOf(photoFor(f, "reviewer", f.ids.editor))).toBe("unknown");
+    await nothingSaved(f);
+    expect(await trail(f)).not.toContain("photoUploaded");
+    await upload(f, "reviewer"); // none of those counted
+  });
+
+  it("refuses a video made for someone else, and opens nothing", async () => {
+    const f = await mediaFixture(modules);
+    for (let i = 0; i < START_LIMIT_PER_HOUR; i++) expect(await codeOf(videoFor(f, "reviewer", f.ids.editor))).toBe("unknown");
+    expect(r2.log).toEqual([]);
+    expect(await f.rows("uploadSessions")).toEqual([]);
+    expect(await f.rows("mediaAssets")).toEqual([]);
+    await startVideo(f, "reviewer"); // none of those counted
+  });
+
+  it("takes the caller's own id, and no id", async () => {
+    const f = await mediaFixture(modules);
+    await photoFor(f, "reviewer", f.ids.reviewer);
+    await upload(f, "reviewer");
+    await videoFor(f, "reviewer", f.ids.reviewer);
+    await startVideo(f, "reviewer");
+    expect(await f.rows("uploadSessions")).toHaveLength(2);
+  });
+
+  it("grants nothing: naming someone who may upload does not help someone who may not", async () => {
+    const f = await mediaFixture(modules);
+    expect(await refusalOf(photoFor(f, "none", f.ids.editor))).toBe(NO_ACCESS);
+    expect(await refusalOf(videoFor(f, "none", f.ids.editor))).toBe(NO_ACCESS);
   });
 });
