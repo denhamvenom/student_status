@@ -2,7 +2,7 @@
 
 Changes to these paths take a Tier 3 review: an Opus correctness review plus an Opus Reviewer security review, plus the Sonnet wording/UX pass when screens change (see CLAUDE.md "Delivery, design and review"). Read [SECURITY.md](SECURITY.md) first. Env var values are never listed here, only names.
 
-Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files excluded). Later merges on main were docs only (PR #122, #124). The three Venom Media M6 rows (sections 2 and 6) were added on 2026-12-24 from main at 2ee4f23. The Venom Media M7 row (section 2) was added on 2026-12-30. Re-check a row before relying on a line number. Convex code reads env only through the typed `env` import from `./_generated/server`; `convex/convex.config.ts` declares every name.
+Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files excluded). Later merges on main were docs only (PR #122, #124). The three Venom Media M6 rows (sections 2 and 6) were added on 2026-12-24 from main at 2ee4f23. The Venom Media M7 row (section 2) was added on 2026-12-30, and the M8 row (Meta accounts) on 2026-12-31. Re-check a row before relying on a line number. Convex code reads env only through the typed `env` import from `./_generated/server`; `convex/convex.config.ts` declares every name.
 
 ## 1 Sign-in and auth (19)
 | Path | What it does | Evidence |
@@ -116,6 +116,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 |---|---|---|
 | `convex/lib/googleAuth.ts`, `convex/lib/calendarAuth.ts` | Google service-account token exchange | googleAuth.ts:31; `serviceToken` 2 importers |
 | `convex/eventCalendar.ts`, `calendar.ts`, `eventSeries.ts`, `eventSeriesCalendar.ts` (under `convex/`) | Google Calendar read/write (write only on prod + flag) | eventCalendar.ts:63 `writeEnabled`; fetch eventCalendar.ts:171-516, eventSeriesCalendar.ts:46-409, eventSeries.ts:724,780 |
+| `convex/media/meta.ts`, `metaAccounts.ts`, `convex/lib/metaConfig.ts` | Venom Media's Meta accounts (M8): the only calls to `graph.facebook.com` (token in the header only, no redirects, mapped failures), the daily health check, Admin "Check now" and the Settings status. Env `MEDIA_FB_PAGE_ID`, `MEDIA_IG_USER_ID`, `META_SYSTEM_USER_TOKEN` (secret), `META_APP_SECRET` (secret), `MEDIA_PUBLISH_CLOUD_URL` | `loadMetaConfig`, `publishingAllowed`; `metaRead`, `withPageToken`; `platformMayPublish`, `status`, `recheck`; crons.ts `check Meta accounts` |
 | `convex/lib/googleSheets.ts`, `sheetExports.ts`, `sheetExportActions.ts`, `sheetExportData.ts`, `sheetArchive.ts`, `sheetArchiveActions.ts`, `lib/sheet*.ts`, `lib/driveLinks.ts` | Google Sheets/Drive team reports (hourly) | googleSheets.ts:45; crons.ts:19 |
 | `convex/parentEmailAuth.ts`, `parentInviteEmail.ts`, `adultInviteEmail.ts`, `adminContact.ts`, `coachContact.ts`, `lib/parentInviteEmail.ts` | Resend email (`https://api.resend.com/emails`) | parentEmailAuth.ts:197, parentInviteEmail.ts:88, adultInviteEmail.ts:104, adminContact.ts:120, coachContact.ts:124 |
 | `convex/pushNode.ts`, `push.ts`, `lib/pushEndpoint.ts`, `lib/notify.ts` | Web push (`web-push`, node action) | pushNode.ts:1-2,59 |
@@ -133,7 +134,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 ## 9 Crons, scheduled jobs and internal mutations on sensitive data (5)
 | Path | What it does | Evidence |
 |---|---|---|
-| `convex/crons.ts` | 18 jobs: event archive (hourly), calendar refresh, Zeffy sync, series extend, notification purge, adult-invite purge, digest/reminders/volunteer reminders (hourly), Sheets update (hourly), 4 assistant jobs (expiry reminders, expire requests, unusual-use check, connection cleanup), media upload sweep (30 min), Timeclock command receipt purge (daily), Media Drive index (every 10 min, and a full rebuild nightly) | :7-34 |
+| `convex/crons.ts` | 19 jobs: event archive (hourly), calendar refresh, Zeffy sync, series extend, notification purge, adult-invite purge, digest/reminders/volunteer reminders (hourly), Sheets update (hourly), 4 assistant jobs (expiry reminders, expire requests, unusual-use check, connection cleanup), media upload sweep (30 min), Timeclock command receipt purge (daily), Media Drive index (every 10 min, and a full rebuild nightly), Meta account check (daily) | :7-34 |
 | `convex/timeclock.ts` (`purgeCommandReceipts`) | Daily purge of Timeclock command receipts (D-10): older than 7 days and only when the command can no longer apply twice (its session is closed or gone, or the command kind is idempotent without a receipt); bounded self-continuing batches | crons.ts:30 |
 | `convex/eventArchive.ts`, `notificationDigest.ts`, `notificationReminders.ts`, `volunteerNotices.ts`, `notifications.ts` (under `convex/`) | Scheduled targets (archive, notification sends) | crons.ts:7,11,14,15,17 |
 | `convex/feeBulkWorker.ts`, `feeMappingWorker.ts`, `feePriorityWorker.ts`, `financialOperationsWorker.ts` (under `convex/`) | Scheduled money workers | - |

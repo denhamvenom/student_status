@@ -13,6 +13,7 @@ vi.mock("react-router", () => ({ useOutletContext: () => ({ name: "Alex Example"
 vi.mock("./session", () => ({ useSignOut: () => vi.fn() }));
 vi.mock("./pwa/InstallHelp", () => ({ InstallHelp: () => null }));
 vi.mock("./routes/NotificationChoices", () => ({ NotificationChoices: () => null }));
+vi.mock("./routes/Accounts", () => ({ Accounts: () => null }));
 
 const person = (name: string, picturesPerHour: number | null, megabytesPerDay: number | null) => ({ userId: name, name, role: "editor", picturesPerHour, megabytesPerDay, revision: 0 });
 
