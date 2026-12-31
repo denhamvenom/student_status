@@ -33,8 +33,8 @@ function removeDevKey(page: Pick<Page, "sessionStorage">) {
   }
 }
 
-/** Removes every sign-in key this origin holds. The list is read again on each call, so a key written meanwhile is caught too. */
-export function clearAuthKeys(storage: KeyStorage) {
+/** Removes every sign-in key this origin holds, and says whether there was any. The list is read again on each call, so a key written meanwhile is caught too. */
+export function clearAuthKeys(storage: KeyStorage): boolean {
   try {
     const keys: string[] = [];
     for (let index = 0; index < storage.length; index++) {
@@ -42,8 +42,9 @@ export function clearAuthKeys(storage: KeyStorage) {
       if (key?.startsWith(AUTH_STORAGE_PREFIX)) keys.push(key);
     }
     for (const key of keys) storage.removeItem(key);
+    return keys.length > 0;
   } catch {
-    // Storage is blocked; restarting the app still drops the in-memory sign-in.
+    return false; // Storage is blocked; restarting the app still drops the in-memory sign-in.
   }
 }
 
@@ -75,7 +76,7 @@ export async function signOutWithin({ signOut, clearKey, clearTokens, restart, t
 
 /**
  * Where this page stands. It never goes back to "none": the app stays hidden until a new page loads.
- * signingOut: waiting for the server. signedOut: this page's sign-out has written the mark. following: another window signed out.
+ * signingOut: waiting for the server. signedOut: this page's sign-out has written the mark. following: a sign-out from elsewhere has reached this page.
  * kept: the browser brought back a page from before a sign-out, so someone else may be signed in by now.
  */
 type State = "none" | "signingOut" | "signedOut" | "following" | "kept";
@@ -145,8 +146,13 @@ function writeMark(page: Page) {
 function clearAfterRenewal(page: Page) {
   void page.navigator.locks?.request(RENEWAL_LOCK, () => {
     if (state === "kept") return;
-    clearAuthKeys(page.localStorage);
+    const removed = clearAuthKeys(page.localStorage);
     setSigningOutFlag(page, false);
+    // In a window still in use, the sign-in library has heard the renewal's keys and gets no event for our removal: it would go on with them.
+    if (removed && state === "none") {
+      become("following");
+      loadStartPage(page);
+    }
   });
 }
 
