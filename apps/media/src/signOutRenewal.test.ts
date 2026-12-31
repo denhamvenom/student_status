@@ -60,14 +60,14 @@ function lockManager() {
 function browser({ webLocks = true, blockedStorage = false } = {}) {
   const data = new Map([[JWT, "old"], [REFRESH, "old"], [THEME, "dark"]]);
   const locks = lockManager();
-  const windows = new Map<object, (key: string) => void>();
+  const windows = new Map<object, (key: string, newValue: string | null) => void>();
   let markWrites = 0;
 
   function write(from: object, key: string, value: string | null) {
     if (key === MARK) markWrites++;
     if ((data.get(key) ?? null) === value) return;
     if (value === null) data.delete(key); else data.set(key, value);
-    for (const [owner, hear] of windows) if (owner !== from) setTimeout(() => hear(key), 0);
+    for (const [owner, hear] of windows) if (owner !== from) setTimeout(() => hear(key, value), 0);
   }
 
   const shared = {
@@ -86,7 +86,7 @@ function browser({ webLocks = true, blockedStorage = false } = {}) {
       const session = await import("./session");
       const id = {};
       let closed = false;
-      let kept: string[] | null = null;
+      let kept: [string, string | null][] | null = null;
       let address = "/compose?post=draft";
       let visibility: DocumentVisibilityState = "visible";
       const loads: string[] = [];
@@ -120,10 +120,10 @@ function browser({ webLocks = true, blockedStorage = false } = {}) {
       } as unknown as Page;
 
       const fire = (event: Event) => { events.dispatchEvent(event); return event; };
-      const hear = (key: string) => {
+      const hear = (key: string, newValue: string | null) => {
         if (closed) return;
-        if (kept) kept.push(key);
-        else fire(Object.assign(new Event("storage"), { key }));
+        if (kept) kept.push([key, newValue]);
+        else fire(Object.assign(new Event("storage"), { key, newValue }));
       };
       windows.set(id, hear);
       page.sessionStorage.setItem(session.DEV_KEY_STORAGE, "typed"); // before the guard, which may have to remove it
@@ -158,19 +158,38 @@ function browser({ webLocks = true, blockedStorage = false } = {}) {
           const waiting = kept ?? [];
           kept = null;
           fire(Object.assign(new Event("pageshow"), { persisted }));
-          for (const key of waiting) hear(key);
+          for (const [key, newValue] of waiting) hear(key, newValue);
         },
         leaveAttempt: () => fire(new Event("beforeunload", { cancelable: true })),
-        /** A renewal as the library does it: it holds its lock until the server answers, then writes both keys. */
+        /** The sign-in the library holds in this page's memory: read at load, then taken or dropped as other windows write. It hears nothing of this window's own changes. */
+        library() {
+          let token = data.get(JWT) ?? null;
+          events.addEventListener("storage", event => {
+            const { key, newValue } = event as StorageEvent;
+            if (key === JWT) token = newValue;
+          });
+          return {
+            /** Whom the screens show: nobody while the app is hidden. */
+            shows: () => (session.isSigningOut() ? null : token),
+            signIn(person: string) {
+              storage.setItem(JWT, person);
+              storage.setItem(REFRESH, person);
+              token = person;
+            },
+          };
+        },
+        /** A renewal as the library does it: it holds its lock until the server answers, then writes both keys, or nothing if it fails. */
         startRenewal() {
           const answer = deferred();
+          let failed = false;
           const renew = async () => {
             await answer.promise;
+            if (failed) return;
             storage.setItem(JWT, "renewed");
             storage.setItem(REFRESH, "renewed");
           };
           if (webLocks) locks.request(id, LIBRARY_LOCK, renew); else void renew();
-          return async () => { answer.resolve(); await flush(); };
+          return async ({ fails = false } = {}) => { failed = fails; answer.resolve(); await flush(); };
         },
         /** Taps Sign out. The library's signOut removes the keys once the server has answered. */
         tapSignOut() {
@@ -622,6 +641,71 @@ describe.each(locking)("a page kept while its renewal was still running, %s", (_
     await flush();
     earlier.pageHides();
     expect([shared.data.get(JWT), shared.data.get(REFRESH)]).toEqual(["next person", "next person"]);
+  });
+});
+
+describe("a window in use that opened on an unfinished sign-out", () => {
+  /** A is in two windows and the second is renewing. The first signs out and crashes; a third opens, and the second follows but is slow to load. */
+  async function thirdWindow({ renewing = true } = {}) {
+    const shared = browser();
+    const first = await shared.open();
+    const second = await shared.open();
+    const renewalEnds = renewing ? second.startRenewal() : null;
+    first.tapSignOut();
+    first.kill();
+    const third = await shared.open();
+    const library = third.library();
+    await flush();
+    expect([second.loads, third.loads]).toEqual([["/"], []]);
+    return { shared, second, third, library, renewalEnds: renewalEnds! };
+  }
+
+  /** The next person signs in on a fresh page, which then loads once more. */
+  async function signsInAndStays(shared: ReturnType<typeof browser>) {
+    const page = await shared.open();
+    const library = page.library();
+    await flush();
+    library.signIn("B");
+    await flush();
+    expect([page.loads, library.shows()]).toEqual([[], "B"]);
+    page.close();
+    const again = await shared.open();
+    await flush();
+    expect([again.loads, again.library().shows(), shared.data.get(REFRESH)]).toEqual([[], "B", "B"]);
+    expect(shared.markWrites()).toBe(1);
+  }
+
+  it("does not go on as the earlier person when a late renewal ends after the next one signed in", async () => {
+    const { shared, second, third, library, renewalEnds } = await thirdWindow();
+    library.signIn("B");
+    await renewalEnds();
+    expect([library.shows(), third.session.isSigningOut(), third.loads]).toEqual([null, true, ["/"]]);
+    expect(shared.authKeys()).toEqual([]);
+    third.close();
+    second.close();
+    await flush();
+    await signsInAndStays(shared);
+  });
+
+  it("loads the start page when a late renewal ends before anyone signed in, and the next person then stays", async () => {
+    const { shared, second, third, library, renewalEnds } = await thirdWindow();
+    await renewalEnds();
+    expect([library.shows(), third.session.isSigningOut(), third.loads]).toEqual([null, true, ["/"]]);
+    expect(shared.authKeys()).toEqual([]);
+    expect(second.loads).toEqual(["/"]);
+    third.close();
+    second.close();
+    await signsInAndStays(shared);
+  });
+
+  it.each([["no renewal is under way", false], ["the renewal under way fails before anyone signs in", true]])("stays as it is when %s", async (_case, renewing) => {
+    const { shared, second, third, library, renewalEnds } = await thirdWindow({ renewing });
+    if (renewing) await renewalEnds({ fails: true });
+    second.close(); // its new page arrived
+    library.signIn("B");
+    await flush();
+    expect([library.shows(), third.session.isSigningOut(), third.loads]).toEqual(["B", false, []]);
+    expect([shared.data.get(JWT), shared.data.get(REFRESH)]).toEqual(["B", "B"]);
   });
 });
 
