@@ -81,16 +81,16 @@ describe('eventTypeDefaults', () => {
 
 describe('serverProblemStep', () => {
   it.each([
-    ['Choose a Calendar entry from the list, then try again.', 0, 'event-calendar'],
-    ['Calendar updates are turned off in this copy of Venom Status. Create the series without Team Calendar.', 0, 'event-calendar'],
-    ['Start the series today or later.', 0, 'event-start'],
-    ['Check the event: it needs a name, an end after the start, a fee of $0 or more, and a capacity of at least 1 if set.', 0, 'event-name'],
-    ["On-site events have no rooms, so they can't have a room deadline. Clear the room deadline.", 0, 'event-onsite'],
-    ['Required subteam events include every matching student. Leave capacity blank.', 1, 'event-capacity'],
-    ['Choose Mentors from the list. One of them is no longer available.', 1, 'event-who'],
-    ['Each requirement needs its own short name, and pay, perm, first and room are reserved. Change the short name.', 8, 'event-requirements'],
-  ])('%s', (message, step, field) => {
-    expect(serverProblemStep(message)).toEqual({ step, field })
+    ['Choose a Calendar entry from the list, then try again.', 'basics', 'event-calendar'],
+    ['Calendar updates are turned off in this copy of Venom Status. Create the series without Team Calendar.', 'basics', 'event-calendar'],
+    ['Start the series today or later.', 'basics', 'event-start'],
+    ['Check the event: it needs a name, an end after the start, a fee of $0 or more, and a capacity of at least 1 if set.', 'basics', 'event-name'],
+    ["On-site events have no rooms, so they can't have a room deadline. Clear the room deadline.", 'basics', 'event-onsite'],
+    ['Required subteam events include every matching student. Leave capacity blank.', 'who', 'event-capacity'],
+    ['Choose Mentors from the list. One of them is no longer available.', 'who', 'event-who'],
+    ['Each requirement needs its own short name, and pay, perm, first and room are reserved. Change the short name.', 'requirements', 'event-requirements'],
+  ])('%s', (message, screen, field) => {
+    expect(serverProblemStep(message)).toEqual({ screen, field })
   })
   it('leaves unrelated failures on Review', () => {
     expect(serverProblemStep('Only a Coach or Travel Lead can create events.')).toBeNull()

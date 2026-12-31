@@ -10,7 +10,12 @@ import type { PickerIssue, RepeatValue, Weekday } from './types'
 
 type Props = {
   value: RepeatValue
-  onChange: (value: RepeatValue) => void
+  /** `tapped`: a day was tapped, so the days are now the person's own. */
+  onChange: (value: RepeatValue, tapped?: boolean) => void
+  /** The days shown only follow the start date: the first day tapped replaces them. */
+  preset: boolean
+  /** One line under the choices: how many and from when to when. */
+  summary: string
   /** First date of the event, YYYY-MM-DD (the date part of the start input). */
   startDate: string
   /** Issue from repeatIssue, shown once the user tries to continue. */
@@ -24,7 +29,7 @@ type Props = {
 }
 
 /** "Does not repeat" (or "One time") by default; otherwise every N weeks on chosen days, until a date or a number of meetings. */
-export function RepeatPicker({ value, onChange, startDate, issue, id: givenId, meeting = false, seasonEnd }: Props) {
+export function RepeatPicker({ value, onChange, preset, summary, startDate, issue, id: givenId, meeting = false, seasonEnd }: Props) {
   const copy = audienceCopy.repeat
   const choice = meeting ? copy.meeting : { legend: copy.legend, none: copy.none, noneHelp: undefined, weekly: copy.weekly, weeklyHelp: undefined }
   const days = audienceCopy.weekdays
@@ -32,18 +37,17 @@ export function RepeatPicker({ value, onChange, startDate, issue, id: givenId, m
   const id = givenId ?? autoId
   const set = (change: Partial<RepeatValue>) => onChange({ ...value, ...change })
   const startDay = weekdayOf(startDate)
-  const preview = repeatPreview(startDate, value)
   const errorId = issue ? `${id}-error` : undefined
   const invalid = (field: string) => issue?.field === field || undefined
-  const turnOn = () => set({ repeats: true, weekdays: value.weekdays.length || startDay === null ? value.weekdays : [startDay] })
-  const sortedToggle = (day: Weekday) => toggleItem(value.weekdays, day).sort((a, b) => a - b)
+  const tap = (day: Weekday) => onChange({ ...value, weekdays: preset ? [day] : toggleItem(value.weekdays, day).sort((a, b) => a - b) }, true)
+  const nextDay = repeatPreview(startDate, value).next[0]
 
   return <div className={styles.stack}>
     <fieldset className={styles.group}>
       <legend>{choice.legend}</legend>
       <div className={`${styles.choices} ${styles.inline}`}>
         <RadioChoice name={`${id}-repeats`} value="no" checked={!value.repeats} label={choice.none} helper={choice.noneHelp} onSelect={() => set({ repeats: false })} />
-        <RadioChoice name={`${id}-repeats`} value="yes" checked={value.repeats} label={choice.weekly} helper={choice.weeklyHelp} onSelect={turnOn} />
+        <RadioChoice name={`${id}-repeats`} value="yes" checked={value.repeats} label={choice.weekly} helper={choice.weeklyHelp} onSelect={() => set({ repeats: true })} />
       </div>
     </fieldset>
 
@@ -57,9 +61,9 @@ export function RepeatPicker({ value, onChange, startDate, issue, id: givenId, m
       <fieldset id={`${id}-days`} tabIndex={-1} className={styles.group} aria-invalid={invalid('days')} aria-describedby={invalid('days') && errorId}>
         <legend>{copy.daysLegend}</legend>
         <div className={styles.chips}>
-          {weekdays.map(day => <button key={day} type="button" className={styles.chip} aria-pressed={value.weekdays.includes(day)} aria-label={days.long[day]} onClick={() => set({ weekdays: sortedToggle(day) })}>{days.short[day]}</button>)}
+          {weekdays.map(day => <button key={day} type="button" className={styles.chip} aria-pressed={value.weekdays.includes(day)} aria-label={days.long[day]} onClick={() => tap(day)}>{days.short[day]}</button>)}
         </div>
-        {startDay !== null && value.weekdays.length > 0 && !value.weekdays.includes(startDay) && preview.next[0] && <p className={styles.hint}>{copy.startSkipped(previewDateLabel(preview.next[0]))}</p>}
+        {startDay !== null && value.weekdays.length > 0 && !value.weekdays.includes(startDay) && nextDay && <p className={styles.hint}>{copy.startSkipped(previewDateLabel(nextDay))}</p>}
       </fieldset>
 
       <fieldset id={`${id}-ends`} tabIndex={-1} className={styles.group} aria-invalid={invalid('ends')} aria-describedby={invalid('ends') && errorId}>
@@ -77,13 +81,7 @@ export function RepeatPicker({ value, onChange, startDate, issue, id: givenId, m
         </div>
       </fieldset>
 
-      <section className={styles.sub} aria-labelledby={`${id}-preview-title`}>
-        <h3 id={`${id}-preview-title`} className={styles.count}>{copy.previewTitle}</h3>
-        <div aria-live="polite">
-          {preview.next.length ? <ol className={styles.preview}>{preview.next.map(date => <li key={date}>{previewDateLabel(date)}</li>)}</ol> : <p className={styles.hint}>{copy.previewEmpty}</p>}
-          {preview.total > 0 && <p className={styles.hint}>{copy.total(preview.total, preview.capped)}</p>}
-        </div>
-      </section>
+      <p className={styles.hint} aria-live="polite">{summary}</p>
     </>}
 
     {issue && <p id={errorId} role="alert" className={styles.error}>{issue.message}</p>}

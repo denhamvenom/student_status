@@ -6,10 +6,11 @@ import { Input } from '../../../components/ui/input'
 import { eventCopy, eventTypeOrder, type EventType } from '../../../lib/event-copy'
 import { mentorHomeCopy } from '../../../copy/mentor-home-copy'
 import { RepeatPicker } from '../audience/RepeatPicker'
-import { repeatSummary } from '../audience/repeat'
+import { audienceCopy } from '../audience/audience-copy'
+import { repeatPreview, repeatSummary } from '../audience/repeat'
 import type { PickerIssue, RepeatValue } from '../audience/types'
 import { dateTimeBounds } from '../new-event-defaults'
-import { dayText, firstMeetingDate, seasonEndDate, typeLabel, type Answers, type View } from './answers'
+import { dateRange, dayText, firstMeetingDate, seasonEndDate, typeLabel, type Answers, type View } from './answers'
 import { formCopy as copy } from './copy'
 import { PlaceFields } from './PlaceFields'
 import { ChangeRow, FieldError, invalidProps, type Shown } from './parts'
@@ -23,7 +24,7 @@ type Props = {
   update: (patch: Partial<Answers>) => void
   onType: (type: EventType) => void
   onDates: (patch: Pick<Partial<Answers>, 'startDate' | 'startTime' | 'endDate' | 'endTime'>) => void
-  onRepeat: (repeat: RepeatValue) => void
+  onRepeat: (repeat: RepeatValue, tapped?: boolean) => void
   /** The Team Calendar choices, for the types that answer them here. */
   calendar: ReactNode
 }
@@ -37,7 +38,10 @@ export function BasicsScreen({ view, shown, update, onType, onDates, onRepeat, c
     const [date = '', time = ''] = value.split('T')
     onDates(field === 'start' ? { startDate: date, startTime: time } : { endDate: date, endTime: time })
   }
-  const picker = <RepeatPicker id="event-repeat" meeting={meeting} value={view.repeat} onChange={onRepeat} startDate={view.startDate} issue={repeatIssue}
+  const { total, capped } = repeatPreview(view.startDate, view.repeat)
+  const summary = !total ? audienceCopy.repeat.previewEmpty
+    : capped ? audienceCopy.repeat.total(total, true) : copy.repeatLine(total, meeting ? 'meeting' : 'event', dateRange(view.dates))
+  const picker = <RepeatPicker id="event-repeat" meeting={meeting} value={view.repeat} onChange={onRepeat} preset={view.daysPreset} summary={summary} startDate={view.startDate} issue={repeatIssue}
     seasonEnd={meeting ? { date: dayText(seasonEndDate(view.startDate || firstMeetingDate(view.ctx.now))), checked: a.seasonEnd, onChange: seasonEnd => update({ seasonEnd }) } : undefined} />
 
   return <>

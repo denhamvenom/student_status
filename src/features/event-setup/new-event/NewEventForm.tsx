@@ -22,7 +22,7 @@ import { mentorMeetingCreateArgs, mentorMeetingEventArgs, mentorReviewText } fro
 import setup from '../EventSetup.module.css'
 import { useMentorModeLists } from '../mentor-mode-lists'
 import { isLinkedCalendar, newEventWizardCopy } from '../new-event-defaults'
-import { withoutInvalid } from '../new-event-extras'
+import { withoutInvalid, type ExtrasScreen } from '../new-event-extras'
 import { QuestionsStep, RequirementsStep, SlotsStep } from '../NewEventSteps'
 import { useCreateSeries } from '../series-support'
 import type { RepeatValue } from '../audience/types'
@@ -75,8 +75,8 @@ export function NewEventForm({ role, year, children }: Props) {
   const submitting = useRef(false)
   const separate = useRef<Separate | null>(null)
 
-  const backend = useAttendanceBackend(mentor)
-  const view = read(answers, { role, backend, year, now })
+  const attendanceCheck = useAttendanceBackend(mentor)
+  const view = read(answers, { role, backend: attendanceCheck.backend, year, now })
   const staffMentors = useQuery(api.studentSubteams.listMentorsForInvite, mentor ? 'skip' : {})
   const mentorLists = useMentorModeLists(mentor, view.audience.kind === 'students')
   const roster = useQuery(api.app.teamRoster, mentor ? 'skip' : {})
@@ -100,13 +100,18 @@ export function NewEventForm({ role, year, children }: Props) {
     const timer = window.setTimeout(() => {
       void findCalendar({ startsAt: startMs, endsAt: endMs })
         .then(result => { if (!cancelled) setLookup({ items: result.items as CalendarCandidate[], loading: false, failed: !!result.error }) })
-        .catch(() => { if (!cancelled) setLookup(prior => ({ ...prior, loading: false, failed: true })) })
+        // Entries kept from an earlier time are not offered when this one can't be checked.
+        .catch(() => { if (!cancelled) setLookup({ items: [], loading: false, failed: true }) })
     }, 350)
     return () => { cancelled = true; window.clearTimeout(timer) }
   }, [findCalendar, startMs, endMs, mentor])
 
   const mentorContext = { options: mentorOptions, available: mentorsAvailable, unavailableMessage: mentorHomeCopy.wizard.mentorsOnlyUnavailable }
-  const found = problems(view, mentorContext)
+  // A Mentor, and a series, connect no entry, so nothing waits for the look-up.
+  const calendarAsked = !mentor && !view.repeats
+  const found = problems(view, mentorContext, calendarAsked && !lookup.loading ? lookup.items.length : 0)
+  /** Why Create waits although nothing is wrong: a check or a look-up whose answer could change what is saved. */
+  const held = view.attendance === 'checking' || view.attendance === 'failed' || (calendarAsked && lookup.loading && answers.calendar === null)
   const order = steps(view, needsAsked)
   const index = order.indexOf(screen)
   // Who's going, Where and Team Calendar are side trips for a meeting: no step count of their own.
@@ -156,11 +161,17 @@ export function NewEventForm({ role, year, children }: Props) {
     update({ name: entry.title, destination: entry.location, startDate: start.slice(0, 10), startTime: start.slice(11), endDate: view.meeting && sameDay ? null : end.slice(0, 10), endTime: end.slice(11), calendar: choice })
   }
 
-  const onRepeat = (repeat: RepeatValue) => {
+  /** `tapped`: a day was tapped, so the days no longer follow the start date. */
+  const onRepeat = (repeat: RepeatValue, tapped = false) => {
+    const turnedOn = repeat.repeats && !view.repeats
     // Repeating events can't connect one existing Calendar entry.
     const back = repeat.repeats && view.linked ? separate.current : null
     if (repeat.repeats && view.linked) separate.current = null
-    change(a => ({ ...a, ...back, repeat, ...(repeat.repeats && a.calendar && isLinkedCalendar(a.calendar) ? { calendar: null } : {}) }))
+    change(a => ({
+      ...a, ...back, daysTapped: a.daysTapped || tapped, repeat: { ...repeat, weekdays: tapped ? repeat.weekdays : a.repeat.weekdays },
+      // What was picked for one meeting is not picked for a series, which stays off Team Calendar unless chosen again.
+      ...(turnedOn || repeat.repeats && a.calendar && isLinkedCalendar(a.calendar) ? { calendar: null } : {}),
+    }))
   }
 
   const onType = (type: EventType) => {
@@ -210,7 +221,7 @@ export function NewEventForm({ role, year, children }: Props) {
   }
 
   const submit = async () => {
-    if (submitting.current || view.attendance === 'checking') return
+    if (submitting.current || held) return
     if (found.length) { fix(found[0]); return }
     if (view.linked && !lookup.items.some(item => item.id === view.calendar)) {
       setError({ field: 'event-calendar', message: copy.calendar.unavailable, server: true })
@@ -258,13 +269,14 @@ export function NewEventForm({ role, year, children }: Props) {
     if (failed.length) toast.warning(failed.length === 1 ? words.createdWithoutJobs(failed[0]) : words.createdWithoutSeveral(failed.length))
   }
 
-  const skip = (step: 6 | 7 | 8) => {
-    const kept = withoutInvalid({ shifts: answers.shifts, questions: answers.questions, requirements: answers.requirements, event: { startsAt: startMs, endsAt: endMs } }, step)
+  const drafts = { shifts: answers.shifts, questions: answers.questions, requirements: answers.requirements, event: { startsAt: startMs, endsAt: endMs } }
+  const skip = (from: ExtrasScreen) => {
+    const kept = withoutInvalid(drafts, from)
     const nextAnswers = { ...answers, shifts: [...kept.shifts], questions: [...kept.questions], requirements: [...kept.requirements] }
     if (kept.removed) update(nextAnswers)
     advance(nextAnswers)
   }
-  const skipCount = (step: 6 | 7 | 8) => withoutInvalid({ shifts: answers.shifts, questions: answers.questions, requirements: answers.requirements, event: { startsAt: startMs, endsAt: endMs } }, step).removed
+  const skipCount = (from: ExtrasScreen) => withoutInvalid(drafts, from).removed
   const skipHelp = () => {
     const nextAnswers = { ...answers, jobs: [], parts: { ...answers.parts, help: false } }
     update(nextAnswers)
@@ -297,15 +309,15 @@ export function NewEventForm({ role, year, children }: Props) {
       case 'travel': return <TravelScreen view={view} shown={shown} update={update} />
       case 'fee': return <FeeScreen view={view} shown={shown} update={update} />
       case 'slots': return <div className={dialog.body}><SlotsStep event={{ startsAt: startMs, endsAt: endMs }} shifts={answers.shifts} onShifts={shifts => update({ shifts })} max={answers.maxShifts} min={answers.minShifts}
-        onMax={maxShifts => update({ maxShifts })} onMin={minShifts => update({ minShifts })} invalid={invalid} onSkip={() => skip(6)} skipCount={skipCount(6)} /></div>
-      case 'questions': return <div className={dialog.body}><QuestionsStep questions={answers.questions} onQuestions={questions => update({ questions })} invalid={invalid} onSkip={() => skip(7)} skipCount={skipCount(7)} /></div>
-      case 'requirements': return <div className={dialog.body}><RequirementsStep requirements={answers.requirements} onRequirements={requirements => update({ requirements })} invalid={invalid} onSkip={() => skip(8)} skipCount={skipCount(8)} /></div>
+        onMax={maxShifts => update({ maxShifts })} onMin={minShifts => update({ minShifts })} invalid={invalid} onSkip={() => skip('slots')} skipCount={skipCount('slots')} /></div>
+      case 'questions': return <div className={dialog.body}><QuestionsStep questions={answers.questions} onQuestions={questions => update({ questions })} invalid={invalid} onSkip={() => skip('questions')} skipCount={skipCount('questions')} /></div>
+      case 'requirements': return <div className={dialog.body}><RequirementsStep requirements={answers.requirements} onRequirements={requirements => update({ requirements })} invalid={invalid} onSkip={() => skip('requirements')} skipCount={skipCount('requirements')} /></div>
       case 'help': return <div id="new-event-help" tabIndex={-1} className={dialog.body}><NewEventHelpStep jobs={answers.jobs} onJobs={jobs => update({ jobs })}
         event={Number.isFinite(startMs) && Number.isFinite(endMs) ? { startsAt: startMs, endsAt: endMs } : null} onSkip={skipHelp} className={setup.stack} /></div>
       case 'check': return <CheckScreen view={view} update={update} rows={rows()} onChange={jump}
         onAddMore={mentor ? undefined : () => { setNeedsAsked(true); jump('needs') }}
-        calendar={!view.repeats && !mentor && lookup.items.length > 0 ? calendarField : null}
-        problems={found} onFix={fix} />
+        calendar={calendarAsked && (lookup.items.length > 0 || lookup.loading || lookup.failed) ? calendarField : null}
+        problems={found} onFix={fix} onRetry={attendanceCheck.retry} onGoOn={attendanceCheck.goOnWithout} />
     }
   }
 
@@ -322,8 +334,8 @@ export function NewEventForm({ role, year, children }: Props) {
         <StepWizard key={screen} title={copy.title} step={side ? 1 : index + 1} total={side ? 1 : order.length} heading={copy.screens[screen]}
           className={side ? `${styles.wizard} ${styles.single}` : styles.wizard}
           onNext={next} nextLabel={onCheck ? busy ? copy.create.creating : createLabel(view) : side ? copy.done : copy.continue}
-          nextDisabled={onCheck && (found.length > 0 || view.attendance === 'checking')}
-          onBack={screen === 'basics' && !jumped ? undefined : back} onCancel={requestCancel} busy={busy} error={shown?.message ?? null}>
+          nextDisabled={onCheck && (found.length > 0 || held)}
+          onBack={screen === 'basics' && !jumped ? undefined : back} onCancel={requestCancel} cancelFirst busy={busy} error={shown?.message ?? null}>
           <div className={styles.body} onKeyDown={event => {
             const target = event.target as HTMLElement
             if (event.key === 'Enter' && holdsEnter && target.tagName === 'INPUT') event.preventDefault()
@@ -333,8 +345,8 @@ export function NewEventForm({ role, year, children }: Props) {
       {confirmDiscard && <div className={styles.confirm} role="group" aria-labelledby="new-event-discard">
         <p id="new-event-discard">{newEventWizardCopy.discardQuestion}</p>
         <div>
-          <Button type="button" variant="outline" autoFocus onClick={() => setConfirmDiscard(false)}>{newEventWizardCopy.keepEditing}</Button>
-          <Button type="button" onClick={leave}>{newEventWizardCopy.discard}</Button>
+          <Button type="button" autoFocus onClick={() => setConfirmDiscard(false)}>{newEventWizardCopy.keepEditing}</Button>
+          <Button type="button" variant="outline" onClick={leave}>{newEventWizardCopy.discard}</Button>
         </div>
       </div>}
     </div>

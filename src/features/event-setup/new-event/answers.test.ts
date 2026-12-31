@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { parseChicagoInput } from '../../../lib/chicago-time'
+import { WINDOW_DAYS } from '../../../../convex/lib/seriesGenerate'
 import { seriesCreateArgs } from '../series-support'
-import { chooseType, checkRows, createLabel, dateRange, eventArgs, firstMeetingDate, firstOccurrence, helpJobs, isPast, initialAnswers, problems, read, seasonEndDate, serverProblem, shortWarning, steps, whenText, type Answers, type Context, type MentorContext } from './answers'
+import { ADDED_AHEAD_DAYS, laterText, notifyText, startHint, chooseType, checkRows, createLabel, dateRange, eventArgs, firstMeetingDate, firstOccurrence, helpJobs, isPast, initialAnswers, problems, read, seasonEndDate, serverProblem, shortWarning, steps, whenText, type Answers, type Context, type MentorContext } from './answers'
 
 // Today is Thursday, Dec 31, 2026. 2027 kickoff is Saturday, Jan 9: Tuesday is the regular day before it, Monday from it.
 const NOW = parseChicagoInput('2026-12-31T10:00')
@@ -17,7 +18,7 @@ const args = (patch: Partial<Answers>, ctx: Context = coach) => eventArgs(read(a
 const found = (patch: Partial<Answers>, ctx: Context = coach) => problems(read(answers(patch), ctx), mentors).map(issue => [issue.screen, issue.field])
 const on = (date: string, patch: Partial<Answers> = {}): Partial<Answers> => ({ startDate: date, ...patch })
 const weekly = (weekdays: number[], patch: Partial<Answers['repeat']> = {}) => ({ ...initialAnswers().repeat, repeats: true, weekdays: weekdays as Answers['repeat']['weekdays'], ...patch })
-const competition: Partial<Answers> = { type: 'Competition', name: 'Lake Invitational', startDate: '2027-03-04', startTime: '15:00', endDate: '2027-03-06', endTime: '20:00', destination: 'Lake Arena', travel: 'Charter Bus' }
+const competition: Partial<Answers> = { type: 'Competition', name: 'Lake Invitational', startDate: '2027-03-04', startTime: '15:00', endDate: '2027-03-06', endTime: '20:00', destination: 'Lake Arena', travel: 'Charter Bus', fee: '0' }
 
 /** What today's form sends for a plain team meeting at our shop. */
 const plainMeeting = {
@@ -213,7 +214,7 @@ describe('a repeating meeting', () => {
   })
 
   it('checks the days and the end, and refuses what a series can’t have', () => {
-    expect(found({ repeat: weekly([]) })).toEqual([['basics', 'event-repeat-days']])
+    expect(found({ repeat: weekly([]), daysTapped: true })).toEqual([['basics', 'event-repeat-days']])
     expect(found({ repeat: weekly([1], { count: 0 }), seasonEnd: false })).toEqual([['basics', 'event-repeat-count']])
     expect(found({ repeat: weekly([1]), who: { travelTeam: true, audience: { kind: 'everyone', subteams: [], studentIds: [], required: false } } })).toEqual([['who', 'event-who']])
     expect(found({ repeat: weekly([1]), parts: { slots: true } })).toEqual([['needs', 'new-event-needs']])
@@ -279,7 +280,7 @@ describe('the other types', () => {
       questions: [{ kind: 'shortText', prompt: 'Shirt size', required: true }], requirements: [{ key: 'waiver', label: 'Waiver' }], mediaSupportRequested: true, isOutreach: true,
     })
     expect(steps(read(answers(patch), coach), false)).toEqual(['basics', 'who', 'needs', 'slots', 'travel', 'fee', 'questions', 'requirements', 'check'])
-    const off = args({ ...patch, parts: {} })
+    const off = args({ ...patch, parts: { slots: false } })
     expect(off.requirements).toEqual([])
     expect(off).not.toHaveProperty('questions')
     expect(off).not.toHaveProperty('shiftsEnabled')
@@ -373,5 +374,174 @@ describe('Check and create', () => {
     expect(serverProblem('The fee must be a whole number of cents.', view)).toEqual({ screen: 'fee', field: 'event-fee' })
     expect(serverProblem('Choose who the event is for.', view)).toEqual({ screen: 'who', field: 'event-who' })
     expect(serverProblem('The Calendar entry is already connected.', read(initialAnswers(), coach))).toEqual({ screen: 'calendar', field: 'event-calendar' })
+  })
+})
+
+const repeatOn = () => ({ ...initialAnswers().repeat, repeats: true })
+const everyoneRequired = { kind: 'everyone' as const, subteams: [], studentIds: [], required: false }
+const slot = { shiftId: 'slot-1', label: 'Setup', startsAt: at('2027-01-09T09:00'), endsAt: at('2027-01-09T11:00'), capacity: 4 }
+
+describe('the days a repeating event starts on', () => {
+  it.each([['2027-01-07', 4], ['2027-01-08', 5]])('follow the start date %s until a day is tapped', (date, weekday) => {
+    const view = read(answers(on(date, { repeat: repeatOn() })), coach)
+    expect([view.repeat.weekdays, view.daysPreset]).toEqual([[weekday], true])
+  })
+
+  it('stay as tapped, even when every day is tapped off', () => {
+    expect(read(answers(on('2027-01-07', { repeat: weekly([1]), daysTapped: true })), coach).repeat.weekdays).toEqual([1])
+    expect(found(on('2027-01-07', { repeat: weekly([]), daysTapped: true }))).toEqual([['basics', 'event-repeat-days']])
+  })
+})
+
+describe('why Attendance starts where it does', () => {
+  const hint = (patch: Partial<Answers>) => startHint(read(answers(patch), coach))
+
+  it.each<[string, Partial<Answers>, string | null]>([
+    ['the regular day', on('2027-01-05'), 'Starts on Required because this is the regular meeting day.'],
+    ['another day', on('2027-01-07'), 'Starts on Not required. Only the regular meeting day (Tuesday before kickoff, Monday from kickoff) starts on Required.'],
+    ['a series on some regular days', on('2027-01-11', { repeat: weekly([1, 3]), daysTapped: true }), 'Starts on Not required because only some of these dates are the regular meeting day.'],
+    ['the starting answer tapped again', on('2027-01-05', { required: true }), 'Starts on Required because this is the regular meeting day.'],
+    ['Not required chosen on the regular day', on('2027-01-05', { required: false }), null],
+    ['Required chosen on another day', on('2027-01-07', { required: true }), null],
+  ])('%s', (_label, patch, words) => {
+    expect(hint(patch)).toBe(words)
+  })
+})
+
+describe('a meeting that counts without a Coach’s choice', () => {
+  // Tuesday, Jan 5 is the regular day; a meeting for everyone on Team Calendar that day counts (convex/lib/requiredChoice.ts).
+  it.each<[string, Context, Partial<Answers>, string]>([
+    ['a Travel Lead’s meeting put on Team Calendar', lead, on('2027-01-05', { calendar: 'create' }), 'counts'],
+    ['a Travel Lead’s meeting connected to an entry', lead, on('2027-01-05', { calendar: 'gcal-1' }), 'counts'],
+    ['the same meeting left off', lead, on('2027-01-05'), 'coachOnly'],
+    ['another day', lead, on('2027-01-07'), 'coachOnly'],
+    ['a Travel Lead’s competition that starts on a Tuesday', lead, { ...competition, startDate: '2027-02-09', endDate: '2027-02-09', who: { travelTeam: false, audience: everyoneRequired } }, 'none'],
+    ['a Travel Lead’s competition that starts on a Monday', lead, { ...competition, startDate: '2027-02-08', endDate: '2027-02-08', who: { travelTeam: false, audience: everyoneRequired } }, 'counts'],
+    ['a Travel Lead’s outreach', lead, { ...competition, type: 'Outreach', startDate: '2027-02-08', endDate: '2027-02-08', who: { travelTeam: false, audience: everyoneRequired } }, 'none'],
+    ['a Mentor’s meeting added to Team Calendar', mentor, on('2027-01-05', { calendar: 'create' }), 'counts'],
+    ['a Mentor’s meeting left off', mentor, on('2027-01-05'), 'none'],
+    ['a Mentor’s repeating meeting, which is never added', mentor, on('2027-01-05', { repeat: weekly([2]), calendar: 'create' }), 'none'],
+  ])('%s', (_label, ctx, patch, attendance) => {
+    expect(read(answers(patch), ctx).attendance).toBe(attendance)
+  })
+
+  it('says only some dates count when only some of a series are on the regular day', () => {
+    const view = read(answers(on('2027-01-11', { repeat: weekly([1, 3]), daysTapped: true, calendar: 'create' })), lead)
+    expect([view.attendance, view.counts]).toEqual(['counts', 'some'])
+  })
+
+  it.each([[coach, 'failed'], [lead, 'failed'], [mentor, 'none']])('a check that failed holds the answer for %o', (ctx, attendance) => {
+    expect(read(initialAnswers(), { ...ctx, backend: ctx.role === 'mentor' ? 'old' : 'failed' }).attendance).toBe(attendance)
+  })
+})
+
+describe('the event fee', () => {
+  it('starts empty, so a competition asks for it', () => {
+    const view = read(chooseType(initialAnswers(), 'Competition', coach), coach)
+    expect([view.parts.fee, view.a.fee]).toEqual([true, ''])
+    expect(found({ ...competition, fee: '' })).toEqual([['fee', 'event-fee']])
+    expect(found({ ...competition, fee: '0' })).toEqual([])
+  })
+
+  it('stays ticked and sent when the type changes after it was typed', () => {
+    const typed = answers({ ...competition, fee: '150' })
+    for (const type of ['Team', 'Outreach', 'Fundraiser'] as const) {
+      const view = read(chooseType(typed, type, coach), coach)
+      expect([type, view.parts.fee, eventArgs(view, []).feeCents]).toEqual([type, true, 15000])
+    }
+  })
+
+  it('is left out when unticked by hand', () => {
+    expect(args({ ...competition, fee: '150', parts: { fee: false } })).toMatchObject({ feeCents: 0 })
+  })
+})
+
+describe('time slots already added', () => {
+  it.each<[string, Partial<Answers>]>([
+    ['repeating is turned on', { type: 'Fundraiser', repeat: weekly([6]) }],
+    ['the type changes', { type: 'Outreach' }],
+    ['a meeting is chosen', { type: 'Team' }],
+  ])('stay ticked when %s', (_label, patch) => {
+    expect(read(answers({ shifts: [slot], ...patch }), coach).parts.slots).toBe(true)
+  })
+
+  it('are explained on a repeating event, not dropped', () => {
+    expect(problems(read(answers({ type: 'Fundraiser', repeat: weekly([6]), shifts: [slot] }), coach), mentors).map(problem => problem.message).join(' ')).toContain('Repeating meetings can’t have time slots')
+  })
+})
+
+describe('Team Calendar when Google already lists the time', () => {
+  const calendarProblem = (patch: Partial<Answers>, matches: number, ctx: Context = coach) => problems(read(answers(patch), ctx), mentors, matches).filter(problem => problem.field === 'event-calendar').length
+
+  it('asks for a choice, and accepts any answer', () => {
+    expect(calendarProblem({}, 1)).toBe(1)
+    expect(calendarProblem({ calendar: 'create' }, 1)).toBe(0)
+    expect(calendarProblem({ calendar: 'none' }, 1)).toBe(0)
+    expect(calendarProblem({}, 0)).toBe(0)
+    expect(calendarProblem({ repeat: weekly([4]) }, 1)).toBe(0)
+    expect(calendarProblem({}, 1, mentor)).toBe(0)
+  })
+})
+
+describe('words that follow the choices', () => {
+  const rows = (patch: Partial<Answers>, ctx: Context = coach) => {
+    const { about, more } = checkRows(read(answers(patch), ctx), { mentorText: '' })
+    return [...about, ...more]
+  }
+  const row = (key: string, patch: Partial<Answers>, ctx: Context = coach) => rows(patch, ctx).find(item => item.key === key)!
+
+  it('never says a Mentor’s repeating meeting was added to Team Calendar', () => {
+    expect(row('calendar', { repeat: weekly([4]), calendar: 'create' }, mentor).value).toBe('Not added. Repeating meetings aren’t added to Team Calendar.')
+  })
+
+  it('asks who a meeting is for', () => {
+    expect(row('who', {}).label).toBe('Who is this meeting for?')
+    expect(row('who', competition).label).toBe('Who is this event for?')
+  })
+
+  it.each<[string, Context, Partial<Answers>, boolean]>([
+    ['a Coach', coach, {}, true],
+    ['a Mentor', mentor, {}, false],
+    ['a Travel Lead with a group', lead, {}, false],
+    ['a Travel Lead with specific students', lead, { who: { travelTeam: false, audience: { kind: 'students', subteams: [], studentIds: ['s1'], required: false } } }, true],
+  ])('offers to change how students sign up to %s only where it can change', (_label, ctx, patch, canChange) => {
+    expect(row('signup', patch, ctx).screen).toBe(canChange ? 'who' : undefined)
+  })
+
+  it('starts an Outreach event marked as Outreach', () => {
+    expect(args({ ...competition, type: 'Outreach' })).toMatchObject({ isOutreach: true })
+    expect(args({ ...competition, type: 'Outreach', parts: { outreach: false } })).not.toHaveProperty('isOutreach')
+  })
+
+  it.each([['18:30', '2027-01-01'], ['19:00', '2027-01-01'], ['20:00', '2026-12-31']])('opened at 7 PM, an untouched date follows a start of %s', (startTime, date) => {
+    expect(read(answers({ startTime }), { ...coach, now: at('2026-12-31T19:00') }).startDate).toBe(date)
+  })
+
+  it.each<[string, Partial<Answers>, string | null]>([
+    ['one meeting', {}, null],
+    ['a series inside 8 weeks', on('2027-01-11', { repeat: weekly([1], { count: 4 }), seasonEnd: false }), null],
+    ['a longer series', on('2027-01-11', { repeat: weekly([1]) }), 'The next 8 weeks are added now, and the rest as they get closer.'],
+    ['a series that starts later than that', on('2027-03-01', { repeat: weekly([1]) }), 'The first meeting is added now, and the rest as they get closer.'],
+  ])('says when %s is added', (_label, patch, words) => {
+    expect(laterText(read(answers(patch), coach))).toBe(words)
+  })
+
+  it('uses the backend’s 8 weeks', () => {
+    expect(ADDED_AHEAD_DAYS).toBe(WINDOW_DAYS)
+  })
+
+  const students = { travelTeam: false, audience: { ...everyoneRequired, required: true } }
+  const chosen = 'Students who can sign up, and their Parents, are notified as soon as you create this.'
+  const automatic = 'Students are signed up, and they and their Parents are notified, as soon as you create this.'
+  it.each<[string, Context, Partial<Answers>, string | null]>([
+    ['students choose', coach, {}, chosen],
+    ['signed up automatically', coach, { who: students }, automatic],
+    ['Travel Team', coach, competition, automatic],
+    ['a series', coach, { repeat: weekly([4]) }, chosen],
+    ['a Mentor’s meeting', mentor, {}, chosen],
+    ['Mentors only', coach, { who: { travelTeam: false, audience: { ...everyoneRequired, kind: 'mentors' } } }, null],
+    ['an event that has ended', coach, on('2026-12-30'), null],
+  ])('says who is told: %s', (_label, ctx, patch, words) => {
+    expect(notifyText(read(answers(patch), ctx))).toBe(words)
   })
 })

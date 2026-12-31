@@ -40,9 +40,9 @@ export function WhoScreen({ view, shown, update, students, mentors, mentorsAvail
 
   return <div id="event-who" tabIndex={-1} className={styles.wrap}>
     <AudiencePicker id="event-audience" value={audience} onChange={next => update({ who: { travelTeam: false, audience: next } })} students={students} canAutoAssign={coach}
-      issue={travelTeam ? null : issue('event-audience')} words={signupWords}
+      issue={travelTeam ? null : issue('event-audience')} words={view.meeting ? { ...signupWords, legend: copy.whoMeeting } : signupWords}
       travelTeam={coach ? { selected: travelTeam, label: whoCopy.travelTeam, helper: newEventWizardCopy.travelTeamHelper, onSelect: () => update({ who: { travelTeam: true, audience } }) } : undefined}
-      optionalOnly={mentor ? mentorHomeCopy.wizard.optionalNote : undefined} />
+      optionalOnly={mentor ? view.counts ? copy.mentorCounts(copy.attendance.counts[view.counts]) : mentorHomeCopy.wizard.optionalNote : undefined} />
     {travelTeam && <><p className={styles.strong}>{copy.signup.legend}</p><p className={styles.note}>{copy.signup.travelTeam}</p></>}
     {!mentor && capacityApplies(view.who) && <label className={styles.field}>{eventCopy.fields.capacity}
       <Input id="event-capacity" type="number" min="1" inputMode="numeric" {...invalidProps(shown, 'event-capacity')} value={a.capacity} placeholder={eventCopy.placeholders.capacity} onChange={e => update({ capacity: e.target.value })} />

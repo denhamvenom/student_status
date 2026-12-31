@@ -7,8 +7,9 @@
 .wizard form>div:first-child{order:-1}
 .single form>div:first-child{display:none}
 .wizard form>div:last-child{position:sticky;bottom:-3px;z-index:2;justify-content:flex-end;padding:12px 0 3px;border-top:1px solid var(--border-default);background:var(--surface-card)}
-.wizard form>div:last-child>button{min-height:48px;padding:0 18px;border-radius:10px;font-size:15px;font-weight:700;white-space:normal}
-.wizard form>div:last-child>button:last-child{order:-1;margin-right:auto;padding:0 8px;border-color:transparent;background:none;box-shadow:none;color:var(--text-muted);font-weight:400}
+/* A long last button wraps inside the footer instead of running past the dialog. */
+.wizard form>div:last-child>button{flex-shrink:1;min-width:0;max-width:100%;height:auto;min-height:48px;padding:6px 18px;border-radius:10px;font-size:15px;font-weight:700;white-space:normal}
+.wizard form>div:last-child>button:first-child{margin-right:auto;padding:0 8px;border-color:transparent;background:none;box-shadow:none;color:var(--text-muted);font-weight:400}
 .body{display:flex;flex-direction:column;gap:14px;min-width:0}
 
 .field{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:14px;font-weight:600}
@@ -57,3 +58,4 @@
 .confirm div{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
 .confirm button{min-height:48px;padding:0 18px;border-radius:10px;font-size:15px;font-weight:700}
 @media(max-width:399px){.panel{width:calc(100% - 16px);gap:10px;padding:16px}}
+.choicesRow{display:flex;flex-wrap:wrap;gap:8px}

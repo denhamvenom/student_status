@@ -28,6 +28,8 @@ type Props = {
 }
 
 type SignupWords = {
+  /** The question above the choices, when it is not about an "event". */
+  legend?: string
   requiredLegend: string
   requiredYes: { label: string; helper: string }
   requiredNo: { label: string; helper: string }
@@ -49,7 +51,7 @@ export function AudiencePicker({ value, onChange, students, canAutoAssign, issue
 
   return <div className={styles.stack}>
     <fieldset className={styles.group}>
-      <legend>{copy.legend}</legend>
+      <legend>{words?.legend ?? copy.legend}</legend>
       <div className={styles.choices}>
         {travelTeam && <RadioChoice name={`${id}-kind`} value="travelTeam" checked={travelTeam.selected} label={travelTeam.label} helper={travelTeam.helper} onSelect={travelTeam.onSelect} />}
         {audienceKinds.map(kind => <RadioChoice key={kind} name={`${id}-kind`} value={kind} checked={group && value.kind === kind} label={copy.kinds[kind].label} helper={copy.kinds[kind].helper} onSelect={() => onChange(changeAudienceKind(value, kind, canAutoAssign))} />)}

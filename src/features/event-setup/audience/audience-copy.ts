@@ -66,7 +66,6 @@ export const audienceCopy = {
     lastMeeting: 'Last meeting',
     seasonEnd: (date: string) => `At season end (${date})`,
     count: 'Number of meetings',
-    previewTitle: 'Next meetings',
     previewEmpty: 'No meetings yet. Check the days and end.',
     startSkipped: (date: string) => `First meeting: ${date}`,
     total: (count: number, capped: boolean) => capped ? `More than ${plural(count, 'meeting')} — choose an earlier end.` : `${plural(count, 'meeting')} in total.`,

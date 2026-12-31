@@ -81,8 +81,8 @@ export function eventTypeDefaults(type: EventType, isCoach: boolean): TypeDefaul
 /** Datetime inputs accept four-digit years only within a sensible range. */
 export const dateTimeBounds = { min: '2020-01-01T00:00', max: '2100-12-31T23:59' } as const
 
-/** Which part of the form a server refusal belongs to: 0 basics, 1 who's going, 2 fee, 7 questions, 8 requirements (new-event/answers.serverProblem). */
-export type ServerProblem = { step: number; field: string }
+/** The New event screen a server refusal belongs to (new-event/answers.serverProblem). */
+export type ServerProblem = { screen: 'basics' | 'who' | 'fee' | 'questions' | 'requirements'; field: string }
 
 /**
  * Where to send the Coach when the server refuses an event at Review for something fixable on an earlier step.
@@ -90,14 +90,14 @@ export type ServerProblem = { step: number; field: string }
  */
 export function serverProblemStep(message: string): ServerProblem | null {
   const text = message.toLowerCase()
-  if (text.includes('needs a name') || text.includes('end after the start')) return { step: 0, field: 'event-name' }
-  if (text.includes('calendar')) return { step: 0, field: 'event-calendar' }
-  if (text.includes('series today')) return { step: 0, field: 'event-start' }
-  if (text.includes('on-site') || text.includes('room deadline')) return { step: 0, field: 'event-onsite' }
-  if (text.includes('requirement')) return { step: 8, field: 'event-requirements' }
-  if (text.includes('question')) return { step: 7, field: 'event-questions' }
-  if (text.includes('capacity')) return { step: 1, field: 'event-capacity' }
-  if (/mentor|student|subteam|travel team|whole team|who the event is for|audience|required/.test(text)) return { step: 1, field: 'event-who' }
-  if (text.includes('fee')) return { step: 2, field: 'event-fee' }
+  if (text.includes('needs a name') || text.includes('end after the start')) return { screen: 'basics', field: 'event-name' }
+  if (text.includes('calendar')) return { screen: 'basics', field: 'event-calendar' }
+  if (text.includes('series today')) return { screen: 'basics', field: 'event-start' }
+  if (text.includes('on-site') || text.includes('room deadline')) return { screen: 'basics', field: 'event-onsite' }
+  if (text.includes('requirement')) return { screen: 'requirements', field: 'event-requirements' }
+  if (text.includes('question')) return { screen: 'questions', field: 'event-questions' }
+  if (text.includes('capacity')) return { screen: 'who', field: 'event-capacity' }
+  if (/mentor|student|subteam|travel team|whole team|who the event is for|audience|required/.test(text)) return { screen: 'who', field: 'event-who' }
+  if (text.includes('fee')) return { screen: 'fee', field: 'event-fee' }
   return null
 }

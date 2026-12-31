@@ -15,7 +15,7 @@ import { jobIssue, jobSummary, type JobDraft } from '../../volunteer/staff/logic
 import { volunteerStaffCopy } from '../../volunteer/staff/copy'
 import { audienceCopy } from '../audience/audience-copy'
 import { audienceIssue, defaultAudience, defaultMentorInvite, mentorInviteIssue, needsPermissionForm, whereFields } from '../audience/audience-rules'
-import { defaultRepeat, listWords, parseDay, repeatIssue, repeatPreview, repeatSummary, seriesDates } from '../audience/repeat'
+import { defaultRepeat, listWords, parseDay, repeatIssue, repeatPreview, repeatSummary, seriesDates, weekdayOf } from '../audience/repeat'
 import type { AudienceValue, MentorInviteValue, MentorOption, RepeatValue, Where } from '../audience/types'
 import { audienceCreateArgs, capacityApplies, whoSignupMode, type WhoChoice } from '../event-audience-wiring'
 import { calendarChoiceArg, defaultCalendarChoice, eventTypeDefaults, isLinkedCalendar, serverProblemStep, type CalendarChoice } from '../new-event-defaults'
@@ -27,7 +27,8 @@ import { formCopy as copy } from './copy'
 export type CreateEventArgs = FunctionArgs<typeof api.admin.createEvent>
 export type Role = 'coach' | 'travelLead' | 'mentor'
 /** Whether the live backend saves the Attendance choice yet (screens are published before the backend). */
-export type Backend = 'checking' | 'new' | 'old'
+/** 'failed': the check itself went wrong, so what the backend saves is unknown and Create waits. */
+export type Backend = 'checking' | 'new' | 'old' | 'failed'
 export type Screen = 'basics' | 'who' | 'where' | 'calendar' | 'needs' | 'slots' | 'travel' | 'fee' | 'questions' | 'requirements' | 'help' | 'check'
 export type Part = 'permission' | 'first' | 'travel' | 'fee' | 'slots' | 'questions' | 'requirements' | 'help' | 'media' | 'outreach'
 
@@ -55,6 +56,8 @@ export type Answers = {
   rooming: boolean
   roomDeadline: string
   repeat: RepeatValue
+  /** A repeat day has been tapped. Until then an event repeats on its start date's weekday. */
+  daysTapped: boolean
   /** A meeting series that ends at season end (May 31) instead of on a date or after a count. */
   seasonEnd: boolean
   who: { travelTeam: boolean; audience: AudienceValue } | null
@@ -76,7 +79,7 @@ export type Answers = {
 
 export const initialAnswers = (): Answers => ({
   type: 'Team', name: null, startDate: null, startTime: null, endDate: null, endTime: null, where: null, destination: '', travel: '', overnight: false, rooming: false, roomDeadline: '',
-  repeat: defaultRepeat(''), seasonEnd: true, who: null, capacity: '', mentors: defaultMentorInvite(), fee: '0', parts: {}, maxShifts: '1', minShifts: '1', shifts: [], questions: [], requirements: [], jobs: [], required: null, calendar: null,
+  repeat: defaultRepeat(''), daysTapped: false, seasonEnd: true, who: null, capacity: '', mentors: defaultMentorInvite(), fee: '', parts: {}, maxShifts: '1', minShifts: '1', shifts: [], questions: [], requirements: [], jobs: [], required: null, calendar: null,
 })
 
 const MEETING_START = '18:00'
@@ -108,8 +111,8 @@ export function read(a: Answers, ctx: Context) {
   const meeting = type === 'Team', mentor = ctx.role === 'mentor', coach = ctx.role === 'coach'
   const typeDefaults = eventTypeDefaults(type, coach)
   const name = a.name ?? (meeting ? copy.meetingName : '')
-  const startDate = a.startDate ?? (meeting ? firstMeetingDate(ctx.now) : '')
   const startTime = a.startTime ?? (meeting ? MEETING_START : '')
+  const startDate = a.startDate ?? (meeting ? firstMeetingDate(ctx.now, startTime || MEETING_START) : '')
   const endDate = a.endDate ?? (meeting ? startDate : '')
   const endTime = a.endTime ?? (meeting ? MEETING_END : '')
   const start = join(startDate, startTime), end = join(endDate, endTime)
@@ -118,8 +121,11 @@ export function read(a: Answers, ctx: Context) {
   const virtual = locationType === 'virtual', noTravel = onsite || virtual
   const repeats = a.repeat.repeats
   const usesSeasonEnd = repeats && meeting && a.seasonEnd
-  const seriesFirst = repeats ? seriesDates(startDate, { ...a.repeat, ends: 'afterCount', count: 1 })[0] : undefined
-  const repeat: RepeatValue = usesSeasonEnd ? { ...a.repeat, ends: 'onDate', endDate: seasonEndDate(seriesFirst ?? startDate) } : a.repeat
+  const daysPreset = repeats && !a.daysTapped && !a.repeat.weekdays.length
+  const startDay = weekdayOf(startDate)
+  const chosen: RepeatValue = daysPreset && startDay !== null ? { ...a.repeat, weekdays: [startDay] } : a.repeat
+  const seriesFirst = repeats ? seriesDates(startDate, { ...chosen, ends: 'afterCount', count: 1 })[0] : undefined
+  const repeat: RepeatValue = usesSeasonEnd ? { ...chosen, ends: 'onDate', endDate: seasonEndDate(seriesFirst ?? startDate) } : chosen
   const dates = repeats ? seriesDates(startDate, repeat) : startDate ? [startDate] : []
   const travelTeam = a.who ? a.who.travelTeam && coach : typeDefaults.travelTeam
   const audience = a.who?.audience ?? defaultAudience()
@@ -131,29 +137,21 @@ export function read(a: Answers, ctx: Context) {
     permission: !virtual && (a.parts.permission ?? typeDefaults.permission),
     first: type === 'Competition' || (a.parts.first ?? typeDefaults.first),
     travel: !noTravel && (a.parts.travel ?? true),
-    fee: a.parts.fee ?? type === 'Competition',
-    // A repeating event can't take time slots, so the fundraiser's starting tick does not apply to one.
-    slots: a.parts.slots ?? (type === 'Fundraiser' && !repeats),
+    // A fee already typed stays when the type changes.
+    fee: a.parts.fee ?? (type === 'Competition' || a.fee.trim() !== ''),
+    // A repeating event can't take time slots, so the fundraiser's starting tick does not apply to one. Slots already
+    // added stay ticked, so Check and create says why they can't be kept instead of dropping them.
+    slots: a.parts.slots ?? (a.shifts.length > 0 || type === 'Fundraiser' && !repeats),
     questions: a.parts.questions ?? false,
     requirements: a.parts.requirements ?? false,
     help: a.parts.help ?? false,
     media: a.parts.media ?? false,
-    outreach: a.parts.outreach ?? false,
+    outreach: a.parts.outreach ?? type === 'Outreach',
   }
   if (mentor) for (const key of Object.keys(parts) as Part[]) parts[key] = false
   const helpAvailable = !mentor && !repeats && (travelTeam || audience.kind !== 'mentors')
   // The backend refuses Required for Outreach, by the box or by the name (convex/lib/requiredChoice.ts).
   const outreach = parts.outreach || type === 'Outreach' || /outreach/i.test(name)
-
-  const attendance: 'ask' | 'coachOnly' | 'outreach' | 'someOnly' | 'otherType' | 'checking' | 'none' =
-    mentor || ctx.backend === 'old' ? 'none'
-      : ctx.backend === 'checking' ? (coach ? 'checking' : 'none')
-        : !meeting ? (coach ? 'otherType' : 'none')
-          : !wholeTeam ? 'someOnly'
-            : outreach ? 'outreach'
-              : coach ? 'ask' : 'coachOnly'
-  const regularDay = dates.length > 0 && dates.every(date => requiredMeetingDay(parseChicagoInput(join(date, startTime)), ctx.year) !== null)
-  const required = attendance === 'ask' && (a.required ?? regularDay)
 
   // With the Attendance question on the form (or a meeting that can never count), Team Calendar no longer decides what
   // counts, so a one-time meeting starts on it whatever the weekday.
@@ -163,9 +161,29 @@ export function read(a: Answers, ctx: Context) {
   /** The regular meeting day that keeps this meeting off Team Calendar (today's rule), for the hint under the choice. */
   const calendarOff = meeting && !repeats && !calendarAlwaysOn && calendar === 'none' ? requiredMeetingDay(parseChicagoInput(start), ctx.year) : null
 
+  const onDay = dates.map(date => requiredMeetingDay(parseChicagoInput(join(date, startTime)), ctx.year) !== null)
+  const regularDay = onDay.length > 0 && onDay.every(Boolean)
+  const someRegular = onDay.some(Boolean)
+  // With no Coach's choice, a meeting for everyone on Team Calendar counts on the regular day, whatever its type
+  // (upcomingRequired in convex/lib/requiredChoice.ts). A Mentor's repeating meeting is never added to Team Calendar.
+  const backendOutreach = parts.outreach || (type !== 'Fundraiser' && /outreach/i.test(name))
+  const onCalendar = calendar !== 'none' && !(mentor && repeats)
+  const counts: 'all' | 'some' | null = !coach && wholeTeam && !backendOutreach && onCalendar && someRegular ? (regularDay ? 'all' : 'some') : null
+
+  const attendance: 'ask' | 'counts' | 'coachOnly' | 'outreach' | 'someOnly' | 'otherType' | 'checking' | 'failed' | 'none' =
+    mentor ? (counts ? 'counts' : 'none')
+      : ctx.backend === 'old' ? 'none'
+        : ctx.backend === 'failed' ? 'failed'
+          : ctx.backend === 'checking' ? (coach ? 'checking' : 'none')
+            : !meeting ? (coach ? 'otherType' : counts ? 'counts' : 'none')
+              : !wholeTeam ? 'someOnly'
+                : outreach ? 'outreach'
+                  : coach ? 'ask' : counts ? 'counts' : 'coachOnly'
+  const required = attendance === 'ask' && (a.required ?? regularDay)
+
   return {
     a, ctx, type, meeting, mentor, coach, name, startDate, startTime, endDate, endTime, start, end, where, onsite, virtual, noTravel, locationType,
-    repeats, repeat, dates, travelTeam, audience, who, wholeTeam, mode, parts, helpAvailable, attendance, required, calendar, calendarDefault, calendarOff,
+    repeats, repeat, daysPreset, dates, travelTeam, audience, who, wholeTeam, mode, parts, helpAvailable, attendance, counts, regularDay, someRegular, required, calendar, calendarDefault, calendarOff,
     linked: isLinkedCalendar(calendar),
   }
 }
@@ -210,8 +228,11 @@ const extrasDraft = (view: View) => ({
   event: { startsAt: parseChicagoInput(view.start), endsAt: parseChicagoInput(view.end) },
 })
 
-/** Everything that stops this event being created, each with the screen and field that fixes it. */
-export function problems(view: View, mentors: MentorContext): Problem[] {
+/**
+ * Everything that stops this event being created, each with the screen and field that fixes it. `calendarMatches` is how
+ * many Team Calendar entries Google lists at this time.
+ */
+export function problems(view: View, mentors: MentorContext, calendarMatches = 0): Problem[] {
   const { a, meeting } = view
   const out: Problem[] = []
   const place: Screen = meeting ? 'where' : 'basics', calendarScreen: Screen = meeting ? 'calendar' : 'basics'
@@ -248,13 +269,15 @@ export function problems(view: View, mentors: MentorContext): Problem[] {
     const travel = eventDraftIssue(draft, 4)
     if (travel) out.push({ screen: 'travel', field: travel.field, message: travel.message })
   }
-  for (const issue of extrasIssues(extrasDraft(view))) out.push({ screen: issue.step === 6 ? 'slots' : issue.step === 7 ? 'questions' : 'requirements', field: issue.field, message: issue.message })
+  for (const issue of extrasIssues(extrasDraft(view))) out.push({ screen: issue.screen, field: issue.field, message: issue.message })
   if (view.parts.help && view.helpAvailable) {
     for (const [i, job] of a.jobs.entries()) {
       const found = jobIssue(job, Date.now())
       if (found) { out.push({ screen: 'help', field: 'new-event-help', message: a.jobs.length > 1 ? `Job ${i + 1}: ${found}` : found }); break }
     }
   }
+  // Nothing is chosen for them when Google already lists the time: connecting or adding a second entry is theirs to say.
+  if (calendarMatches > 0 && !view.mentor && !view.repeats && a.calendar === null) out.push({ screen: calendarScreen, field: 'event-calendar', message: copy.calendar.unavailable })
   if (view.repeats) {
     const extras = extrasDraft(view)
     const hasExtras = view.parts.slots || extras.questions.length > 0 || extras.requirements.length > 0
@@ -272,12 +295,8 @@ export function serverProblem(message: string, view: View): { screen: Screen; fi
   if (!found) return null
   if (found.field === 'event-calendar') return { screen: view.meeting ? 'calendar' : 'basics', field: found.field }
   if (found.field === 'event-onsite') return { screen: view.meeting ? 'where' : 'basics', field: found.field }
-  if (found.step === 0) return { screen: 'basics', field: found.field }
-  if (found.step === 1) return view.mentor || found.field === 'event-who' || found.field === 'event-capacity' ? { screen: 'who', field: found.field } : null
-  if (found.step === 2) return view.parts.fee ? { screen: 'fee', field: found.field } : null
-  if (found.step === 7) return view.parts.questions ? { screen: 'questions', field: found.field } : null
-  if (found.step === 8) return view.parts.requirements ? { screen: 'requirements', field: found.field } : null
-  return null
+  if (found.screen === 'basics' || found.screen === 'who') return found
+  return view.parts[found.screen] ? found : null
 }
 
 /** The Attendance answer to send, or undefined to leave it out: only a Coach's is saved. */
@@ -383,6 +402,33 @@ export const shortWarning = (view: View) => view.required && isShortMeeting(pars
 
 export const typeLabel = (type: EventType) => type === 'Team' ? copy.teamType : eventTypeLabel(type)
 
+/** Why Attendance starts on its answer, or null once the Coach has chosen the other one. */
+export function startHint(view: View): string | null {
+  if (view.attendance !== 'ask' || (view.a.required !== null && view.a.required !== view.regularDay)) return null
+  const words = copy.attendance
+  return view.regularDay ? words.startsRequired : view.someRegular ? words.startsSome : words.startsNot
+}
+
+/** A series' meetings are added this far ahead (WINDOW_DAYS in convex/lib/seriesGenerate.ts); a daily job adds the rest. */
+export const ADDED_AHEAD_DAYS = 56
+
+export function laterText(view: View): string | null {
+  if (!view.repeats) return null
+  const edge = addDays(chicagoInputTime(view.ctx.now).slice(0, 10), ADDED_AHEAD_DAYS)
+  const first = view.dates[0], last = view.dates.at(-1)
+  if (!first || !last || last < edge) return null
+  return first < edge ? copy.later.weeks : view.meeting ? copy.later.meeting : copy.later.event
+}
+
+/** Who is told as soon as it is created (convex/lib/notificationTriggers.ts), or null when no student is. */
+export function notifyText(view: View): string | null {
+  const students = view.travelTeam || view.audience.kind !== 'mentors'
+  // Nothing is sent for a one-time event that has already ended.
+  const ended = !view.repeats && !!view.end && view.end <= chicagoInputTime(view.ctx.now)
+  if (!students || ended) return null
+  return view.mode === 'assigned' ? copy.notified.automatic : copy.notified.choose
+}
+
 const whoText = (view: View) => {
   const kinds = audienceCopy.audience.kinds, audience = view.audience
   if (view.travelTeam) return 'Travel Team'
@@ -392,7 +438,8 @@ const whoText = (view: View) => {
 }
 
 const money = (value: string) => {
-  const cents = Math.round(Number(value || 0) * 100)
+  if (!value.trim()) return copy.rows.notEntered
+  const cents = Math.round(Number(value) * 100)
   return !cents ? copy.rows.free : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100)
 }
 
@@ -409,14 +456,19 @@ export type RowContext = {
 export function checkRows(view: View, extra: RowContext): { about: Row[]; more: Row[] } {
   const { a, parts, meeting, mentor } = view
   const words = copy.rows
+  // A Mentor's meeting is always open, and a Travel Lead can require signup only of specific students.
+  const canChangeSignup = view.coach || (!mentor && view.audience.kind === 'students')
   const about: Row[] = [
     { key: 'event', label: typeLabel(view.type), value: `${view.name.trim() || words.notEntered} · ${whenText(view)}`, screen: 'basics' },
-    { key: 'who', label: audienceCopy.audience.legend, value: whoText(view), screen: 'who' },
-    ...(view.travelTeam || view.audience.kind !== 'mentors' ? [{ key: 'signup', label: copy.signup.legend, value: view.mode === 'assigned' ? copy.signup.automatic.label : copy.signup.choose.label, screen: 'who' as const }] : []),
+    { key: 'who', label: meeting ? copy.whoMeeting : audienceCopy.audience.legend, value: whoText(view), screen: 'who' },
+    ...(view.travelTeam || view.audience.kind !== 'mentors' ? [{ key: 'signup', label: copy.signup.legend, value: view.mode === 'assigned' ? copy.signup.automatic.label : copy.signup.choose.label, ...(canChangeSignup ? { screen: 'who' as const } : {}) }] : []),
     ...(!mentor && capacityApplies(view.who) && a.capacity.trim() ? [{ key: 'capacity', label: words.capacity, value: a.capacity.trim(), screen: 'who' as const }] : []),
     ...(extra.mentorText ? [{ key: 'mentors', label: words.mentors, value: extra.mentorText, screen: 'who' as const }] : []),
   ]
-  const calendarValue = view.linked ? copy.calendar.linked(extra.linkedTitle ?? '') : view.calendar === 'create' ? copy.calendar.added : view.repeats ? copy.calendar.repeating : copy.calendar.notAdded
+  const calendarValue = view.linked ? copy.calendar.linked(extra.linkedTitle ?? '')
+    : mentor && view.repeats ? copy.calendar.mentorRepeating
+      : view.calendar === 'create' ? copy.calendar.added
+        : !view.repeats ? copy.calendar.notAdded : meeting ? copy.calendar.repeating : copy.calendar.repeatingEvent
   const firstText = parts.first ? ` · ${words.firstRequired}` : ''
   const showForms = parts.permission || parts.first || (!view.virtual && eventTypeDefaults(view.type, view.coach).permission)
   const details = reviewDetails(extrasDraft(view))
