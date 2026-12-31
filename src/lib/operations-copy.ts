@@ -409,6 +409,10 @@ export const operationsText = {
     /** Required events sign students up automatically, so the count is who was assigned, not who chose to sign up. */
     assigned: (count: number) => `${count} assigned`,
     signupCloses: (date: string | null) => `Signup closes: ${date ?? 'not set'}`,
+    // A meeting started on VenomTime: it asks for no sign-up until the Coach removes the closing time.
+    startedOnTablet: 'Started on VenomTime.',
+    signupNotOpen: 'Signup is not open',
+    openSignupHint: 'To open it, clear “Signup closes” in Event settings and save.',
     approved: (name: string) => `${name} approved.`,
     declined: (name: string) => `${name} declined.`,
     promoted: (name: string) => `${name} promoted and confirmed.`,

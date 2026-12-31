@@ -1,6 +1,6 @@
 # Language: Coach and Travel Lead screens
 
-Area file of [LANGUAGE.md](LANGUAGE.md) (global rules, Roles and Terms live there). Edit students on an event, Bulk adult invitations, Venom Media access, Coach Home and the event page's Attendance line.
+Area file of [LANGUAGE.md](LANGUAGE.md) (global rules, Roles and Terms live there). Edit students on an event, Bulk adult invitations, Venom Media access, Coach Home, the event page's Attendance line and meetings started on VenomTime.
 
 ## Edit students on an event (November 30)
 
@@ -189,3 +189,14 @@ Coach and Travel Lead event page, a row in Event details. Only a Coach gets Chan
 | A change to a series | Changing the series to Required (or Not required): {done} of {n} meetings done.; The change of the series to Required (or Not required) stopped: {done} of {n} meetings done. (Coach: Try again, and a reason from the server follows the sentence; Travel Lead: A Coach can try again.); Saved for the series. {n} meetings changed to Required. (or No meeting needed to change.) {n} meetings were left as they were. | job, batch, failed |
 | Adding meetings to a series marked Required (Travel Lead, Mentor) | A Coach marked these meetings Required, so only a Coach can add more of them. Ask a Coach to make this change. (when saving new days or a later end, and under a later end date) | permission, countsRequired |
 | Season change while a change isn't finished | Meetings are still being changed to Required or Not required. Wait until that finishes, then confirm the season change again. / A change to which meetings are Required stopped partway. Open “{name}” in Events. Under Attendance, choose Try again, or choose Change and make a new choice for those meetings. Then confirm the season change again. | job, stalled |
+
+## Meetings started on VenomTime (December 31)
+
+A meeting started on VenomTime is also a plain Team event. Until someone adds them, screens leave out what it doesn't have: the place, the ride, the sign-up button and Required or Optional signup, and "0 signed up". No screen says "sign-ups closed" for it. A place, sign-up or requirement added later shows as usual. Strings live in `src/lib/operations-copy.ts` and `src/features/operations/event-page.ts`; the rules are in `src/lib/tablet-meeting.ts`.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Coach and Travel Lead event page, under the title | Started on VenomTime. | imported, tablet event, unscheduled |
+| Signups and capacity, while sign-up is not open | Signup is not open | Signup closed, expired, missed |
+| Under it, Coach only | To open it, clear “Signup closes” in Event settings and save. | |
+| Team Calendar section, instead of the choice to add it | This meeting was started on VenomTime, so it isn't added to Team Calendar. | can't connect, blocked, sync |

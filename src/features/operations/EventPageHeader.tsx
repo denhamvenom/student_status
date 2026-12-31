@@ -1,5 +1,7 @@
 import type { EventCreator } from '../../../convex/lib/eventCreator'
 import { eventCreatorCopy } from '../mentor-invites/copy'
+import { operationsText } from '@/lib/operations-copy'
+import { startedOnTablet } from '@/lib/tablet-meeting'
 import { seriesProgressNote, type SeriesProgress } from '../event-setup/event-audience-wiring'
 import { EventEditActions } from './EventEditActions'
 import { HelpToggle } from './HelpToggle'
@@ -28,6 +30,7 @@ export function EventPageHeader({ event, series, staff, isCoach, creator }: { ev
   return <>
     <EventBadges event={event} />
     {staff && creator && <p className="muted">{eventCreatorCopy.createdBy(creator.name, creator.roleLabel)}</p>}
+    {staff && startedOnTablet(event) && <p className="muted">{operationsText.event.startedOnTablet}</p>}
     {(note || repeats) && <p className="muted">{repeats ?? 'Repeating meeting'}{note && <HelpToggle label="About this repeating meeting">{note}</HelpToggle>}</p>}
     {staff && <EventEditActions event={event} isCoach={isCoach} seriesEnd={seriesEnd} />}
   </>

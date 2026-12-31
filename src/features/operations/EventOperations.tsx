@@ -1,5 +1,6 @@
 import { userFacingError } from '@/lib/error-message'
 import { operationsCopy, operationsText, requirementWizardCopy } from '../../lib/operations-copy'
+import { noSignups } from '../../lib/tablet-meeting'
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation } from "react-router";
 import { useMutation, useQuery } from "convex/react";
@@ -85,13 +86,15 @@ export function EventOperations({ eventId, coach=false }: { eventId: Id<"events"
   // Mirrors putBackOnEvent: a Travel Lead can put students back only on events a Coach did not assign.
   const canPutBack = canEdit || !required;
   // Required events list who was assigned automatically; optional ones count who chose to sign up.
-  const countLine = required ? operationsText.event.assigned(data.reserved) : operationsText.event.signedUp(data.reserved, event.capacity, data.available);
+  // A meeting started on VenomTime that asks for no sign-up says so once, not "0 signed up" and a past closing time.
+  const signupNotOpen = noSignups(event) && data.reserved === 0;
+  const countLine = required ? operationsText.event.assigned(data.reserved) : signupNotOpen ? operationsText.event.signupNotOpen : operationsText.event.signedUp(data.reserved, event.capacity, data.available);
   // A Travel Lead can only mark an optional event as Outreach (required group events stay with the Coach), so the
   // section is hidden when nothing in it applies to the viewer.
   const savedOutreach = (event as { isOutreach?: boolean }).isOutreach ?? false;
   const outreachValue = outreach ?? savedOutreach;
   const showSettings = canEdit || !required || savedOutreach;
-  const settingsSummary = !required ? operationsText.event.signupCloses(event.signupClosesAt ? when(event.signupClosesAt) : null) : outreachValue ? operationsCopy.event.outreachEvent : "";
+  const settingsSummary = !required && !signupNotOpen ? operationsText.event.signupCloses(event.signupClosesAt ? when(event.signupClosesAt) : null) : outreachValue ? operationsCopy.event.outreachEvent : "";
   const submitSettings = (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) { if (outreach !== null) void act(() => settings({ eventId, isOutreach: outreach }), operationsCopy.event.eventSettingsSaved); return; }
@@ -104,7 +107,8 @@ export function EventOperations({ eventId, coach=false }: { eventId: Id<"events"
   const kindTag = (r: Requirement) => r.kind === "info" ? ` · ${requirementWizardCopy.kinds.info}` : ` · ${requirementWizardCopy.kinds.checkoff}${r.dueAt ? operationsText.event.due(when(r.dueAt)) : ""}`;
   return <section aria-label={operationsCopy.event.eventOperations} className={styles.root}>
     <details ref={participantsSection} id="event-participants" className={styles.disclosure}><summary><strong>{operationsCopy.event.signupsAndCapacity}</strong><span>{countLine}</span></summary><div className={styles.disclosureBody}><Card><CardHeader><CardTitle>{operationsCopy.event.signupsAndCapacity}</CardTitle></CardHeader><CardContent className="space-y-4">
-      <p className={styles.statusLine}><span>{countLine}</span>{event.signupMode !== "assigned" && <span className="muted">· {operationsText.event.signupCloses(event.signupClosesAt ? when(event.signupClosesAt) : null)}</span>}<HelpToggle label={operationsCopy.event.signupRulesLabel}>{operationsCopy.event.signupRules}</HelpToggle></p>
+      <p className={styles.statusLine}><span>{countLine}</span>{event.signupMode !== "assigned" && !signupNotOpen && <span className="muted">· {operationsText.event.signupCloses(event.signupClosesAt ? when(event.signupClosesAt) : null)}</span>}<HelpToggle label={operationsCopy.event.signupRulesLabel}>{operationsCopy.event.signupRules}</HelpToggle></p>
+      {signupNotOpen && canEdit && <p className="muted">{operationsText.event.openSignupHint}</p>}
       {pending.length > 0 && <div><h3 className="font-semibold">{operationsCopy.event.awaitingApproval}</h3><div className={styles.sectionRows}>{pending.map(p => <div className={styles.sectionRow} key={p.participantId}><span className="min-w-40">{p.name}</span><Button disabled={busy} onClick={() => void act(() => review({ eventId, studentId: p.studentId, decision: "approve" }), operationsText.event.approved(p.name))}>{operationsCopy.event.approve}</Button><Button variant="outline" disabled={busy || !reason.trim()} onClick={() => void act(() => review({ eventId, studentId: p.studentId, decision: "decline", reason: reason.trim() }), operationsText.event.declined(p.name))}>{operationsCopy.event.decline}</Button></div>)}</div></div>}
       {waitlist.length > 0 && <div><h3 className="font-semibold">{operationsCopy.event.waitlist}</h3><ol className={styles.sectionRows}>{waitlist.map((p, i) => <li className={styles.sectionRow} key={p.participantId}><span className="min-w-40">{i + 1}. {p.name} · {when(p.signedUpAt)}</span><Button disabled={busy || i !== 0 || data.available === 0} onClick={() => void act(() => review({ eventId, studentId: p.studentId, decision: "promote" }), operationsText.event.promoted(p.name))}>{operationsCopy.event.promote}</Button><Button variant="outline" disabled={busy || !reason.trim()} onClick={() => void act(() => review({ eventId, studentId: p.studentId, decision: "decline", reason: reason.trim() }), operationsText.event.removedFromWaitlist(p.name))}>{operationsCopy.event.decline}</Button></li>)}</ol></div>}
       {(pending.length > 0 || waitlist.length > 0) && <label className="block">{operationsCopy.event.reasonForDeclining} <Input value={reason} onChange={e => setReason(e.target.value)} maxLength={500} /></label>}

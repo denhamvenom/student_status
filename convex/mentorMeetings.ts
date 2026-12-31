@@ -61,6 +61,8 @@ export const mentorMeetingSummary = v.object({
   /** The Mentor's sign-up for this meeting's series ("Every meeting" / "Next N meetings" / "Just this one"), or null. */
   seriesSignup: seriesSignupValidator,
   isCreator: v.boolean(), canSignUp: v.boolean(), canWithdraw: v.boolean(), canManage: v.boolean(),
+  /** "tablet": started on VenomTime, so its place may be empty. asksForSignups is sent only as false: it asks for no sign-ups. */
+  importedFrom: v.optional(v.literal("tablet")), asksForSignups: v.optional(v.literal(false)),
 });
 export type MentorMeetingSummary = typeof mentorMeetingSummary.type;
 
@@ -82,6 +84,7 @@ export function meetingSummary(event: Doc<"events">, user: AppUser, invite: Doc<
     seriesSignup: seriesSignupView(signup, event), isCreator,
     canSignUp: current && invite?.status !== "accepted" && (invite !== null || (!isCreator && asksForSignups(event) && selfSignupEligible(user, event, now))),
     canWithdraw: current && invite?.status === "accepted", canManage,
+    ...(event.importedFrom !== undefined ? { importedFrom: event.importedFrom } : {}), ...(asksForSignups(event) ? {} : { asksForSignups: false as const }),
   };
 }
 

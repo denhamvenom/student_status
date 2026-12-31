@@ -156,6 +156,47 @@ describe("it asks nobody for anything", () => {
     expect((await f.ann.query(api.studentHome.summary, { asOfDay: "2026-11-10" })).openSignups).toMatchObject([{ name: TITLE }]);
   });
 
+  it("every screen is told it asks for no sign-ups, until a Coach opens them, and other events say nothing new", async () => {
+    const f = await fixture();
+    await start(f);
+    // Coach Home lists only events still to start, so the meeting's event is moved to the next day.
+    await update(f, { startsAt: NOW + DAY, endsAt: END + DAY });
+    const tablet = (await theEvent(f))._id;
+    // The same event without the tablet mark is an ordinary Team meeting.
+    const plain = await f.t.run(async ctx => {
+      const { _id, _creationTime, importedFrom: _from, ...event } = (await ctx.db.get(tablet))!;
+      return await ctx.db.insert("events", event);
+    });
+    const shown = async (eventId: Id<"events">) => {
+      const listed = async (who: Fixture["ann"]) => (await who.query(api.app.listEvents, {})).find(row => row.event._id === eventId)!.event;
+      const opened = async (who: Fixture["ann"]) => (await who.query(api.app.eventDetail, { eventId, studentId: f.ids.annId })).event;
+      const agenda = (home: { agenda?: { event: { _id: Id<"events"> } }[] }) => home.agenda!.find(row => row.event._id === eventId)!.event;
+      return {
+        family: [
+          await listed(f.ann), await listed(f.parent), await opened(f.ann), await opened(f.parent), agenda(await f.ann.query(api.studentHome.summary, { asOfDay: "2026-11-10" })),
+          agenda(await f.parent.query(api.studentHome.parentSummary, { studentId: f.ids.annId, asOfDay: "2026-11-10", asOf: NOW })),
+        ] as object[],
+        staff: [
+          (await f.coach.query(api.coachHome.summary, { asOf: NOW })).comingUp.find(row => row.eventId === eventId)!, (await f.mentor.query(api.mentorMeetings.view, { eventId, asOf: NOW })).meeting,
+        ] as object[],
+      };
+    };
+    const check = (rows: object[], tabletMark: boolean, closed: boolean) => {
+      for (const row of rows) {
+        expect("importedFrom" in row ? row.importedFrom : undefined).toBe(tabletMark ? "tablet" : undefined);
+        expect("asksForSignups" in row ? row.asksForSignups : "absent").toBe(closed ? false : "absent");
+      }
+    };
+    const closed = await shown(tablet), ordinary = await shown(plain);
+    check([...closed.family, ...closed.staff], true, true);
+    check([...ordinary.family, ...ordinary.staff], false, false);
+    // Families get no other new field.
+    closed.family.forEach((row, i) => expect(Object.keys(row).filter(name => !(name in ordinary.family[i])).sort()).toEqual(["asksForSignups", "importedFrom"]));
+    await f.coach.mutation(api.eventOperations.updateSettings, { eventId: tablet, signupClosesAt: null });
+    const open = await shown(tablet);
+    check([...open.family, ...open.staff], true, false);
+  });
+
   it("can't be added to Team Calendar or connected to an entry there", async () => {
     const f = await fixture();
     await start(f);

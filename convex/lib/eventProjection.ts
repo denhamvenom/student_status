@@ -1,6 +1,7 @@
 import { v, type Infer } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import schema from "../schema";
+import { asksForSignups } from "./eventAudienceRules";
 import { eventCreatorValidator } from "./eventCreator";
 
 /**
@@ -37,8 +38,10 @@ export const familyEventValidator = v.object({
   enrollmentState: v.union(v.literal("running"), v.literal("failed"), v.literal("complete"), v.literal("cancelled")),
   seriesId: v.optional(v.id("eventSeries")),
   seriesDetached: v.optional(v.boolean()),
-  /** "tablet": started on VenomTime, so it asks for no sign-up. */
+  /** "tablet": started on VenomTime, so its place may be empty. */
   importedFrom: eventFields.importedFrom,
+  /** Sent only as false: a tablet meeting that asks for no sign-ups (eventAudienceRules.asksForSignups). */
+  asksForSignups: v.optional(v.literal(false)),
 });
 
 export type FamilyEvent = Infer<typeof familyEventValidator>;
@@ -58,6 +61,7 @@ export function familyEvent(event: Doc<"events">): FamilyEvent {
     ...(event.seriesId !== undefined ? { seriesId: event.seriesId } : {}),
     ...(event.seriesDetached !== undefined ? { seriesDetached: event.seriesDetached } : {}),
     ...(event.importedFrom !== undefined ? { importedFrom: event.importedFrom } : {}),
+    ...(asksForSignups(event) ? {} : { asksForSignups: false as const }),
   };
 }
 

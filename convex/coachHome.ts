@@ -6,6 +6,7 @@ import { configured as timeclockCalendarConfigured, writeEnabled as teamCalendar
 import { firstState } from "./firstRegistration";
 import { activeSeason, requireRole, viewer } from "./lib/access";
 import { CALENDAR_STALE_MS, calendarSyncStale } from "./lib/calendarSchedule";
+import { asksForSignups } from "./lib/eventAudienceRules";
 import { enrollmentPending } from "./lib/eventEnrollmentState";
 import { plausibleAsOf } from "./lib/mentorMeetings";
 import { nextChicagoMidnightAfter } from "./lib/nextChange";
@@ -125,6 +126,10 @@ const comingUpEvent = v.object({
   name: v.string(),
   type: eventType,
   startsAt: v.number(),
+  /** "tablet": started on VenomTime, so its place may be empty. */
+  importedFrom: v.optional(v.literal("tablet")),
+  /** Sent only as false: a tablet meeting that asks for no sign-ups (eventAudienceRules.asksForSignups). */
+  asksForSignups: v.optional(v.literal(false)),
   /** `lib/transportation.eventLocation` ("On site" when onsite, else `destination`), trimmed; null when empty. */
   location: v.union(v.string(), v.null()),
   /** True when the event belongs to a repeating series (`seriesId`) or mirrors a recurring calendar event (`calendarRecurring`). */
@@ -609,6 +614,8 @@ export const summary = query({
         transport: detailed.has(event._id) ? await facts.transport(event) : null,
         rooms: detailed.has(event._id) ? await facts.rooms(event) : null,
         volunteerSpots: volunteerCounts.get(event._id) ?? null,
+        ...(event.importedFrom !== undefined ? { importedFrom: event.importedFrom } : {}),
+        ...(asksForSignups(event) ? {} : { asksForSignups: false as const }),
       });
     }
 

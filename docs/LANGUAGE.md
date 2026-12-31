@@ -14,7 +14,7 @@ This file holds the global rules, Roles, Terms and the wordmark. Screen-by-scree
 | Assistant keys (November 13) | [LANGUAGE_ASSISTANT_KEYS.md](LANGUAGE_ASSISTANT_KEYS.md) |
 | Student Home (October 27); Attendance page (October 27) | [LANGUAGE_STUDENT_SCREENS.md](LANGUAGE_STUDENT_SCREENS.md) |
 | Team spreadsheets card, Connecting Google Drive, Drive states, file names and contents (were listed under "Attendance page"); Team spreadsheets — sheet names and headers | [LANGUAGE_SPREADSHEETS.md](LANGUAGE_SPREADSHEETS.md) |
-| Edit students on an event (November 30); Bulk adult invitations (November 30); Venom Media access (December 15); Coach Home (December 24); Meeting still running notices (December 28) | [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md) |
+| Edit students on an event (November 30); Bulk adult invitations (November 30); Venom Media access (December 15); Coach Home (December 24); Meeting still running notices (December 28); Meetings started on VenomTime (December 31) | [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md) |
 | Volunteering (December 16): intro, Spot and slot, Words used everywhere (Parent side), Notices, Parent Home: Help needed and Your volunteer spots, Parent sign-up steps | [LANGUAGE_VOLUNTEERING.md](LANGUAGE_VOLUNTEERING.md) |
 | Volunteering (December 16), staff side: Words used everywhere (staff), Volunteer lists page and wizard, list detail, the Volunteers section of an event, the New event step, Refusals from the server; Open spots, Home card and Events list counts (December 17) | [LANGUAGE_VOLUNTEER_STAFF.md](LANGUAGE_VOLUNTEER_STAFF.md) |
 | Error standard (see Writing rules, the two lines on errors) and the mechanism behind it | [ACTIONABLE_ERRORS.md](ACTIONABLE_ERRORS.md) |
@@ -147,3 +147,5 @@ Asked when starting an unscheduled meeting, before its name and length. Strings 
 | Step 2 note, certain subteams | Starts as Not required. It counts toward subteam attendance. | override, goal |
 | Server not updated yet | No event was created. VenomTime is still finishing an update and can't start a meeting for certain subteams yet. Wait a few minutes and try again. If it keeps happening, contact the Coach. | backend, deploy, version |
 | Group not on the list | One of those subteams isn't on the list, so no event was created. Reload VenomTime and choose again. | error codes |
+| Step 2, under Event name, before anything is typed (only when the server shows these meetings in Venom Status) | Students and parents will see this title in Venom Status. / Students in {chosen groups} and their parents will see this title in Venom Status. | published, public, visible, sync |
+| Step 2, under Event name, a title with a web address | Venom Status won't show this meeting because the title has a web address. Take the address out to show it. | link, URL, blocked, not allowed |
