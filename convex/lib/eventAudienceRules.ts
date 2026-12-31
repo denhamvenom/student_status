@@ -65,12 +65,16 @@ export function studentInAudience(event: AudienceEventFields, student: AudienceS
   }
 }
 
+/** The clock that sets the first deadline and the one that stamps the event can differ a little. */
+const MADE_WITHIN_MS = 60_000;
+
 /**
  * Whether Home may list the event among the ones to sign up for. A meeting started on VenomTime is shown but never asks for
- * sign-ups: it is saved with sign-up already closed, until a Coach removes that deadline.
+ * sign-ups: it is saved with sign-up already closed, until a Coach removes that deadline or sets a new one. A deadline no later than
+ * the moment the event was made is still the first one, also when the settings form saved it again by the minute.
  */
-export function asksForSignups(event: { importedFrom?: "tablet"; signupClosesAt?: number }): boolean {
-  return event.importedFrom !== "tablet" || event.signupClosesAt === undefined;
+export function asksForSignups(event: { importedFrom?: "tablet"; signupClosesAt?: number; _creationTime?: number }): boolean {
+  return event.importedFrom !== "tablet" || event.signupClosesAt === undefined || event._creationTime !== undefined && event.signupClosesAt > event._creationTime + MADE_WITHIN_MS;
 }
 
 export type AudienceInput = {

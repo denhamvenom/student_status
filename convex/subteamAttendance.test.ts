@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import rateLimiter from "@convex-dev/rate-limiter/test";
 import { createTest } from "../testUtils";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -17,6 +18,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 type Member = { subteam?: string; secondarySubteam?: "CAD"; leadership?: boolean; active?: boolean };
 async function fixture() {
   const t = createTest(schema, modules);
+  rateLimiter.register(t);
   const ids = await t.run(async ctx => {
     const account = async (name: string, role: "coach" | "mentor" | "student" | "parent", travelLead = false) => {
       const auth = await ctx.db.insert("users", { email: `${name}@example.invalid`, name });
@@ -179,11 +181,11 @@ describe("counts", () => {
     expect(await lines(f, annId)).toMatchObject({ Build: "1/1 100" });
   });
 
-  it("uses today's rule for attended and held: an hour inside the meeting; not open, under review or canceled", async () => {
+  it("counts a meeting only once it closed, and not while it is under review or canceled", async () => {
     const f = await fixture(), { annId } = f.ids;
     const id = await start(f, ["Build"]);
     await clockIn(f, id, [annId]);
-    vi.setSystemTime(Date.now() + HOUR_MS / 2);
+    vi.setSystemTime(Date.now() + HOUR_MS / 2 - 1);
     expect(await f.mentor.mutation(api.timeclock.clockOutAll, { sessionId: id, expectedRevision: 1, key: key() })).toMatchObject({ ok: true });
     expect(await lines(f, annId)).toMatchObject({ Build: "0/0 null" });
     await finish(f, id);
@@ -219,6 +221,115 @@ describe("counts", () => {
   });
 });
 
+// Owner's rule, December 31, 2026: 30 minutes in a row. A meeting that ran under 45 minutes counts for nobody.
+describe("30 minutes in a row", () => {
+  const MIN = 60_000, SEC = 1000, PIN = "synthetic-pin-3190";
+  beforeEach(() => { vi.stubEnv("TIMECLOCK_OPERATOR_PIN", PIN); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+  type Visit = [inAt: number, outAt?: number];
+  /** Started on the tablet for Build, 60 minutes unless `minutes`. Ann's visits are in ms after the start; one without an end lasts until the meeting's. */
+  async function tablet(f: Fixture, visits: Visit[], { minutes = 60, subteams = ["Build"] as string[] | undefined, extendAt, endAt }: { minutes?: number; subteams?: string[]; extendAt?: number; endAt?: number } = {}) {
+    const { annId } = f.ids, at = Date.now();
+    const { sessionId: id } = await f.mentor.mutation(api.timeclock.createUnscheduled, { title: "Synthetic", durationMs: minutes * MIN, subteams, key: key() });
+    const steps: [number, () => Promise<unknown>][] = [];
+    for (const [inAt, outAt] of visits) {
+      steps.push([inAt, () => clockIn(f, id!, [annId])]);
+      if (outAt !== undefined) steps.push([outAt, async () => expect(await f.mentor.mutation(api.timeclock.clockOutAll, { sessionId: id!, expectedRevision: (await get(f, id!)).revision, key: key() })).toMatchObject({ ok: true })]);
+    }
+    if (extendAt !== undefined) steps.push([extendAt, async () => expect(await f.coach.mutation(api.timeclock.extend, { sessionId: id!, halfHours: 1, expectedRevision: 1, pin: PIN, key: key() })).toMatchObject({ ok: true })]);
+    if (endAt !== undefined) steps.push([endAt, async () => expect(await f.coach.mutation(api.timeclock.endEvent, { sessionId: id!, expectedRevision: (await get(f, id!)).revision, pin: PIN, key: key() })).toMatchObject({ ok: true })]);
+    for (const [after, run] of steps.sort((a, b) => a[0] - b[0])) { vi.setSystemTime(at + after); await run(); }
+    await finish(f, id!);
+    return { id: id!, at };
+  }
+  const build = async (f: Fixture) => (await lines(f, f.ids.annId)).Build;
+
+  it.each<[string, Visit[], Parameters<typeof tablet>[2], string]>([
+    ["clocked in 1 second after the start", [[SEC]], {}, "1/1 100"],
+    ["clocked in 29 minutes after the start", [[29 * MIN]], {}, "1/1 100"],
+    ["clocked in 31 minutes after the start", [[31 * MIN]], {}, "0/1 0"],
+    ["29:59 in a row", [[5 * MIN, 35 * MIN - SEC]], {}, "0/1 0"],
+    ["30:00 in a row", [[5 * MIN, 35 * MIN]], {}, "1/1 100"],
+    ["two visits of 20 minutes", [[0, 20 * MIN], [25 * MIN, 45 * MIN]], {}, "0/1 0"],
+    ["30 minutes only with the added time", [[45 * MIN]], { extendAt: 50 * MIN }, "1/1 100"],
+    ["a 2-hour meeting ended after 40 minutes", [[SEC]], { minutes: 120, endAt: 40 * MIN }, "0/0 null"],
+    ["a 2-hour meeting ended after 44:59", [[SEC]], { minutes: 120, endAt: 45 * MIN - SEC }, "0/0 null"],
+    ["a 2-hour meeting ended after exactly 45 minutes", [[SEC]], { minutes: 120, endAt: 45 * MIN }, "1/1 100"],
+    ["a 40-minute meeting", [[SEC]], { minutes: 40 }, "0/0 null"],
+    ["a 40-minute meeting with added time", [[SEC]], { minutes: 40, extendAt: 20 * MIN }, "1/1 100"],
+  ])("%s", async (_name, visits, options, expected) => {
+    const f = await fixture();
+    await tablet(f, visits, options);
+    expect(await build(f)).toBe(expected);
+    const short = expected === "0/0 null";
+    expect((await f.coach.query(api.subteamAttendance.meetings, PAGE)).page).toMatchObject([{ short }]);
+    // A short meeting is left out on purpose, so nothing says the numbers are still being worked out.
+    expect(await f.coach.query(api.subteamAttendance.overview, {})).toMatchObject({ state: "ready", groups: [{ group: "Build", held: short ? 0 : 1 }, {}, {}, {}, {}, {}, {}] });
+  });
+
+  it("a corrected clock time moves a student in and out; time before the start or after an early end never counts", async () => {
+    const f = await fixture(), { annId } = f.ids;
+    const { id, at } = await tablet(f, [], { minutes: 120, endAt: 50 * MIN });
+    let target: { targetCorrectionId?: Id<"timeclockCorrections"> } = {};
+    for (const [inAt, outAt, expected] of [[0, 30, "1/1 100"], [0, 29, "0/1 0"], [-20, 20, "0/1 0"], [25, 50, "0/1 0"], [20, 50, "1/1 100"]] as const) {
+      expect(await f.coach.mutation(api.timeclock.correctInterval, { sessionId: id, studentId: annId, kind: target.targetCorrectionId ? "replace" : "add", ...target, inAt: at + inAt * MIN, outAt: at + outAt * MIN, reason: "Synthetic", key: key() })).toMatchObject({ ok: true });
+      await settle(f);
+      expect([inAt, outAt, await build(f)]).toEqual([inAt, outAt, expected]);
+      target = { targetCorrectionId: (await f.t.run(ctx => ctx.db.query("timeclockCorrections").first()))!._id };
+    }
+  });
+
+  it("everyone is counted when a meeting takes several steps to work out", async () => {
+    const f = await fixture(), others: Id<"students">[] = [];
+    for (let i = 0; i < 11; i++) others.push(await f.student(`B${i}`, { subteam: "Build" }));
+    const id = await hold(f, ["Build"], [f.ids.annId, ...others]);
+    const members = async () => (await f.coach.query(api.subteamAttendance.overview, {})).groups[0].members.map(member => `${member.attended}/${member.held}`);
+    expect(await members()).toEqual(Array(12).fill("1/1"));
+    // Working it out again starts from nobody.
+    await f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId: id, subteams: ["Build", "CAD"] }); await settle(f);
+    const state = (await f.t.run(ctx => ctx.db.query("timeclockSessionReportStates").first()))!;
+    expect(new Set(state.qualifiedStudentIds).size).toBe(12); expect(state.qualifiedStudentIds).toHaveLength(12);
+  });
+
+  it("the whole team's numbers keep the hour inside the planned time, and a corrected meeting uses each rule in turn", async () => {
+    const f = await fixture(), { annId } = f.ids;
+    const { id } = await tablet(f, [[SEC]], { subteams: [] });
+    const summary = () => f.t.run(ctx => ctx.db.query("timeclockAttendanceSummaries").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", id).eq("studentId", annId)).unique());
+    const hour = { qualifies: false, longestScheduledMs: HOUR_MS - SEC, scheduledMs: HOUR_MS - SEC, extendedMs: 0, totalMs: HOUR_MS - SEC };
+    const breakdown = async () => { const { required, other } = await f.ann.query(api.dashboardReports.attendanceBreakdown, { studentId: annId }); return [required.attended, required.held, other.attended, other.held]; };
+    expect(await summary()).toMatchObject(hour);
+    await f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds: [id], required: true }); await settle(f);
+    expect([await build(f), ...await breakdown()]).toEqual(["0/0 null", 0, 1, 0, 0]);
+    await f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId: id, subteams: ["Build"] }); await settle(f);
+    expect([await build(f), ...await breakdown()]).toEqual(["1/1 100", 0, 0, 0, 1]);
+    expect(await summary()).toMatchObject(hour);
+    await f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId: id, subteams: [] }); await settle(f);
+    expect([await build(f), ...await breakdown()]).toEqual(["0/0 null", 0, 1, 0, 0]);
+  });
+
+  it("the clock corrections view gets the subteam rule for a subteam meeting only", async () => {
+    const f = await fixture(), { annId, benId } = f.ids;
+    const { id } = await tablet(f, [[SEC]]);
+    const rule = async (studentId: Id<"students">) => (await f.coach.query(api.timeclock.summary, { sessionId: id, studentId, asOf: Date.now() }))!;
+    expect(await rule(annId)).toMatchObject({ qualifies: false, subteamRule: { there: true, short: false } });
+    expect(await rule(benId)).toMatchObject({ subteamRule: { there: false, short: false } });
+    await f.t.run(ctx => ctx.db.patch(id, { closedAt: Date.now() - 30 * 24 * HOUR_MS }));
+    expect(await rule(annId)).toMatchObject({ subteamRule: { there: false, short: true } });
+    await f.t.run(ctx => ctx.db.patch(id, { subteams: undefined }));
+    expect((await rule(annId)).subteamRule).toBeUndefined();
+  });
+
+  it("the tablet knows when the open meeting is for subteams", async () => {
+    const f = await fixture();
+    for (const [subteams, expected, profileId] of [[undefined, undefined, "synthetic-profile-0001"], [["Build"], true, "synthetic-profile-0002"]] as const) {
+      const id = await start(f, subteams && [...subteams]);
+      const { revision } = await f.mentor.query(api.timeclock.consoleStatus, { profileId });
+      expect(await f.mentor.mutation(api.timeclock.selectConsole, { profileId, selectedSessionId: id, expectedRevision: revision })).toMatchObject({ ok: true });
+      expect((await f.mentor.query(api.timeclock.consoleStatus, { profileId })).session?.forSubteams).toBe(expected);
+    }
+  });
+});
+
 describe("correcting who a meeting was for", () => {
   it("counts follow both ways, with the groups at the time, an audit row and no change to clock times", async () => {
     const f = await fixture(), { annId } = f.ids;
@@ -236,7 +347,7 @@ describe("correcting who a meeting was for", () => {
     expect(await clocks()).toEqual(before);
     const audits = await f.t.run(ctx => ctx.db.query("audit").withIndex("by_entity_and_entityId", q => q.eq("entity", "timeclockSession").eq("entityId", id)).take(10));
     expect(audits.filter(row => row.action === "setMeetingSubteams").map(row => [row.actorId, row.beforeJson, row.afterJson])).toEqual([
-      [f.ids.coach.user, '{"subteams":[]}', '{"subteams":["Build","Electrical"]}'], [f.ids.coach.user, '{"subteams":["Build","Electrical"]}', '{"subteams":[]}'],
+      [f.ids.coach.user, '{"subteams":[],"required":false}', '{"subteams":["Build","Electrical"],"required":false}'], [f.ids.coach.user, '{"subteams":["Build","Electrical"],"required":false}', '{"subteams":[],"required":false}'],
     ]);
   });
 
@@ -292,6 +403,26 @@ describe("Required and who a meeting was for", () => {
     expect((await f.coach.query(api.subteamAttendance.meetings, PAGE)).page[0]).toMatchObject({ required: false, requiredIfWholeTeam: true });
     await correct(f, id, []);
     expect(await everywhere(f, id)).toEqual(REQUIRED);
+  });
+
+  it.each<[string, (f: Fixture, id: Id<"timeclockSessions">) => Promise<unknown>, string]>([
+    ["picked other groups", (f, id) => correct(f, id, ["CAD"]), "Who this meeting was for changed after you opened this. Nothing was changed. Choose Cancel, then Change again to see how it is now."],
+    ["marked it Not required", (f, id) => mark(f, id, false), "Whether this meeting is Required changed after you opened this. Nothing was changed. Choose Cancel, then Change again to see how it is now."],
+  ])("refuses a correction when another Coach %s while the dialog was open, and changes nothing", async (_name, meanwhile, message) => {
+    const f = await fixture(), id = await planned(f);
+    const shown = { expectedSubteams: [], expectedRequired: true };
+    await meanwhile(f, id);
+    const rows = () => f.t.run(async ctx => [await ctx.db.get(id), await ctx.db.query("audit").collect(), await ctx.db.query("timeclockSessionReportStates").collect()]);
+    const before = await rows();
+    await expect(f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId: id, subteams: ["Build"], ...shown })).rejects.toThrow(message);
+    expect(await rows()).toEqual(before);
+  });
+
+  it("saves when nothing changed meanwhile, and records that Required changed too", async () => {
+    const f = await fixture(), id = await planned(f);
+    expect(await f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId: id, subteams: ["Build"], expectedSubteams: [], expectedRequired: true })).toEqual({ changed: true, subteams: ["Build"] });
+    const row = (await f.t.run(ctx => ctx.db.query("audit").collect())).find(entry => entry.action === "setMeetingSubteams")!;
+    expect([row.beforeJson, row.afterJson]).toEqual(['{"subteams":[],"required":true}', '{"subteams":["Build"],"required":false}']);
   });
 
   it("a Build event's meeting can be marked Required once it is corrected to the whole team", async () => {

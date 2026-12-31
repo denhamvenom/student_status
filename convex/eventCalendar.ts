@@ -230,10 +230,11 @@ export async function boundCalendar(ctx: { runQuery: (reference: typeof internal
 async function activeEvent(ctx: MutationCtx, eventId: Id<"events">) {
   return await activeEventFor(ctx, await viewer(ctx), eventId);
 }
-async function activeEventFor(ctx: MutationCtx, actor: Doc<"appUsers">, eventId: Id<"events">) {
+/** `pastTablet`: also a past meeting started on VenomTime, for a Coach (updateEventDetailsFor then takes only a new title). */
+async function activeEventFor(ctx: MutationCtx, actor: Doc<"appUsers">, eventId: Id<"events">, pastTablet = false) {
   requireStaff(actor);
   const event = await ctx.db.get(eventId), season = await activeSeason(ctx);
-  if (!event || event.seasonId !== season._id || event.archived) throw new ConvexError("This event is no longer active. It may have moved to Past events. Reload to see current events.");
+  if (!event || event.seasonId !== season._id || event.archived && !(pastTablet && event.importedFrom === "tablet" && actor.role === "coach")) throw new ConvexError("This event is no longer active. It may have moved to Past events. Reload to see current events.");
   return { actor, event };
 }
 /**
@@ -356,7 +357,7 @@ export const syncProblems = query({
 });
 
 /** Neither copied to Team Calendar nor joined to an entry there: that would let Google's details change a meeting people clocked in to. */
-const TABLET_NOT_ON_CALENDAR = "This meeting was started on VenomTime, so it can't be added to Team Calendar or connected to an entry there. Nothing was changed.";
+const TABLET_NOT_ON_CALENDAR = "This meeting was started on VenomTime, so it can't be added to Team Calendar or connected to an entry there. Nothing was changed. Reload the page.";
 
 export const connect = mutation({
   args: { eventId: v.id("events"), calendarChoice: choice }, returns: v.null(),
@@ -409,7 +410,7 @@ export async function updateEventDetails(ctx: MutationCtx, args: UpdateEventDeta
 /** The single-event edit (and cancel) as this actor: the signed-in viewer, or an assistant key's Coach. */
 export async function updateEventDetailsFor(ctx: MutationCtx, actor: Doc<"appUsers">, args: UpdateEventDetailsArgs): Promise<null> {
   {
-    const { event } = await activeEventFor(ctx, actor, args.eventId);
+    const { event } = await activeEventFor(ctx, actor, args.eventId, true);
     await requireEventEditor(ctx, actor, event);
     // Optimistic concurrency: the edit form sends the revision it opened with, so two staff editing at once can't silently
     // overwrite each other. A Team Calendar event always needs it; any other event is checked whenever the client sends it
@@ -419,6 +420,8 @@ export async function updateEventDetailsFor(ctx: MutationCtx, actor: Doc<"appUse
     const startsAt = args.startsAt ?? event.startsAt, endsAt = args.endsAt ?? event.endsAt;
     if (!name || name.length > 250 || destination.length > 500 || !Number.isFinite(startsAt) || !Number.isFinite(endsAt) || endsAt <= startsAt) throw new ConvexError("Enter a title up to 250 characters, a place up to 500, and an end time after the start.");
     if (event.onsite && destination !== event.destination && destination !== eventLocation(event)) throw new ConvexError("This event is on site at the DSHS STEM Center, so its location stays On site. Change the title or schedule instead.");
+    // Anyone at the tablet typed this title and families read it, so a Coach can still replace it once the meeting is over.
+    if (event.archived && (destination !== event.destination || startsAt !== event.startsAt || endsAt !== event.endsAt || (args.cancelled ?? event.cancelled ?? false) !== (event.cancelled ?? false) || (args.mediaSupportRequested ?? event.mediaSupportRequested ?? false) !== (event.mediaSupportRequested ?? false))) throw new ConvexError("This meeting is over, so only its title can be changed. Nothing was changed.");
     // An event not on Team Calendar ("Don't add to Team Calendar") is edited here only: saved, noticed, and no Calendar push.
     if (event.calendarChoice === "link" && !event.calendarEtag && (args.name !== undefined || args.destination !== undefined || args.startsAt !== undefined || args.endsAt !== undefined)) throw new ConvexError("Wait for the Team Calendar connection to finish before changing the title, place or schedule.");
     const material = name !== event.name || destination !== event.destination || startsAt !== event.startsAt || endsAt !== event.endsAt || (args.cancelled ?? event.cancelled ?? false) !== (event.cancelled ?? false);

@@ -180,14 +180,14 @@ export async function createEventCore(ctx: MutationCtx, user: Doc<"appUsers">, s
   return id;
 }
 
-/** A web address in a title: "https://…", "www.…" or a name that ends like a site's ("example.org"). */
-const WEB_ADDRESS = /:\/\/|\bwww\.|[a-z0-9]\.(?:com|org|net|edu|gov|io|gg|me|us|co|app|dev|ly|link|info|tv)\b/i;
+/** A web address in a name: "https://…", "www.…", a name that ends like a site's ("example.org"), or any dotted name with a page after it ("example.test/page"). */
+const WEB_ADDRESS = /:\/\/|\bwww\.|[a-z0-9]\.(?:com|org|net|edu|gov|io|gg|me|us|co|app|dev|ly|link|info|tv)\b|[\p{L}\p{N}]\.\p{L}{2,}\/\S/iu;
 
 /**
- * Whether a meeting started on VenomTime may be shown in Venom Status under this title, which Students and Parents then read.
- * One with a web address isn't: it starts, and stays on VenomTime only.
+ * Whether a meeting started on VenomTime becomes an event under this name. One with a web address doesn't: it starts, and only
+ * attendance shows it. Characters nobody sees, and full-width look-alikes, don't hide an address.
  */
-export const titleShownInApp = (title: string) => !WEB_ADDRESS.test(title);
+export const titleShownInApp = (title: string) => !WEB_ADDRESS.test(title.normalize("NFKC").replace(/\p{Cf}/gu, ""));
 
 const groupAudience = (subteams: string[]) => subteams.length ? { audienceKind: "subteams" as const, audienceSubteams: subteams } : { audienceKind: "everyone" as const, audienceSubteams: [] };
 

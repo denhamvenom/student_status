@@ -72,7 +72,7 @@ On the attendance report, below the tiles, for Students and Parents; the Coach's
 
 | Place | Words | Avoid |
 |---|---|---|
-| Heading and note | Subteam meetings; This season’s meetings for certain subteams, counted only while in each group. Whole-team meetings aren’t included. This is separate from required attendance. | goal, target, behind |
+| Heading and note | Subteam meetings; This season’s meetings for certain subteams, counted only while in each group. A meeting counts as attended after at least 30 minutes in a row. Whole-team meetings aren’t included. This is separate from required attendance. | goal, target, behind |
 | One line per group the student is or was in | {group}: {a} of {h} meeting(s) ({p}%); Not in it now (tag on a group the student has left) | former, removed, absent, missed, earlier |
 | Nothing counted yet | No {group} meetings to count yet. | 0%, 0 of 0, none held |
 | Numbers not ready | Subteam meeting numbers are being worked out. Check back in a few minutes. | rebuilding, projection |

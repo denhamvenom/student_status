@@ -142,10 +142,13 @@ Asked when starting an unscheduled meeting, before its name and length. Strings 
 
 | Place | Words | Avoid |
 |---|---|---|
-| Step 1 | Step 1 of 2; Who is this meeting for?; Anyone can still clock in. If you choose certain subteams, it counts toward subteam attendance only for students in them.; Whole team; Certain subteams; Choose one or more.; Build; Electrical; Machining; Programming; Business/Media; CAD; Leadership; Cancel; Next | audience, restrict, invite |
+| Step 1 | Step 1 of 2; Who is this meeting for?; Anyone can still clock in. For certain subteams, only their students get subteam attendance, after at least 30 minutes in a row.; Whole team; Certain subteams; Choose one or more.; Build; Electrical; Machining; Programming; Business/Media; CAD; Leadership; Cancel; Next | audience, restrict, invite |
 | Step 2 | Step 2 of 2; For: {Whole team or the chosen groups}; Event name; Duration in minutes; Cancel; Back; Create event | session |
-| Step 2 note, certain subteams | Starts as Not required. It counts toward subteam attendance. | override, goal |
+| Step 2 note, certain subteams | Starts as Not required. It counts toward subteam attendance for students there at least 30 minutes in a row. | override, goal |
+| Step 2, certain subteams and a length under 45 minutes | The note is only: Starts as Not required. Under the length: Subteam meetings under 45 minutes don't count toward subteam attendance. | too short, invalid |
+| End this event?, a subteam meeting under 45 minutes so far | It has run for less than 45 minutes, so it won't count toward subteam attendance. (a whole-team meeting under 1 hour: It has run for less than 1 hour, so nobody will be counted as having attended.) | |
 | Server not updated yet | No event was created. VenomTime is still finishing an update and can't start a meeting for certain subteams yet. Wait a few minutes and try again. If it keeps happening, contact the Coach. | backend, deploy, version |
 | Group not on the list | One of those subteams isn't on the list, so no event was created. Reload VenomTime and choose again. | error codes |
-| Step 2, under Event name, before anything is typed (only when the server shows these meetings in Venom Status) | Students and parents will see this title in Venom Status. / Students in {chosen groups} and their parents will see this title in Venom Status. | published, public, visible, sync |
-| Step 2, under Event name, a title with a web address | Venom Status won't show this meeting because the title has a web address. Take the address out to show it. | link, URL, blocked, not allowed |
+| Step 2, above Event name (only when the server shows these meetings in Venom Status) | Students and parents will see this name in Venom Status. / Students in {chosen groups} and their parents will see this name in Venom Status. | published, public, visible, sync |
+| Step 2, under Event name, a name with a web address | This name has a web address, so it won't be added to Events. Students and parents can still see it on Attendance. Take the address out. (certain subteams: Students in {chosen groups} and their parents can still see it on Attendance.) | link, URL, blocked, not allowed |
+| Step 2, with the sentence about who will see the name | Operator PIN; a wrong one: That PIN was not accepted. | password, code |

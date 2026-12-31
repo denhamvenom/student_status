@@ -93,6 +93,7 @@ Built, not released. Rules: [DECISIONS.md](DECISIONS.md#meetings-started-on-veno
 
 - **Never on Google.** The event has `importedFrom: "tablet"` and no `calendarChoice` or `calendarSyncState`, so no push, conflict or needs-attention list includes it. `eventCalendar.connect` refuses to create or connect an entry: joining would turn the tablet's record into the entry's record, and Google's details could then change the meeting. `eventCalendar.status` says so with `canConnect: false`.
 - **Safety check.** `timeclock.alignUpcomingEvents` treats the tablet's own record as the event's record and changes nothing.
+- **Later changes.** Moving or canceling the event leaves the meeting as it was held. A new name reaches it, also after it ended.
 - **Same meeting on Google.** If Team Calendar also lists the meeting, both are listed, as before.
 
 ## API references

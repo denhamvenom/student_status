@@ -14,11 +14,11 @@ const modules = import.meta.glob("./**/*.ts");
 const MIN = 60_000, DAY = 24 * HOUR_MS;
 // Tuesday, a Required weekday, 5:30 PM in Chicago.
 const NOW = Date.parse("2026-11-10T17:30:00-06:00"), END = NOW + 2 * HOUR_MS;
-const TITLE = "Synthetic shop night", PAGE = { paginationOpts: { numItems: 50, cursor: null } };
+const TITLE = "Synthetic shop night", PIN = "synthetic-test-pin-3190", PAGE = { paginationOpts: { numItems: 50, cursor: null } };
 
 let fetched: string[] = [];
-beforeEach(() => { fetched = []; vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] }); vi.setSystemTime(NOW); vi.stubGlobal("fetch", (url: unknown) => { fetched.push(String(url)); return Promise.reject(new Error("No network in tests.")); }); });
-afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+beforeEach(() => { fetched = []; vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] }); vi.setSystemTime(NOW); vi.stubEnv("TIMECLOCK_OPERATOR_PIN", PIN); vi.stubGlobal("fetch", (url: unknown) => { fetched.push(String(url)); return Promise.reject(new Error("No network in tests.")); }); });
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 async function fixture() {
   const t = createTest(schema, modules);
@@ -28,23 +28,23 @@ async function fixture() {
       const auth = await ctx.db.insert("users", { email: `${name}@example.invalid`, name });
       return { auth, user: await ctx.db.insert("appUsers", { authUserId: auth, email: `${name}@example.invalid`, name, role, travelLead: false, financialEdit: false, active: true, ...(role === "mentor" ? { subteams: ["Build"] } : {}) }) };
     };
-    const coach = await account("coach", "coach"), mentor = await account("mentor", "mentor"), ann = await account("ann", "student"), ben = await account("ben", "student"), parent = await account("parent", "parent");
+    const coach = await account("coach", "coach"), mentor = await account("mentor", "mentor"), ann = await account("ann", "student"), ben = await account("ben", "student"), parent = await account("parent", "parent"), benParent = await account("benparent", "parent");
     const season = await ctx.db.insert("seasons", { name: "Synthetic", year: 2027, status: "active", startsAt: Date.parse("2026-09-01T00:00:00-05:00"), permissionVersion: "test", createdBy: coach.user });
     const student = (name: string, user: Id<"appUsers">, subteam: string) => ctx.db.insert("students", { seasonId: season, userId: user, legalName: `${name} Synthetic`, preferredName: name, firstName: name, lastName: "Synthetic", structuredNameReviewed: true, email: `${name}@example.invalid`, subteam, active: true, travelTeam: false, roomCategoryLocked: false, allergies: { state: "none" }, medications: { state: "none" } });
     const annId = await student("Ann", ann.user, "Build"), benId = await student("Ben", ben.user, "Programming");
-    await ctx.db.insert("familyLinks", { parentUserId: parent.user, studentId: annId, seasonId: season, active: true, createdBy: coach.user });
+    for (const [parentUserId, studentId] of [[parent.user, annId], [benParent.user, benId]] as const) await ctx.db.insert("familyLinks", { parentUserId, studentId, seasonId: season, active: true, createdBy: coach.user });
     await ctx.db.insert("familyLinkSeasonBackfill", { key: "team", state: "complete", phase: "verify", cursor: null, scanned: 0, unresolved: 0, generation: 1, startedBy: coach.user, updatedAt: 0 });
     await ctx.db.insert("attendanceReportBackfills", { seasonId: season, state: "complete", cursor: null, processed: 0, updatedAt: 1 });
-    return { coach, mentor, ann, ben, parent, season, annId, benId };
+    return { coach, mentor, ann, ben, parent, benParent, season, annId, benId };
   });
   const as = (who: { auth: Id<"users"> }) => t.withIdentity({ subject: `${who.auth}|test` });
-  return { t, ids, coach: as(ids.coach), mentor: as(ids.mentor), ann: as(ids.ann), ben: as(ids.ben), parent: as(ids.parent) };
+  return { t, ids, coach: as(ids.coach), mentor: as(ids.mentor), ann: as(ids.ann), ben: as(ids.ben), parent: as(ids.parent), benParent: as(ids.benParent) };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 let keys = 0;
 const key = () => `synthetic-key-${++keys}`;
-const start = async (f: Fixture, args: { title?: string; subteams?: string[]; key?: string } = {}) => {
-  const made = await f.mentor.mutation(api.timeclock.createUnscheduled, { title: TITLE, durationMs: 2 * HOUR_MS, key: key(), ...args });
+const start = async (f: Fixture, args: { title?: string; subteams?: string[]; key?: string; showInApp?: boolean; pin?: string } = {}) => {
+  const made = await f.mentor.mutation(api.timeclock.createUnscheduled, { title: TITLE, durationMs: 2 * HOUR_MS, key: key(), showInApp: true, pin: PIN, ...args });
   expect(made).toMatchObject({ ok: true });
   return { sessionId: made.sessionId!, occurrenceId: made.occurrenceId! };
 };
@@ -59,12 +59,12 @@ const update = async (f: Fixture, change: { name?: string; startsAt?: number; en
 const attendance = async (f: Fixture) => ({
   build: (await f.coach.query(api.subteamAttendance.student, { studentId: f.ids.annId })).groups,
   programming: (await f.coach.query(api.subteamAttendance.student, { studentId: f.ids.benId })).groups,
-  meetings: (await f.coach.query(api.subteamAttendance.meetings, PAGE)).page.map(({ sessionId: _, ...row }) => row),
+  meetings: (await f.coach.query(api.subteamAttendance.meetings, PAGE)).page.map(({ sessionId: _, eventFollows: _follows, ...row }) => row),
   summaries: await f.t.run(async ctx => (await ctx.db.query("timeclockAttendanceSummaries").take(20)).map(({ _id, _creationTime, sessionId: _session, ...row }) => row)),
 });
 
 describe("starting a meeting on VenomTime", () => {
-  // The first is the call an older tablet page makes, without subteams.
+  // The first leaves subteams out, as a tablet does for the whole team.
   it.each([
     [undefined, "everyone", []], [[], "everyone", []], [["CAD", "Build"], "subteams", ["Build", "CAD"]],
   ] as const)("for %j makes one plain Team event for the same people on the same row", async (subteams, audienceKind, audienceSubteams) => {
@@ -101,12 +101,52 @@ describe("starting a meeting on VenomTime", () => {
     expect([after.events.length, after.occurrences.length, after.sessions.length]).toEqual([1, 1, 1]);
   });
 
-  it.each(["Notes at https://example.invalid/x", "www.example.invalid night", "Join example.org tonight"])("a title with a web address (%s) starts the meeting on VenomTime only", async title => {
+  it.each(["Notes at https://example.invalid/x", "www.example.invalid night", "Join example.org tonight", "Form forms.example/abc", "synthetic.test/a?b=1", "Notes ｅｘａｍｐｌｅ．ｏｒｇ"])("a title with a web address (%s) starts the meeting on VenomTime only", async title => {
     const f = await fixture();
     const { sessionId } = await start(f, { title });
     expect((await session(f, sessionId)).state).toBe("open");
     expect((await rows(f)).events).toEqual([]);
     expect(await f.mentor.query(api.timeclock.todayEvents, { asOf: NOW })).toMatchObject([{ title, shownInApp: false }]);
+  });
+
+  it.each(["Q&A 7.5", "Drive/Build", "Build 3.5/4", "Dr. Lee / CAD", "Node.js lesson"])("an ordinary name (%s) makes the event", async title => {
+    const f = await fixture();
+    await start(f, { title });
+    expect((await theEvent(f)).name).toBe(title);
+  });
+
+  it("characters nobody sees are taken out of the name, and don't hide a web address", async () => {
+    const f = await fixture();
+    await start(f, { title: " Synthetic\u202E shop\u200B  night\u2069 " });
+    const { events, occurrences } = await rows(f);
+    expect([events[0].name, occurrences[0].title]).toEqual([TITLE, TITLE]);
+    await start(f, { title: "Join exam\u200Bple.o\u00ADrg" });
+    expect((await rows(f)).events).toHaveLength(1);
+    expect(await f.mentor.mutation(api.timeclock.createUnscheduled, { title: "\u200B\u202E ", durationMs: HOUR_MS, key: key(), showInApp: true, pin: PIN })).toEqual({ ok: false, code: "INVALID_WINDOW" });
+  });
+
+  it.each([[undefined, "PIN_REQUIRED"], ["", "PIN_REQUIRED"], ["wrong-pin", "PIN_INVALID"]])("showing the name to families takes the PIN: with %j nothing starts, and the same key works with the right one", async (pin, code) => {
+    const f = await fixture(), args = { title: TITLE, durationMs: HOUR_MS, key: key(), showInApp: true };
+    expect(await f.mentor.mutation(api.timeclock.createUnscheduled, { ...args, ...(pin === undefined ? {} : { pin }) })).toEqual({ ok: false, code });
+    const none = await rows(f);
+    expect([none.events, none.occurrences, none.sessions]).toEqual([[], [], []]);
+    const first = await f.mentor.mutation(api.timeclock.createUnscheduled, { ...args, pin: PIN });
+    expect(first.ok).toBe(true);
+    // A retry is asked for the PIN too, and then gets the first meeting.
+    expect((await f.mentor.mutation(api.timeclock.createUnscheduled, args)).code).toBe("PIN_REQUIRED");
+    expect(await f.mentor.mutation(api.timeclock.createUnscheduled, { ...args, pin: PIN })).toEqual(first);
+    expect((await rows(f)).events).toHaveLength(1);
+  });
+
+  it("a tablet page from before starts its meeting without a PIN and without an event, and its key still finds that meeting", async () => {
+    const f = await fixture(), old = { title: TITLE, durationMs: 2 * HOUR_MS, key: key() };
+    const first = await f.mentor.mutation(api.timeclock.createUnscheduled, old);
+    expect(first.ok).toBe(true);
+    expect(await f.mentor.mutation(api.timeclock.createUnscheduled, old)).toEqual(first);
+    // The page was reloaded in between and sends the new arguments with the old key.
+    expect(await f.mentor.mutation(api.timeclock.createUnscheduled, { ...old, showInApp: true, pin: PIN })).toEqual(first);
+    const after = await rows(f);
+    expect([after.events, after.occurrences.length, after.sessions.length]).toEqual([[], 1, 1]);
   });
 
   it("starts, and leaves nothing half made, when the event can't be created", async () => {
@@ -154,6 +194,25 @@ describe("it asks nobody for anything", () => {
     await start(f);
     await f.coach.mutation(api.eventOperations.updateSettings, { eventId: (await theEvent(f))._id, signupClosesAt: null });
     expect((await f.ann.query(api.studentHome.summary, { asOfDay: "2026-11-10" })).openSignups).toMatchObject([{ name: TITLE }]);
+  });
+
+  it("a new sign-up deadline opens sign-up, and saving the first one again doesn't", async () => {
+    const f = await fixture();
+    vi.setSystemTime(NOW + 12_345);
+    await start(f);
+    await update(f, { startsAt: NOW + 2 * DAY, endsAt: END + 2 * DAY });
+    const eventId = (await theEvent(f))._id;
+    const asked = async () => [
+      (await f.ann.query(api.studentHome.summary, { asOfDay: "2026-11-10" })).openSignups.length === 1,
+      (await f.mentor.query(api.mentorHome.mentorHome, { asOf: NOW + MIN })).signUpAvailable.length === 1,
+      !("asksForSignups" in (await f.ann.query(api.app.listEvents, {}))[0].event),
+    ];
+    // The settings form saves the deadline it shows, by the minute.
+    await f.coach.mutation(api.eventOperations.updateSettings, { eventId, signupClosesAt: NOW });
+    expect(await asked()).toEqual([false, false, false]);
+    await f.coach.mutation(api.eventOperations.updateSettings, { eventId, signupClosesAt: NOW + DAY });
+    expect(await asked()).toEqual([true, true, true]);
+    expect(await f.ann.mutation(api.participation.signUp, { eventId })).toBe("confirmed");
   });
 
   it("every screen is told it asks for no sign-ups, until a Coach opens them, and other events say nothing new", async () => {
@@ -232,11 +291,59 @@ describe("attendance is what it was before the event existed", () => {
   });
 });
 
+describe("who reads the name in attendance", () => {
+  const seen = async (f: Fixture) => {
+    const names = async (who: Fixture["ann"], studentId: Id<"students">) => {
+      const month = (await who.query(api.attendanceReport.month, { studentId, year: 2026, month: 11 })).events.map(event => event.title);
+      const home = (await who.query(api.dashboardReports.attendanceSessions, { studentId, kind: "other", paginationOpts: { numItems: 10, cursor: null } })).page.map(row => row.title);
+      expect(home).toEqual(month);
+      return month.length === 1;
+    };
+    return { ann: await names(f.ann, f.ids.annId), annParent: await names(f.parent, f.ids.annId), ben: await names(f.ben, f.ids.benId), benParent: await names(f.benParent, f.ids.benId) };
+  };
+  const everyone = { ann: true, annParent: true, ben: true, benParent: true }, buildOnly = { ...everyone, ben: false, benParent: false };
+
+  it.each([["with an event", TITLE], ["without one", "Notes at www.example.invalid"]])("a meeting %s: Build only shows to Build students and their parents, before and after a correction", async (_, title) => {
+    const f = await fixture();
+    const { sessionId } = await start(f, { title, subteams: ["Build"] });
+    await clockIn(f, sessionId, f.ids.annId);
+    await settle(f);
+    const correct = async (subteams: string[]) => { await f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId, subteams }); await settle(f); };
+    expect(await seen(f)).toEqual(buildOnly);
+    const counted = await attendance(f);
+    await correct([]);
+    expect(await seen(f)).toEqual(everyone);
+    await correct(["Build"]);
+    expect(await seen(f)).toEqual(buildOnly);
+    expect((await attendance(f)).build).toEqual(counted.build);
+    expect((await attendance(f)).programming).toEqual(counted.programming);
+  });
+
+  it.each([["with an event", TITLE], ["without one", "Notes at www.example.invalid"]])("a student from another subteam who came to a meeting %s keeps it", async (_, title) => {
+    const f = await fixture();
+    const { sessionId } = await start(f, { title, subteams: ["Build"] });
+    await clockIn(f, sessionId, f.ids.benId);
+    await settle(f);
+    expect(await seen(f)).toEqual(everyone);
+    expect((await f.ben.query(api.attendanceReport.month, { year: 2026, month: 11 })).events[0].intervals).toHaveLength(1);
+  });
+
+  it("a meeting for the whole team from a tablet page of before stays listed for everyone", async () => {
+    const f = await fixture();
+    await start(f, { showInApp: undefined, pin: undefined });
+    await settle(f);
+    expect(await seen(f)).toEqual(everyone);
+  });
+});
+
 describe("who the meeting was for is corrected", () => {
   it("the event follows while nobody changed it, both ways, and also after it ended", async () => {
     const f = await fixture();
     const { sessionId } = await start(f);
-    const correct = (subteams: string[]) => f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId, subteams });
+    const correct = async (subteams: string[]) => {
+      expect((await f.coach.query(api.subteamAttendance.meetings, PAGE)).page[0].eventFollows).toBe(true);
+      return await f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId, subteams });
+    };
     await correct(["Build"]);
     expect(await theEvent(f)).toMatchObject({ audienceKind: "subteams", audienceSubteams: ["Build"] });
     await settle(f);
@@ -253,6 +360,7 @@ describe("who the meeting was for is corrected", () => {
     const f = await fixture();
     const { sessionId } = await start(f);
     await touch(f, (await theEvent(f))._id);
+    expect((await f.coach.query(api.subteamAttendance.meetings, PAGE)).page[0]).not.toHaveProperty("eventFollows");
     expect(await f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId, subteams: ["Build"] })).toEqual({ changed: true, subteams: ["Build"] });
     expect((await session(f, sessionId)).subteams).toEqual(["Build"]);
     expect(await theEvent(f)).toMatchObject({ audienceKind: "everyone", audienceSubteams: [] });
@@ -280,14 +388,52 @@ describe("changing the event while its meeting runs", () => {
     expect(await session(f, sessionId)).toMatchObject({ state: "closed", closedAt: END });
   });
 
-  it("editing the event after the meeting ended early changes neither the meeting nor its row", async () => {
+  it("editing the event after the meeting ended early changes only the meeting's name", async () => {
     const f = await fixture();
     const { sessionId, occurrenceId } = await start(f);
     await f.t.run(ctx => ctx.db.patch(sessionId, { state: "closed", closedAt: NOW + MIN, closeReason: "event_ended" }));
     const before = await f.t.run(async ctx => [await ctx.db.get(sessionId), await ctx.db.get(occurrenceId)]);
     vi.setSystemTime(NOW + 10 * MIN);
     await update(f, { name: "Renamed night", endsAt: END + HOUR_MS });
-    expect(await f.t.run(async ctx => [await ctx.db.get(sessionId), await ctx.db.get(occurrenceId)])).toEqual(before);
+    expect(await f.t.run(async ctx => [await ctx.db.get(sessionId), await ctx.db.get(occurrenceId)])).toEqual([before[0], { ...before[1], title: "Renamed night", renamedInApp: true }]);
+  });
+
+  // A name typed at the tablet can be taken back after the meeting, and the meeting counts as it did.
+  it.each([
+    ["Bad build name", "Shop night", false], ["Bad name", "Outreach build day", false], ["Bad outreach name", "Shop night", false], ["Bad name", "Outreach build day", true],
+  ])("renaming “%s” to “%s” when it is over reaches attendance and changes nothing it counts as (Required: %s)", async (title, name, required) => {
+    const f = await fixture();
+    const { sessionId } = await start(f, { title });
+    await clockIn(f, sessionId, f.ids.annId);
+    await settle(f);
+    if (required) await f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds: [sessionId], required });
+    await settle(f);
+    const counted = async () => {
+      const month = await f.ann.query(api.attendanceReport.month, { year: 2026, month: 11 });
+      return { names: month.events.map(event => event.title), month: { ...month, events: month.events.map(({ title: _, ...event }) => event) }, breakdown: await f.ann.query(api.dashboardReports.attendanceBreakdown, { studentId: f.ids.annId }) };
+    };
+    const before = await counted();
+    // The event is in Past events by now.
+    expect((await theEvent(f)).archived).toBe(true);
+    await update(f, { name });
+    await settle(f);
+    const after = await counted();
+    expect([before.names, after.names]).toEqual([[title], [name]]);
+    expect({ ...after, names: [] }).toEqual({ ...before, names: [] });
+    expect((await notices(f)).filter(row => JSON.stringify(row).includes(name))).toEqual([]);
+  });
+
+  it("only the name of a past meeting started on VenomTime can be changed, and only by a Coach", async () => {
+    const f = await fixture();
+    await start(f);
+    await settle(f);
+    const event = await theEvent(f), name = "Renamed night";
+    for (const change of [{ endsAt: END + HOUR_MS }, { cancelled: true }, { name, startsAt: NOW + DAY, endsAt: END + DAY }]) await expect(update(f, change)).rejects.toThrow("only its title can be changed");
+    await f.t.run(ctx => ctx.db.patch(f.ids.mentor.user, { travelLead: true }));
+    await expect(f.mentor.mutation(api.eventCalendar.update, { eventId: event._id, expectedRevision: 0, name })).rejects.toThrow("no longer active");
+    await f.t.run(ctx => ctx.db.patch(event._id, { importedFrom: undefined }));
+    await expect(update(f, { name })).rejects.toThrow("no longer active");
+    expect((await theEvent(f)).name).toBe(TITLE);
   });
 });
 

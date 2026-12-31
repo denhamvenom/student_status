@@ -442,7 +442,7 @@ describe("assistant attendance.setRequired", () => {
     await settle(f);
     expect((await listed(f, token))[second]).toBe(false);
     const on = await f.run(token, "attendance.setRequired", { sessionIds: [second], required: true }, true);
-    expect(on.body).toMatchObject({ needsApproval: false, preview: "Can I mark “Snow day” on Tue, Nov 3, 2026 Required?", previewNote: ["It will count toward required attendance for every student: attended for those who came, missed for those who didn't.", "No clock-in or clock-out times change."] });
+    expect(on.body).toMatchObject({ needsApproval: false, preview: "Can I mark “Snow day” on Tue, Nov 3, 2026 Required?", previewNote: ["It will count toward required attendance for every student: attended for those there at least 1 hour, missed for everyone else.", "No clock-in or clock-out times change."] });
     expect((await f.run(token, "attendance.setRequired", { sessionIds: [second], required: true })).body.status).toBe("done");
     await settle(f);
     expect(await overrides(f, [second])).toEqual([true]);
@@ -955,7 +955,8 @@ describe("assistant and who a meeting is for", () => {
     [{}, "Students and parents will see this meeting in Venom Status.", ["Saturday build"]],
     [{ subteams: ["Build"] }, "Students in Build and their parents will see this meeting in Venom Status.", ["Saturday build"]],
     [{ subteams: ["Build", "CAD"] }, "Students in those subteams and their parents will see this meeting in Venom Status.", ["Saturday build"]],
-    [{ title: "Notes at www.example.invalid" }, "Its title has a web address, so students and parents won't see this meeting in Venom Status.", []],
+    [{ title: "Notes at www.example.invalid" }, "Its name has a web address, so it won't be added to Events. Students and parents can still see the name on Attendance.", []],
+    [{ title: "Notes at www.example.invalid", subteams: ["Build", "CAD"] }, "Its name has a web address, so it won't be added to Events. Students in Build and CAD and their parents can still see the name on Attendance.", []],
   ])("the question for %j says who will see it, and that is what happens", async (extra, note, events) => {
     const f = await fixture(), unchanged = await f.someoneClockedIn();
     const { token } = await f.newKey({ attendance: "write" }, "assistant"), args = { ...START, ...extra };
@@ -964,6 +965,24 @@ describe("assistant and who a meeting is for", () => {
     for (const _ of [1, 2]) expect((await f.run(token, "timeclock.createEvent", args)).body.status).toBe("done");
     expect((await f.t.run(ctx => ctx.db.query("events").collect())).filter(event => event.importedFrom === "tablet").map(event => event.name)).toEqual(events);
     await unchanged();
+  });
+
+  it.each([
+    [44, ["Build"], "Subteam meetings under 45 minutes don't count toward subteam attendance."],
+    [45, ["Build"], "It counts toward subteam attendance only for students in Build who are there at least 30 minutes in a row."],
+    [120, ["CAD", "Build"], "It counts toward subteam attendance only for students in those subteams who are there at least 30 minutes in a row."],
+  ])("says what counts for a %i-minute event for %j, and still starts it", async (durationMinutes, subteams, sentence) => {
+    const f = await fixture(), { token } = await f.newKey(), args = { ...START, durationMinutes, subteams };
+    expect((await f.run(token, "timeclock.createEvent", args, true)).body.previewNote).toEqual([`It starts as soon as this is approved, and any student can clock in then. It starts as Not required. ${sentence}`, `Students in ${subteams.length === 1 ? subteams[0] : "those subteams"} and their parents will see this meeting in Venom Status. Nobody is clocked in or out by this.`]);
+    const asked = await f.run(token, "timeclock.createEvent", args);
+    expect(await f.coach.mutation(approve, { requestId: asked.body.requestId! })).toEqual({ status: "approved", failureMessage: null });
+  });
+
+  it("doesn't promise that a meeting which ran under 45 minutes will count", async () => {
+    const f = await fixture(), id = await meeting(f);
+    await f.t.run(ctx => ctx.db.patch(id, { closedAt: NOW - 5 * DAY + 40 * MIN }));
+    const { body } = await f.run((await f.newKey()).token, "attendance.setMeetingGroups", { sessionId: id, subteams: ["Build"] }, true);
+    expect(body.previewNote![0]).toBe("It won't count toward subteam attendance: it ran under 45 minutes. It won't count toward required attendance either.");
   });
 
   it("corrects a held meeting after one clear question, and changes nothing else", async () => {
@@ -983,6 +1002,18 @@ describe("assistant and who a meeting is for", () => {
     expect(await clockTimes(f)).toEqual(before);
   });
 
+  it.each([["while it runs", false], ["after it ended", true]])("a name given in Venom Status %s is hidden from a key without Events access, as other events are", async (_, ended) => {
+    const f = await fixture(), { token } = await f.newKey({ attendance: "write" }, "assistant"), { token: events } = await f.newKey({ attendance: "write", events: "read" });
+    const { sessionId } = (await f.run(token, "timeclock.createEvent", START)).body.result as { sessionId: Id<"timeclockSessions"> };
+    const name = async (key: string) => ((await f.run(key, "timeclock.event", { sessionId })).body.result as { event: { title: string } }).event.title;
+    expect(await name(token)).toBe("Saturday build");
+    if (ended) await f.t.run(ctx => ctx.db.patch(sessionId, { state: "closed", closedAt: NOW }));
+    const event = (await f.t.run(ctx => ctx.db.query("events").collect())).find(row => row.importedFrom)!;
+    await f.coach.mutation(api.eventCalendar.update, { eventId: event._id, expectedRevision: 0, name: "Private plan" });
+    expect([await name(token), await name(events)]).toEqual(["Team meeting", "Private plan"]);
+    expect(JSON.stringify((await f.run(token, "attendance.setMeetingGroups", { sessionId, subteams: ["Build"] }, true)).body)).not.toContain("Private plan");
+  });
+
   it("a correction says when the meeting's event changes too, and changes both", async () => {
     const f = await fixture(), { token } = await f.newKey({ attendance: "write" }, "assistant");
     const { sessionId } = (await f.run(token, "timeclock.createEvent", START)).body.result as { sessionId: Id<"timeclockSessions"> };
@@ -1000,7 +1031,7 @@ describe("assistant and who a meeting is for", () => {
     expect(await ask(["Build"])).toMatchObject({
       preview: "Can I change who “Shop night” on Thu, Nov 5, 2026 was for, from the whole team to Build, and make it Not required?",
       previewNote: [
-        "It will count toward subteam attendance for students who were in Build when it was opened, not toward required attendance.",
+        "It will count toward subteam attendance for students who were in Build when it was opened and there at least 30 minutes in a row, not toward required attendance.",
         "It is Required now. It will stop counting toward required attendance for every student, both those who came and those who missed, and become an Other meeting. No clock-in or clock-out times change.",
       ],
       previewLines: ["“Shop night” · Thu, Nov 5, 2026: the whole team → Build; Required → Not required"],
@@ -1011,7 +1042,7 @@ describe("assistant and who a meeting is for", () => {
       preview: "Can I change who “Shop night” on Thu, Nov 5, 2026 was for, from Build to the whole team, and make it Required?",
       previewNote: [
         "It will stop counting toward any subteam's attendance.",
-        "It is Not required now. It will count toward required attendance for every student: attended for those who came, missed for those who didn't. No clock-in or clock-out times change.",
+        "It is Not required now. It will count toward required attendance for every student: attended for those there at least 1 hour, missed for everyone else. No clock-in or clock-out times change.",
       ],
       previewLines: ["“Shop night” · Thu, Nov 5, 2026: Build → the whole team; Not required → Required"],
     });
@@ -1021,13 +1052,32 @@ describe("assistant and who a meeting is for", () => {
     expect(await groups(f, id)).toEqual(["Build"]);
   });
 
+  it("each short-meeting note is said only for the attendance the meeting will count toward", async () => {
+    const f = await fixture(), id = await meeting(f), { token } = await f.newKey(), start = NOW - 5 * DAY;
+    const note = async (subteams: string[]) => (await f.run(token, "attendance.setMeetingGroups", { sessionId: id, subteams }, true)).body.previewNote!;
+    const plan = (minutes: number, groups?: string[]) => f.t.run(ctx => ctx.db.patch(id, { requiredOverride: true, scheduledEnd: start + minutes * MIN, effectiveEnd: start + minutes * MIN, closedAt: start + minutes * MIN, subteams: groups }));
+    const warning = "This meeting is planned for 1 hour or less.", stops = "It is Required now. It will stop counting toward required attendance for every student, both those who came and those who missed, and become an Other meeting. No clock-in or clock-out times change.";
+    await plan(40);
+    expect(await note(["Build"])).toEqual(["It won't count toward subteam attendance: it ran under 45 minutes. It won't count toward required attendance either.", stops]);
+    await plan(50);
+    expect(await note(["Build"])).toEqual([expect.stringContaining("there at least 30 minutes in a row"), stops]);
+    for (const [minutes, warned] of [[40, true], [60, true], [61, false]] as const) {
+      await plan(minutes, ["Build"]);
+      const [subteams, required] = await note([]);
+      expect(subteams).toBe("It will stop counting toward any subteam's attendance.");
+      expect([minutes, required.includes(warning)]).toEqual([minutes, warned]);
+    }
+    await f.t.run(ctx => ctx.db.patch(id, { requiredOverride: false, scheduledEnd: start + 40 * MIN }));
+    expect((await note([]))[1]).toBe("It stays Not required. No clock-in or clock-out times change.");
+  });
+
   it("says a meeting for Mentors only already counts for no subteam", async () => {
     const f = await fixture(), id = await meeting(f);
     await f.t.run(async ctx => {
       const eventId = await ctx.db.insert("events", { seasonId: f.ids.season, name: "Shop night", type: "Team", startsAt: NOW - 5 * DAY, endsAt: NOW - 5 * DAY + 2 * HOUR, destination: "Lab", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false, audienceKind: "mentorsOnly" });
       await ctx.db.patch((await ctx.db.get(id))!.occurrenceId, { source: "app", sourceKey: eventId, eventId });
     });
-    const { status, body } = await f.run((await f.newKey()).token, "attendance.setMeetingGroups", { sessionId: id, subteams: [] }, true);
+    const { status, body } = await f.run((await f.newKey({ attendance: "write", events: "read" })).token, "attendance.setMeetingGroups", { sessionId: id, subteams: [] }, true);
     expect([status, body.error?.message]).toEqual([422, "Nothing to change: that meeting already counts for no subteam."]);
   });
 
@@ -1055,6 +1105,29 @@ describe("assistant and who a meeting is for", () => {
       expect(answer.body.error?.message).toContain(message);
     }
     expect(await f.requests()).toEqual([]);
+  });
+
+  it.each<[string, string[] | undefined, Partial<Doc<"events">>, string[]]>([
+    ["Mentors only", undefined, { audienceKind: "mentorsOnly" }, ["Mentor"]],
+    ["certain students", undefined, { audienceKind: "students" }, ["specific students"]],
+    ["subteams", ["Programming"], { audienceKind: "subteams", audienceSubteams: ["Programming"] }, ["Programming"]],
+  ])("a key without Events doesn't learn that a hidden event was for %s", async (_name, subteams, audience, secrets) => {
+    const f = await fixture(), id = await meeting(f);
+    await f.t.run(async ctx => {
+      const eventId = await ctx.db.insert("events", { seasonId: f.ids.season, name: "Shop night", type: "Team", startsAt: NOW - 5 * DAY, endsAt: NOW - 5 * DAY + 2 * HOUR, destination: "Lab", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false, ...audience });
+      await ctx.db.patch((await ctx.db.get(id))!.occurrenceId, { source: "app", sourceKey: eventId, eventId });
+      await ctx.db.patch(id, { subteams });
+    });
+    const ask = async (chosen: string[], scopes: Partial<AssistantScopes> = {}) => (await f.run((await f.newKey({ attendance: "write", ...scopes })).token, "attendance.setMeetingGroups", { sessionId: id, subteams: chosen }, true)).body;
+    expect(await ask(["Build"])).toMatchObject({
+      preview: "Can I change who “Team meeting” on Thu, Nov 5, 2026 was for to Build?",
+      previewLines: ["“Team meeting” · Thu, Nov 5, 2026: → Build; stays Not required"],
+    });
+    const whole = await ask([]);
+    if (subteams) expect(whole).toMatchObject({ preview: "Can I change who “Team meeting” on Thu, Nov 5, 2026 was for to the whole team?", previewNote: ["It will count toward no subteam's attendance.", expect.any(String)] });
+    else expect(whole.error?.message).toBe("Nothing to change: that meeting is already set that way.");
+    for (const secret of ["Shop night", "Mentors only", ...secrets]) expect(JSON.stringify([await ask(["Build"]), whole])).not.toContain(secret);
+    expect(JSON.stringify(await ask(["Build"], { events: "read" }))).toContain("Shop night");
   });
 
   it("calls a Venom Status meeting \"Team meeting\" for a key without Events", async () => {

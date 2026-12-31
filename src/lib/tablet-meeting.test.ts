@@ -1,7 +1,7 @@
-// How screens show a meeting started on VenomTime, and the tablet's line about who will read its title. Made-up data only.
+// How screens show a meeting started on VenomTime, and what the tablet says and sends when one is started. Made-up data only.
 import { describe, expect, test } from 'vitest'
 import { titleShownInApp } from '../../convex/lib/createEventCore'
-import { titleHasWebAddress, titleReadersText } from '../../apps/timeclock/src/meetingFor'
+import { createKeyFor, createRequest, isPinRefusal, nameReadersText, titleHasWebAddress, webAddressNote } from '../../apps/timeclock/src/meetingFor'
 import { eventRow, type FormsPlan } from '@/features/coach-home/logic'
 import { meetingLine, meetingPlace } from '@/features/mentor-home/logic'
 import { agendaLine, toAgendaEvents, type ListedEventRow } from '@/features/student-home/agenda'
@@ -20,6 +20,9 @@ describe('which lines a meeting leaves out', () => {
     { name: 'as the tablet saved it (family)', event: family, signups: true, place: true, travel: true },
     // Absent asksForSignups and no deadline: a Coach opened sign-up (staff), or a backend that sends neither.
     { name: 'sign-up opened by a Coach', event: { ...stored, signupClosesAt: undefined }, signups: false, place: true, travel: true },
+    // Only possible once the start was moved later: a new closing time, well after the event was made.
+    { name: 'a new closing time set by a Coach', event: { ...stored, _creationTime: startsAt - 3_600_000 }, signups: false, place: true, travel: true },
+    { name: 'the first closing time saved again', event: { ...stored, _creationTime: startsAt + 20_000 }, signups: true, place: true, travel: true },
     { name: 'made required by a Coach', event: { ...family, mandatory: true }, signups: false, place: true, travel: true },
     { name: 'students added by a Coach', event: { ...family, signupMode: 'assigned' }, signups: false, place: true, travel: true },
     { name: 'a place added later', event: { ...stored, destination: 'Example library' }, signups: true, place: false, travel: false },
@@ -84,20 +87,45 @@ describe('Home pages', () => {
   })
 })
 
-describe('the tablet says who will read the title', () => {
-  const address = "Venom Status won't show this meeting because the title has a web address. Take the address out to show it."
+describe('the tablet says who will read the name', () => {
   test.each([
-    { groups: [], title: '', says: 'Students and parents will see this title in Venom Status.' },
-    { groups: ['Build'], title: '', says: 'Students in Build and their parents will see this title in Venom Status.' },
-    { groups: ['Build', 'Programming'], title: 'Robot practice', says: 'Students in Build and Programming and their parents will see this title in Venom Status.' },
-    { groups: [], title: 'Sign in at example.com', says: address },
-    { groups: ['Build'], title: 'https://example', says: address },
-  ])('$groups $title', ({ groups, title, says }) => {
-    expect(titleReadersText(groups, title)).toBe(says)
-  })
+    { groups: [], says: 'Students and parents will see this name in Venom Status.' },
+    { groups: ['Build'], says: 'Students in Build and their parents will see this name in Venom Status.' },
+    { groups: ['Build', 'Programming'], says: 'Students in Build and Programming and their parents will see this name in Venom Status.' },
+  ])('$groups', ({ groups, says }) => expect(nameReadersText(groups)).toBe(says))
+
+  const note = (who: string) => `This name has a web address, so it won't be added to Events. ${who} can still see it on Attendance. Take the address out.`
+  test.each([
+    { groups: [], title: '', says: null },
+    { groups: ['Build'], title: 'Robot practice', says: null },
+    { groups: [], title: 'Sign in at example.com', says: note('Students and parents') },
+    { groups: ['Build', 'CAD'], title: 'https://example', says: note('Students in Build and CAD and their parents') },
+  ])('web address note: $groups $title', ({ groups, title, says }) => expect(webAddressNote(groups, title)).toBe(says))
 
   // The tablet's copy of the server's rule: every title must get the same answer from both.
-  test.each(['Robot practice', 'Build 2.0', 'Meet at 5.30', 'Dr. Lee talk', 'St.Mary demo', 'Node.js lesson', 'e.g. drive team', 'www.example', 'WWW.Example.ORG', 'http://x', 'ftp://files', 'team.io signup', 'bit.ly/abc', 'photos.app', 'call.me', 'a.com', '.com', 'example.community', 'example.co.uk', 'mail me@example.net', '  example.tv  ', ''])('web address rule agrees for %j', title => {
+  test.each(['Robot practice', 'Build 2.0', 'Meet at 5.30', 'Dr. Lee talk', 'St.Mary demo', 'Node.js lesson', 'e.g. drive team', 'www.example', 'WWW.Example.ORG', 'http://x', 'ftp://files', 'team.io signup', 'bit.ly/abc', 'photos.app', 'call.me', 'a.com', '.com', 'example.community', 'example.co.uk', 'mail me@example.net', '  example.tv  ', '', 'example.xyz/join', 'bücher.de/neu', 'and/or', 'Gr. 9/10', 'v2.0/beta', 'Dr.Lee/Ms.Kim', 'example\u200B.com', 'www\u00AD.example', 'example\uFF0Ecom', '\uFF45\uFF58\uFF41\uFF4D\uFF50\uFF4C\uFF45.\uFF43\uFF4F\uFF4D'])('web address rule agrees for %j', title => {
     expect(titleHasWebAddress(title)).toBe(!titleShownInApp(title.trim()))
   })
+
+  test.each(['example.xyz/join', 'example\u200B.com', 'www\u00AD.example', 'example\uFF0Ecom'])('catches the disguised or unusual address %j', title => expect(titleHasWebAddress(title)).toBe(true))
+})
+
+describe('what the tablet sends to start a meeting', () => {
+  test('a backend that shows meetings to families is asked to, and an earlier one gets the arguments it knows', () => {
+    expect(createRequest('Robot practice', 90, [], true)).toStrictEqual({ title: 'Robot practice', durationMs: 5_400_000, showInApp: true })
+    expect(createRequest('Robot practice', 90, ['CAD'], false)).toStrictEqual({ title: 'Robot practice', durationMs: 5_400_000, subteams: ['CAD'] })
+  })
+
+  test('the key stays for the same request and changes with any part of it', () => {
+    let made = 0
+    const newKey = () => `key-${++made}`
+    const request = createRequest('Robot practice', 60, ['CAD'], true)
+    const first = createKeyFor(null, request, newKey)
+    expect(createKeyFor(first, { ...request }, newKey).key).toBe(first.key)
+    for (const change of [createRequest('Robot practice 2', 60, ['CAD'], true), createRequest('Robot practice', 61, ['CAD'], true), createRequest('Robot practice', 60, ['Build'], true), createRequest('Robot practice', 60, ['CAD'], false)]) {
+      expect(createKeyFor(first, change, newKey).key).not.toBe(first.key)
+    }
+  })
+
+  test.each([['PIN_INVALID', true], ['PIN_REQUIRED', true], ['PIN_RATE_LIMITED', true], ['PIN_UNCONFIGURED', true], ['UNSCHEDULED_DAY_LIMIT', false], [undefined, false]])('%s clears the typed PIN: %s', (code, refused) => expect(isPinRefusal(code)).toBe(refused))
 })

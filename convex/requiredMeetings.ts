@@ -1,4 +1,5 @@
 import { ConvexError, v, type Infer } from "convex/values";
+import { isShortMeeting } from "../shared/short-meetings";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -8,7 +9,7 @@ import { activeSeason, audit, isCoachOrTravelLead, maybeViewer, requireRole, vie
 import { assistantJobFields, remarkAssistantJob } from "./lib/assistantAudit";
 import { quoted } from "./lib/assistantOpKit";
 import { publicErrorMessage, savedPublicError } from "./lib/publicErrors";
-import { choiceForKey, isOneWay, meetingFacts, needsSaving, requiredRefusal, takeFromUnfinishedJobs, unfinishedRequiredJobs, withChoiceFrom, wouldChange, type MeetingFacts } from "./lib/requiredChoice";
+import { choiceForKey, isOneWay, meetingFacts, needsSaving, refusalSentence, requiredRefusal, takeFromUnfinishedJobs, unfinishedRequiredJobs, withChoiceFrom, wouldChange, type MeetingFacts, type Shown } from "./lib/requiredChoice";
 import { verifiedKickoffAt } from "./lib/requiredMeetingDay";
 import { MAX_SERIES_ROWS_SCAN } from "./lib/seriesGenerate";
 import { requireTimeclockSeasonWritable, timeclockTransitionLocked } from "./lib/timeclockTransition";
@@ -56,22 +57,20 @@ async function factsFor(ctx: QueryCtx, rows: Doc<"events">[], season: Doc<"seaso
 /** Why the series as a whole can't be Required, as the end of a sentence; null when it can. */
 const seriesRefusal = (series: Doc<"eventSeries">, fromKey: string) => requiredRefusal({ ...series.template, countsRequired: choiceForKey(series.requiredChoices, fromKey) }, series.name);
 
-const refusalSentence = (name: string | null, refusal: string) => `${quoted(name)} ${refusal}`;
-
 /** Why this one meeting can't be Required, as a sentence. */
-function meetingRefusal(facts: MeetingFacts, name: string | null): string | null {
-  if (facts.state === "canceled") return refusalSentence(name, "was canceled, so it never counts.");
-  if (facts.state === "notHeld") return refusalSentence(name, "ended without being opened in VenomTime, so it doesn't count.");
-  return facts.refusal && !facts.required ? refusalSentence(name, facts.refusal) : null;
+function meetingRefusal(facts: MeetingFacts, shown: Shown): string | null {
+  if (facts.state === "canceled") return `${quoted(shown.name)} was canceled, so it never counts.`;
+  if (facts.state === "notHeld") return `${quoted(shown.name)} ended without being opened in VenomTime, so it doesn't count.`;
+  return facts.refusal && !facts.required ? refusalSentence(shown, facts.refusal) : null;
 }
 
 export type RequiredPlan = { season: Doc<"seasons">; event: Doc<"events">; series: Doc<"eventSeries"> | null; fromKey: string; meetings: MeetingFacts[] };
 
 /**
  * What setting this choice would touch, after every check that can refuse it. Used by the change itself and by the assistant's
- * preview. `shownName`: what a refusal may call the event, for a key that may not see its name.
+ * preview. `shownAs`: what a refusal may say of the event, for a key that may not see it.
  */
-export async function requiredPlan(ctx: QueryCtx, actor: AppUser, args: { eventId: Id<"events">; required: boolean; scope: RequiredScope }, shownName: (event: Doc<"events">) => Promise<string | null> = async event => event.name): Promise<RequiredPlan> {
+export async function requiredPlan(ctx: QueryCtx, actor: AppUser, args: { eventId: Id<"events">; required: boolean; scope: RequiredScope }, shownAs: (event: Doc<"events">) => Promise<Shown> = async event => ({ name: event.name, hidden: false })): Promise<RequiredPlan> {
   if (actor.role !== "coach") throw new ConvexError(COACH_ONLY);
   const season = await activeSeason(ctx);
   await requireTimeclockSeasonWritable(ctx, season._id);
@@ -84,16 +83,16 @@ export async function requiredPlan(ctx: QueryCtx, actor: AppUser, args: { eventI
   const meetings = await factsFor(ctx, rows, season);
   const fromKey = args.scope === "thisAndLater" ? event.seriesOccurrenceKey ?? "" : "";
   if (args.required) {
-    const refusal = args.scope === "this" ? meetingRefusal(meetings[0], await shownName(event)) : null;
+    const refusal = args.scope === "this" ? meetingRefusal(meetings[0], await shownAs(event)) : null;
     if (refusal) throw new ConvexError(`${refusal} Nothing was changed.`);
     const whole = series && args.scope !== "this" ? seriesRefusal(series, fromKey) : null;
-    if (whole) throw new ConvexError(`${refusalSentence(await shownName(event), whole)} Nothing was changed.`);
+    if (whole) throw new ConvexError(`${refusalSentence(await shownAs(event), whole)} Nothing was changed.`);
   }
   return { season, event, series, fromKey, meetings };
 }
 
-/** `setForEvent` as this actor (the signed-in viewer, or an assistant key's Coach). `plan`: requiredPlan's, when the caller has it from this transaction. `shownTitle`: as setRequiredFor's. */
-export async function setRequiredChoiceFor(ctx: MutationCtx, actor: AppUser, args: { eventId: Id<"events">; required: boolean; scope: RequiredScope }, plan?: RequiredPlan, shownTitle?: Parameters<typeof setRequiredFor>[3]): Promise<{ meetings: number; jobId: Id<"requiredChoiceJobs"> | null }> {
+/** `setForEvent` as this actor (the signed-in viewer, or an assistant key's Coach). `plan`: requiredPlan's, when the caller has it from this transaction. `shownAs`: as setRequiredFor's. */
+export async function setRequiredChoiceFor(ctx: MutationCtx, actor: AppUser, args: { eventId: Id<"events">; required: boolean; scope: RequiredScope }, plan?: RequiredPlan, shownAs?: Parameters<typeof setRequiredFor>[3]): Promise<{ meetings: number; jobId: Id<"requiredChoiceJobs"> | null }> {
   requireRole(actor, "coach");
   const { season, series, fromKey, meetings } = plan ?? await requiredPlan(ctx, actor, args);
   const { required, scope } = args;
@@ -101,7 +100,7 @@ export async function setRequiredChoiceFor(ctx: MutationCtx, actor: AppUser, arg
   const changes = meetings.filter(row => wouldChange(row, required)).length;
   if (scope === "this" || !series) {
     const [facts] = meetings;
-    if (facts.state === "held") await setRequiredFor(ctx, actor, { sessionIds: facts.sessions.map(session => session.sessionId), required }, shownTitle);
+    if (facts.state === "held") await setRequiredFor(ctx, actor, { sessionIds: facts.sessions.map(session => session.sessionId), required }, shownAs);
     // Required on an event that can't be: it isn't saved, because that alone could end the Required it counts as now.
     else if (needsSaving(facts, required)) await saveChoice(ctx, actor, facts, required);
     return { meetings: changes, jobId: null };
@@ -159,13 +158,7 @@ export const retry = mutation({
 /** Refuses while a change to several meetings isn't finished, before a season is closed. One that stopped can always be ended: by Try again or a newer choice. */
 export async function requireNoUnfinishedRequiredJobs(ctx: QueryCtx, seasonId: Id<"seasons">) {
   const jobs = await unfinishedRequiredJobs(ctx, seasonId), stopped = jobs.find(job => job.state === "failed" || stalled(job));
-  if (stopped) {
-    let name: string | undefined;
-    for (const eventId of stopped.pending) { name = (await ctx.db.get(eventId))?.name; if (name !== undefined) break; }
-    const seriesId = ctx.db.normalizeId("eventSeries", stopped.groupKey);
-    name ??= (seriesId && await ctx.db.get(seriesId))?.name;
-    throw new ConvexError(`A change to which meetings are Required stopped partway. Open ${name === undefined ? "a meeting of that series" : quoted(name)} in Events. Under Attendance, choose Try again, or choose Change and make a new choice for those meetings. Then confirm the season change again.`);
-  }
+  if (stopped) throw new ConvexError("A change to which meetings are Required stopped partway. Go to Attendance, then Required meetings, and select Try again. Then confirm the season change again.");
   if (jobs.length) throw new ConvexError("Meetings are still being changed to Required or Not required. Wait until that finishes, then confirm the season change again.");
 }
 
@@ -222,6 +215,8 @@ const scopeCounts = v.object({
   meetings: v.number(), held: v.number(),
   /** How many would change if Required, or Not required, were chosen, and how many of those were held. */
   toRequired: v.number(), toRequiredHeld: v.number(), toNotRequired: v.number(), toNotRequiredHeld: v.number(),
+  /** Of the ones Required would change, those planned for an hour or less. */
+  toRequiredShort: v.optional(v.number()),
   /** Meetings Required would leave as they are, because they are Outreach or only for some people. */
   cannotBeRequired: v.number(),
   /** Of the ones Not required would change, those that couldn't be marked Required again. */
@@ -235,8 +230,13 @@ function countsOf(rows: MeetingFacts[], requiredBlocker: string | null): Infer<t
   const changing = (required: boolean) => counted.filter(row => wouldChange(row, required));
   const heldIn = (list: MeetingFacts[]) => list.filter(row => row.state === "held").length;
   const on = requiredBlocker ? [] : changing(true), off = changing(false);
-  return { meetings: counted.length, held: heldIn(counted), toRequired: on.length, toRequiredHeld: heldIn(on), toNotRequired: off.length, toNotRequiredHeld: heldIn(off), cannotBeRequired: counted.filter(row => row.refusal && !row.required).length, oneWay: off.filter(isOneWay).length, requiredBlocker };
+  return { meetings: counted.length, held: heldIn(counted), toRequired: on.length, toRequiredHeld: heldIn(on), toRequiredShort: on.filter(row => row.short).length, toNotRequired: off.length, toNotRequiredHeld: heldIn(off), cannotBeRequired: counted.filter(row => row.refusal && !row.required).length, oneWay: off.filter(isOneWay).length, requiredBlocker };
 }
+
+const jobFields = {
+  jobId: v.id("requiredChoiceJobs"), scope: v.union(v.literal("thisAndLater"), v.literal("series")), required: v.boolean(), state: v.union(v.literal("running"), v.literal("failed"), v.literal("complete")),
+  total: v.number(), done: v.number(), changed: v.number(), skipped: v.number(), error: v.union(v.string(), v.null()), canRetry: v.boolean(), updatedAt: v.number(),
+};
 
 const details = v.object({
   choice: v.union(v.boolean(), v.null()), required: v.boolean(),
@@ -244,14 +244,11 @@ const details = v.object({
   decidedBy: v.union(v.literal("choice"), v.literal("weekday"), v.literal("notOnTeamCalendar"), v.literal("outreach"), v.literal("audience"), v.literal("doesNotCount")),
   canChange: v.boolean(), blocker: v.union(v.string(), v.null()),
   thisMeeting: scopeCounts, thisAndLater: v.union(scopeCounts, v.null()), series: v.union(scopeCounts, v.null()), seriesBlocker: v.union(v.string(), v.null()),
-  /** What meetings the series still adds will get (`choice`: null when no one has chosen), or null when it adds none. */
-  later: v.union(v.object({ choice: v.union(v.boolean(), v.null()) }), v.null()),
+  /** What meetings the series still adds will get (`choice`: null when no one has chosen; `short`: planned for an hour or less), or null when it adds none. */
+  later: v.union(v.object({ choice: v.union(v.boolean(), v.null()), short: v.optional(v.boolean()) }), v.null()),
   /** "This and following" split the series here (YYYY-MM-DD): this part begins on `splitBefore` and ends before `splitAfter`. The scopes stop there. */
   splitBefore: v.union(v.string(), v.null()), splitAfter: v.union(v.string(), v.null()),
-  job: v.union(v.null(), v.object({
-    jobId: v.id("requiredChoiceJobs"), scope: v.union(v.literal("thisAndLater"), v.literal("series")), required: v.boolean(), state: v.union(v.literal("running"), v.literal("failed"), v.literal("complete")),
-    total: v.number(), done: v.number(), changed: v.number(), skipped: v.number(), error: v.union(v.string(), v.null()), canRetry: v.boolean(), updatedAt: v.number(),
-  })),
+  job: v.union(v.null(), v.object(jobFields)),
 });
 export type RequiredDetails = Infer<typeof details>;
 
@@ -263,12 +260,13 @@ function decidedBy(facts: MeetingFacts): RequiredDetails["decidedBy"] {
   return facts.state === "upcoming" && facts.event.calendarChoice === undefined && facts.event.calendarEventId === undefined ? "notOnTeamCalendar" : "weekday";
 }
 
+const jobRow = (job: Doc<"requiredChoiceJobs">) => ({ jobId: job._id, scope: job.scope, required: job.required, state: job.state, total: job.total, done: job.total - job.pending.length, changed: job.changed, skipped: job.skipped, error: job.state === "failed" ? publicErrorMessage(job.lastError) : null, canRetry: job.state === "failed" || stalled(job), updatedAt: job.updatedAt });
+
 async function jobFor(ctx: QueryCtx, event: Doc<"events">): Promise<RequiredDetails["job"]> {
   // An unfinished job is also shown on a meeting that an edit has since moved to a new series.
   const unfinished = (await unfinishedRequiredJobs(ctx, event.seasonId)).filter(job => job.groupKey === event.seriesId || job.pending.includes(event._id));
   const job = unfinished.sort((a, b) => b.startedAt - a.startedAt)[0] ?? (event.seriesId ? await ctx.db.query("requiredChoiceJobs").withIndex("by_groupKey_and_state", q => q.eq("groupKey", event.seriesId!).eq("state", "complete")).order("desc").first() : null);
-  if (!job) return null;
-  return { jobId: job._id, scope: job.scope, required: job.required, state: job.state, total: job.total, done: job.total - job.pending.length, changed: job.changed, skipped: job.skipped, error: job.state === "failed" ? publicErrorMessage(job.lastError) : null, canRetry: job.state === "failed" || stalled(job), updatedAt: job.updatedAt };
+  return job && jobRow(job);
 }
 
 /** What a Coach or Travel Lead sees about Required on one event of this season, or null. */
@@ -282,14 +280,14 @@ export async function requiredDetailsFor(ctx: QueryCtx, actor: AppUser, eventId:
   const [facts] = await factsFor(ctx, [event], season);
   const all = rows && await factsFor(ctx, rows, season);
   const key = event.seriesOccurrenceKey ?? "";
-  const refusal = (fromKey: string) => { const found = series && seriesRefusal(series, fromKey); return found ? refusalSentence(series.name, found) : null; };
+  const refusal = (fromKey: string) => { const found = series && seriesRefusal(series, fromKey); return found ? refusalSentence({ name: series.name, hidden: false }, found) : null; };
   const splits = series ? await seriesSplits(ctx, series) : { before: null, after: null };
   const blocker = actor.role !== "coach" ? COACH_ONLY : await timeclockTransitionLocked(ctx, season._id) ? "The season is being updated, so this can't change right now. Try again after the season change is finished." : null;
   return {
     choice: facts.choice, required: facts.required, state: facts.state, decidedBy: decidedBy(facts), canChange: blocker === null, blocker,
-    thisMeeting: countsOf([facts], meetingRefusal(facts, facts.title)),
+    thisMeeting: countsOf([facts], meetingRefusal(facts, { name: facts.title, hidden: false })),
     thisAndLater: all && countsOf(all.filter(row => (row.event.seriesOccurrenceKey ?? "") >= key), refusal(key)), series: all && countsOf(all, refusal("")), seriesBlocker: series && !rows ? TOO_MANY : null,
-    later: series && series.status !== "ended" && series.status !== "cancelled" ? { choice: series.requiredChoices?.at(-1)?.required ?? null } : null,
+    later: series && series.status !== "ended" && series.status !== "cancelled" ? { choice: series.requiredChoices?.at(-1)?.required ?? null, short: isShortMeeting(0, series.durationMinutes * 60_000) } : null,
     splitBefore: splits.before, splitAfter: splits.after,
     job: await jobFor(ctx, event),
   };
@@ -299,4 +297,25 @@ export async function requiredDetailsFor(ctx: QueryCtx, actor: AppUser, eventId:
 export const forEvent = query({
   args: { eventId: v.id("events") }, returns: v.union(details, v.null()),
   handler: async (ctx, args) => { const actor = await maybeViewer(ctx); return actor && await requiredDetailsFor(ctx, actor, args.eventId); },
+});
+
+/** At most this many are listed; the ones that haven't moved for longest come first, so a stopped one is never left out for a running one. */
+const MAX_LISTED_CHANGES = 20;
+
+/**
+ * For the Attendance page: this season's changes to several meetings that are running or stopped, with the series' name. A stopped
+ * one holds up a season change, and its meetings may all be over, so it can be finished here. A Coach's only; anyone else gets none.
+ */
+export const unfinishedChanges = query({
+  args: {}, returns: v.array(v.object({ ...jobFields, name: v.union(v.string(), v.null()) })),
+  handler: async ctx => {
+    if ((await maybeViewer(ctx))?.role !== "coach") return [];
+    const season = await ctx.db.query("seasons").withIndex("by_status", q => q.eq("status", "active")).first();
+    if (!season) return [];
+    const jobs = (await unfinishedRequiredJobs(ctx, season._id)).sort((a, b) => a.updatedAt - b.updatedAt).slice(0, MAX_LISTED_CHANGES);
+    return await Promise.all(jobs.map(async job => {
+      const seriesId = ctx.db.normalizeId("eventSeries", job.groupKey), series = seriesId && await ctx.db.get(seriesId);
+      return { ...jobRow(job), name: series?.name ?? (job.pending.length ? (await ctx.db.get(job.pending[0]))?.name : null) ?? null };
+    }));
+  },
 });

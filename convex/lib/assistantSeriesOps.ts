@@ -167,7 +167,7 @@ async function createPreview(ctx: QueryCtx, args: Args, meta: RunMeta) {
   const typedPlace = args.location === "elsewhere" && fields.destination.trim();
   return {
     summary: `Can I create the repeating meeting ${quoted(fields.name)} ${days} at ${timeText(rule.startLocalTime)}, starting ${dateText(rule.anchorDate)}? ${size}`,
-    note: [`${countsRequiredNote(args, false)}${signup}`, "Its students and their Parents are told once. It is not added to Team Calendar."],
+    note: [`${countsRequiredNote(args, false, rule.durationMinutes * 60_000)}${signup}`, "Its students and their Parents are told once. It is not added to Team Calendar."],
     lines: [
       ...(studentNames.length > 1 ? [`Students: ${studentNames.join(", ")}`] : []),
       ...countsRequiredLines(args), `Type: ${fields.type}`, `Place: ${typedPlace ? quoted(typedPlace) : placeText(fields)}`, `Length: ${rule.durationMinutes} minutes`,

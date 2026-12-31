@@ -3,7 +3,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { linkedStudents, type AppUser } from "./access";
 import { eventVisibleToStudents, studentCanAccessEvent } from "./eventAudience";
-import { resolveAudience } from "./eventAudienceRules";
+import { resolveAudience, studentMatchesSubteams } from "./eventAudienceRules";
 import { familyEvent, type FamilyEvent } from "./eventProjection";
 import { currentSeasonLinkedStudentsPage } from "./seasonFamilyLinks";
 import { participationByEvent } from "./studentParticipation";
@@ -67,14 +67,15 @@ export async function onEventFor(ctx: QueryCtx, event: Doc<"events">, students: 
 }
 
 /**
- * Whether a Student or Parent may read about a meeting VenomTime opened, by its event's audience. A meeting without an event is
- * the whole team's, so is one started on VenomTime (its event only shows it in the app), and one the student has clock times in
- * is always theirs to see. Coaches see every meeting.
+ * Whether a Student or Parent may read about a meeting VenomTime opened, by its event's audience. One started on VenomTime
+ * without an event goes by the subteams it was for; any other without an event is the whole team's. One the student has clock
+ * times in is always theirs to see. Coaches see every meeting.
  */
 export async function familySeesMeeting(ctx: QueryCtx, user: AppUser, student: Doc<"students">, session: Doc<"timeclockSessions">, occurrence: Doc<"timeclockOccurrences"> | null) {
-  if (user.role === "coach" || !occurrence || occurrence.source === "manual") return true;
+  if (user.role === "coach" || !occurrence) return true;
   const event = await eventForOccurrence(ctx, occurrence);
-  if (!event || (resolveAudience(event).kind !== "mentorsOnly" && await eventVisibleFor(ctx, event, [student], true))) return true;
+  if (event ? resolveAudience(event).kind !== "mentorsOnly" && await eventVisibleFor(ctx, event, [student], true)
+    : occurrence.source !== "manual" || !session.subteams?.length || (student.active && studentMatchesSubteams(student, session.subteams))) return true;
   const visit = await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", student._id)).first();
   return visit !== null || await ctx.db.query("timeclockCorrections").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", student._id)).first() !== null;
 }

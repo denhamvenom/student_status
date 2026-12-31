@@ -412,7 +412,8 @@ export const operationsText = {
     // A meeting started on VenomTime: it asks for no sign-up until the Coach removes the closing time.
     startedOnTablet: 'Started on VenomTime.',
     signupNotOpen: 'Signup is not open',
-    openSignupHint: 'To open it, clear “Signup closes” in Event settings and save.',
+    openSignupHint: 'To open it, clear “Signup closes (Central Time)” in Event settings, then choose Save settings.',
+    openSignupCoach: 'A Coach can open it.',
     approved: (name: string) => `${name} approved.`,
     declined: (name: string) => `${name} declined.`,
     promoted: (name: string) => `${name} promoted and confirmed.`,
@@ -438,7 +439,7 @@ export const operationsText = {
     effects: (required: boolean, count: number) => {
       const it = count === 1 ? 'it' : 'them'
       return required
-        ? [`Every student who wasn't there is marked down as missing ${it}.`, `Students who came get credit for ${it}.`, "Clock times and hours don't change."]
+        ? [`Every student who wasn't there, or was there less than 1 hour, is marked down as missing ${it}.`, `Students there at least 1 hour get credit for ${it}.`, "Clock times and hours don't change."]
         : [`Students who missed ${it} are no longer marked down.`, `Students who came no longer get required attendance credit for ${it}. ${count === 1 ? 'It moves' : 'They move'} to Other meetings.`, "Clock times and hours don't change."]
     },
     /** Before marking Not required: how many of the `all` meetings couldn't be marked Required again. Also on the event page. */
@@ -447,6 +448,8 @@ export const operationsText = {
       : [`${count} of these meetings can't be changed back: ${count === 1 ? 'it is' : 'they are'} Outreach or only for some people, so ${count === 1 ? 'it' : 'they'} can't be Required again.`],
     /** After such a meeting in the list of what will change. */
     notBack: " (can't be changed back)",
+    /** After such a meeting in the same list, before marking Required (shared/short-meetings.ts has the warning). */
+    short: " (1 hour or less)",
     saved: (required: boolean, count: number) => `${count} meeting${count === 1 ? '' : 's'} marked ${required ? 'Required' : 'Not required'}. Totals can take a moment to update.`,
     undone: (required: boolean, count: number) => `Undone. ${count} meeting${count === 1 ? ' is' : 's are'} ${required ? 'Required' : 'Not required'} again. Totals can take a moment to update.`,
     saveFailed: (required: boolean) => `That change was not saved. Select ${required ? 'Mark required' : 'Mark not required'} to try again. If it keeps happening, contact the person who set up Venom Status.`,

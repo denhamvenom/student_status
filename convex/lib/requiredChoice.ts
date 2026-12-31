@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { isShortMeeting } from "../../shared/short-meetings";
 import type { AppUser } from "./access";
 import { quoted } from "./assistantOpKit";
 import { outreachForSession, outreachFromTitle, requiredForSession } from "./attendanceReports";
@@ -77,6 +78,10 @@ export function heldRefusal(event: ChoiceFields | null, session: Doc<"timeclockS
   return audienceRefusal(whoFor(session, event).forWhom);
 }
 
+/** What a refusal may call a meeting. `hidden`: the asking key can't see its event, so it isn't told who the event is for either. */
+export type Shown = { name: string | null; hidden: boolean };
+export const refusalSentence = ({ name, hidden }: Shown, refusal: string) => `${quoted(name)} ${hidden ? "can't be Required. A Coach can see why in Venom Status." : refusal}`;
+
 /**
  * The Required choice for a new event or series, saved for a Coach only. From a Travel Lead or Mentor it is left out, and with no
  * choice today's rules apply. Required is refused where it can never count.
@@ -103,13 +108,15 @@ export type MeetingFacts = {
   state: MeetingState;
   sessions: { sessionId: Id<"timeclockSessions">; required: boolean }[];
   title: string; startsAt: number;
-  /** Its VenomTime row, or null when it has none (for lib/assistantTimeclockOps shownTitle). */
+  /** Its VenomTime row, or null when it has none (for lib/assistantTimeclockOps shownAs). */
   occurrenceId: Id<"timeclockOccurrences"> | null;
   choice: boolean | null; outreach: boolean;
   /** What counts right now: the session once held, else the upcoming rule. Always false for canceled and notHeld. */
   required: boolean;
   /** Why it can't be Required, as the end of a sentence. */
   refusal: string | null;
+  /** Planned for an hour or less, so as Required it would give credit to almost nobody. */
+  short: boolean;
 };
 
 export async function meetingFacts(ctx: QueryCtx, event: Doc<"events">, season: Doc<"seasons">, kickoffAt: number | null, now: number): Promise<MeetingFacts> {
@@ -128,12 +135,13 @@ export async function meetingFacts(ctx: QueryCtx, event: Doc<"events">, season: 
     return {
       event, state: "held", sessions, title: held[0].title, startsAt: held[0].session.scheduledStart, occurrenceId: held[0].session.occurrenceId, choice: held[0].session.requiredOverride ?? null, outreach,
       required: sessions.some(session => session.required), refusal: held.map(({ session }) => heldRefusal(event, session, outreach)).find(refusal => refusal !== null) ?? null,
+      short: held.some(({ session }) => isShortMeeting(session.scheduledStart, session.scheduledEnd)),
     };
   }
   const row = occurrences.find(occurrence => !occurrence.cancelled);
   const title = row?.title ?? event.name, startsAt = row?.scheduledStart ?? event.startsAt;
   const state = event.cancelled || canceledSession ? "canceled" : (row?.scheduledEnd ?? event.endsAt) <= now ? "notHeld" : "upcoming";
-  const facts = { event, state, title, startsAt, occurrenceId: row?._id ?? null, choice: event.countsRequired ?? null, outreach: upcomingOutreach(event, title), refusal: requiredRefusal(event, title) } as const;
+  const facts = { event, state, title, startsAt, occurrenceId: row?._id ?? null, choice: event.countsRequired ?? null, outreach: upcomingOutreach(event, title), refusal: requiredRefusal(event, title), short: isShortMeeting(startsAt, row?.scheduledEnd ?? event.endsAt) } as const;
   return { ...facts, sessions: [], required: state === "upcoming" && upcomingRequired(event, row ?? { source: event.calendarChoice === undefined ? "app" : "calendar", title }, startsAt, kickoffAt) };
 }
 
