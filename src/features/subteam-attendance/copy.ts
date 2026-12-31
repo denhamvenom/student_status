@@ -5,7 +5,7 @@ const meetings = (count: number) => count === 1 ? 'meeting' : 'meetings'
 export const subteamCopy = {
   lines: {
     title: 'Subteam meetings',
-    intro: 'This season’s meetings for certain subteams, counted only while in each group. Whole-team meetings aren’t included. This is separate from required attendance.',
+    intro: 'This season’s meetings for certain subteams, counted only while in each group. A meeting counts as attended after at least 30 minutes in a row. Whole-team meetings aren’t included. This is separate from required attendance.',
     count: (attended: number, held: number, percentage: number) => `${attended} of ${held} ${meetings(held)} (${percentage}%)`,
     none: (group: string) => `No ${group} meetings to count yet.`,
     notInNow: 'Not in it now',
@@ -15,7 +15,7 @@ export const subteamCopy = {
   },
   overview: {
     title: 'Subteam attendance',
-    intro: 'This season’s meetings for each subteam, CAD and Leadership. Whole-team meetings aren’t included. It is separate from required attendance.',
+    intro: 'This season’s meetings for each subteam, CAD and Leadership. A meeting counts as attended after at least 30 minutes in a row. Whole-team meetings aren’t included. It is separate from required attendance.',
     updating: 'Subteam attendance is being worked out. The numbers show here when it finishes, usually within a few minutes.',
     failed: 'Some subteam meetings couldn’t be counted, so no numbers are shown. Under Attendance reports above, open More options and choose Recalculate attendance. If this stays, ask the app administrator for help.',
     sortBy: 'Sort by',
@@ -41,6 +41,7 @@ export const subteamCopy = {
     inProgress: 'In progress',
     canceled: 'Canceled',
     underReview: 'Being reviewed, so it does not count yet',
+    short: 'Not counted: it ran under 45 minutes.',
     canceledReason: 'It was canceled, so it never counts.',
     noRecordReason: 'Venom Status has no record of who was in each subteam when it was opened, so it can’t count for a subteam.',
     change: 'Change',
@@ -64,7 +65,9 @@ export const subteamCopy = {
     continue: 'Continue',
     save: 'Save change',
     saving: 'Saving…',
-    willCount: (groups: string) => `It will count toward subteam attendance for the students who were in ${groups} when it was opened.`,
+    willCount: (groups: string) => `It will count toward subteam attendance for the students who were in ${groups} when it was opened and there at least 30 minutes in a row.`,
+    ranShort: 'It won’t count toward subteam attendance: it ran under 45 minutes.',
+    plannedShort: 'Subteam meetings under 45 minutes don’t count toward subteam attendance.',
     notRequired: 'A meeting for certain subteams doesn’t count toward the team’s required attendance.',
     stopsRequired: 'It is Required now. It will become Not required, so it stops counting toward required attendance for every student.',
     willStop: 'It will stop counting toward any subteam’s attendance.',

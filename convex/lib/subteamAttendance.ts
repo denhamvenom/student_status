@@ -2,6 +2,7 @@ import { canonicalSubteam } from "../../src/lib/subteams";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { AUDIENCE_GROUPS, resolveAudience, studentMatchesSubteams, type AudienceEventFields, type AudienceKind, type AudienceStudent } from "./eventAudienceRules";
+import { tooShortForSubteams } from "./timeclock";
 import { eventForOccurrence } from "./timeclockReads";
 
 /**
@@ -52,19 +53,11 @@ export async function subteamRosterNow(ctx: MutationCtx, seasonId: Id<"seasons">
   return last && same ? last._id : await ctx.db.insert("timeclockSubteamRosters", { seasonId, members });
 }
 
-/** For a finished attendance projection of a subteam meeting: everyone who attended by the `qualifies` rule, from any group. */
-export async function qualifiedStudents(ctx: MutationCtx, session: Doc<"timeclockSessions">, reportGeneration: number): Promise<Id<"students">[] | undefined> {
-  if (!isSubteamMeeting(session)) return undefined;
-  const summaries = await ctx.db.query("timeclockAttendanceSummaries").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id)).take(MAX_ROSTER + 1);
-  if (summaries.length > MAX_ROSTER) throw new Error("Subteam attendance exceeds the supported meeting size.");
-  return summaries.filter(row => row.reportGeneration === reportGeneration && row.qualifies).map(row => row.studentId);
-}
-
 type HeldMeeting = { groups: string[]; groupsOf: Map<Id<"students">, string[]>; attended: Set<Id<"students">> };
 export type SubteamCounts = { attended: number; held: number; percentage: number | null };
 
 /**
- * The season's held meetings for subteams: closed, not needing review, attendance totals ready. A meeting whose totals are being
+ * The season's held meetings for subteams: closed, long enough to count, not needing review, attendance totals ready. A meeting whose totals are being
  * worked out is left out until they are ready, and `state` says so.
  */
 export async function heldSubteamMeetings(ctx: QueryCtx, seasonId: Id<"seasons">) {
@@ -75,7 +68,7 @@ export async function heldSubteamMeetings(ctx: QueryCtx, seasonId: Id<"seasons">
   const rosters = new Map<Id<"timeclockSubteamRosters">, HeldMeeting["groupsOf"]>();
   const meetings: HeldMeeting[] = [];
   for (const session of sessions) {
-    if (session.state !== "closed" || session.needsReview || !session.subteamRosterId) continue;
+    if (session.state !== "closed" || session.needsReview || !session.subteamRosterId || tooShortForSubteams(session)) continue;
     const report = await ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId", q => q.eq("sessionId", session._id)).unique();
     if (report?.state !== "ready" || report.sessionState !== "closed" || !report.qualifiedStudentIds) {
       if (report?.state === "failed") state = "failed";

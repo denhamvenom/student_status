@@ -5,7 +5,7 @@ import { internal } from "./_generated/api";
 import { activeSeason, requireRole, viewer } from "./lib/access";
 import { discoverReportMember, invalidateAttendanceSession, projectAttendanceMember, sessionReportFacts } from "./lib/attendanceReports";
 import { updateSessionAggregate } from "./lib/reportAggregates";
-import { qualifiedStudents } from "./lib/subteamAttendance";
+import { isSubteamMeeting } from "./lib/subteamAttendance";
 import { rebuildStudentTotals, startStudentTotals, totalsFill, TOTALS_FILL_STUDENTS } from "./lib/attendanceTotals";
 
 const phase=v.union(v.literal("originals"),v.literal("corrections"),v.literal("verify"));
@@ -50,6 +50,8 @@ export const processSessionPage=internalMutation({
     if(!state||!session||state.state!=="rebuilding"||state.reportGeneration!==args.expectedGeneration||state.sessionRevision!==args.expectedSessionRevision||session.revision!==args.expectedSessionRevision||state.phase!==args.expectedPhase||state.cursor!==args.expectedCursor)return null;
     const facts=await sessionReportFacts(ctx,session);
     if(state.occurrenceTitle!==facts.occurrenceTitle||state.buildDay!==facts.buildDay||state.required!==facts.required){await invalidateAttendanceSession(ctx,session._id);return null;}
+      // For a subteam meeting: who was there, added to on every projection step. invalidateAttendanceSession empties it.
+      const there=isSubteamMeeting(session)?[...state.qualifiedStudentIds??[]]:undefined;
       let nextPhase=state.phase,nextCursor:string|null,done=false,processed=state.processed;
       if(state.phase==="originals"){
         const page=await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",session._id)).paginate({numItems:DISCOVERY_ROWS_PER_STEP,cursor:state.cursor});
@@ -62,12 +64,12 @@ export const processSessionPage=internalMutation({
       }else{
         const page=await ctx.db.query("timeclockAttendanceReportMembers").withIndex("by_sessionId_and_reportGeneration",q=>q.eq("sessionId",session._id).eq("reportGeneration",state.reportGeneration)).paginate({numItems:STUDENTS_PER_STEP,cursor:state.cursor});
         for(const member of page.page){
-          await projectAttendanceMember(ctx,session,facts,member.studentId,state.reportGeneration);
+          if(await projectAttendanceMember(ctx,session,facts,member.studentId,state.reportGeneration))there?.push(member.studentId);
           await ctx.db.patch(member._id,{projectedGeneration:state.reportGeneration});processed++;
         }
         done=page.isDone;nextCursor=done?null:page.continueCursor;
       }
-      await ctx.db.patch(state._id,{state:done?"ready":"rebuilding",phase:nextPhase,cursor:nextCursor,processed,updatedAt:Date.now(),lastError:undefined,qualifiedStudentIds:done?await qualifiedStudents(ctx,session,state.reportGeneration):undefined});
+      await ctx.db.patch(state._id,{state:done?"ready":"rebuilding",phase:nextPhase,cursor:nextCursor,processed,updatedAt:Date.now(),lastError:undefined,qualifiedStudentIds:there});
       if(done){const next=await ctx.db.get(state._id);if(!next)throw new Error("Attendance report state unavailable.");await updateSessionAggregate(ctx,state,next)}
       else await ctx.scheduler.runAfter(0,internal.attendanceReportMaintenance.continueSession,{sessionId:session._id,expectedGeneration:state.reportGeneration,expectedSessionRevision:state.sessionRevision,expectedPhase:nextPhase,expectedCursor:nextCursor});
     return null;

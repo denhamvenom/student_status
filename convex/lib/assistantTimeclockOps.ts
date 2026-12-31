@@ -14,6 +14,7 @@ import { intervalMinutes } from "./attendanceReportView";
 import { effectiveIntervalRows } from "./effectiveIntervals";
 import { tokenHash } from "./invitationIdentity";
 import { currentGroups, meetingFor } from "./subteamAttendance";
+import { SHORT_SUBTEAM_MEETING, SUBTEAM_COUNTS_FROM_MS, tooShortForSubteams } from "./timeclock";
 import { isOneWay, needsSaving, withChoiceFrom, wouldChange, type MeetingFacts } from "./requiredChoice";
 import { clockedInNow, sessionStudentsPage } from "./timeclockReads";
 
@@ -95,6 +96,13 @@ function requiredEffect(required: boolean, one: boolean) {
 const groupsIn = (args: Args) => currentGroups((args.subteams as string[] | undefined) ?? []);
 const forWords = { everyone: "the whole team", students: "specific students", mentorsOnly: "Mentors only" };
 const meetingForWords = (audience: Awaited<ReturnType<typeof meetingFor>>) => audience.forWhom === "subteams" ? andList(audience.subteams) : forWords[audience.forWhom];
+
+/** What a meeting's new groups mean for subteam attendance; `hidden`: the key can't see the event, so not whether it counted before. */
+function groupsEffect(session: Doc<"timeclockSessions">, groups: string[], hidden: boolean) {
+  if (!groups.length) return hidden ? "It will count toward no subteam's attendance." : "It will stop counting toward any subteam's attendance.";
+  if (tooShortForSubteams(session)) return `${session.state === "open" ? SHORT_SUBTEAM_MEETING : "It won't count toward subteam attendance: it ran under 45 minutes."} It won't count toward required attendance either.`;
+  return `It will count toward subteam attendance for students who were in ${groups.length === 1 ? groups[0] : "those subteams"} when it was opened and there at least 30 minutes in a row, not toward required attendance.`;
+}
 
 /** The meeting whose groups a request changes, with who it is for and whether it counts as Required, now and after it. */
 async function groupsMeeting(ctx: QueryCtx, args: Args) {
@@ -285,7 +293,7 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
       return {
         summary: `Can I start the one-time VenomTime event ${quoted(args.title)} for ${groups.length ? `${andList(groups)}, lasting ` : ""}${lasts(args.durationMinutes as number)}?`,
         // At most two lines fit in a note.
-        note: [`It starts as soon as this is approved, and ${groups.length ? "any student can clock in then" : "students can clock in then"}. It starts as Not required.${groups.length ? ` It counts toward subteam attendance only for students in ${groups.length === 1 ? groups[0] : "those subteams"}.` : ""}`, "Nobody is clocked in or out by this."],
+        note: [`It starts as soon as this is approved, and ${groups.length ? "any student can clock in then" : "students can clock in then"}. It starts as Not required.${!groups.length ? "" : durationMs(args) < SUBTEAM_COUNTS_FROM_MS ? ` ${SHORT_SUBTEAM_MEETING}` : ` It counts toward subteam attendance only for students in ${groups.length === 1 ? groups[0] : "those subteams"} who are there at least 30 minutes in a row.`}`, "Nobody is clocked in or out by this."],
         lines: [],
       };
     },
@@ -305,20 +313,22 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
     preview: async (ctx, actor, args, meta) => {
       requireRole(actor, "coach");
       const { session, groups, audience, next, required, nextRequired } = await groupsMeeting(ctx, args);
-      const row = await shownRow(ctx, await scopesOf(ctx, meta), session);
-      const before = meetingForWords(audience), after = meetingForWords(next);
+      const scopes = await scopesOf(ctx, meta), row = await shownRow(ctx, scopes, session);
+      // A key that can't see the event isn't told who it was for, only what it asked for.
+      const hidden = !levelAllows(scopes.events, "read") && (await ctx.db.get(session.occurrenceId))?.source === "app";
+      const before = meetingForWords(audience), after = hidden ? andList(groups) || forWords.everyone : meetingForWords(next);
       // A canceled meeting goes on to `run`, so it is refused with the app's own reason.
       if (session.state !== "cancelled" && currentGroups(session.subteams ?? []).join() === groups.join()) {
-        throw nothingToChange(`Nothing to change: that meeting ${!groups.length && audience.forWhom !== "everyone" ? "already counts for no subteam" : `is already for ${before}`}.`);
+        throw nothingToChange(hidden ? "Nothing to change: that meeting is already set that way." : `Nothing to change: that meeting ${!groups.length && audience.forWhom !== "everyone" ? "already counts for no subteam" : `is already for ${before}`}.`);
       }
       const now = requiredWords(required), then = requiredWords(nextRequired), changes = required !== nextRequired;
       return {
-        summary: `Can I change who ${quoted(row.title)} on ${meetingDay(row.scheduledStart)} was for, from ${before} to ${after}${changes ? `, and make it ${then}` : ""}?`,
+        summary: `Can I change who ${quoted(row.title)} on ${meetingDay(row.scheduledStart)} was for${hidden ? "" : `, from ${before}`} to ${after}${changes ? `, and make it ${then}` : ""}?`,
         note: [
-          groups.length ? `It will count toward subteam attendance for students who were in ${groups.length === 1 ? groups[0] : "those subteams"} when it was opened, not toward required attendance.` : "It will stop counting toward any subteam's attendance.",
+          groupsEffect(session, groups, hidden),
           `${changes ? `It is ${now} now. ${requiredEffect(nextRequired, true)}` : `It stays ${now}.`} No clock-in or clock-out times change.`,
         ],
-        lines: [`${quoted(row.title)} · ${meetingDay(row.scheduledStart)}${row.state === "open" ? ", in progress" : ""}: ${before} → ${after}; ${changes ? `${now} → ${then}` : `stays ${now}`}`],
+        lines: [`${quoted(row.title)} · ${meetingDay(row.scheduledStart)}${row.state === "open" ? ", in progress" : ""}: ${hidden ? "" : `${before} `}→ ${after}; ${changes ? `${now} → ${then}` : `stays ${now}`}`],
       };
     },
     fingerprint: async (ctx, args) => {

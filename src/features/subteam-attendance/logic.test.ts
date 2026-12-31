@@ -1,8 +1,8 @@
 import { ConvexError } from 'convex/values'
 import { describe, expect, test } from 'vitest'
-import { backendKnowsSubteams, meetingForText, subteamArgs, toggleMeetingGroup } from '../../../apps/timeclock/src/meetingFor'
+import { backendKnowsSubteams, endingNowNote, lengthNote, meetingForText, subteamArgs, toggleMeetingGroup } from '../../../apps/timeclock/src/meetingFor'
 import { subteamCopy as copy } from './copy'
-import { changeEffects, chosen, isChange, lineText, lockedReason, sortMembers, startingChoice, stateMessage, toggleGroup, unchangedText, whoFor, type MeetingFor, type Member } from './logic'
+import { changeEffects, chosen, isChange, lineText, lockedReason, sortMembers, shortText, startingChoice, stateMessage, toggleGroup, unchangedText, whoFor, type MeetingFor, type Member } from './logic'
 
 const member = (name: string, percentage: number | null): Member => ({ studentId: name, name, current: true, attended: 0, held: percentage === null ? 0 : 10, percentage })
 
@@ -72,19 +72,32 @@ describe('changing who a meeting was for', () => {
     expect(toggleGroup(['Build', 'CAD'], 'Build')).toEqual(['CAD'])
   })
 
-  const notRequired = { required: false, requiredIfWholeTeam: false }
+  const notRequired = { required: false, requiredIfWholeTeam: false, short: false }
   test('the check step says what changes', () => {
     expect(changeEffects({ ...team, ...notRequired, state: 'open', needsReview: false }, ['Build', 'CAD'])).toEqual([
-      'It will count toward subteam attendance for the students who were in Build or CAD when it was opened.',
+      'It will count toward subteam attendance for the students who were in Build or CAD when it was opened and there at least 30 minutes in a row.',
       copy.change.notRequired, copy.change.inProgress, copy.change.clockTimes,
     ])
     expect(changeEffects({ ...build, ...notRequired, state: 'closed', needsReview: false }, [])).toEqual([copy.change.willStop, copy.change.staysNotRequired, copy.change.clockTimes])
   })
 
   test('the check step says when required attendance changes', () => {
-    const closed = { state: 'closed', needsReview: false } as const
+    const closed = { state: 'closed', needsReview: false, short: false } as const
     expect(changeEffects({ ...team, ...closed, required: true, requiredIfWholeTeam: true }, ['Build'])[1]).toBe('It is Required now. It will become Not required, so it stops counting toward required attendance for every student.')
     expect(changeEffects({ ...build, ...closed, required: false, requiredIfWholeTeam: true }, [])[1]).toBe('It will be Required, so it counts toward required attendance for every student.')
+  })
+
+  test('the check step never promises that a short meeting counts', () => {
+    const short = { ...team, required: true, requiredIfWholeTeam: true, needsReview: false, short: true }
+    expect(changeEffects({ ...short, state: 'closed' }, ['Build'])).toEqual(['It won’t count toward subteam attendance: it ran under 45 minutes.', copy.change.stopsRequired, copy.change.clockTimes])
+    expect(changeEffects({ ...short, state: 'open' }, ['Build'])[0]).toBe('Subteam meetings under 45 minutes don’t count toward subteam attendance.')
+    expect(changeEffects({ ...short, ...build, state: 'closed' }, [])).toEqual([copy.change.willStop, copy.change.becomesRequired, copy.change.clockTimes])
+  })
+
+  test('only a subteam meeting that ended and could have counted is called not counted', () => {
+    const row = { ...build, state: 'closed', short: true, needsReview: false, canChooseSubteams: true } as const
+    expect(shortText(row)).toBe('Not counted: it ran under 45 minutes.')
+    for (const change of [{ short: false }, team, { state: 'open' }, { state: 'cancelled' }, { needsReview: true }, { canChooseSubteams: false }] as const) expect(shortText({ ...row, ...change })).toBeNull()
   })
 
   test.each(['open', 'closed'] as const)('a meeting being reviewed (%s) is not promised to count', state => {
@@ -116,4 +129,13 @@ describe('the VenomTime question', () => {
     ['refuses on purpose', () => Promise.reject(new ConvexError('Choose a student to see their attendance.')), true],
     ['has no such function', () => Promise.reject(new Error('[CONVEX Q(subteamAttendance:student)] Server Error')), false],
   ])('a backend that %s', async (_name, probe, ready) => expect(await backendKnowsSubteams(probe)).toBe(ready))
+})
+
+describe('VenomTime says when a subteam meeting is too short to count', () => {
+  const MIN = 60_000, short = 'Subteam meetings under 45 minutes don\'t count toward subteam attendance.'
+  test.each([[['Build'], 44, short], [['Build'], 45, null], [['Build'], 0, null], [[], 44, null]])('for %j, %i minutes long', (groups, minutes, expected) => expect(lengthNote(groups, minutes)).toBe(expected))
+  test.each([
+    [true, 45 * MIN - 1, ' It has run for less than 45 minutes, so it won\'t count toward subteam attendance.'], [true, 45 * MIN, ''],
+    [false, 45 * MIN, ' It has run for less than 1 hour, so nobody will be counted as having attended.'], [false, 60 * MIN, ''], [false, null, ''], [true, -MIN, ''],
+  ])('ending it (for subteams: %s) %s ms after the start', (forSubteams, startedAgo, expected) => expect(endingNowNote(forSubteams, startedAgo)).toBe(expected))
 })

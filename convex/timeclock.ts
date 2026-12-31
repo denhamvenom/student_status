@@ -561,11 +561,11 @@ export const selectConsole = mutation({
   },
 });
 
-const consoleStatusResult = v.object({ revision: v.number(), selectedSessionId: v.union(sessionId, v.null()), session: v.union(v.null(), v.object({ state: v.literal("open"), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), revision: v.number(), title: v.optional(v.string()) })), activityStatus: v.optional(v.literal(true)), canEndEvent: v.optional(v.literal(true)) });
+const consoleStatusResult = v.object({ revision: v.number(), selectedSessionId: v.union(sessionId, v.null()), session: v.union(v.null(), v.object({ state: v.literal("open"), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), revision: v.number(), title: v.optional(v.string()), forSubteams: v.optional(v.literal(true)) })), activityStatus: v.optional(v.literal(true)), canEndEvent: v.optional(v.literal(true)) });
 /**
  * The console's selected open session. `session.title` (the occurrence title) was added so an active kiosk does not
  * subscribe to todayEvents just for the heading; it is optional in the validator so the return stays a superset of
- * the earlier shape.
+ * the earlier shape. `session.forSubteams` is present only for a meeting for certain subteams, whose attendance has its own rule.
  *
  * `activityStatus: true` must stay: VenomTime copies already open read it to choose `timeclockRoster.clockActivity`,
  * and without it they would call a status function that no longer exists. Current VenomTime does not read it.
@@ -582,7 +582,7 @@ export const consoleStatus = query({
     const session = console?.selectedSessionId ? await ctx.db.get(console.selectedSessionId) : null;
     if (session?.state !== "open") return { revision: console?.revision ?? 0, selectedSessionId: null, session: null, activityStatus: true as const };
     const occurrence = await ctx.db.get(session.occurrenceId);
-    return { revision: console?.revision ?? 0, selectedSessionId: session._id, session: { state: session.state, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, effectiveEnd: session.effectiveEnd, revision: session.revision, ...(occurrence ? { title: occurrence.title } : {}) }, activityStatus: true as const, ...(actor.role === "coach" ? { canEndEvent: true as const } : {}) };
+    return { revision: console?.revision ?? 0, selectedSessionId: session._id, session: { state: session.state, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, effectiveEnd: session.effectiveEnd, revision: session.revision, ...(occurrence ? { title: occurrence.title } : {}), ...(isSubteamMeeting(session) ? { forSubteams: true as const } : {}) }, activityStatus: true as const, ...(actor.role === "coach" ? { canEndEvent: true as const } : {}) };
   },
 });
 

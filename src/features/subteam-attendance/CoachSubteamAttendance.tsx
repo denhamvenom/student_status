@@ -11,7 +11,7 @@ import styles from '../operations/Operations.module.css'
 import { meetingDay } from '../operations/required-meetings'
 import { subteamCopy } from './copy'
 import { GroupButtons } from './GroupButtons'
-import { changeEffects, chosen, groupList, isChange, lockedReason, sortMembers, startingChoice, stateMessage, unchangedText, whoFor, type Choice, type SortBy } from './logic'
+import { changeEffects, chosen, groupList, isChange, lockedReason, shortText, sortMembers, startingChoice, stateMessage, unchangedText, whoFor, type Choice, type SortBy } from './logic'
 import { OptionalBlock } from './OptionalBlock'
 
 type Group = FunctionReturnType<typeof api.subteamAttendance.overview>['groups'][number]
@@ -83,7 +83,7 @@ function ChangeMeeting({ meeting, onClose }: { meeting: Meeting; onClose: () => 
     saving.current = true
     setBusy(true); setError('')
     try {
-      const result = await save({ sessionId: meeting.sessionId, subteams: next })
+      const result = await save({ sessionId: meeting.sessionId, subteams: next, expectedSubteams: meeting.subteams, expectedRequired: meeting.required })
       toast.success(result.changed ? copy.saved : copy.nothingChanged)
       onClose()
     } catch (cause) {
@@ -119,7 +119,7 @@ function Meetings() {
   return <Card title={copy.title}>
     <p className="mb-3">{copy.intro}</p>
     {!results.length && status === 'Exhausted' ? <p className="m-0">{copy.none}</p> : <ul aria-label={copy.listName} className={`${styles.meetingList} m-0! p-0!`}>{results.map(row => {
-      const reason = lockedReason(row)
+      const reason = lockedReason(row), short = shortText(row)
       const day = meetingDay(row.scheduledStart)
       return <li key={row.sessionId} className="flex items-start justify-between gap-3 border-t border-border py-3">
         <span className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
@@ -131,6 +131,7 @@ function Meetings() {
             {row.state === 'cancelled' && <span className={tag}>{copy.canceled}</span>}
           </span>
           {row.needsReview && row.state !== 'cancelled' && <span className="text-sm text-muted-foreground">{copy.underReview}</span>}
+          {short && <span className="text-sm text-muted-foreground">{short}</span>}
           {reason && <span className="text-sm text-muted-foreground">{reason}</span>}
         </span>
         {!reason && <Button type="button" variant="outline" className="shrink-0" aria-label={copy.changeName(row.title, day)} onClick={event => { returnFocus.current = event.currentTarget; setMeeting(row); setOpen(true) }}>{copy.change}</Button>}

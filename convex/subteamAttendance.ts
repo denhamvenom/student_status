@@ -6,6 +6,7 @@ import { activeSeason, audit, ownStudent, requireRole, studentAccess, viewer, ty
 import { invalidateAttendanceSession, outreachForSession, requiredForSession } from "./lib/attendanceReports";
 import { AUDIENCE_GROUPS } from "./lib/eventAudienceRules";
 import { chosenGroups, countsFor, currentGroups, heldSubteamMeetings, meetingFor, studentGroups } from "./lib/subteamAttendance";
+import { tooShortForSubteams } from "./lib/timeclock";
 import { requireTimeclockSeasonWritable } from "./lib/timeclockTransition";
 
 /** Attendance at the meetings held for each subteam, CAD and Leadership. The rules are in lib/subteamAttendance.ts. */
@@ -72,6 +73,8 @@ export const meetings = query({
     canChooseSubteams: v.boolean(),
     /** Whether it counts as Required now, and whether it would if it was for the whole team. */
     required: v.boolean(), requiredIfWholeTeam: v.boolean(),
+    /** Ran (or, still open, is planned to run) too short to count toward subteam attendance. */
+    short: v.boolean(),
   })),
   handler: async (ctx, args) => {
     requireRole(await viewer(ctx), "coach");
@@ -83,17 +86,20 @@ export const meetings = query({
       return {
         sessionId: session._id, title: occurrence?.title ?? "Unavailable event", state: session.state, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, needsReview: session.needsReview,
         ...await meetingFor(ctx, session, occurrence), canChooseSubteams: session.state !== "cancelled" && session.subteamRosterId !== undefined,
-        required: await required(session.subteams), requiredIfWholeTeam: await required([]),
+        required: await required(session.subteams), requiredIfWholeTeam: await required([]), short: tooShortForSubteams(session),
       };
     })) };
   },
 });
 
+const CHANGED_MEANWHILE = "changed after you opened this. Nothing was changed. Choose Cancel, then Change again to see how it is now.";
+
 /**
  * Corrects who an opened meeting was for, as this actor (the signed-in viewer, or an assistant key's Coach); no subteams means the
- * whole team. Clock times, the Required mark and the record of who was in each group when it opened stay as they are.
+ * whole team. Clock times, the Required mark and the record of who was in each group when it opened stay as they are. The expected
+ * values are what the person was shown: if either is different now, nothing is changed, so nobody undoes another Coach's change.
  */
-export async function setMeetingSubteamsFor(ctx: MutationCtx, actor: AppUser, args: { sessionId: Id<"timeclockSessions">; subteams: string[] }): Promise<{ changed: boolean; subteams: string[] }> {
+export async function setMeetingSubteamsFor(ctx: MutationCtx, actor: AppUser, args: { sessionId: Id<"timeclockSessions">; subteams: string[]; expectedSubteams?: string[]; expectedRequired?: boolean }): Promise<{ changed: boolean; subteams: string[] }> {
   requireRole(actor, "coach");
   const season = await activeSeason(ctx);
   await requireTimeclockSeasonWritable(ctx, season._id);
@@ -104,16 +110,19 @@ export async function setMeetingSubteamsFor(ctx: MutationCtx, actor: AppUser, ar
   if (session.state === "cancelled") throw new ConvexError("That meeting was canceled, so it never counts. Nothing was changed.");
   const before = currentGroups(session.subteams ?? []);
   if (before.join() === subteams.join()) return { changed: false, subteams };
+  const occurrence = await ctx.db.get(session.occurrenceId), required = await requiredWith(ctx, session, occurrence, session.subteams, season);
+  if (args.expectedSubteams && currentGroups(args.expectedSubteams).join() !== (await meetingFor(ctx, session, occurrence)).subteams.join()) throw new ConvexError(`Who this meeting was for ${CHANGED_MEANWHILE}`);
+  if (args.expectedRequired !== undefined && args.expectedRequired !== required) throw new ConvexError(`Whether this meeting is Required ${CHANGED_MEANWHILE}`);
   if (subteams.length && !session.subteamRosterId) throw new ConvexError("Venom Status has no record of who was in each subteam when that meeting was opened, so it can't count for a subteam. Nothing was changed. Choose another meeting.");
   await ctx.db.patch(session._id, { subteams: subteams.length ? subteams : undefined });
   // Works out again who attended, and whether the meeting is Required.
   await invalidateAttendanceSession(ctx, session._id);
-  await audit(ctx, actor, "timeclockSession", session._id, "setMeetingSubteams", { subteams: before }, { subteams });
+  await audit(ctx, actor, "timeclockSession", session._id, "setMeetingSubteams", { subteams: before, required }, { subteams, required: await requiredWith(ctx, session, occurrence, subteams, season) });
   return { changed: true, subteams };
 }
 
 export const setMeetingSubteams = mutation({
-  args: { sessionId: v.id("timeclockSessions"), subteams: v.array(v.string()) },
+  args: { sessionId: v.id("timeclockSessions"), subteams: v.array(v.string()), expectedSubteams: v.optional(v.array(v.string())), expectedRequired: v.optional(v.boolean()) },
   returns: v.object({ changed: v.boolean(), subteams: v.array(v.string()) }),
   handler: async (ctx, args) => await setMeetingSubteamsFor(ctx, await viewer(ctx), args),
 });

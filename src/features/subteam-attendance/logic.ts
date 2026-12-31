@@ -39,6 +39,13 @@ export function lockedReason(meeting: { state: 'open' | 'closed' | 'cancelled'; 
   return meeting.state === 'cancelled' ? copy.meetings.canceledReason : copy.meetings.noRecordReason
 }
 
+type MeetingState = { state: 'open' | 'closed' | 'cancelled'; needsReview: boolean; short: boolean }
+
+/** Why a meeting that was for subteams counts for nobody, or null. One still open can get more time, so it says nothing yet. */
+export function shortText(meeting: MeetingFor & MeetingState & { canChooseSubteams: boolean }): string | null {
+  return meeting.short && meeting.forWhom === 'subteams' && meeting.state === 'closed' && !meeting.needsReview && meeting.canChooseSubteams ? copy.meetings.short : null
+}
+
 /** What a person has picked so far. `wholeTeam` null: nothing yet, so nobody skips the question by accident. */
 export type Choice = { wholeTeam: boolean | null; groups: string[] }
 
@@ -68,11 +75,12 @@ export const unchangedText = (meeting: MeetingFor, next: string[]) =>
   !next.length && (meeting.forWhom === 'students' || meeting.forWhom === 'mentorsOnly') ? copy.change.countsForNone : copy.change.pickDifferent
 
 /** The check step's lines. A meeting being reviewed counts for nothing until then, even once it ends. */
-export function changeEffects(meeting: MeetingFor & { state: 'open' | 'closed' | 'cancelled'; needsReview: boolean; required: boolean; requiredIfWholeTeam: boolean }, next: string[]): string[] {
+export function changeEffects(meeting: MeetingFor & MeetingState & { required: boolean; requiredIfWholeTeam: boolean }, next: string[]): string[] {
   const words = copy.change
+  const counts = !meeting.short ? words.willCount(groupList(next, 'disjunction')) : meeting.state === 'open' ? words.plannedShort : words.ranShort
   return [
-    ...(next.length ? [words.willCount(groupList(next, 'disjunction')), meeting.required ? words.stopsRequired : words.notRequired] : [words.willStop, meeting.requiredIfWholeTeam ? words.becomesRequired : words.staysNotRequired]),
-    ...(meeting.needsReview ? [words.underReview] : meeting.state === 'open' ? [words.inProgress] : []),
+    ...(next.length ? [counts, meeting.required ? words.stopsRequired : words.notRequired] : [words.willStop, meeting.requiredIfWholeTeam ? words.becomesRequired : words.staysNotRequired]),
+    ...(meeting.needsReview ? [words.underReview] : meeting.state === 'open' && !(meeting.short && next.length) ? [words.inProgress] : []),
     words.clockTimes,
   ]
 }
