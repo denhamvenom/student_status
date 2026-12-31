@@ -73,18 +73,6 @@ export function audienceCreateArgs(who: WhoChoice, mentors: readonly MentorOptio
 
 const subteamList = (subteams: readonly string[]) => subteams.map(subteamDisplay).join(', ')
 
-/** One line for the New event review: who it is for and whether it is required. */
-export function whoReviewText(who: WhoChoice): string {
-  if (who.travelTeam) return `${whoCopy.travelTeam} · ${whoCopy.required}`
-  const audience = who.audience
-  const kinds = audienceCopy.audience.kinds
-  if (audience.kind === 'mentors') return kinds.mentors.label
-  const group = audience.kind === 'subteams' ? `${kinds.subteams.label}: ${subteamList(audience.subteams)}`
-    : audience.kind === 'students' ? audienceCopy.audience.studentsChosen(audience.studentIds.length)
-      : kinds.everyone.label
-  return `${group} · ${audience.required ? whoCopy.required : whoCopy.optional}`
-}
-
 /** Mentors who will be invited, counted the same way as the picker. */
 export const mentorReviewText = (who: WhoChoice, mentors: readonly MentorOption[]) => {
   const count = who.travelTeam ? who.mentors.mentorIds.filter(id => mentors.some(m => m.id === id)).length : invitedMentorIds(who.mentors, mentors, who.audience).length

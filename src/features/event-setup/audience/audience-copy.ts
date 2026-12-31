@@ -63,6 +63,8 @@ export const audienceCopy = {
     onDate: 'On a date',
     endDate: 'Last day',
     afterCount: 'After a number of meetings',
+    lastMeeting: 'Last meeting',
+    seasonEnd: (date: string) => `At season end (${date})`,
     count: 'Number of meetings',
     previewTitle: 'Next meetings',
     previewEmpty: 'No meetings yet. Check the days and end.',
