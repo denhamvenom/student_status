@@ -15,9 +15,10 @@ import { ScreenBoundary } from "../ScreenBoundary";
 import type { useToasts } from "../Toasts";
 import { useNow } from "../useNow";
 import { compose as copy } from "./copy";
-import { coverOf, coverTimes, dayCountOf, stageOf, wasCropped, type PostFile } from "./files";
+import { takeIn } from "./arriving";
+import { coverOf, coverTimes, dayCountOf, stageOf, stillAdding, wasCropped, type PostFile } from "./files";
 import { AddFromPhone, PHONE_TYPES, PHONE_VIDEO_TYPES, PickButton } from "./PhoneButtons";
-import { progressWords } from "./phoneFiles";
+import { percentOf, progressWords, waitsForConnection } from "./phoneFiles";
 import { removeTile } from "./removing";
 import { PhoneUnfinished, type UploadProblems } from "./PhoneUnfinished";
 import { maxFiles, plannedOf, type Words } from "./post";
@@ -122,6 +123,19 @@ function Strip({ files, type, session, problems, onRemove, onRetry, onResume }: 
   const refocus = useRef<string | null>(null);
   const many = files.length > 1;
   const words = useStore(session.store, state => state.words);
+  const online = useStore(session.store, state => state.online);
+  const busy = stillAdding(files, type);
+  /** The files chosen on this screen that are on their way, so that their arrival is said once. */
+  const coming = useRef(new Set<string>());
+  const [added, setAdded] = useState("");
+
+  useEffect(() => {
+    for (const file of files) if ((file.upload || file.driveFileId) && stageOf(file, type).at === "adding") coming.current.add(file.key);
+    if (stillAdding(files, type)) { setAdded(""); return; }
+    const count = files.filter(file => coming.current.has(file.key) && stageOf(file, type).at === "ready").length;
+    coming.current.clear();
+    if (count > 0) setAdded(copy.filesAdded(count));
+  }, [files, type]);
 
   useEffect(() => {
     if (!refocus.current) return;
@@ -168,7 +182,13 @@ function Strip({ files, type, session, problems, onRemove, onRetry, onResume }: 
     <>
       <ul ref={list} className="np-tiles" aria-label={copy.mediaList}>
         {files.map((file, at) => {
-          const stage = stageOf(file, type), name = nameOf(file), progress = progressWords(file);
+          const stage = stageOf(file, type), name = nameOf(file), progress = progressWords(file, online);
+          const state = progress ?? (stage.at === "adding" ? copy.file.adding : stage.at === "preparing" ? copy.file.preparing : wasCropped(file.asset, file.pictures[pictureTargetFor(type)]) ? copy.file.cropped : "");
+          const percent = percentOf(file);
+          // A screen reader can ask how far a file is, and is not told each step.
+          const bar = stage.at === "adding" || stage.at === "preparing"
+            ? { role: "progressbar", "aria-label": name, "aria-valuetext": state, ...(percent === null ? {} : { "aria-valuenow": percent, "aria-valuemin": 0, "aria-valuemax": 100 }) }
+            : {};
           const fromPhone = file.upload !== null || file.cutOff !== null || file.asset?.source === "upload";
           const problem = file.cutOff?.sessionId ? problems[file.cutOff.sessionId] : undefined;
           return (
@@ -201,7 +221,7 @@ function Strip({ files, type, session, problems, onRemove, onRetry, onResume }: 
                   </span>
                 </>
               ) : (
-                <span className="np-tile-state">{progress ?? (stage.at === "adding" ? copy.file.adding : stage.at === "preparing" ? copy.file.preparing : wasCropped(file.asset, file.pictures[pictureTargetFor(type)]) ? copy.file.cropped : "")}</span>
+                <span className="np-tile-state" {...bar}>{state}</span>
               )}
               {/* Both stay here and only their words change. A tile reads out what went wrong; how far it has got is only shown. */}
               <span className={problem ? "np-tile-why" : "sr"} role="status">{problem ?? ""}</span>
@@ -212,7 +232,7 @@ function Strip({ files, type, session, problems, onRemove, onRetry, onResume }: 
       </ul>
       <p className="sr" role="status">{said}</p>
       {/* The progress of all files in one line, so each step is not read out by itself. */}
-      <p className="sr" role="status">{files.some(file => ["adding", "preparing"].includes(stageOf(file, type).at)) ? copy.block.adding : ""}</p>
+      <p className="sr" role="status">{!busy ? added : !online && files.some(waitsForConnection) ? copy.phone.offline : copy.block.adding}</p>
     </>
   );
 }
@@ -261,24 +281,23 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
   const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set<string>());
   /** A removal waiting for its answer. */
   const [asking, setAsking] = useState<{ remove: () => void } | null>(null);
-  /** The tile that gets the focus once it is on the screen. */
-  const [focusOn, setFocusOn] = useState<{ key: string } | null>(null);
+  /** Where the focus goes once the screen has changed: a tile, or without a key to Add. */
+  const [focusOn, setFocusOn] = useState<{ key?: string } | null>(null);
   const single = maxFiles(type) === 1;
   const room = maxFiles(type) - (single ? 0 : files.length);
   const reel = type === "reel" ? files.at(0) : undefined;
 
-  function add(chosen: DriveChoice[]) {
-    const left = session.addDrive(chosen);
-    if (left > 0) say(copy.didNotFit[type](left));
+  function addWith(run: () => number) {
+    const first = takeIn(session, run, say);
+    // A Post that has just filled up loses its Add buttons, and the focus with them.
+    if (first && !single && session.store.getState().files.length >= maxFiles(type)) setFocusOn({ key: first.key });
   }
-  function addFromPhone(chosen: File[]) {
-    const left = session.addPhone(chosen);
-    if (left > 0) say(copy.didNotFit[type](left));
-  }
+  const add = (chosen: DriveChoice[]) => addWith(() => session.addDrive(chosen));
+  const addFromPhone = (chosen: File[]) => addWith(() => session.addPhone(chosen));
   /** For when the button that was pressed goes away: the focus goes to its tile, or to Add. */
   function keepFocus(key?: string) {
     const tile = key === undefined ? null : section.current?.querySelector<HTMLElement>(`[data-key="${key}"] :is(.np-grip, .np-tile-remove)`);
-    (tile ?? addButton.current ?? section.current?.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true });
+    (tile ?? addButton.current ?? section.current?.querySelector<HTMLElement>("button"))?.focus();
   }
   const note = (sessionId: string, problem: string | null) => setProblems(all => ({ ...all, [sessionId]: problem ?? "" }));
   useEffect(() => { if (focusOn) keepFocus(focusOn.key); }, [focusOn]);
@@ -324,7 +343,7 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
     });
   }
   function remove(file: PostFile) {
-    removeTile(file, { session, offerUndo, say, ask: run => setAsking({ remove: run }), after: () => addButton.current?.focus({ preventScroll: true }) });
+    removeTile(file, { session, offerUndo, say, ask: run => setAsking({ remove: run }), after: () => setFocusOn({}) });
   }
   /** The next worker's screen gives the graphic back to this post, so what is written goes there first. */
   async function makeGraphic() {
@@ -343,7 +362,7 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
 
   return (
     <section ref={section} id="np-media" className="np-part">
-      <h2 className="np-head">{copy.media}</h2>
+      <h2 className="np-head" tabIndex={-1}>{copy.media}</h2>
       {files.length > 0 ? (
         <Strip
           files={files} type={type} session={session} problems={problems} onRemove={remove} onRetry={retry}

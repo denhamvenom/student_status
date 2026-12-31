@@ -77,7 +77,7 @@ export function installBrowser() {
       const attribute = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(selector);
       if (attribute) return this.attributes.has(attribute[1]) && (attribute[2] === undefined || this.attributes.get(attribute[1]) === attribute[2]);
       if (selector.startsWith(".")) return (this.getAttribute("class") ?? "").split(" ").includes(selector.slice(1));
-      if (!/^[a-z]+$/.test(selector)) throw new Error(`The stand-in browser cannot read the selector ${selector}`);
+      if (!/^[a-z][a-z0-9]*$/.test(selector)) throw new Error(`The stand-in browser cannot read the selector ${selector}`);
       return this.nodeName === selector.toUpperCase();
     }
     /** One of the above, or several in `:is()`, alone or inside another. */

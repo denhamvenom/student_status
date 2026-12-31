@@ -1,5 +1,5 @@
 import { uploadMessage } from "../../../../convex/lib/mediaUpload";
-import { canStop, type PhoneUpload, type PhoneUploads, type PhoneUploadsSnapshot } from "../upload/phoneUploads";
+import { canStop, type PhoneUpload, type PhoneUploadCode, type PhoneUploads, type PhoneUploadsSnapshot } from "../upload/phoneUploads";
 import { upload as uploadWords } from "../copy";
 import { compose as copy } from "./copy";
 import type { Asset, PostFile } from "./files";
@@ -59,6 +59,30 @@ export function assetFailure({ source, message }: Pick<Asset, "source" | "messag
   return message ?? gone;
 }
 
+/** The reasons that have words of their own. Any other says only that the file couldn’t be used. */
+const NOT_REPLACED: Partial<Record<PhoneUploadCode, string>> = {
+  type_not_allowed: copy.phone.notReplaced.type_not_allowed,
+  too_large: copy.phone.notReplaced.too_large,
+  file_too_large: copy.phone.notReplaced.file_too_large,
+  unreadable: copy.phone.notReplaced.other,
+  bad_header: copy.phone.notReplaced.other,
+  bad_dimensions: copy.phone.notReplaced.bad_dimensions,
+  too_many_pixels: copy.phone.notReplaced.too_many_pixels,
+  unsupported: copy.phone.notReplaced.unsupported,
+  phone_upload_off: copy.phone.notReplaced.phone_upload_off,
+};
+
+/** Why a replacement from this phone came to nothing. Said once, when the good file is back on the tile. */
+export function notReplacedWords({ upload, failure }: PostFile): string {
+  const words = copy.phone.notReplaced;
+  if (upload?.state.status === "failed") return NOT_REPLACED[upload.state.code] ?? words.refused;
+  // Turned down after it arrived: only the sentence is known.
+  if (failure?.message === uploadMessage("bad_header")) return words.other;
+  if (failure?.message === uploadMessage("too_large")) return words.too_large;
+  if (failure?.message === copy.phone.lost) return words.lost;
+  return words.refused;
+}
+
 /** A tile that was taken out stops its upload. A photo already on its way can't be stopped, and nothing else happens. */
 export function release(store: PhoneUploads, id: string): void {
   const entry = store.getSnapshot().uploads.find(other => other.id === id);
@@ -72,15 +96,25 @@ export function restored(file: PostFile, { uploads }: PhoneUploadsSnapshot): Pos
   return { ...file, upload: { id: entry.id, state: { status: "waiting" } }, failure: null, assetId: null, asset: null };
 }
 
+/** An upload that can't move without a connection. A photo is prepared on the phone itself. */
+export const waitsForConnection = ({ upload, failure }: PostFile) => !failure && (upload?.state.status === "waiting" || upload?.state.status === "sending" || upload?.state.status === "finishing");
+
+/** How far a video is, in whole percent. Null for everything that can't say. */
+export function percentOf({ upload, failure }: PostFile): number | null {
+  if (failure || upload?.state.status !== "sending" || !upload.state.parts) return null;
+  return Math.floor((upload.state.parts.sent / upload.state.parts.total) * 100);
+}
+
 /** Where a file from this phone is, as its tile says it. */
-export function progressWords(file: PostFile): string | null {
+export function progressWords(file: PostFile, online: boolean): string | null {
   if (file.failure) return null;
+  if (!online && waitsForConnection(file)) return copy.phone.offline;
   if (!file.upload) return file.cutOff?.completing || (file.asset?.source === "upload" && file.asset.state === "checking") ? copy.phone.checking : null;
   const { state } = file.upload;
   switch (state.status) {
     case "waiting": return copy.phone.inLine;
     case "preparing": return copy.file.preparing;
-    case "sending": return state.parts ? copy.phone.uploadingPercent(Math.floor((state.parts.sent / state.parts.total) * 100)) : copy.phone.uploading;
+    case "sending": return state.parts ? copy.phone.uploadingPercent(percentOf(file)!) : copy.phone.uploading;
     case "finishing": case "added": return copy.phone.checking;
     case "failed": case "stopped": return null;
     default: { const unreachable: never = state; throw new Error(`Unknown state: ${String(unreachable)}`); }

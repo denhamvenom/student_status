@@ -23,7 +23,7 @@ function setup(startFiles: PostFile[] = [], type: PostType = "post") {
       copy: copy.call, prepare: prepare.call, save: save.call, gone: "gone", explain: (_error, during) => `${during} failed`,
       watch(assetId, onAsset) { watched.set(assetId, onAsset); return () => { watched.delete(assetId); }; },
     },
-    type, files: startFiles, onChange() {}, onDuplicate: name => duplicates.push(name),
+    type, files: startFiles, onChange() {}, onDuplicate: name => duplicates.push(name), onNotReplaced() {},
   });
   files.start();
   let now = type;

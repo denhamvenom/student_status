@@ -4,7 +4,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { formatHashtags, hasVisibleText, splitCaption, fieldToken, visibleText, type CaptionField } from "../../../../convex/lib/mediaFields";
 import type { PostPlatform, PostType } from "../../../../convex/lib/mediaValidators";
 import { chicagoInputTime, parseChicagoInput } from "../../../../src/lib/chicago-time";
-import { itemOf, type PostFile } from "./files";
+import { fitsType, inDraft, itemOf, type PostFile } from "./files";
 
 // The post while it is being written, and every change to it. Plain functions: no React, no server.
 // What was typed for one type stays when the type changes, also in a saved draft: a Story only hides its caption, and the server leaves it out of what is sent.
@@ -80,7 +80,9 @@ export const plannedAtOf = (words: Pick<Words, "date" | "time">) => {
 };
 
 /** What is saved. Always built the same way, so two contents are the same when their text is. */
-export function contentOf(words: Words, files: readonly PostFile[]): PostContent {
+export function contentOf(words: Words, onScreen: readonly PostFile[]): PostContent {
+  // A tile whose replacement has not arrived is saved as the file it is replacing.
+  const files = onScreen.map(file => inDraft(file, words.type));
   return {
     type: words.type,
     caption: words.caption,
@@ -118,7 +120,7 @@ export const maxFiles = (type: PostType) => MAX_FILES[type];
 
 /** The files a post of this type can hold, first ones first. */
 export function filesThatFit<File extends Pick<PostFile, "kind">>(files: readonly File[], type: PostType): File[] {
-  return files.filter(file => type !== "reel" || file.kind === "video").slice(0, MAX_FILES[type]);
+  return files.filter(file => fitsType(file, type)).slice(0, MAX_FILES[type]);
 }
 
 /** The template's words as one caption: its text, then its hashtags on their own line, as `captionLengthWithHashtags` counts them. */

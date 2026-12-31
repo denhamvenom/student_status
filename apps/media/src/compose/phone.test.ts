@@ -7,6 +7,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { uploadError } from "../../../../convex/lib/mediaUpload";
 import { upload as uploadWords } from "../copy";
 import type { FinishedPicture } from "../graphics";
+import { GraphicsError } from "../graphics/jobs";
 import { HASHES_KEY, stopAll } from "../upload/liveUploads";
 import { firstPartHash, type PartUrl, type StartResult } from "../upload/multipart";
 import { createPhoneUploads, type OpenUpload, type PhoneUploadsParts } from "../upload/phoneUploads";
@@ -21,11 +22,11 @@ import { takeChosen } from "./PhoneButtons";
 import { PhoneUnfinished } from "./PhoneUnfinished";
 import { createLeaving } from "./leaving";
 import { progressWords } from "./phoneFiles";
-import type { PostContent, Words } from "./post";
+import { contentOf, type PostContent, type Words } from "./post";
 import { createVideoAddresses } from "./video";
 import { SAVE_AFTER_MS } from "./saving";
 import { createSession, type Session } from "./session";
-import { asset, calls, id, readyPhoto, readyVideo, settled, videoAsset, words } from "./testing";
+import { asset, calls, file, id, readyPhoto, readyVideo, settled, videoAsset, words } from "./testing";
 
 type PhoneUnfinishedProps = Parameters<typeof import("./PhoneUnfinished").PhoneUnfinished>[0];
 
@@ -100,15 +101,21 @@ function phoneServer(hashes: Record<string, string> = {}) {
 }
 type Server = ReturnType<typeof phoneServer>;
 
-function screen(server: Server, startFiles: PostFile[] = [], extra: Partial<Words> = {}) {
+/** With `kept`, the post is a draft already and the server takes every save, so that `draft` can say what it holds. */
+function screen(server: Server, startFiles: PostFile[] = [], extra: Partial<Words> = {}, kept = false) {
   const create = calls<[PostContent], { postId: Id<"posts">; revision: number }>();
   const update = calls<[Id<"posts">, number, PostContent], { revision: number }>();
   const watched = new Map<string, (asset: Asset | null) => void>();
   const problems: string[] = [];
+  const copies = calls<[string], Id<"mediaAssets">>();
+  let held = contentOf(words(extra), startFiles);
+  let revision = 1;
+  const save = (_: Id<"posts">, __: number, content: PostContent) => { held = content; return Promise.resolve({ revision: ++revision }); };
   const session = createSession({
-    stored: null, saved: null, words: words(extra), files: startFiles, online: true, onDuplicate() {}, phone: server.store, onPhoneProblem: message => problems.push(message),
-    server: { create: create.call, update: update.call, submit: () => new Promise(() => {}), resubmit: () => new Promise(() => {}), remove: async () => null, read: async () => null, explain: () => "failed" },
-    work: { copy: () => new Promise(() => {}), prepare: () => new Promise(() => {}), save: () => new Promise(() => {}), explain: () => "failed", gone: "gone", watch(assetId, onAsset) { watched.set(assetId, onAsset); return () => { watched.delete(assetId); }; } },
+    stored: kept ? { postId: id("p"), revision, status: "draft" } : null, saved: kept ? held : null,
+    words: words(extra), files: startFiles, online: true, onDuplicate() {}, phone: server.store, onPhoneProblem: message => problems.push(message),
+    server: { create: create.call, update: kept ? save : update.call, submit: () => new Promise(() => {}), resubmit: () => new Promise(() => {}), remove: async () => null, read: async () => null, explain: () => "failed" },
+    work: { copy: copies.call, prepare: () => new Promise(() => {}), save: () => new Promise(() => {}), explain: () => "failed", gone: "gone", watch(assetId, onAsset) { watched.set(assetId, onAsset); return () => { watched.delete(assetId); }; } },
   });
   session.start();
   const files = () => session.store.getState().files;
@@ -117,10 +124,13 @@ function screen(server: Server, startFiles: PostFile[] = [], extra: Partial<Word
   /** What each tile says under it. */
   const says = () => files().map(file => {
     const stage = stageOf(file, session.store.getState().words.type);
-    return stage.at === "failed" ? stage.message : progressWords(file) ?? stage.at;
+    return stage.at === "failed" ? stage.message : progressWords(file, session.store.getState().online) ?? stage.at;
   });
   const answer = (name: string, extra_: Partial<Asset> = {}) => watched.get(name)?.(asset(name, { id: id(name), source: "upload", ...extra_ }));
-  return { session, create, update, watched, problems, files, at, names, says, answer };
+  /** The files of the saved draft, once the save that is due has gone out. It is what a reload would open. */
+  const draft = async () => { await vi.advanceTimersByTimeAsync(SAVE_AFTER_MS); return held.items.map(item => String(item.assetId)); };
+  const block = () => sendBlock(session.store.getState().words, files(), NOW);
+  return { session, create, update, copies, watched, problems, files, at, names, says, answer, draft, block };
 }
 
 /** A video whose upload is under way: the server has taken it on and the first piece is on its way. */
@@ -628,6 +638,283 @@ describe("a file that would be refused, in a post that holds one", () => {
     expect(names()).toEqual(["old"]);
     expect(problems).toEqual([copy.phone.notReplaced[code]]);
     expect(server.store.getSnapshot().uploads).toEqual([]);
+  });
+});
+
+describe("replacing the file of a Story or a Reel", () => {
+  const oldPhoto = () => file("old", { pictures: { ig_story: { variantId: id("v-old"), url: "", width: 1080, height: 1920 } } });
+  const oldVideo = () => readyVideo("old");
+  const story = (server: Server) => screen(server, [oldPhoto()], { type: "story" }, true);
+  const reel = (server: Server) => screen(server, [oldVideo()], { type: "reel" }, true);
+  const KEPT = ["a-old"];
+  /** A tile that was taken out stops its upload; the store keeps it, so that Undo can start it again. */
+  const states = (server: Server) => server.store.getSnapshot().uploads.map(entry => entry.state.status);
+  /** A video whose first piece has just failed: the phone has lost the connection. */
+  async function lost(server: Server) {
+    await sending(server);
+    await server.put.made[0].reject(new Error("offline"));
+  }
+
+  it("gives the Story its photo back, and says why, when the new one can’t be read", async () => {
+    const server = phoneServer();
+    const { session, names, says, problems, draft, block } = story(server);
+    session.addPhone([photo("new.jpg")]);
+    expect(names()).toEqual(["new.jpg"]);
+    expect(await draft()).toEqual(KEPT);
+    expect(block()?.words).toBe(copy.block.adding);
+    await server.prepare.made[0].reject(new GraphicsError("unreadable"));
+    expect(names()).toEqual(["old"]);
+    expect(says()).toEqual(["ready"]);
+    expect(problems).toEqual(["That file is empty or can’t be read, so nothing was replaced. Add another one."]);
+    expect(await draft()).toEqual(KEPT);
+    expect(block()?.place).not.toBe("media");
+    expect(server.store.getSnapshot().uploads).toEqual([]);
+    expect(session.unsettled()).toBe(false);
+  });
+
+  it("gives the Reel its video back when the new file is not a video", async () => {
+    const server = phoneServer();
+    const { session, names, problems, draft } = reel(server);
+    session.addPhone([new File(["just some words, not a video"], "notes.mp4", { type: "video/mp4" })]);
+    expect(await draft()).toEqual(KEPT);
+    await until(() => names()[0] === "old");
+    expect(problems).toEqual([copy.phone.notReplaced.other]);
+    expect(await draft()).toEqual(KEPT);
+    expect(server.start.made).toHaveLength(0);
+    expect(server.store.getSnapshot().uploads).toEqual([]);
+  });
+
+  it.each([
+    ["too_many_pixels", "That photo is too large to open here, so nothing was replaced. Add a smaller one."],
+    ["bad_dimensions", "That photo is too small, or too long and narrow, so nothing was replaced. Add another one."],
+    ["unsupported", "This browser is too old to prepare photos, so nothing was replaced. Update it, or use another browser."],
+  ] as const)("says why in words of its own (%s)", async (code, sentence) => {
+    const server = phoneServer();
+    const { session, names, problems } = story(server);
+    session.addPhone([photo("new.jpg")]);
+    await server.prepare.made[0].reject(new GraphicsError(code));
+    expect(names()).toEqual(["old"]);
+    expect(problems).toEqual([sentence]);
+  });
+
+  it("holds the old video in the draft until all of the new one has arrived, so a reload loses nothing", async () => {
+    const server = phoneServer();
+    const { session, at, answer, draft, block } = reel(server);
+    session.addPhone([video("new.mp4")]);
+    expect(await draft()).toEqual(KEPT);
+    await sending(server);
+    expect(at().assetId).toBe("asset-1");
+    expect(await draft()).toEqual(KEPT);
+    expect(session.waitingFiles()).toBe(true);
+    expect(block()?.words).toBe(copy.block.adding);
+    await finish(server);
+    // Arrived and not yet looked at: it is saved now, not only once the library has answered.
+    expect(await draft()).toEqual(["asset-1"]);
+    expect(session.waitingFiles()).toBe(false);
+    answer("asset-1", { kind: "video", durationMs: 20_000 });
+    expect(at().replaces).toBeNull();
+    expect(await draft()).toEqual(["asset-1"]);
+  });
+
+  it("holds the old photo in the draft while the new one is prepared and uploaded", async () => {
+    const server = phoneServer();
+    const { session, draft } = story(server);
+    session.addPhone([photo("new.jpg")]);
+    expect(await draft()).toEqual(KEPT);
+    await server.prepare.made[0].resolve(PICTURE);
+    expect(await draft()).toEqual(KEPT);
+    await server.upload.made[0].resolve({ assetId: id("asset-1") });
+    expect(await draft()).toEqual(["asset-1"]);
+  });
+
+  it("keeps Try again after a lost connection, and takes the new video once it gets through", async () => {
+    const server = phoneServer();
+    const { session, at, names, problems, draft, block } = reel(server);
+    session.addPhone([video("new.mp4")]);
+    await lost(server);
+    await until(() => at().failure !== null);
+    expect(at().failure?.again).toBe(true);
+    expect(names()).toEqual(["new.mp4"]);
+    expect(problems).toEqual([]);
+    expect(await draft()).toEqual(KEPT);
+    expect(block()?.words).toBe(copy.block.failed);
+    expect(session.waitingFiles()).toBe(true);
+    session.retryFile(at().key);
+    await until(() => server.put.made.length === 2);
+    await server.put.made[1].resolve(sent);
+    await until(() => server.put.made.length === 3);
+    await server.put.made[2].resolve(sent);
+    await until(() => server.complete.made.length === 1);
+    await server.complete.made[0].resolve({ assetId: "asset-1", state: "checking" });
+    expect(await draft()).toEqual(["asset-1"]);
+  });
+
+  it("brings the old video back when the new one is removed after a lost connection, and Undo keeps it safe", async () => {
+    const server = phoneServer();
+    const { session, at, names, draft } = reel(server);
+    session.addPhone([video("new.mp4")]);
+    await lost(server);
+    await until(() => at().failure !== null);
+    const removal = session.removeFile(at().key)!;
+    expect(names()).toEqual(["old"]);
+    expect(states(server)).toEqual(["stopped"]);
+    await until(() => server.abort.mock.calls.length === 1);
+    expect(await draft()).toEqual(KEPT);
+    expect(removal.undo()).toEqual({ back: true, madeRoom: null });
+    expect(names()).toEqual(["new.mp4"]);
+    expect(at().replaces?.name).toBe("old");
+    expect(await draft()).toEqual(KEPT);
+  });
+
+  it("brings the old photo back when the new one is removed while it is still going, without sending it", async () => {
+    const server = phoneServer();
+    const { session, at, names, draft } = story(server);
+    session.addPhone([photo("new.jpg")]);
+    session.removeFile(at().key);
+    expect(names()).toEqual(["old"]);
+    await server.prepare.made[0].resolve(PICTURE);
+    expect(server.upload.made).toHaveLength(0);
+    expect(await draft()).toEqual(KEPT);
+  });
+
+  it.each([
+    ["is still going", async () => {}],
+    ["failed and could be tried again", async (server: Server) => { await server.prepare.made[0].resolve(PICTURE); await server.upload.made[0].reject(new ConvexError({ code: "daily_picture_limit", message: "Too many today." })); }],
+  ] as const)("does not lose the good photo when a second one is chosen while the first %s", async (_, first) => {
+    const server = phoneServer();
+    const { session, at, names, problems, draft } = story(server);
+    session.addPhone([photo("first.jpg")]);
+    await first(server);
+    session.addPhone([photo("second.jpg")]);
+    expect(names()).toEqual(["second.jpg"]);
+    expect(at().replaces?.name).toBe("old");
+    expect(await draft()).toEqual(KEPT);
+    // Photos are prepared one at a time, so the first one’s answer is still to come.
+    await server.prepare.made[0].resolve(PICTURE);
+    await until(() => server.prepare.made.length === 2);
+    await server.prepare.made[1].reject(new GraphicsError("unreadable"));
+    expect(names()).toEqual(["old"]);
+    expect(problems).toEqual([copy.phone.notReplaced.other]);
+    expect(await draft()).toEqual(KEPT);
+  });
+
+  it("keeps the good file through a second replacement that is refused at once", async () => {
+    const server = phoneServer();
+    const { session, at, names, draft } = story(server);
+    session.addPhone([photo("first.jpg")]);
+    session.addPhone([new File(["x"], "live.heic", { type: "image/heic" })]);
+    expect(names()).toEqual(["first.jpg"]);
+    expect(at().replaces?.name).toBe("old");
+    expect(await draft()).toEqual(KEPT);
+  });
+
+  it("leaves the draft with the old video when the person signs out in between", async () => {
+    const server = phoneServer();
+    const { session, problems, draft } = reel(server);
+    session.addPhone([video("new.mp4")]);
+    await sending(server);
+    stopAll(null);
+    expect(server.store.getSnapshot().uploads).toEqual([]);
+    await server.put.made[0].resolve(sent);
+    expect(await draft()).toEqual(KEPT);
+    expect(problems).toEqual([]);
+  });
+
+  it("asks before leaving while the new video is not all there, and leaving stops it", async () => {
+    const server = phoneServer();
+    const { session, draft } = reel(server);
+    session.addPhone([video("new.mp4")]);
+    await sending(server);
+    const leaving = createLeaving(session);
+    expect(leaving.asks({ pathname: "/compose", search: "" }, { pathname: "/mine", search: "" })).toBe(true);
+    leaving.leave();
+    expect(server.store.getSnapshot().uploads).toEqual([]);
+    await until(() => server.abort.mock.calls.length === 1);
+    expect(await draft()).toEqual(KEPT);
+  });
+
+  it.each([
+    ["bad_header", "That file is empty or can’t be read, so nothing was replaced. Add another one."],
+    ["upload_expired", "That video didn’t finish uploading, so nothing was replaced. Add it again."],
+  ] as const)("brings the old video back when the server turns the new one down after it arrived (%s)", async (code, sentence) => {
+    const server = phoneServer();
+    const { session, names, problems, answer, draft } = reel(server);
+    session.addPhone([video("new.mp4")]);
+    await sending(server);
+    await finish(server);
+    expect(await draft()).toEqual(["asset-1"]);
+    answer("asset-1", { kind: "video", state: "checking" });
+    expect(names()).toEqual(["asset-1"]);
+    answer("asset-1", { kind: "video", state: "failed", message: uploadError(code).data.message });
+    expect(names()).toEqual(["old"]);
+    expect(problems).toEqual([sentence]);
+    expect(await draft()).toEqual(KEPT);
+  });
+
+  it("gives the old file up for good once a good one is ready", async () => {
+    const server = phoneServer();
+    const { session, at, names, answer } = reel(server);
+    session.addPhone([video("new.mp4")]);
+    await sending(server);
+    await finish(server);
+    answer("asset-1", { kind: "video", durationMs: 20_000 });
+    const removal = session.removeFile(at().key)!;
+    expect(names()).toEqual([]);
+    removal.undo();
+    expect(names()).toEqual(["asset-1"]);
+    expect(at().replaces).toBeNull();
+  });
+
+  it("holds the old file until a file from the library has been copied", async () => {
+    const server = phoneServer();
+    const { session, copies, draft, at } = story(server);
+    session.addDrive([{ driveFileId: "new", name: "new", kind: "image" }]);
+    expect(await draft()).toEqual(KEPT);
+    await copies.made[0].resolve(id("asset-9"));
+    expect(at().assetId).toBe("asset-9");
+    expect(await draft()).toEqual(["asset-9"]);
+  });
+
+  it("keeps the good photo under a file from the library chosen while a phone photo is going, and Remove brings it back", async () => {
+    const server = phoneServer();
+    const { session, copies, at, names, draft } = story(server);
+    session.addPhone([photo("first.jpg")]);
+    session.addDrive([{ driveFileId: "new", name: "new", kind: "image" }]);
+    expect(at().replaces?.name).toBe("old");
+    await copies.made[0].reject(new Error("no"));
+    expect(names()).toEqual(["new"]);
+    expect(await draft()).toEqual(KEPT);
+    session.removeFile(at().key);
+    expect(names()).toEqual(["old"]);
+    expect(states(server)).toEqual(["stopped"]);
+  });
+
+  it("gives a Reel its video back when the type changes while a photo is replacing it, and Undo restores both", async () => {
+    const server = phoneServer();
+    const { session, at, names, draft } = screen(server, [oldVideo()], { type: "story" }, true);
+    session.addPhone([photo("new.jpg")]);
+    const change = session.setType("reel");
+    expect(change.removed).toBe(1);
+    expect(names()).toEqual(["old"]);
+    expect(await draft()).toEqual(KEPT);
+    change.undo();
+    expect(names()).toEqual(["new.jpg"]);
+    expect(at().replaces?.name).toBe("old");
+    expect(await draft()).toEqual(KEPT);
+  });
+
+  it("does not put a photo into a Reel when the video that was replacing it fails, and has it again as a Story", async () => {
+    const server = phoneServer();
+    const { session, at, names, problems, draft } = story(server);
+    session.addPhone([video("new.mp4")]);
+    session.setType("reel");
+    expect(names()).toEqual(["new.mp4"]);
+    expect(await draft()).toEqual([]);
+    await sending(server);
+    session.setType("story");
+    expect(at().replaces?.name).toBe("old");
+    expect(await draft()).toEqual(KEPT);
+    expect(problems).toEqual([]);
   });
 });
 

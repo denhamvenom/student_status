@@ -71,6 +71,14 @@ export const compose = {
     reel: () => "A Reel is one video. The rest wasn’t added.",
     story: () => "A Story is one photo or video. The rest wasn’t added.",
   } satisfies Record<PostType, (count: number) => string>,
+  /** When not one of the chosen files went in. */
+  noneFit: {
+    post: "This Post is full, so nothing was added. Remove a file, then add it again.",
+    reel: "A Reel needs a video. Choose a video, or change the type to Post or Story.",
+    story: "Nothing was added. Choose one photo or video.",
+  } satisfies Record<PostType, string>,
+  /** Said once, when everything chosen is in. */
+  filesAdded: (count: number) => (count === 1 ? "1 file added." : `${count} files added.`),
   file: {
     adding: "Adding…",
     preparing: "Preparing…",
@@ -111,6 +119,7 @@ export const compose = {
     uploading: "Uploading…",
     uploadingPercent: (percent: number) => `Uploading ${percent}%`,
     checking: "Checking…",
+    offline: "No connection. It goes on when you’re back online.",
     said: (name: string, problem: string) => `${name}: ${problem}`,
     photoStopped: "This photo’s upload was stopped. Try again.",
     cutOff: "This video didn’t finish uploading. Choose the same video to finish it.",
@@ -142,6 +151,12 @@ export const compose = {
       too_large: "That video is over 300 MB, so nothing was replaced. Add a shorter one or one saved at a lower quality.",
       file_too_large: "That photo is over 25 MB, so nothing was replaced. Add a smaller one.",
       other: "That file is empty or can’t be read, so nothing was replaced. Add another one.",
+      bad_dimensions: "That photo is too small, or too long and narrow, so nothing was replaced. Add another one.",
+      too_many_pixels: "That photo is too large to open here, so nothing was replaced. Add a smaller one.",
+      unsupported: "This browser is too old to prepare photos, so nothing was replaced. Update it, or use another browser.",
+      phone_upload_off: "Phone uploads aren’t turned on for you, so nothing was replaced. Ask a Coach.",
+      lost: "That video didn’t finish uploading, so nothing was replaced. Add it again.",
+      refused: "That file couldn’t be used, so nothing was replaced. Add another one.",
     },
   },
 

@@ -13,11 +13,12 @@ import { usePageTitle } from "../pageTitle";
 import { StatusMark } from "../postStatus";
 import { useToasts } from "../Toasts";
 import { useNow } from "../useNow";
+import { takeHandedOver } from "./arriving";
 import { CaptionPart } from "./CaptionPart";
 import { sendBlock, usesField, type Place } from "./checks";
 import { ChooserRow, EventList, failedWords, SponsorList, TemplateList, useTemplateName, type ChooserId } from "./Choosers";
 import { compose as copy } from "./copy";
-import type { PostFile } from "./files";
+import { stillAdding, type PostFile } from "./files";
 import type { ComposeIncoming } from "./incoming";
 import { createLeaving } from "./leaving";
 import { LeaveGuard } from "./LeaveGuard";
@@ -108,8 +109,7 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLo
     work.hold();
     session.start();
     const incoming = takeIncoming();
-    const left = incoming ? session.receive(incoming) : 0;
-    if (left > 0) outside.current.show(copy.didNotFit[session.store.getState().words.type](left));
+    if (incoming) takeHandedOver(session, incoming, outside.current.show);
     const stopWatching = watchOnline(convex, session.setOnline);
     return () => { stopWatching(); session.stop(); work.release(); };
   }, [convex, session, takeIncoming, work]);
@@ -223,7 +223,7 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLo
           {wide ? removeEnd : null}
         </div>
         <SendBar
-          save={save} sent={sent} block={block} sending={sending} onSend={() => { void session.send(); }} onFix={() => { if (block) goTo(block.place); }}
+          save={save} sent={sent} block={block} adding={stillAdding(files, words.type)} sending={sending} onSend={() => { void session.send(); }} onFix={() => { if (block) goTo(block.place); }}
           onTryAgain={() => { void session.flush(); }} onLoadAgain={onLoadAgain}
         />
       </div>

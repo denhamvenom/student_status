@@ -3,16 +3,22 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useStore } from "zustand";
+import type { Id } from "../../../../convex/_generated/dataModel";
 import { HASHES_KEY } from "../upload/liveUploads";
 import { firstPartHash, type StartResult } from "../upload/multipart";
 import { createPhoneUploads, type OpenUpload } from "../upload/phoneUploads";
+import { takeHandedOver, takeIn } from "./arriving";
+import { sendBlock } from "./checks";
 import { compose as copy } from "./copy";
-import type { PostFile } from "./files";
+import { stillAdding, type Asset, type PostFile } from "./files";
 import { LeaveGuard } from "./LeaveGuard";
 import { createLeaving } from "./leaving";
 import { MediaPart } from "./MediaPart";
+import type { Words } from "./post";
+import { Preview } from "./Preview";
+import { SendBar } from "./SendBar";
 import { createSession, type Session } from "./session";
-import { calls, id, readyVideo, words } from "./testing";
+import { asset, calls, id, readyPhoto, readyVideo, words } from "./testing";
 import { createVideoAddresses } from "./video";
 
 // What a person presses in New post about their uploads, run by the real react-dom in the stand-in browser of testDom.ts, so that dialogs, effects and
@@ -57,11 +63,12 @@ async function server(kept: boolean) {
   return { store, open, abort, start };
 }
 
-function post(phone: Awaited<ReturnType<typeof server>>["store"], files: PostFile[] = []) {
+type Work = Parameters<typeof createSession>[0]["work"];
+function post(phone: Awaited<ReturnType<typeof server>>["store"], files: PostFile[] = [], extra: Partial<Words> = {}, work: Partial<Work> = {}) {
   const session = createSession({
-    stored: null, saved: null, words: words(), files, online: true, onDuplicate() {}, phone,
+    stored: null, saved: null, words: words(extra), files, online: true, onDuplicate() {}, phone,
     server: { create: () => new Promise(() => {}), update: () => new Promise(() => {}), submit: () => new Promise(() => {}), resubmit: () => new Promise(() => {}), remove: async () => null, read: async () => null, explain: () => "failed" },
-    work: { copy: () => new Promise(() => {}), prepare: () => new Promise(() => {}), save: () => new Promise(() => {}), explain: () => "failed", gone: "gone", watch: () => () => {} },
+    work: { copy: () => new Promise(() => {}), prepare: () => new Promise(() => {}), save: () => new Promise(() => {}), explain: () => "failed", gone: "gone", watch: () => () => {}, ...work },
   });
   session.start();
   return session;
@@ -71,7 +78,8 @@ const said: unknown[][] = [];
 function Part({ session }: { session: Session }) {
   const files = useStore(session.store, state => state.files);
   const videos = createVideoAddresses(() => new Promise(() => {}), () => NOW);
-  return createElement(MediaPart, { files, type: "post", session, videos, say: (...message: unknown[]) => { said.push(message); } });
+  const type = useStore(session.store, state => state.words.type);
+  return createElement(MediaPart, { files, type, session, videos, say: (...message: unknown[]) => { said.push(message); } });
 }
 
 type Node_ = ReturnType<typeof browser.document.createElement>;
@@ -185,5 +193,187 @@ describe("Leave, asked about files that are not in the post", () => {
     await click(button(copy.leave.leave));
     expect(store.getSnapshot().uploads).toEqual([]);
     expect(gone).toBe(1);
+  });
+});
+
+/** Presses a picker and chooses, as the phone or the computer does it. */
+async function choose(name: string, files: File[]) {
+  const input = button(name).nextSibling!;
+  await act(async () => { input.files = files; input.fire("change"); });
+}
+const jpeg = (name: string) => new File([new Uint8Array(3)], name, { type: "image/jpeg" });
+const photos = (count: number) => Array.from({ length: count }, (_, n) => { const photo = readyPhoto(`p${n}`); return { ...photo, pictures: { ig_feed: { ...photo.pictures.ig_feed!, url: `p${n}.jpg` } } }; });
+const tiles = () => find(node => (node.getAttribute("class") ?? "").split(" ").includes("np-tile"));
+/** What a screen reader is told without asking, in the order on the screen. */
+const announced = () => find(node => node.getAttribute("role") === "status" && node.textContent !== "").map(node => node.textContent);
+const bars = () => find(node => node.getAttribute("role") === "progressbar").map(node => [node.getAttribute("aria-label"), node.getAttribute("aria-valuetext")]);
+
+describe("focus, when the button that was pressed goes away", () => {
+  it("is the first new tile when the chosen files fill the Post", async () => {
+    const { store } = await server(true);
+    await show(post(store, photos(8)));
+    await choose(copy.phone.add, [jpeg("x.jpg"), jpeg("y.jpg")]);
+    expect(button(copy.phone.add)).toBeUndefined();
+    expect(focused().matches(".np-grip")).toBe(true);
+    expect(focused().getAttribute("title")).toBe("x.jpg");
+  });
+
+  it("stays where it was while the Post has room", async () => {
+    const { store } = await server(true);
+    await show(post(store, photos(2)));
+    button(copy.phone.add).focus();
+    await choose(copy.phone.add, [jpeg("x.jpg")]);
+    expect(focused()).toBe(button(copy.phone.add));
+  });
+
+  it("is Add, once it is back, after a file is removed from a full Post", async () => {
+    const { store } = await server(true);
+    await show(post(store, photos(10)));
+    const remove = find(node => node.nodeName === "BUTTON" && node.textContent === copy.file.remove, tiles()[3])[0];
+    await click(remove);
+    expect(tiles()).toHaveLength(9);
+    expect(focused()).toBe(button(copy.addTitle));
+  });
+
+  it("is the Media heading when another screen hands over files", async () => {
+    const { store } = await server(true);
+    const session = post(store);
+    await show(session);
+    await act(async () => { takeHandedOver(session, { driveFiles: [{ driveFileId: "d", name: "d", kind: "image" }] }, () => {}); });
+    expect(focused().nodeName).toBe("H2");
+    expect(focused().textContent).toBe(copy.media);
+    expect(focused().getAttribute("tabindex")).toBe("-1");
+  });
+});
+
+describe("how far the files are, to a screen reader", () => {
+  const clip = (n: number) => ({ driveFileId: `d${n}`, name: `clip ${n}`, kind: "video" as const });
+
+  it("is a progress bar for each file, and one sentence when all have arrived", async () => {
+    const { store } = await server(true);
+    const copies = calls<[string], Id<"mediaAssets">>();
+    const watched = new Map<string, (asset: Asset | null) => void>();
+    const session = post(store, [], {}, { copy: copies.call, watch: (assetId, onAsset) => { watched.set(assetId, onAsset); return () => {}; } });
+    await show(session);
+    await act(async () => { session.addDrive([1, 2, 3, 4, 5].map(clip)); });
+    expect(bars()).toEqual([1, 2, 3, 4, 5].map(n => [`clip ${n}`, copy.file.adding]));
+    expect(announced()).toEqual([copy.block.adding]);
+    for (let n = 0; n < 5; n++) {
+      await act(async () => { await copies.made[n].resolve(id(`a${n}`)); });
+      expect(announced()).toEqual([copy.block.adding]);
+      await act(async () => { watched.get(`a${n}`)!(asset(`clip ${n + 1}`, { id: id(`a${n}`), kind: "video", durationMs: 20_000 })); });
+    }
+    expect(bars()).toEqual([]);
+    expect(announced()).toEqual(["5 files added."]);
+  });
+
+  it("says nothing about files of a draft that was opened", async () => {
+    const { store } = await server(true);
+    await show(post(store, photos(2)));
+    expect(announced()).toEqual([]);
+  });
+
+  it("gives a video how far it is", async () => {
+    const { store } = await server(true);
+    const session = post(store);
+    await show(session);
+    await act(async () => { session.addPhone([video()]); });
+    const [entry] = session.store.getState().files;
+    await act(async () => { session.store.setState({ files: [{ ...entry, upload: { id: entry.upload!.id, state: { status: "sending", parts: { sent: 1, total: 4 } } } }] }); });
+    const [bar] = find(node => node.getAttribute("role") === "progressbar");
+    expect([bar.getAttribute("aria-valuenow"), bar.getAttribute("aria-valuemin"), bar.getAttribute("aria-valuemax")]).toEqual(["25", "0", "100"]);
+    expect(bar.getAttribute("aria-valuetext")).toBe(copy.phone.uploadingPercent(25));
+  });
+
+  it("speaks of the preview’s picture only when the person changes it", async () => {
+    const videos = createVideoAddresses(() => new Promise(() => {}), () => NOW);
+    const preview = (count: number) => act(async () => { root.render(createElement(Preview, { words: words(), files: photos(count), now: NOW, videos })); });
+    await preview(2);
+    await preview(5);
+    expect(announced()).toEqual([]);
+    await click(button(copy.nextPicture));
+    expect(announced()).toEqual(["Picture 2 of 5"]);
+    await click(button(copy.previousPicture));
+    expect(announced()).toEqual(["Picture 1 of 5"]);
+  });
+});
+
+describe("a lost connection during an upload", () => {
+  const NO_CONNECTION = "No connection. It goes on when you’re back online.";
+  const state = () => find(node => node.getAttribute("class") === "np-tile-state", tiles()[0])[0].textContent;
+
+  it("is said on the tile and once aloud, until the connection is back", async () => {
+    const { store } = await server(true);
+    const session = post(store);
+    await show(session);
+    await act(async () => { session.addPhone([video()]); });
+    const [entry] = session.store.getState().files;
+    const at = (status: "sending" | "waiting" | "finishing") => act(async () => {
+      session.store.setState({ files: [{ ...entry, upload: { id: entry.upload!.id, state: status === "sending" ? { status, parts: null } : { status } } }] });
+    });
+    for (const status of ["waiting", "sending", "finishing"] as const) {
+      await at(status);
+      await act(async () => { session.setOnline(false); });
+      expect(state()).toBe(NO_CONNECTION);
+      expect(announced()).toEqual([NO_CONNECTION]);
+      await act(async () => { session.setOnline(true); });
+      expect(state()).not.toBe(NO_CONNECTION);
+      expect(announced()).toEqual([copy.block.adding]);
+    }
+  });
+
+  it("is not said while the photo is only being prepared on the phone", async () => {
+    const { store } = await server(true);
+    const session = post(store);
+    await show(session);
+    await act(async () => { session.addPhone([jpeg("x.jpg")]); session.setOnline(false); });
+    expect(state()).toBe(copy.file.preparing);
+    expect(announced()).toEqual([copy.block.adding]);
+  });
+});
+
+describe("chosen files of which none went in", () => {
+  it("says a Reel needs a video, and not as a success", async () => {
+    const { store } = await server(true);
+    await show(post(store, [], { type: "reel" }));
+    await choose(copy.phone.add, [jpeg("x.jpg")]);
+    expect(said).toEqual([["A Reel needs a video. Choose a video, or change the type to Post or Story.", "error"]]);
+  });
+
+  it("keeps the usual words when some did", async () => {
+    const { store } = await server(true);
+    await show(post(store, [], { type: "reel" }));
+    await choose(copy.phone.add, [jpeg("x.jpg"), video()]);
+    expect(said).toEqual([[copy.didNotFit.reel()]]);
+  });
+
+  it.each([["post", "This Post is full, so nothing was added. Remove a file, then add it again."], ["story", "Nothing was added. Choose one photo or video."]] as const)("says so for a %s", async (type, sentence) => {
+    const { store } = await server(true);
+    const heard: unknown[][] = [];
+    takeIn(post(store, [], { type }), () => 2, (...message) => { heard.push(message); });
+    expect(heard).toEqual([[sentence, "error"]]);
+  });
+});
+
+describe("the bar while files are being added", () => {
+  const bar = (save: Parameters<typeof SendBar>[0]["save"], files: PostFile[]) => act(async () => {
+    root.render(createElement(SendBar, { save, sent: false, block: sendBlock(words(), files, NOW), adding: stillAdding(files, "post"), sending: false, onSend() {}, onFix() {}, onTryAgain() {}, onLoadAgain() {} }));
+  });
+  const coming: PostFile = { ...readyPhoto("new"), upload: { id: "phone-1", state: { status: "preparing" } } };
+  const noPicture: PostFile = { ...readyPhoto("new"), pictures: {} };
+
+  it.each([["being added", coming, copy.block.adding], ["being prepared", noPicture, copy.block.preparing]])("says only that a file is %s, not Saved", async (_, file, sentence) => {
+    for (const status of ["saved", "unsaved", "saving", "unchanged"] as const) {
+      await bar({ status }, [file]);
+      expect(container.textContent).toContain(sentence);
+      for (const word of [copy.save.saved, copy.save.unsaved, copy.save.saving, copy.unchanged]) expect(container.textContent).not.toContain(word);
+    }
+  });
+
+  it("still says that there is no connection, and says Saved once the file is in", async () => {
+    await bar({ status: "offline" }, [coming]);
+    expect(container.textContent).toContain(copy.save.offline);
+    await bar({ status: "saved" }, [readyPhoto("new")]);
+    expect(container.textContent).toContain(copy.save.saved);
   });
 });
