@@ -42,13 +42,46 @@ describe("the range", () => {
     }
   });
 
-  it("says when there are more posts than it returns", async () => {
+  it("returns the earliest 100 of everything, planned, scheduled and one’s own, and says when there are more", async () => {
     const f = await mediaFixture(modules);
-    for (let i = 0; i < 301; i++) await post(f, `Post ${i}`);
-    const result = await range(f, "reviewer");
-    expect(result.posts).toHaveLength(300);
+    const ids: Id<"posts">[] = [];
+    // Written latest first, so that the order they are read in is the order of their times.
+    for (let i = 100; i >= 0; i--) {
+      const at = NOW + i + 1;
+      ids[i] = await (i % 3 === 0 ? post(f, `Post ${i}`, { plannedAt: at }, "other") : i % 3 === 1 ? post(f, `Post ${i}`, { status: "scheduled", plannedAt: NOW + 20 * DAY, scheduledAt: at }, "other")
+        : post(f, `Post ${i}`, { status: "draft", plannedAt: at }));
+    }
+    const earliest = Array.from({ length: 100 }, (_, i) => `Post ${i}`);
+    const result = await range(f, "editor");
+    expect(titles(result)).toEqual(earliest);
     expect(result.truncated).toBe(true);
+    await f.t.run(ctx => ctx.db.delete(ids[100]));
+    expect(await range(f, "editor")).toMatchObject({ truncated: false });
+    expect(titles(await range(f, "editor"))).toEqual(earliest);
   });
+
+  it("stays inside Convex’s limits with the largest posts a Student Reviewer can be given", async () => {
+    const f = await mediaFixture(modules, { transactionLimits: true });
+    const grant = (await f.rows("mediaAccess")).find(row => row.userId === f.ids.kid)!;
+    await f.patch(grant._id, { role: "reviewer" });
+    // Three bytes a character: the longest drafts, the longest texts that can be sent and the longest event words.
+    const draftText = "字".repeat(10_000), sentText = "字".repeat(2_200), name = "字".repeat(250), destination = "字".repeat(500);
+    const orgId = await f.org();
+    const tags = Array.from({ length: 20 }, () => ({ orgId, name: "字".repeat(120), inPhoto: true }));
+    const assetId = await f.asset(f.ids.editor);
+    const items = Array.from({ length: 10 }, () => ({ assetId, variantIds: [] }));
+    for (let i = 0; i < 101; i++) {
+      const eventId = await f.event({ name, destination });
+      const postId = await post(f, `Post ${i}`, { caption: draftText, facebookCaption: draftText, eventId, items, plannedAt: NOW + i + 1 });
+      await f.insert("postReviews", { postId, revision: 1, decision: "submitted", by: f.ids.editor, at: NOW, snapshot: { type: "post", event: { eventId, name, startsAt: NOW }, instagramText: sentText, facebookText: sentText, items, tags, platforms: ["instagram"], plannedAt: NOW + i + 1 } });
+    }
+    // As many events as the range reads.
+    for (let i = 101; i < 500; i++) await f.event({ name, destination });
+    const result = await range(f, "kid");
+    expect(result.posts).toHaveLength(100);
+    expect(result.events).toHaveLength(500);
+    expect(result.truncated).toBe(true);
+  }, 120_000);
 });
 
 describe("who sees what", () => {

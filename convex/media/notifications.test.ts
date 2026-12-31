@@ -27,9 +27,10 @@ const bell = async (f: MediaFixture, who: Who) => (await f.query<{ page: Notice[
 const count = async (f: MediaFixture, who: Who) => (await f.query<{ count: number }>(who, "media/notifications:unreadCount")).count;
 const kinds = async (f: MediaFixture, who: Who) => (await bell(f, who)).map(notice => notice.kind);
 const stored = (f: MediaFixture) => f.rows("mediaNotifications");
-const finish = async (f: MediaFixture, postId: Id<"posts">, extra: Partial<Doc<"posts">>) => {
+/** A publish run ends: the status is set, then the notices are written. A repeated call of one run has the same key. */
+const finish = async (f: MediaFixture, postId: Id<"posts">, extra: Partial<Doc<"posts">>, runKey = "run-1") => {
   await f.patch(postId, extra);
-  await f.t.run(ctx => notifyFinished(ctx, postId));
+  await f.t.run(ctx => notifyFinished(ctx, postId, runKey));
 };
 
 describe("sent for review", () => {
@@ -64,16 +65,39 @@ describe("sent for review", () => {
     expect(await stored(f)).toHaveLength(3);
   });
 
-  it("is hidden once the post is decided, and comes back with Undo", async () => {
+  it("is removed once the post is decided, and Undo tells the Reviewers again, not the one undoing", async () => {
     const f = await mediaFixture(modules);
     const post = await send(f);
     const reviewId = await approve(f, post);
+    expect((await stored(f)).filter(row => row.kind === "sent")).toEqual([]);
     for (const who of ["reviewer", "admin", "coach"] as const) {
       expect(await bell(f, who)).toEqual([]);
       expect(await count(f, who)).toBe(0);
     }
+    vi.setSystemTime(NOW + 1000);
     await f.mutation("reviewer", "media/review:undo", { reviewIds: [reviewId] });
+    expect(await bell(f, "reviewer")).toEqual([]);
+    for (const who of ["admin", "coach"] as const) expect(await bell(f, who)).toEqual([expect.objectContaining({ kind: "sent", read: false, createdAt: NOW + 1000 })]);
+  });
+
+  it("does not come back for someone who has turned the choice off since", async () => {
+    const f = await mediaFixture(modules);
+    const post = await send(f);
+    expect(await kinds(f, "coach")).toEqual(["sent"]);
+    await f.mutation("coach", "media/notifications:setPreference", { preference: "review", on: false });
+    const reviewId = await approve(f, post);
+    await f.mutation("reviewer", "media/review:undo", { reviewIds: [reviewId] });
+    expect(await bell(f, "coach")).toEqual([]);
     expect(await kinds(f, "admin")).toEqual(["sent"]);
+  });
+
+  it("does not let decided posts push an older notice out of the count", async () => {
+    const f = await mediaFixture(modules);
+    await send(f, "kid"); // still waiting
+    vi.setSystemTime(NOW + 1000);
+    // Two authors, so that neither passes the hourly limit for new posts.
+    for (let i = 0; i < 101; i++) await approve(f, await send(f, i % 2 ? "editor" : "other"));
+    expect(await f.query("reviewer", "media/notifications:unreadCount")).toEqual({ count: 1, more: false });
   });
 });
 
@@ -98,16 +122,38 @@ describe("decisions", () => {
 });
 
 describe("publishing finished", () => {
-  it.each(["published", "partial", "failed"] as const)("tells the author, approver and scheduler of a %s post once each, however often it is called", async status => {
+  it.each([["published", ["editor", "reviewer", "admin"]], ["partial", ["editor", "reviewer", "admin", "coach"]], ["failed", ["editor", "reviewer", "admin", "coach"]]] as const)(
+    "tells the right people of a %s post once each, however often one run calls", async (status, told) => {
+      const f = await mediaFixture(modules);
+      const post = await send(f);
+      await approve(f, post);
+      await f.mutation("editor", "media/notifications:markRead", { ids: null });
+      await finish(f, post.postId, { status, scheduledBy: f.ids.admin });
+      await finish(f, post.postId, {});
+      const finished = (await stored(f)).filter(row => row.kind === status);
+      expect(finished.map(row => row.userId).sort()).toEqual(told.map(who => f.ids[who]).sort());
+      expect(await bell(f, "admin")).toEqual([expect.objectContaining({ kind: status, actorName: null })]);
+    });
+
+  it("tells a second failed run again", async () => {
     const f = await mediaFixture(modules);
     const post = await send(f);
     await approve(f, post);
-    await f.mutation("editor", "media/notifications:markRead", { ids: null });
-    await finish(f, post.postId, { status, scheduledBy: f.ids.admin });
-    await finish(f, post.postId, {});
-    const finished = (await stored(f)).filter(row => row.kind === status);
-    expect(finished.map(row => row.userId).sort()).toEqual([f.ids.editor, f.ids.reviewer, f.ids.admin].sort());
-    expect(await bell(f, "admin")).toEqual([expect.objectContaining({ kind: status, actorName: null })]);
+    await finish(f, post.postId, { status: "failed" });
+    await finish(f, post.postId, { status: "failed" }, "run-2");
+    expect(await kinds(f, "coach")).toEqual(["failed", "failed"]);
+    expect((await stored(f)).filter(row => row.userId === f.ids.editor && row.kind === "failed").map(row => row.runKey)).toEqual(["run-1", "run-2"]);
+  });
+
+  it("does not tell a Student Reviewer of a failed post about a Mentors-only event", async () => {
+    const f = await mediaFixture(modules);
+    const grant = (await f.rows("mediaAccess")).find(row => row.userId === f.ids.kid)!;
+    await f.patch(grant._id, { role: "reviewer" });
+    const eventId = await f.event({ audienceKind: "mentorsOnly" });
+    const post = await send(f);
+    await f.patch(post.postId, { eventId });
+    await finish(f, post.postId, { status: "failed" });
+    expect((await stored(f)).filter(row => row.kind === "failed").map(row => row.userId).sort()).toEqual([f.ids.editor, f.ids.reviewer, f.ids.admin, f.ids.coach].sort());
   });
 
   it("tells one person once when they approved and scheduled their own post", async () => {
@@ -138,7 +184,8 @@ describe("preferences", () => {
     const post = await send(f);
     await approve(f, post, "admin");
     await finish(f, post.postId, { status: "failed" });
-    expect((await stored(f)).map(row => [row.userId, row.kind]).sort()).toEqual([[f.ids.admin, "sent"], [f.ids.coach, "sent"], [f.ids.admin, "failed"]].sort());
+    // The author turned the choice off; the Reviewers did not. The approval took the "sent" notices away.
+    expect((await stored(f)).map(row => [row.userId, row.kind]).sort()).toEqual((["reviewer", "admin", "coach"] as const).map(who => [f.ids[who], "failed"]).sort());
     await f.mutation("editor", "media/notifications:setPreference", { preference: "failed", on: true });
     expect(await f.query("editor", "media/notifications:preferences")).toEqual({ review: true, decisions: false, failed: true });
   });

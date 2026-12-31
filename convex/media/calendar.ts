@@ -13,9 +13,13 @@ import { drivePreview, pictureView, savedPicture } from "./posts";
 
 const DAY_MS = 86_400_000;
 const MAX_RANGE_MS = 62 * DAY_MS;
-/** Far above two months of one team's posts. */
-const MAX_POSTS = 300;
-const OWN = ["draft", "changes", "pending", "approved", "scheduled", "publishing", "published", "partial", "failed"] as const;
+/**
+ * The earliest posts one call returns. A post row can hold 60,000 bytes of text, and a Student's checks read its kept copy and event as well: at 200
+ * posts that passes the 16 MiB Convex lets a request read. No more rows are read than this and one for each of the 18 streams below.
+ */
+const MAX_POSTS = 100;
+/** Posts in these states are their author's only; in the others, everyone's. A canceled post is not on the calendar. */
+const OWN_ONLY = ["draft", "changes"] as const;
 const SHARED = ["pending", "approved", "scheduled", "publishing", "published", "partial", "failed"] as const;
 
 const basics = { title: v.string(), type: postTypeValidator, platforms: v.array(postPlatformValidator), status: postStatusValidator, time: v.number() };
@@ -25,20 +29,36 @@ const entry = v.union(fullEntry, limitedEntry);
 
 const timeOf = (post: Doc<"posts">) => post.scheduledAt ?? post.plannedAt ?? 0;
 
-/** The caller's own posts and everyone's shared ones in [from, to), by time. `full` is true when some may be left out. */
+/**
+ * The caller's own posts and everyone's shared ones in [from, to), the earliest first. Each status is two index ranges in time order, scheduled posts
+ * and posts with only a planned time; no post is in two of them. They are merged a row at a time. `full` is true when some are left out.
+ */
 async function postsBetween(ctx: QueryCtx, user: Doc<"appUsers">, from: number, to: number) {
-  const take = MAX_POSTS + 1;
-  const mine = OWN.flatMap(status => [
-    ctx.db.query("posts").withIndex("by_authorId_and_status_and_scheduledAt_and_plannedAt", q => q.eq("authorId", user._id).eq("status", status).gte("scheduledAt", from).lt("scheduledAt", to)).take(take),
-    ctx.db.query("posts").withIndex("by_authorId_and_status_and_scheduledAt_and_plannedAt", q => q.eq("authorId", user._id).eq("status", status).eq("scheduledAt", undefined).gte("plannedAt", from).lt("plannedAt", to)).take(take),
-  ]);
-  const shared = SHARED.flatMap(status => [
-    ctx.db.query("posts").withIndex("by_status_and_scheduledAt_and_plannedAt", q => q.eq("status", status).gte("scheduledAt", from).lt("scheduledAt", to)).take(take),
-    ctx.db.query("posts").withIndex("by_status_and_scheduledAt_and_plannedAt", q => q.eq("status", status).eq("scheduledAt", undefined).gte("plannedAt", from).lt("plannedAt", to)).take(take),
-  ]);
-  const found = await Promise.all([...mine, ...shared]);
-  const posts = [...new Map(found.flat().map(post => [post._id, post])).values()].sort((a, b) => timeOf(a) - timeOf(b) || a._creationTime - b._creationTime);
-  return { posts: posts.slice(0, MAX_POSTS), full: posts.length > MAX_POSTS || found.some(rows => rows.length > MAX_POSTS) };
+  const streams = [
+    ...OWN_ONLY.flatMap(status => [
+      ctx.db.query("posts").withIndex("by_authorId_and_status_and_scheduledAt_and_plannedAt", q => q.eq("authorId", user._id).eq("status", status).gte("scheduledAt", from).lt("scheduledAt", to)),
+      ctx.db.query("posts").withIndex("by_authorId_and_status_and_scheduledAt_and_plannedAt", q => q.eq("authorId", user._id).eq("status", status).eq("scheduledAt", undefined).gte("plannedAt", from).lt("plannedAt", to)),
+    ]),
+    ...SHARED.flatMap(status => [
+      ctx.db.query("posts").withIndex("by_status_and_scheduledAt_and_plannedAt", q => q.eq("status", status).gte("scheduledAt", from).lt("scheduledAt", to)),
+      ctx.db.query("posts").withIndex("by_status_and_scheduledAt_and_plannedAt", q => q.eq("status", status).eq("scheduledAt", undefined).gte("plannedAt", from).lt("plannedAt", to)),
+    ]),
+  ];
+  // The next row of every stream that has one.
+  const heads: Array<{ post: Doc<"posts">; rest: AsyncIterator<Doc<"posts">> }> = [];
+  const pull = async (rest: AsyncIterator<Doc<"posts">>) => {
+    const next = await rest.next();
+    if (!next.done) heads.push({ post: next.value, rest });
+  };
+  await Promise.all(streams.map(stream => pull(stream[Symbol.asyncIterator]())));
+  const posts: Doc<"posts">[] = [];
+  while (posts.length < MAX_POSTS && heads.length > 0) {
+    heads.sort((a, b) => timeOf(a.post) - timeOf(b.post) || a.post._creationTime - b.post._creationTime);
+    const { post, rest } = heads.shift()!;
+    posts.push(post);
+    await pull(rest);
+  }
+  return { posts, full: heads.length > 0 };
 }
 
 export const range = query({

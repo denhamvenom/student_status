@@ -9,14 +9,14 @@ export const targetOf = ({ id, revision, title, authorName }: Target): Target =>
 
 type Props = {
   detail: ReviewDetail; now: number; busy: boolean;
-  /** Admin only: a Coach may approve their own post, and only the server knows who is a Coach. */
-  mayBeCoach: boolean;
+  /** Not read: `detail.maySelfApprove` decides. The two routes still pass it. */
+  mayBeCoach?: boolean;
   /** Phones: the three decisions sit in a bar above the tab bar. */
   dock?: boolean;
   onApprove: () => void; onChanges: () => void; onReject: () => void; onApproveOwn: () => void;
 };
 
-export function Decide({ detail, now, busy, mayBeCoach, dock, onApprove, onChanges, onReject, onApproveOwn }: Props) {
+export function Decide({ detail, now, busy, dock, onApprove, onChanges, onReject, onApproveOwn }: Props) {
   const waiting = detail.status === "pending";
   const latest = detail.decisions.at(0);
   return (
@@ -32,7 +32,7 @@ export function Decide({ detail, now, busy, mayBeCoach, dock, onApprove, onChang
       {!waiting ? null : detail.mine ? (
         <div className="rv-own">
           <p>{copy.ownPost}</p>
-          {mayBeCoach ? <button type="button" className="btn" aria-disabled={busy} onClick={() => { if (!busy) onApproveOwn(); }}>{copy.approveOwn}</button> : null}
+          {detail.maySelfApprove ? <button type="button" className="btn" aria-disabled={busy} onClick={() => { if (!busy) onApproveOwn(); }}>{copy.approveOwn}</button> : null}
         </div>
       ) : (
         <div className={dock ? "rv-acts rv-bar" : "rv-acts"}>

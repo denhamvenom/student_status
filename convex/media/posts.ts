@@ -1,6 +1,7 @@
 import { RateLimiter } from "@convex-dev/rate-limiter";
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
+import { canonicalSubteam } from "../../src/lib/subteams";
 import { components, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { action, env, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
@@ -8,7 +9,7 @@ import { authorTeamLabel, canUseAsset, requireMediaRole, shownName } from "../li
 import { hasVisibleText } from "../lib/mediaFields";
 import { fieldValues, type FieldValues } from "../lib/mediaFill";
 import { MAX_DRAFT_TEXT, MAX_POST_ITEMS, MAX_POST_TAGS, postTitle, sendCheck } from "../lib/mediaPost";
-import { postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator } from "../lib/mediaValidators";
+import { postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, type MediaRole } from "../lib/mediaValidators";
 import { libraryError } from "../lib/mediaLibrary";
 import { HOUR_MS } from "../lib/mediaUpload";
 import { libraryTopId } from "./drive";
@@ -141,11 +142,12 @@ async function ownPost(ctx: MutationCtx, user: Doc<"appUsers">, args: { postId: 
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, inner: unknown) => (inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1))) : inner));
 
-/** The subteam of a Student author, from the roster record their access was given for. Nothing else of the record is read into the post. */
+/** The subteam of a Student author under its current name, from the roster record their access was given for. Nothing else of the record is read into the post. */
 async function teamLabel(ctx: QueryCtx, user: Doc<"appUsers">): Promise<string | undefined> {
   if (user.role !== "student") return undefined;
   const access = await ctx.db.query("mediaAccess").withIndex("by_userId", q => q.eq("userId", user._id)).unique();
-  return authorTeamLabel(user, access?.studentId ? await ctx.db.get(access.studentId) : null);
+  const label = authorTeamLabel(user, access?.studentId ? await ctx.db.get(access.studentId) : null);
+  return label === undefined ? undefined : canonicalSubteam(label);
 }
 
 // ---------- Writing ----------
@@ -227,7 +229,7 @@ async function send(ctx: MutationCtx, user: Doc<"appUsers">, post: Doc<"posts">,
     reviewedRevision: undefined, approvedBy: undefined, scheduledBy: undefined, scheduledAt: undefined, scheduledJobId: undefined,
   });
   await ctx.db.insert("postReviews", { postId: post._id, revision, decision: "submitted", snapshot, by: user._id, at: now });
-  await notifyReviewers(ctx, post._id);
+  await notifyReviewers(ctx, [post._id]);
   return { revision };
 }
 
@@ -247,19 +249,24 @@ export const deleteDraft = mutation({
 
 // ---------- Reading ----------
 
+/** Who may read a post: its author, and a Reviewer and up once it was sent, when they may see its event. A draft, or one back with changes, is the author's. */
+const mayRead = async (ctx: QueryCtx, user: Doc<"appUsers">, role: MediaRole, post: Doc<"posts">) =>
+  post.authorId === user._id || (role !== "editor" && post.status !== "draft" && post.status !== "changes" && await maySeePostEvents(ctx, user, post));
+
 export const pictureView = v.object({ url: v.string(), width: v.number(), height: v.number() });
 type PictureView = Infer<typeof pictureView>;
 
-export async function savedPicture(ctx: QueryCtx, item: Doc<"posts">["items"][number]): Promise<PictureView | null> {
-  const picture = item.variantIds.length > 0 ? await ctx.db.get(item.variantIds[0]) : null;
+/** `variantOf` and `fileOf` let a caller that reads many posts look each record up once. */
+export async function savedPicture(ctx: QueryCtx, item: Doc<"posts">["items"][number], variantOf = (id: Id<"mediaVariants">) => ctx.db.get(id)): Promise<PictureView | null> {
+  const picture = item.variantIds.length > 0 ? await variantOf(item.variantIds[0]) : null;
   const url = picture?.storageId ? await ctx.storage.getUrl(picture.storageId) : null;
   return picture && url ? { url, width: picture.width, height: picture.height } : null;
 }
 /** The library's small preview of a Drive file, while the file is still in the library. */
-export async function drivePreview(ctx: QueryCtx, asset: Doc<"mediaAssets"> | null): Promise<PictureView | null> {
+export async function drivePreview(ctx: QueryCtx, asset: Doc<"mediaAssets"> | null, fileOf = (driveFileId: string) => ctx.db.query("driveFiles").withIndex("by_driveFileId", q => q.eq("driveFileId", driveFileId)).first()): Promise<PictureView | null> {
   const driveFileId = asset?.source === "drive" ? asset.driveFileId : undefined;
   if (!driveFileId || libraryTopId(env) === null) return null;
-  const file = await ctx.db.query("driveFiles").withIndex("by_driveFileId", q => q.eq("driveFileId", driveFileId)).first();
+  const file = await fileOf(driveFileId);
   if (!file || file.removed || !file.thumbStorageId || !file.thumbWidth || !file.thumbHeight) return null;
   const url = await ctx.storage.getUrl(file.thumbStorageId);
   return url ? { url, width: file.thumbWidth, height: file.thumbHeight } : null;
@@ -319,14 +326,14 @@ const postDetail = v.object({
   items: v.array(v.object({ assetId: v.id("mediaAssets"), variantIds: v.array(v.id("mediaVariants")), coverMs: v.union(v.number(), v.null()), asset: v.union(assetView, v.null()), picture: v.union(pictureView, v.null()) })),
 });
 
-/** One post: the author's own, or for a Reviewer and up any post whose event they may see. Null for everyone else, as for a post that does not exist. */
+/** One post, for who may read it. Null for everyone else, as for a post that does not exist. */
 export const get = query({
   args: { postId: v.id("posts") },
   returns: v.union(postDetail, v.null()),
   handler: async (ctx, args): Promise<Infer<typeof postDetail> | null> => {
     const { user, role } = await requireMediaRole(ctx, "editor");
     const post = await ctx.db.get(args.postId);
-    if (!post || (post.authorId !== user._id && (role === "editor" || !(await maySeePostEvents(ctx, user, post))))) return null;
+    if (!post || !(await mayRead(ctx, user, role, post))) return null;
     const event = post.eventId ? await ctx.db.get(post.eventId) : null;
     const eventHidden = event !== null && !canSeeEvent(user, event);
     const sponsor = post.sponsorOrgId ? await ctx.db.get(post.sponsorOrgId) : null;
@@ -379,7 +386,7 @@ export const previewKey = internalQuery({
   handler: async (ctx, args) => {
     const { user, role } = await requireMediaRole(ctx, "editor");
     const post = await ctx.db.get(args.postId);
-    if (!post || (post.authorId !== user._id && (role === "editor" || !(await maySeePostEvents(ctx, user, post))))) throw new ConvexError(noVideoMessage);
+    if (!post || !(await mayRead(ctx, user, role, post))) throw new ConvexError(noVideoMessage);
     const kept = await latestSend(ctx, post._id);
     const items = [...post.items, ...(kept?.revision === post.revision ? kept.snapshot.items : [])];
     const asset = items.some(item => item.assetId === args.assetId) ? await ctx.db.get(args.assetId) : null;

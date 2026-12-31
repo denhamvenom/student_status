@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
-import { keyCommand, takesTyping } from "./keys";
+import { describe, expect, it, vi } from "vitest";
+import { keyCommand, takesTyping, useShortcutSetting } from "./keys";
 
 const press = (key: string, extra: Partial<Parameters<typeof keyCommand>[0]> = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, repeat: false, defaultPrevented: false, ...extra });
 const idle = { typing: false, dialogOpen: false };
@@ -31,6 +31,21 @@ describe("review shortcuts", () => {
     expect(keyCommand(press("x"), idle)).toBeNull();
     expect(keyCommand(press("Enter"), idle)).toBeNull();
     expect(keyCommand(press("a", { defaultPrevented: true }), idle)).toBeNull();
+  });
+
+  it.each(["j", "k", "a", "r", "?"])("does nothing for %s once shortcuts are turned off", key => {
+    expect(keyCommand(press(key), { ...idle, off: true })).toBeNull();
+  });
+
+  it("is on until turned off, and keeps the choice", () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal("window", { localStorage: { getItem: (name: string) => saved.get(name) ?? null, setItem: (name: string, value: string) => saved.set(name, value) } });
+    expect(useShortcutSetting.getState().on).toBe(true);
+    useShortcutSetting.getState().setOn(false);
+    expect([useShortcutSetting.getState().on, [...saved]]).toEqual([false, [["venom-media:shortcuts", "off"]]]);
+    useShortcutSetting.getState().setOn(true);
+    expect(saved.get("venom-media:shortcuts")).toBe("on");
+    vi.unstubAllGlobals();
   });
 
   it("counts text fields as typing, but not a checkbox or a button", () => {

@@ -666,11 +666,19 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     by: v.id("appUsers"), selfApprovalReason: v.optional(v.string()), at: v.number(), note: v.optional(v.string()),
   }).index("by_postId_and_at", ["postId", "at"]).index("by_postId_and_decision_and_at", ["postId", "decision", "at"]),
   /**
-   * The Venom Media bell (M7), written only by `media/notifications.ts`. No title or sentence is stored: both are worked out when read, for that reader.
-   * `revision` is the post's at the time and `reviewId` the decision the notice is about: what makes a notice once-only and lets Undo take it back.
+   * The decisions that stand, for the history (M7): a decision adds a row and Undo deletes it. `postReviews` is append-only, so what was taken back
+   * is told apart here, and an older note is never pushed out of the history by it.
    */
-  mediaNotifications: defineTable({ userId: v.id("appUsers"), kind: mediaNoticeKindValidator, postId: v.id("posts"), revision: v.number(), reviewId: v.optional(v.id("postReviews")), createdAt: v.number(), readAt: v.optional(v.number()) })
-    .index("by_userId_and_createdAt", ["userId", "createdAt"]).index("by_userId_and_readAt_and_createdAt", ["userId", "readAt", "createdAt"]).index("by_postId_and_userId_and_kind", ["postId", "userId", "kind"]),
+  postDecisions: defineTable({ postId: v.id("posts"), decision: v.union(v.literal("approved"), v.literal("changes"), v.literal("rejected")), reviewId: v.id("postReviews"), at: v.number() })
+    .index("by_postId_and_decision_and_at", ["postId", "decision", "at"]).index("by_reviewId", ["reviewId"]),
+  /**
+   * The Venom Media bell (M7), written only by `media/notifications.ts`. No title or sentence is stored: both are worked out when read, for that reader.
+   * `revision` is the post's at the time and `reviewId` the decision the notice is about: what lets Undo take it back. `runKey` is the publish run a
+   * finished notice is about: what makes it once-only. A post's "sent" rows are deleted when it is decided.
+   */
+  mediaNotifications: defineTable({ userId: v.id("appUsers"), kind: mediaNoticeKindValidator, postId: v.id("posts"), revision: v.number(), reviewId: v.optional(v.id("postReviews")), runKey: v.optional(v.string()), createdAt: v.number(), readAt: v.optional(v.number()) })
+    .index("by_userId_and_createdAt", ["userId", "createdAt"]).index("by_userId_and_readAt_and_createdAt", ["userId", "readAt", "createdAt"]).index("by_postId_and_userId_and_kind", ["postId", "userId", "kind"])
+    .index("by_postId_and_kind", ["postId", "kind"]).index("by_postId_and_userId_and_runKey", ["postId", "userId", "runKey"]),
   /** Which bell notices a person wants. No row means all of them. */
   mediaNotificationPrefs: defineTable({ userId: v.id("appUsers"), review: v.boolean(), decisions: v.boolean(), failed: v.boolean() })
     .index("by_userId", ["userId"]),

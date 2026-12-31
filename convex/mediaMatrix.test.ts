@@ -236,7 +236,7 @@ describe("Media authorization matrix", () => {
 
   it.each(refused)("$key refuses $persona", async ({ key, kind, persona, entry }) => {
     const { t, clients, ids } = await seed();
-    const stored = () => t.run(async ctx => ({ grants: await ctx.db.query("mediaAccess").take(50), limits: await ctx.db.query("mediaPictureLimits").take(50), posts: await ctx.db.query("posts").take(50), reviews: await ctx.db.query("postReviews").take(50), notices: await ctx.db.query("mediaNotifications").take(50), prefs: await ctx.db.query("mediaNotificationPrefs").take(50), graphics: await ctx.db.query("graphicTemplates").take(50), audits: await ctx.db.query("audit").take(50) }));
+    const stored = () => t.run(async ctx => ({ grants: await ctx.db.query("mediaAccess").take(50), limits: await ctx.db.query("mediaPictureLimits").take(50), posts: await ctx.db.query("posts").take(50), reviews: await ctx.db.query("postReviews").take(50), decisions: await ctx.db.query("postDecisions").take(50), notices: await ctx.db.query("mediaNotifications").take(50), prefs: await ctx.db.query("mediaNotificationPrefs").take(50), graphics: await ctx.db.query("graphicTemplates").take(50), audits: await ctx.db.query("audit").take(50) }));
     const before = await stored();
     const call = () => asClient(clients[persona])[kind](makeFunctionReference<typeof kind>(key) as never, entry.args(ids) as never);
     // It must be an access refusal. A bad-arguments failure or any other error is not one.

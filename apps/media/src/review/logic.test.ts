@@ -12,7 +12,7 @@ const id = (name: string) => name as Id<"posts">;
 const reviewId = (name: string) => name as Id<"postReviews">;
 const row = (name: string, extra: Partial<QueueRow> = {}): QueueRow => ({
   id: id(name), revision: 1, title: name, type: "post", platforms: ["instagram"], plannedAt: NOW + 86_400_000, submittedAt: NOW - 1000, authorName: "Sam Lee",
-  authorTeamLabel: null, mine: false, itemCount: 1, picture: null, flags: [], ...extra,
+  authorTeamLabel: null, mine: false, maySelfApprove: false, itemCount: 1, picture: null, flags: [], ...extra,
 });
 const picks = (...names: string[]): Selection => new Map(names.map(name => [id(name), 1]));
 
@@ -203,10 +203,18 @@ describe("what a file is called", () => {
   });
 });
 
+describe("select all and the queue’s own flag", () => {
+  it("leaves out a post whose pictures were not all checked", () => {
+    const result = allPicked([row("a", { flags: ["not_all_checked"] }), row("b")], NOW);
+    expect([...result.selection.keys()]).toEqual(["b"]);
+    expect(result.leftOut).toEqual({ flagged: 1, own: 0, over: 0 });
+  });
+});
+
 describe("flag words", () => {
   it("names what to check for every flag, and never says a file was deleted", async () => {
     const { review } = await import("../copy");
-    const flags: Flag[] = ["drive_not_found", "planned_passed", "day_words_wrong", "graphic_day_wrong", "media_unusable"];
+    const flags: Flag[] = ["drive_not_found", "planned_passed", "day_words_wrong", "graphic_day_wrong", "media_unusable", "not_all_checked"];
     for (const flag of flags) expect(review.flags[flag]).toMatch(/^Check /);
     expect(review.flags.drive_not_found).not.toMatch(/delet|removed|gone/i);
     expect(review.notInDrive).not.toMatch(/delet|removed|gone/i);

@@ -8,7 +8,7 @@ import { maySeePostEvents, titleFor } from "./events";
 
 // The Venom Media bell (IMPLEMENTATION.md 3.5, 4, 5.3). In the app only: no push or email, and nothing of Venom Status's own notifications.
 // A row says who, what kind and which post. Its title and names are read when it is shown, by the rules of that moment, and a notice about a post
-// the reader may no longer get is left out. A "sent" notice shows only while the post waits for review, so a decision hides it and Undo brings it back.
+// the reader may no longer get is left out. A "sent" notice lasts only while the post waits for review: a decision deletes it and Undo writes it again.
 
 type Preference = "review" | "decisions" | "failed";
 /** Which choice turns a kind off. "published" has none. */
@@ -17,6 +17,7 @@ const ALL_ON = { review: true, decisions: true, failed: true };
 /** Far above a team's Reviewers, grants of past seasons included (those resolve to no role). */
 const MAX_GRANTS = 200;
 const MAX_COACHES = 50;
+const MAX_SENT = 2 * MAX_GRANTS + MAX_COACHES;
 const MAX_PAGE = 50;
 const MAX_COUNT = 100;
 const MAX_MARK = 100;
@@ -33,29 +34,49 @@ const wants = async (ctx: QueryCtx, userId: Id<"appUsers">, kind: MediaNoticeKin
 const noticeOf = (ctx: QueryCtx, postId: Id<"posts">, userId: Id<"appUsers">, kind: MediaNoticeKind) =>
   ctx.db.query("mediaNotifications").withIndex("by_postId_and_userId_and_kind", q => q.eq("postId", postId).eq("userId", userId).eq("kind", kind)).order("desc").first();
 
-/**
- * A post was sent for review: tells everyone whose Media role is now Reviewer or higher, except the author and people who may not see its event.
- * One notice per person and post: sending it again makes that one new and unread.
- */
-export async function notifyReviewers(ctx: MutationCtx, postId: Id<"posts">): Promise<void> {
-  const post = await ctx.db.get(postId);
-  if (!post) return;
+/** Everyone whose Media role is now Reviewer or higher. */
+async function reviewersNow(ctx: QueryCtx): Promise<Doc<"appUsers">[]> {
   const [reviewers, admins, coaches] = await Promise.all([
     ctx.db.query("mediaAccess").withIndex("by_role", q => q.eq("role", "reviewer")).take(MAX_GRANTS),
     ctx.db.query("mediaAccess").withIndex("by_role", q => q.eq("role", "admin")).take(MAX_GRANTS),
     ctx.db.query("appUsers").withIndex("by_role", q => q.eq("role", "coach")).take(MAX_COACHES),
   ]);
-  const ids = [...new Set([...reviewers.map(row => row.userId), ...admins.map(row => row.userId), ...coaches.map(row => row._id)])].filter(id => id !== post.authorId);
+  const ids = [...new Set([...reviewers.map(row => row.userId), ...admins.map(row => row.userId), ...coaches.map(row => row._id)])];
   const roles = await mediaRolesForList(ctx, ids);
+  const users = await Promise.all(ids.filter((_id, index) => roles[index] === "reviewer" || roles[index] === "admin").map(id => ctx.db.get(id)));
+  return users.filter(user => user !== null);
+}
+
+/** A post's "sent" notices: at most one a person. */
+const sentOf = (ctx: QueryCtx, postId: Id<"posts">) =>
+  ctx.db.query("mediaNotifications").withIndex("by_postId_and_kind", q => q.eq("postId", postId).eq("kind", "sent")).take(MAX_SENT);
+
+/**
+ * Posts now wait for review, sent or taken back by Undo: tells everyone whose Media role is Reviewer or higher, except each post's author, `except`
+ * and people who may not see its event. One notice per person and post: sending it again makes that one new and unread.
+ * The Reviewers are read once for all the posts, so that undoing 20 at once stays inside Convex's limit of reads.
+ */
+export async function notifyReviewers(ctx: MutationCtx, postIds: Id<"posts">[], except?: Id<"appUsers">): Promise<void> {
+  if (postIds.length === 0) return;
+  const reviewers: Doc<"appUsers">[] = [];
+  for (const user of await reviewersNow(ctx)) if (user._id !== except && (await wants(ctx, user._id, "sent"))) reviewers.push(user);
   const createdAt = Date.now();
-  for (const [index, userId] of ids.entries()) {
-    if (roles[index] !== "reviewer" && roles[index] !== "admin") continue;
-    const user = await ctx.db.get(userId);
-    if (!user || !(await maySeePostEvents(ctx, user, post)) || !(await wants(ctx, userId, "sent"))) continue;
-    const old = await noticeOf(ctx, postId, userId, "sent");
-    if (old) await ctx.db.patch(old._id, { revision: post.revision, createdAt, readAt: undefined });
-    else await ctx.db.insert("mediaNotifications", { userId, kind: "sent", postId, revision: post.revision, createdAt });
+  for (const postId of postIds) {
+    const post = await ctx.db.get(postId);
+    if (!post) continue;
+    const old = new Map((await sentOf(ctx, postId)).map(row => [row.userId, row._id]));
+    for (const user of reviewers) {
+      if (user._id === post.authorId || !(await maySeePostEvents(ctx, user, post))) continue;
+      const row = old.get(user._id);
+      if (row) await ctx.db.patch(row, { revision: post.revision, createdAt, readAt: undefined });
+      else await ctx.db.insert("mediaNotifications", { userId: user._id, kind: "sent", postId, revision: post.revision, createdAt });
+    }
   }
+}
+
+/** The post was decided. Hidden rows would fill the bell, and one could come back after its owner turned the choice off; Undo writes them anew. */
+export async function dropSentNotices(ctx: MutationCtx, postId: Id<"posts">): Promise<void> {
+  for (const row of await sentOf(ctx, postId)) await ctx.db.delete(row._id);
 }
 
 /** Tells the author about a Reviewer's decision. Nobody is told of their own. */
@@ -71,21 +92,24 @@ export async function retractDecision(ctx: MutationCtx, post: Doc<"posts">, kind
 }
 
 /**
- * Publishing finished (M9 calls this from the mutation that sets the final status, after setting it). Tells the author, the approver and the
- * scheduler: once each, also when one person is two of them and when the call repeats for the same revision. Does nothing for any other status.
+ * Publishing finished. M9 calls this from the mutation that sets the final status, after setting it, with a `runKey` that names that publish run: the
+ * same for a repeated call of one run, new for every later attempt, so that a second failure is told too. Once per person, post and key.
+ * The author, the approver and the scheduler are told; for a post that failed, wholly or partly, also every Reviewer and Admin (IMPLEMENTATION.md
+ * 5.3). Another person's post is told only to someone who is still a Reviewer and may see its event. Does nothing for any other status.
  */
-export async function notifyFinished(ctx: MutationCtx, postId: Id<"posts">): Promise<void> {
+export async function notifyFinished(ctx: MutationCtx, postId: Id<"posts">, runKey: string): Promise<void> {
   const post = await ctx.db.get(postId);
   const kind = post?.status;
   if (!post || (kind !== "published" && kind !== "partial" && kind !== "failed")) return;
-  const ids = [...new Set([post.authorId, post.approvedBy, post.scheduledBy])].filter(id => id !== undefined);
+  const reviewers = kind === "published" ? [] : (await reviewersNow(ctx)).map(user => user._id);
+  const ids = [...new Set([post.authorId, post.approvedBy, post.scheduledBy, ...reviewers])].filter(id => id !== undefined);
   const roles = await mediaRolesForList(ctx, ids);
   for (const [index, userId] of ids.entries()) {
     const user = await ctx.db.get(userId);
-    // Someone who is no longer a Reviewer, or may not see the event, is not told about another person's post.
     if (!user || roles[index] === "none" || (userId !== post.authorId && (roles[index] === "editor" || !(await maySeePostEvents(ctx, user, post))))) continue;
-    if ((await noticeOf(ctx, postId, userId, kind))?.revision === post.revision || !(await wants(ctx, userId, kind))) continue;
-    await ctx.db.insert("mediaNotifications", { userId, kind, postId, revision: post.revision, createdAt: Date.now() });
+    const told = await ctx.db.query("mediaNotifications").withIndex("by_postId_and_userId_and_runKey", q => q.eq("postId", postId).eq("userId", userId).eq("runKey", runKey)).first();
+    if (told || !(await wants(ctx, userId, kind))) continue;
+    await ctx.db.insert("mediaNotifications", { userId, kind, postId, revision: post.revision, runKey, createdAt: Date.now() });
   }
 }
 

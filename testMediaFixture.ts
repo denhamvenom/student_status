@@ -10,8 +10,9 @@ export type Who = "editor" | "other" | "none" | "reviewer" | "admin" | "coach" |
 type Client = Record<"query" | "mutation" | "action", (ref: never, args: never) => Promise<unknown>>;
 type Row<Table extends TableNames> = Omit<Doc<Table>, "_id" | "_creationTime">;
 
-export async function mediaFixture(modules: Record<string, () => Promise<unknown>>) {
-  const t = convexTest(schema, modules);
+/** `transactionLimits` makes a call that reads or writes more than Convex allows fail, as it would when deployed. */
+export async function mediaFixture(modules: Record<string, () => Promise<unknown>>, { transactionLimits = false }: { transactionLimits?: boolean } = {}) {
+  const t = convexTest({ schema, modules, transactionLimits });
   rateLimiter.register(t);
   const insert = <Table extends TableNames>(table: Table, row: Row<Table>) => t.run(ctx => ctx.db.insert(table, row as never)) as Promise<Id<Table>>;
   const person = async (name: string, role: Doc<"appUsers">["role"], extra: Partial<Doc<"appUsers">> = {}) => {

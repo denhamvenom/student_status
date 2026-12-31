@@ -100,9 +100,11 @@ describe("uploadGraphic", () => {
     const { assetId, variantId } = await upload(f, { countsFrom: "2028-02-29" });
     const plain = await upload(f);
     const content = { type: "post", caption: "", facebookCaption: null, items: [{ assetId, variantIds: [variantId] }], tags: [], platforms: [], eventId: null, sponsorOrgId: null, plannedAt: null, captionTemplateId: null };
-    const { postId } = await f.mutation<{ postId: string }>("editor", "media/posts:create", { content });
+    const { postId } = await f.mutation<{ postId: Id<"posts"> }>("editor", "media/posts:create", { content });
     const shown = { id: assetId, countsFrom: "2028-02-29" };
     expect(await f.query("editor", "media/library:asset", { assetId })).toMatchObject(shown);
+    // Others read a post only once it was sent.
+    await f.patch(postId, { status: "pending" });
     expect(await f.query("reviewer", "media/posts:get", { postId })).toMatchObject({ items: [{ asset: shown }] });
     expect(await f.query("editor", "media/library:myAssets", page)).toMatchObject({ page: [{ id: plain.assetId, countsFrom: null }, shown] });
     expect(await f.query("editor", "media/library:asset", { assetId: await f.asset(f.ids.other) })).toMatchObject({ source: "drive", countsFrom: null });

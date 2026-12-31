@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { anyApi } from "convex/server";
+import type { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import { FAKE_DRIVE } from "../../testDriveFake";
 import { FAKE_R2_ENV } from "../../testR2Fake";
@@ -67,11 +68,11 @@ describe("whose post it is", () => {
     expect(await reviews(f)).toEqual([]);
   });
 
-  it.each<[Who, boolean]>([["editor", true], ["other", false], ["kid", false], ["parent", false], ["reviewer", true], ["admin", true], ["coach", true]])("lets %s read a draft: %s", async (who, reads) => {
+  it.each<[Who, boolean]>([["editor", true], ["other", false], ["kid", false], ["parent", false], ["reviewer", false], ["admin", false], ["coach", false]])("lets %s read a draft: %s", async (who, reads) => {
     const f = await mediaFixture(modules);
     const draft = await create(f, { caption: "Hello" });
     const read = await f.query(who, "media/posts:get", { postId: draft.postId });
-    if (reads) expect(read).toMatchObject({ id: draft.postId, caption: "Hello", mine: who === "editor" });
+    if (reads) expect(read).toMatchObject({ id: draft.postId, caption: "Hello", mine: true });
     else expect(read).toBeNull();
     const mine = await f.query<{ page: unknown[] }>(who, "media/posts:listMine", { paginationOpts: { numItems: 10, cursor: null } });
     expect(mine.page).toHaveLength(who === "editor" ? 1 : 0);
@@ -127,6 +128,7 @@ describe("what a draft may point at", () => {
     expect(await refusalOf(create(f, content, who))).toBe(ASSET);
     expect(await f.rows("posts")).toEqual([]);
     const { postId } = await create(f, content);
+    await f.patch(postId, { status: "pending" });
     expect(await f.query(who, "media/posts:get", { postId })).toMatchObject({ mine: false, items: [{ asset: { id: assetId, source: "canvas" } }] });
   });
 
@@ -398,11 +400,19 @@ describe("student data", () => {
     const { postId } = await create(f, { caption: "Hi" }, who);
     const row = (await f.row(postId))!;
     expect(row.authorTeamLabel).toBe(label);
-    const read = await f.query<{ authorTeamLabel: string | null }>("coach", "media/posts:get", { postId });
+    const read = await f.query<{ authorTeamLabel: string | null }>(who, "media/posts:get", { postId });
     expect(read.authorTeamLabel).toBe(label ?? null);
     // Not the name, the email or the other child's subteam, in the row or in what is returned.
     const list = await f.query(who, "media/posts:listMine", { paginationOpts: { numItems: 5, cursor: null } });
     expect(JSON.stringify([row, read, list])).not.toMatch(/Legal|example\.invalid|Electrical|"kid"/);
+  });
+
+  it.each([["Mechanical", "Build"], ["Business", "Business/Media"], ["Outreach", "Business/Media"], ["Electrical", "Electrical"]])("stores the subteam %s under its current name, %s", async (old, current) => {
+    const f = await mediaFixture(modules);
+    const record = (await f.rows("students")).find(row => row.userId === f.ids.kid)!;
+    await f.patch(record._id, { subteam: old });
+    const { postId } = await create(f, { caption: "Hi" }, "kid");
+    expect((await f.row(postId))!.authorTeamLabel).toBe(current);
   });
 
   it("never looks up a student’s name or subteam for the caption", async () => {
@@ -477,6 +487,8 @@ describe("reading posts", () => {
     // The title is made of the event's words here, so it is worked out again without them.
     const story = await create(f, { type: "story", platforms: ["instagram"], eventId });
     const fields = await create(f, { platforms: ["instagram"], caption: "{{event.name}} {{event.date}} {{event.time}} {{event.location}}", eventId });
+    // Others read a post only once it was sent.
+    for (const id of [postId, story.postId, fields.postId]) await f.patch(id, { status: "pending" });
     for (const [post, theirs, hidden] of [[story, "Mentor dinner", "Untitled Story"], [fields, "Mentor dinner Sun, Jan 10 12:00 pm Secret place", "Untitled post"]] as const) {
       expect(await f.query("editor", "media/posts:get", { postId: post.postId })).toMatchObject({ title: theirs });
       expect(await f.query("kid", "media/posts:get", { postId: post.postId })).toBeNull();
@@ -526,6 +538,7 @@ describe("reading posts", () => {
     const f = await mediaFixture(modules);
     const { content, eventId, orgId } = await ready(f);
     const { postId } = await create(f, content);
+    await f.patch(postId, { status: "pending" });
     await f.patch(eventId, { archived: true });
     await f.patch(orgId, { archived: true });
     // The author was a Reviewer when they chose someone else's phone upload.
@@ -548,11 +561,17 @@ describe("playing a video of a post", () => {
     const draft = await create(f, { type: "reel", caption: "Go", platforms: ["instagram"], items: [{ assetId, variantIds: [] }] }, "admin");
     return { assetId, postId: draft.postId, post: draft };
   }
+  /** Sent for review, so that others may read it. */
+  async function sentReel(f: MediaFixture) {
+    const reel = await reelOf(f);
+    await act(f, "submit", reel.post, "admin");
+    return reel;
+  }
   beforeEach(() => { for (const [name, value] of Object.entries(FAKE_R2_ENV)) vi.stubEnv(name, value); });
 
   it("gives the author and a Reviewer an address for under 15 minutes, and stores nothing", async () => {
     const f = await mediaFixture(modules);
-    const { assetId, postId } = await reelOf(f);
+    const { assetId, postId } = await sentReel(f);
     for (const who of ["admin", "reviewer", "coach"] as const) {
       const { url, expiresAt } = await play(f, who, postId, assetId);
       expect(url).toContain("synthetic-secret");
@@ -564,7 +583,7 @@ describe("playing a video of a post", () => {
 
   it("refuses an Editor on someone else’s post, a video that is not in the post, and one that is not ready", async () => {
     const f = await mediaFixture(modules);
-    const { assetId, postId } = await reelOf(f);
+    const { assetId, postId } = await sentReel(f);
     for (const who of ["editor", "other", "kid"] as const) expect(await refusalOf(play(f, who, postId, assetId))).toBe(NONE);
     const elsewhere = await f.asset(f.ids.admin, { kind: "video", mimeType: "video/mp4", backend: "r2", r2Key: "v/other" });
     expect(await refusalOf(play(f, "reviewer", postId, elsewhere))).toBe(NONE);
@@ -572,6 +591,32 @@ describe("playing a video of a post", () => {
       await f.patch(assetId, { state });
       expect(await refusalOf(play(f, "reviewer", postId, assetId))).toBe(NOT_READY);
     }
+  });
+
+  it.each(["draft", "changes"] as const)("keeps a %s post, and its video, from everyone but its author", async status => {
+    const f = await mediaFixture(modules);
+    const { assetId, postId } = status === "draft" ? await reelOf(f) : await sentReel(f);
+    if (status === "changes") await f.mutation("reviewer", "media/review:requestChanges", { postId, expectedRevision: (await f.row(postId))!.revision, note: "Again" });
+    expect((await f.row(postId))!.status).toBe(status);
+    const gone = await create(f, { caption: "Deleted" });
+    await act(f, "deleteDraft", gone);
+    for (const who of ["reviewer", "coach", "editor"] as const) {
+      expect(await f.query(who, "media/posts:get", { postId })).toBe(await f.query(who, "media/posts:get", { postId: gone.postId }));
+      expect(await refusalOf(play(f, who, postId, assetId))).toBe(NONE);
+    }
+    expect(await f.query("admin", "media/posts:get", { postId })).toMatchObject({ mine: true, status });
+    expect((await play(f, "admin", postId, assetId)).url).toContain("synthetic-secret");
+  });
+
+  it("says nothing more than that it is off when video storage is not set up", async () => {
+    const f = await mediaFixture(modules);
+    const { assetId, postId } = await sentReel(f);
+    vi.unstubAllEnvs();
+    const refused = await play(f, "reviewer", postId, assetId).then(() => null, (error: ConvexError<{ code: string; message: string }>) => error.data);
+    expect(refused).toEqual({ code: "video_preview_off", message: "The video can’t be played right now. Try again in a few minutes. If it keeps happening, contact a Coach." });
+    expect(JSON.stringify(refused)).not.toMatch(/synthetic|MEDIA_R2|r2Key/);
+    // Who may not see the post is told only that.
+    expect(await refusalOf(play(f, "editor", postId, assetId))).toBe(NONE);
   });
 
   it("refuses the author a file they may no longer use", async () => {
@@ -585,8 +630,7 @@ describe("playing a video of a post", () => {
 
   it("plays what was sent even after the draft of it changed, until it is changed again", async () => {
     const f = await mediaFixture(modules);
-    const { assetId, postId, post } = await reelOf(f);
-    await act(f, "submit", post, "admin");
+    const { assetId, postId } = await sentReel(f);
     // The live items no longer name it; the copy of this send still does.
     await f.patch(postId, { items: [] });
     await play(f, "reviewer", postId, assetId);

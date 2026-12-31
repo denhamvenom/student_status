@@ -80,20 +80,8 @@ export function useDecisions({ offline, onDecided, onUndone }: { offline: boolea
     setFlow({ at: "dialog", kind, target, next, send: { status: "idle" } });
   };
 
-  /** Only a Coach may approve their own post. Asked without a reason the server approves nothing: it answers that it needs one, or that this is not allowed. */
-  const approveOwn = (target: Target, next: Id<"posts"> | null) => once(async () => {
-    if (offline) return;
-    setFlow({ at: "approving" });
-    try {
-      const [result] = await approveMutation({ posts: [{ postId: target.id, expectedRevision: target.revision }] });
-      if (!result.ok && result.reason === "reason_required") return open("own", target, next);
-      if (!result.ok) show(result.reason === "own_post" ? copy.onlyCoach : copy.notApproved(copy.refusals[result.reason]), "error");
-      setFlow({ at: "idle" });
-    } catch (error) {
-      setFlow({ at: "idle" });
-      show(userFacingMessage(error, copy.sendFailed), "error");
-    }
-  });
+  /** A Coach's own post. The server has said the reader may (`maySelfApprove`), so the reason is asked straight away. */
+  const approveOwn = (target: Target, next: Id<"posts"> | null) => open("own", target, next);
 
   const submit = (kind: DialogKind, target: Target, next: Id<"posts"> | null, words: string) => once(async () => {
     if (offline) return;

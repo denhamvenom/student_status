@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useConvexConnectionState } from "convex/react";
-import { keyCommand, takesTyping, type KeyCommand } from "./keys";
+import { keyCommand, takesTyping, useShortcutSetting, type KeyCommand } from "./keys";
 import { takeNotice, type Notice } from "./handoff";
 
 // The preview pane needs this much room beside the list.
@@ -23,7 +23,7 @@ export function useShortcuts(run: (command: KeyCommand) => void) {
   useEffect(() => { latest.current = run; });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const command = keyCommand(event, { typing: takesTyping(document.activeElement as HTMLInputElement | null), dialogOpen: document.querySelector("dialog[open]") !== null });
+      const command = keyCommand(event, { typing: takesTyping(document.activeElement as HTMLInputElement | null), dialogOpen: document.querySelector("dialog[open]") !== null, off: !useShortcutSetting.getState().on });
       if (!command) return;
       event.preventDefault();
       latest.current(command);
