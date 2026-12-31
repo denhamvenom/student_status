@@ -65,6 +65,14 @@ export function studentInAudience(event: AudienceEventFields, student: AudienceS
   }
 }
 
+/**
+ * Whether Home may list the event among the ones to sign up for. A meeting started on VenomTime is shown but never asks for
+ * sign-ups: it is saved with sign-up already closed, until a Coach removes that deadline.
+ */
+export function asksForSignups(event: { importedFrom?: "tablet"; signupClosesAt?: number }): boolean {
+  return event.importedFrom !== "tablet" || event.signupClosesAt === undefined;
+}
+
 export type AudienceInput = {
   kind: AudienceKind;
   subteams: string[];

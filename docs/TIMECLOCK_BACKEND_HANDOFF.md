@@ -123,6 +123,16 @@ Released December 30, 2026. Behavior: [EVENT_CALENDAR_SYNC.md](EVENT_CALENDAR_SY
 - `openOccurrence` copies what the event says to the new session (`openingMarks`, `convex/lib/requiredChoice.ts`): a meeting for only some people gets `requiredOverride: false`; otherwise a Coach's saved choice (`events.countsRequired`) becomes the override; with no choice, an `"app"` row whose event has no `calendarChoice` gets `false`, and any other meeting gets none (weekday rule).
 - `attendanceReport` reads at most 250 rows with a start time in one month, from every source, canceled ones included. Above that, the month shows an error.
 
+### Meetings started on VenomTime
+
+Built December 30, 2026, not released. Behavior: [EVENT_CALENDAR_SYNC.md](EVENT_CALENDAR_SYNC.md#meetings-started-on-venomtime-in-venom-status--december-30-2026).
+
+- `createUnscheduled` (and the assistant's `timeclock.createEvent`) runs `showMeetingInApp` in its own nested transaction after opening the session. It saves the event with `createTabletEvent` (`convex/lib/createEventCore.ts`) and puts `eventId` on the same `"manual"` row. If it throws, only the event is undone, the server logs an error, and the meeting still starts. Arguments, results and codes are unchanged.
+- A repeated `key` returns the first meeting and makes no second event. After its receipt is deleted (7 days), a retry for a meeting that was renamed or moved in Venom Status returns `KEY_REUSED`.
+- `todayEvents` rows gain `shownInApp: boolean`. `consoleStatus` gains `startsShowInApp?: true`: this backend shows new tablet meetings in Venom Status. Say so before the person types a title only when it is present.
+- `events.importedFrom: "tablet"` marks the event. `signupClosesAt` equals its start, and `asksForSignups` (`convex/lib/eventAudienceRules.ts`) keeps it out of Home's sign-up lists.
+- `setMeetingSubteamsFor` changes the event's audience too while `eventFollowingGroups` finds that nobody has added anything to the event.
+
 ## Verification and publication
 
 Astra accepted source for synthetic development after reported blockers were fixed. Sol implemented core and Calendar/auth in parallel; root integrated scaffold, roster, dependencies and configuration. Root check passed: lint, strict types, 73 tests across 12 files, and Student Status build. Workspace lint/types/build and both Wrangler dry-runs passed. Existing Student Status bundle-size advisory remains. Tests cover roles/minimization, PIN throttling, idempotency, simultaneous cross-event clocking, all-or-nothing groups/transfers, exact late closure, stale jobs, half-hour extension, schedule revision/cancellation, all-day concurrency, 60-minute boundaries/DST, append-only corrections, OAuth allowlist, Calendar HTTP410 recovery and generation fencing. They are automated synthetic tests, not a complete live multi-device UI rehearsal.

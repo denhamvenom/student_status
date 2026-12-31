@@ -68,10 +68,11 @@ export async function onEventFor(ctx: QueryCtx, event: Doc<"events">, students: 
 
 /**
  * Whether a Student or Parent may read about a meeting VenomTime opened, by its event's audience. A meeting without an event is
- * the whole team's, and one the student has clock times in is always theirs to see. Coaches see every meeting.
+ * the whole team's, so is one started on VenomTime (its event only shows it in the app), and one the student has clock times in
+ * is always theirs to see. Coaches see every meeting.
  */
 export async function familySeesMeeting(ctx: QueryCtx, user: AppUser, student: Doc<"students">, session: Doc<"timeclockSessions">, occurrence: Doc<"timeclockOccurrences"> | null) {
-  if (user.role === "coach" || !occurrence) return true;
+  if (user.role === "coach" || !occurrence || occurrence.source === "manual") return true;
   const event = await eventForOccurrence(ctx, occurrence);
   if (!event || (resolveAudience(event).kind !== "mentorsOnly" && await eventVisibleFor(ctx, event, [student], true))) return true;
   const visit = await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", student._id)).first();

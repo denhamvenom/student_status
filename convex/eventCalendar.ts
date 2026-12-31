@@ -304,14 +304,16 @@ export const sourceBound = internalQuery({ args: { calendarIdHash: v.string() },
 
 export const status = query({
   args: { eventId: v.id("events") },
-  returns: v.object({ state: v.union(v.literal("unlinked"), v.literal("pending"), v.literal("synced"), v.literal("failed"), v.literal("conflict"), v.literal("disabled")), error: v.union(v.string(), v.null()), calendarEventId: v.union(v.string(), v.null()), mediaSupportRequested: v.boolean(), cancelled: v.boolean(), allDay: v.boolean(), recurring: v.boolean(), revision: v.number(), canReselect: v.boolean() }),
+  returns: v.object({ state: v.union(v.literal("unlinked"), v.literal("pending"), v.literal("synced"), v.literal("failed"), v.literal("conflict"), v.literal("disabled")), error: v.union(v.string(), v.null()), calendarEventId: v.union(v.string(), v.null()), mediaSupportRequested: v.boolean(), cancelled: v.boolean(), allDay: v.boolean(), recurring: v.boolean(), revision: v.number(), canReselect: v.boolean(),
+    /** False for a meeting started on VenomTime: `connect` refuses it, so the screen offers no Team Calendar choice. */
+    canConnect: v.boolean() }),
   handler: async (ctx, args) => {
     const actor = await viewer(ctx); requireStaff(actor);
     const event = await ctx.db.get(args.eventId), season = await activeSeason(ctx);
     if (!event || event.seasonId !== season._id) throw new ConvexError("This event is no longer in the current season. Reload to see current events.");
     const disabled = !!event.calendarChoice && !writeEnabled();
     const state: "unlinked" | "pending" | "synced" | "failed" | "conflict" | "disabled" = !event.calendarChoice ? "unlinked" : disabled ? "disabled" : event.calendarSyncState ?? "pending";
-    return { state, error: disabled ? "Calendar updates are turned off in this copy of Venom Status, so changes here won't reach Team Calendar." : event.calendarSyncError ?? null, calendarEventId: event.calendarEventId ?? null, mediaSupportRequested: event.mediaSupportRequested ?? false, cancelled: event.cancelled ?? false, allDay: !!event.calendarAllDayStartDate, recurring: event.calendarRecurring ?? false, revision: event.calendarRevision ?? 0, canReselect: event.calendarChoice === "link" && event.calendarSyncState === "failed" && !!event.calendarLinkReplaceable && !event.calendarEtag };
+    return { state, error: disabled ? "Calendar updates are turned off in this copy of Venom Status, so changes here won't reach Team Calendar." : event.calendarSyncError ?? null, calendarEventId: event.calendarEventId ?? null, mediaSupportRequested: event.mediaSupportRequested ?? false, cancelled: event.cancelled ?? false, allDay: !!event.calendarAllDayStartDate, recurring: event.calendarRecurring ?? false, revision: event.calendarRevision ?? 0, canReselect: event.calendarChoice === "link" && event.calendarSyncState === "failed" && !!event.calendarLinkReplaceable && !event.calendarEtag, canConnect: event.importedFrom !== "tablet" };
   },
 });
 
@@ -353,11 +355,15 @@ export const syncProblems = query({
   },
 });
 
+/** Neither copied to Team Calendar nor joined to an entry there: that would let Google's details change a meeting people clocked in to. */
+const TABLET_NOT_ON_CALENDAR = "This meeting was started on VenomTime, so it can't be added to Team Calendar or connected to an entry there. Nothing was changed.";
+
 export const connect = mutation({
   args: { eventId: v.id("events"), calendarChoice: choice }, returns: v.null(),
   handler: async (ctx, args) => {
     const { actor, event } = await activeEvent(ctx, args.eventId);
     await requireEventEditor(ctx, actor, event);
+    if (event.importedFrom === "tablet") throw new ConvexError(TABLET_NOT_ON_CALENDAR);
     if (args.calendarChoice.kind === "link" && !validCalendarEventId(args.calendarChoice.eventId)) throw new ConvexError("Choose a Team Calendar event from the list, then try again.");
     const replacing = event.calendarChoice === "link" && event.calendarSyncState === "failed" && !!event.calendarLinkReplaceable && !event.calendarEtag;
     if (event.calendarChoice && !replacing) throw new ConvexError("This event is already connected to Team Calendar. Reload to see it.");

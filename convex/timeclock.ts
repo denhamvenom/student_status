@@ -7,6 +7,9 @@ import { addDaysToDateKey, assertIdempotencyKey, assertNoOverlap, assertProfileI
 import { verifyTimeclockPin } from "./lib/timeclockPin";
 import { requireTimeclockSeasonWritable, timeclockTransitionLocked } from "./lib/timeclockTransition";
 import { invalidateAttendanceSession, invalidateAttendanceSessionAfterTap, outreachFromTitle } from "./lib/attendanceReports";
+import { assistantJobFields as assistantRun, remarkAssistantJob } from "./lib/assistantAudit";
+import { assistantJobFields } from "./lib/assistantKeyValidators";
+import { createTabletEvent, titleShownInApp } from "./lib/createEventCore";
 import { effectiveIntervals } from "./lib/effectiveIntervals";
 import { addedEntryId, claimingEvent, eventCalendarIds, eventForOccurrence, eventOccurrences } from "./lib/timeclockReads";
 import { openingMarks, requiredRefusal } from "./lib/requiredChoice";
@@ -331,6 +334,7 @@ const detailsMatch = (row: Doc<"timeclockOccurrences">, event: Doc<"events">) =>
  * - `from`: "google" when the change was found on Team Calendar (it words the notice for a running meeting).
  * - `known`: the event's rows read before its Team Calendar claim was removed. One that lost its entry is the event's own again.
  * - `repair` (alignUpcomingEvents): leaves opened meetings, and the details Team Calendar's own rows have, as they are.
+ * The row of a meeting started on VenomTime ("manual") is always opened, so it follows the event only while the meeting runs.
  */
 export async function alignEventOccurrence(ctx: MutationCtx, eventId: Id<"events">, { from = "app", known = [], repair = false }: { from?: "app" | "google"; known?: Doc<"timeclockOccurrences">[]; repair?: boolean } = {}) {
   const event = await ctx.db.get(eventId);
@@ -490,8 +494,21 @@ async function unscheduledLimit(ctx: MutationCtx, actor: AppUser, seasonId: Id<"
   return occurrences.filter(occurrence => occurrence?.source === "manual").length >= MAX_UNSCHEDULED_PER_DAY ? fail("UNSCHEDULED_DAY_LIMIT", { limit: MAX_UNSCHEDULED_PER_DAY }) : null;
 }
 
+/** Adds the Venom Status event of a meeting createUnscheduledFor just started, to the row the meeting has. */
+export const showMeetingInApp = internalMutation({
+  args: { occurrenceId, actorId: v.id("appUsers"), subteams: v.array(v.string()), ...assistantJobFields }, returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    remarkAssistantJob(ctx, args);
+    const row = await ctx.db.get(args.occurrenceId), actor = await ctx.db.get(args.actorId), season = row && await ctx.db.get(row.seasonId);
+    if (!actor || !season || row.source !== "manual" || row.eventId) throw new Error("This meeting can't be shown in Venom Status.");
+    await createTabletEvent(ctx, actor, season, row, args.subteams);
+    return null;
+  },
+});
+
 /**
- * createUnscheduled for an operator already resolved on the server. The event starts now; nobody is clocked in or out.
+ * createUnscheduled for an operator already resolved on the server. The event starts now; nobody is clocked in or out. The
+ * meeting also appears in Venom Status (createTabletEvent), unless its title has a web address; it starts whatever happens there.
  * `subteams`: the groups it is for; missing or empty means the whole team, with the same fingerprint as a copy that never sends it.
  */
 export async function createUnscheduledFor(ctx: MutationCtx, actor: AppUser, args: { title: string; durationMs: number; subteams?: string[]; key: string }): Promise<Result> {
@@ -522,6 +539,12 @@ export async function createUnscheduledFor(ctx: MutationCtx, actor: AppUser, arg
     const session = await ctx.db.insert("timeclockSessions", { occurrenceId: occurrence, seasonId: season._id, state: "open", scheduledStart: now, scheduledEnd: end, effectiveEnd: end, extensionMs: 0, revision: 1, openedAt: now, openedBy: actor._id, needsReview: false, requiredOverride: false, subteams: subteams.length ? subteams : undefined, subteamRosterId: await subteamRosterNow(ctx, season._id) });
     await invalidateAttendanceSession(ctx, session);
     await ctx.scheduler.runAt(end, internal.timeclock.scheduledClose, { sessionId: session, expectedRevision: 1, expectedEnd: end });
+    if (titleShownInApp(title)) {
+      // A transaction of its own: whatever goes wrong there undoes only the event. Clocking people in matters more than showing the meeting.
+      try { await ctx.runMutation(internal.timeclock.showMeetingInApp, { occurrenceId: occurrence, actorId: actor._id, subteams, ...assistantRun(ctx) }); } catch (error) {
+        console.error(`Meeting ${occurrence} started on VenomTime without its Venom Status event.`, error instanceof Error ? error.message : "unknown error");
+      }
+    }
     return good({ occurrenceId: occurrence, sessionId: session });
   });
 }
@@ -561,7 +584,7 @@ export const selectConsole = mutation({
   },
 });
 
-const consoleStatusResult = v.object({ revision: v.number(), selectedSessionId: v.union(sessionId, v.null()), session: v.union(v.null(), v.object({ state: v.literal("open"), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), revision: v.number(), title: v.optional(v.string()) })), activityStatus: v.optional(v.literal(true)), canEndEvent: v.optional(v.literal(true)) });
+const consoleStatusResult = v.object({ revision: v.number(), selectedSessionId: v.union(sessionId, v.null()), session: v.union(v.null(), v.object({ state: v.literal("open"), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), revision: v.number(), title: v.optional(v.string()) })), activityStatus: v.optional(v.literal(true)), canEndEvent: v.optional(v.literal(true)), startsShowInApp: v.optional(v.literal(true)) });
 /**
  * The console's selected open session. `session.title` (the occurrence title) was added so an active kiosk does not
  * subscribe to todayEvents just for the heading; it is optional in the validator so the return stays a superset of
@@ -573,6 +596,9 @@ const consoleStatusResult = v.object({ revision: v.number(), selectedSessionId: 
  * `canEndEvent: true` tells the kiosk this backend has `timeclock.endEvent`: it is present only for a Coach with an
  * open selected session, so the End event button never appears before the backend can answer it. The mutation checks
  * the role itself.
+ *
+ * `startsShowInApp: true` tells the kiosk that a meeting started here also appears in Venom Status, so it can say so before anyone
+ * types a title. An earlier backend does not send it.
  */
 export const consoleStatus = query({
   args: { profileId: v.string() }, returns: consoleStatusResult,
@@ -580,9 +606,9 @@ export const consoleStatus = query({
     const actor = await operator(ctx); assertProfileId(args.profileId);
     const console = await ctx.db.query("timeclockConsoles").withIndex("by_profileId", q => q.eq("profileId", args.profileId)).unique();
     const session = console?.selectedSessionId ? await ctx.db.get(console.selectedSessionId) : null;
-    if (session?.state !== "open") return { revision: console?.revision ?? 0, selectedSessionId: null, session: null, activityStatus: true as const };
+    if (session?.state !== "open") return { revision: console?.revision ?? 0, selectedSessionId: null, session: null, activityStatus: true as const, startsShowInApp: true as const };
     const occurrence = await ctx.db.get(session.occurrenceId);
-    return { revision: console?.revision ?? 0, selectedSessionId: session._id, session: { state: session.state, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, effectiveEnd: session.effectiveEnd, revision: session.revision, ...(occurrence ? { title: occurrence.title } : {}) }, activityStatus: true as const, ...(actor.role === "coach" ? { canEndEvent: true as const } : {}) };
+    return { revision: console?.revision ?? 0, selectedSessionId: session._id, session: { state: session.state, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, effectiveEnd: session.effectiveEnd, revision: session.revision, ...(occurrence ? { title: occurrence.title } : {}) }, activityStatus: true as const, startsShowInApp: true as const, ...(actor.role === "coach" ? { canEndEvent: true as const } : {}) };
   },
 });
 
@@ -624,13 +650,15 @@ export async function todayEventsFor(ctx: QueryCtx, asOf: number) {
     // entry stays on each of that entry's days.
     if (session && session.state !== "open" && !(occurrence.allDay && openedFromAllDay(session)) && (session.scheduledStart >= day.end || session.effectiveEnd <= day.start)) continue;
     const state: "open" | "closed" | "cancelled" | "unopened" = session?.state ?? (occurrence.cancelled ? "cancelled" : "unopened");
-    rows.push({ occurrenceId: occurrence._id, title: occurrence.title, allDay: occurrence.allDay, scheduledStart: session?.scheduledStart ?? occurrence.scheduledStart ?? null, scheduledEnd: session?.scheduledEnd ?? occurrence.scheduledEnd ?? null, effectiveEnd: session?.effectiveEnd ?? null, sessionId: session?._id ?? null, state, available: session?.state === "open" ? asOf < session.effectiveEnd : !occurrence.cancelled && !session && (occurrence.allDay || (occurrence.scheduledEnd ?? 0) > asOf), revision: session?.revision ?? occurrence.revision, needsReview: session?.needsReview ?? occurrence.needsReview });
+    rows.push({ occurrenceId: occurrence._id, title: occurrence.title, allDay: occurrence.allDay, scheduledStart: session?.scheduledStart ?? occurrence.scheduledStart ?? null, scheduledEnd: session?.scheduledEnd ?? occurrence.scheduledEnd ?? null, effectiveEnd: session?.effectiveEnd ?? null, sessionId: session?._id ?? null, state, available: session?.state === "open" ? asOf < session.effectiveEnd : !occurrence.cancelled && !session && (occurrence.allDay || (occurrence.scheduledEnd ?? 0) > asOf), revision: session?.revision ?? occurrence.revision, needsReview: session?.needsReview ?? occurrence.needsReview, shownInApp: occurrence.eventId !== undefined });
   }
   return rows.sort((a, b) => (a.scheduledStart ?? 0) - (b.scheduledStart ?? 0) || a.title.localeCompare(b.title));
 }
 
 export const todayEvents = query({
-  args: { asOf: v.number() }, returns: v.array(v.object({ occurrenceId, title: v.string(), allDay: v.boolean(), scheduledStart: v.union(v.number(), v.null()), scheduledEnd: v.union(v.number(), v.null()), effectiveEnd: v.union(v.number(), v.null()), sessionId: v.union(sessionId, v.null()), state: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled"), v.literal("unopened")), available: v.boolean(), revision: v.number(), needsReview: v.boolean() })),
+  args: { asOf: v.number() }, returns: v.array(v.object({ occurrenceId, title: v.string(), allDay: v.boolean(), scheduledStart: v.union(v.number(), v.null()), scheduledEnd: v.union(v.number(), v.null()), effectiveEnd: v.union(v.number(), v.null()), sessionId: v.union(sessionId, v.null()), state: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled"), v.literal("unopened")), available: v.boolean(), revision: v.number(), needsReview: v.boolean(),
+    /** Whether the meeting is an event in Venom Status. */
+    shownInApp: v.boolean() })),
   handler: async (ctx, args) => {
     await operator(ctx);
     return await todayEventsFor(ctx, args.asOf);

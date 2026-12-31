@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import rateLimiter from "@convex-dev/rate-limiter/test";
 import { makeFunctionReference } from "convex/server";
+import { ASSISTANT_EVENT_LIST } from "./app";
 import schema from "./schema";
 import { createTest } from "../testUtils";
 import { api } from "./_generated/api";
@@ -787,6 +788,21 @@ describe("assistant operations: what reads send (owner decision, December 2, 202
     // A Coach with no name saved is shown by role too.
     await f.t.run(ctx => ctx.db.patch(f.ids.people.coach.app, { name: "  " }));
     expect(await creators()).toEqual([{ name: "Mentor", role: "Mentor" }, { name: "Coach", role: "Coach" }]);
+  });
+
+  it("events.list says when there are more events than it lists", async () => {
+    const f = await fixture(), token = await f.newKey({ events: "read" }, "all");
+    const list = async () => (await f.runOp(token, "events.list", {})).body.result as { more: boolean; items: unknown[] };
+    const first = await list();
+    expect(first.more).toBe(false);
+    const add = (count: number) => f.t.run(async ctx => {
+      const { _id, _creationTime, ...event } = (await ctx.db.get(f.ids.event))!;
+      for (let i = 0; i < count; i++) await ctx.db.insert("events", event);
+    });
+    await add(ASSISTANT_EVENT_LIST - first.items.length);
+    expect(await list()).toMatchObject({ more: false, items: { length: ASSISTANT_EVENT_LIST } });
+    await add(1);
+    expect(await list()).toMatchObject({ more: true, items: { length: ASSISTANT_EVENT_LIST } });
   });
 
   it("records a read only after it passed its checks, with short arguments", async () => {

@@ -6,7 +6,6 @@ import { ConvexError } from "convex/values";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
-import { markRoomCategoryReview } from "./lib/profileCorrections";
 
 const modules = import.meta.glob("./**/*.ts");
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -146,20 +145,8 @@ describe("Coach-only setup errors carry their Contact admin topic", () => {
       await f.t.run(async ctx => { for (let i = 0; i < 201; i++) await ctx.db.insert("appUsers", { authUserId: (await ctx.db.insert("users", {})) as Id<"users">, email: `mentor${i}@example.invalid`, name: `Mentor ${i}`, role: "mentor", active: true, travelLead: false, financialEdit: false }); });
       return f.coach.query(api.adultProfile.ownerReconciliationCandidates, {});
     }],
-    ["a Coach's Room type change with too many events", "tooManyEvents", f => f.t.run(async ctx => { await addEvents(ctx, f.ids.season); await markRoomCategoryReview(ctx, f.ids.student, f.ids.season, true); })],
   ])("%s", async (_, topic, attempt) => {
     vi.stubEnv("PARENT_INVITE_EMAIL_ENABLED", "false"); const f = await fixture();
     expect(topicOf(await caught(attempt(f)))).toBe(topic);
   });
-
-  it("sends Students and Parents to a Coach instead of Contact admin", async () => {
-    const f = await fixture();
-    const error = await caught(f.t.run(async ctx => { await addEvents(ctx, f.ids.season); await markRoomCategoryReview(ctx, f.ids.student, f.ids.season, false); }));
-    expect(error).toBeInstanceOf(ConvexError);
-    expect((error as ConvexError<string>).data).toMatch(/Ask a Coach for help\.$/);
-  });
 });
-
-async function addEvents(ctx: Parameters<Parameters<Awaited<ReturnType<typeof fixture>>["t"]["run"]>[0]>[0], seasonId: Id<"seasons">) {
-  for (let i = 0; i < 2001; i++) await ctx.db.insert("events", { seasonId, name: `Event ${i}`, type: "Team", startsAt: i, endsAt: i + 1, destination: "School", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "approval", capacity: 1, allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false });
-}

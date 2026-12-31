@@ -3,6 +3,7 @@ import { paginationOptsValidator, paginationResultValidator } from "convex/serve
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { activeSeason, audit, ownStudent, requireRole, studentAccess, viewer, type AppUser } from "./lib/access";
+import { followMeetingGroups } from "./lib/createEventCore";
 import { invalidateAttendanceSession, outreachForSession, requiredForSession } from "./lib/attendanceReports";
 import { AUDIENCE_GROUPS } from "./lib/eventAudienceRules";
 import { chosenGroups, countsFor, currentGroups, heldSubteamMeetings, meetingFor, studentGroups } from "./lib/subteamAttendance";
@@ -92,6 +93,7 @@ export const meetings = query({
 /**
  * Corrects who an opened meeting was for, as this actor (the signed-in viewer, or an assistant key's Coach); no subteams means the
  * whole team. Clock times, the Required mark and the record of who was in each group when it opened stay as they are.
+ * The event of a meeting started on VenomTime follows, while nobody has changed it (followMeetingGroups).
  */
 export async function setMeetingSubteamsFor(ctx: MutationCtx, actor: AppUser, args: { sessionId: Id<"timeclockSessions">; subteams: string[] }): Promise<{ changed: boolean; subteams: string[] }> {
   requireRole(actor, "coach");
@@ -109,6 +111,7 @@ export async function setMeetingSubteamsFor(ctx: MutationCtx, actor: AppUser, ar
   // Works out again who attended, and whether the meeting is Required.
   await invalidateAttendanceSession(ctx, session._id);
   await audit(ctx, actor, "timeclockSession", session._id, "setMeetingSubteams", { subteams: before }, { subteams });
+  await followMeetingGroups(ctx, actor, await ctx.db.get(session.occurrenceId), subteams);
   return { changed: true, subteams };
 }
 

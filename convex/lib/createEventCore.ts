@@ -2,7 +2,7 @@ import { ConvexError } from "convex/values";
 import type { WithoutSystemFields } from "convex/server";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import type { MutationCtx } from "../_generated/server";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { scheduleEventArchive } from "../eventArchive";
 import { alignEventOccurrence } from "../timeclock";
 import { audit } from "./access";
@@ -37,8 +37,9 @@ export type CreateEventCoreInput = {
 /**
  * `suppressNotifications` skips the create/invite notices. `silentEnrollment` runs the Whole Team / subteam enrollment job
  * through eventSeries.runEnrollment, which is the same job without the per-batch assignment notice (series occurrences).
+ * `occurrence`: the VenomTime row the event is made for. It becomes the event's row, so the event gets no second one.
  */
-export type CreateEventCoreOptions = { suppressNotifications?: boolean; silentEnrollment?: boolean };
+export type CreateEventCoreOptions = { suppressNotifications?: boolean; silentEnrollment?: boolean; occurrence?: Id<"timeclockOccurrences"> };
 
 type AudienceArgs = {
   audienceKind?: AudienceKind; audienceSubteams?: string[]; mandatory?: boolean; audienceStudentIds?: Id<"students">[];
@@ -167,6 +168,7 @@ export async function createEventCore(ctx: MutationCtx, user: Doc<"appUsers">, s
   for (const invite of invites) await ctx.db.insert("eventMentorInvites", { eventId: id, mentorUserId: invite.mentorUserId, source: invite.source, status: "invited", invitedBy: user._id, createdAt, eventEndsAt: eventFields.endsAt });
   if (calendarChoice) await ctx.scheduler.runAfter(0, internal.eventCalendar.push, { eventId: id, revision: 1 });
   await scheduleEventArchive(ctx, id);
+  if (options.occurrence) await ctx.db.patch(options.occurrence, { eventId: id });
   await alignEventOccurrence(ctx, id);
   await audit(ctx, user, "events", id, "create", null, eventFields);
   if (!options.suppressNotifications) {
@@ -176,4 +178,62 @@ export async function createEventCore(ctx: MutationCtx, user: Doc<"appUsers">, s
     if (invites.length) await notifyStaffInvited(ctx, { eventId: id, staffUserIds: invites.map(invite => invite.mentorUserId) });
   }
   return id;
+}
+
+/** A web address in a title: "https://…", "www.…" or a name that ends like a site's ("example.org"). */
+const WEB_ADDRESS = /:\/\/|\bwww\.|[a-z0-9]\.(?:com|org|net|edu|gov|io|gg|me|us|co|app|dev|ly|link|info|tv)\b/i;
+
+/**
+ * Whether a meeting started on VenomTime may be shown in Venom Status under this title, which Students and Parents then read.
+ * One with a web address isn't: it starts, and stays on VenomTime only.
+ */
+export const titleShownInApp = (title: string) => !WEB_ADDRESS.test(title);
+
+const groupAudience = (subteams: string[]) => subteams.length ? { audienceKind: "subteams" as const, audienceSubteams: subteams } : { audienceKind: "everyone" as const, audienceSubteams: [] };
+
+/**
+ * The event of a meeting just started on VenomTime: a plain Team meeting for the same people, at the same time, on the row the
+ * meeting already has. It asks nobody for anything: sign-up is closed from the start, it has no fee, form or creator, and
+ * nobody is told. It is never on Team Calendar (eventCalendar.connect refuses it).
+ */
+export async function createTabletEvent(ctx: MutationCtx, actor: Doc<"appUsers">, season: Doc<"seasons">, row: Doc<"timeclockOccurrences">, subteams: string[]): Promise<Id<"events">> {
+  if (row.scheduledStart === undefined || row.scheduledEnd === undefined) throw new Error("A meeting started on VenomTime has a start and an end.");
+  return await createEventCore(ctx, actor, season, {
+    eventFields: {
+      name: row.title, type: "Team", startsAt: row.scheduledStart, endsAt: row.scheduledEnd, destination: "", travel: "None", locationType: "inPerson", overnight: false, roomingEnabled: false, feeCents: 0,
+      signupMode: "open", signupClosesAt: row.scheduledStart, allowWithdrawal: true, permissionRequired: false, firstRequired: false, ...groupAudience(subteams), mandatory: false, importedFrom: "tablet",
+    },
+    requirements: [], shifts: [], questions: [], assigned: [],
+  }, { suppressNotifications: true, occurrence: row._id });
+}
+
+const FOLLOW_GROUPS = "followMeetingGroups";
+/**
+ * The event of a VenomTime meeting that still follows who the meeting was for: one started on VenomTime that nobody has changed
+ * or added anything to. After any edit, sign-up, invitation or added detail its audience is the app's, and stays as it is.
+ */
+export async function eventFollowingGroups(ctx: QueryCtx, row: Doc<"timeclockOccurrences"> | null): Promise<Doc<"events"> | null> {
+  const event = row?.eventId ? await ctx.db.get(row.eventId) : null;
+  if (event?.importedFrom !== "tablet") return null;
+  const eventId = event._id;
+  for await (const change of ctx.db.query("audit").withIndex("by_entity_and_entityId", q => q.eq("entity", "events").eq("entityId", eventId))) {
+    if (change.action !== "create" && change.action !== FOLLOW_GROUPS) return null;
+  }
+  const added = await ctx.db.query("participants").withIndex("by_eventId", q => q.eq("eventId", eventId)).first()
+    ?? await ctx.db.query("eventMentorInvites").withIndex("by_eventId", q => q.eq("eventId", eventId)).first()
+    ?? await ctx.db.query("requirements").withIndex("by_eventId", q => q.eq("eventId", eventId)).first()
+    ?? await ctx.db.query("eventShifts").withIndex("by_eventId_and_startsAt", q => q.eq("eventId", eventId)).first()
+    ?? await ctx.db.query("eventQuestions").withIndex("by_eventId_and_order", q => q.eq("eventId", eventId)).first()
+    ?? await ctx.db.query("volunteerJobs").withIndex("by_eventId_and_removedAt", q => q.eq("eventId", eventId)).first()
+    ?? await ctx.db.query("feeDefinitions").withIndex("by_eventId_and_kind", q => q.eq("eventId", eventId)).first();
+  return added ? null : event;
+}
+
+/** After a Coach corrects who a meeting was for, its event follows while eventFollowingGroups allows it. Nobody is told. */
+export async function followMeetingGroups(ctx: MutationCtx, actor: Doc<"appUsers">, row: Doc<"timeclockOccurrences"> | null, subteams: string[]) {
+  const event = await eventFollowingGroups(ctx, row);
+  if (!event) return;
+  const next = groupAudience(subteams);
+  await ctx.db.patch(event._id, next);
+  await audit(ctx, actor, "events", event._id, FOLLOW_GROUPS, { audienceKind: event.audienceKind, audienceSubteams: event.audienceSubteams }, next);
 }

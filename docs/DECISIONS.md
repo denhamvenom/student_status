@@ -455,6 +455,18 @@ Released December 30, 2026 ([receipt](releases/RELEASE_2026-12-30_APP_MEETINGS_O
 - **Forms after an undone cancellation.** When an announced cancellation is undone, Parents whose student's permission form it reset are told once to sign again.
 - **Older Google versions.** An edit saved in Venom Status wins over an older Google version. A later Google edit still applies.
 
+## Meetings started on VenomTime in Venom Status (December 30, 2026)
+
+Built, not released; going live needs the owner's OK. The owner asked for one meeting in all three places. (owner) and (lead) mark whose decision a rule is; the rest is how it was built.
+
+- **Also an event (owner).** A meeting started on the tablet, or by an assistant, is saved as a plain Team event for the same people: everyone, or the chosen subteams. Meetings started before the release get no event.
+- **Asks for nothing (lead).** Sign-up is closed from the start and no notice or reminder is sent. It isn't listed on Home among events to sign up for. A Coach can open sign-up by removing the deadline.
+- **Never on Team Calendar (lead).** It can't be added or connected there.
+- **Attendance is unchanged (lead).** It starts as Not required and counts exactly as before. Changing, moving or canceling the event never changes a clock time and never shortens or ends a running meeting. A later end saved in Venom Status can still extend a running meeting, under the [running meeting rule](#team-calendar-and-running-meetings-december-28-2026).
+- **The meeting always starts.** If the event can't be saved, the meeting starts without it. A title with a web address stays on VenomTime only, because families would see the link.
+- **Who it was for.** Correcting the groups also changes the event, until someone edits the event, signs up, is invited, or adds a requirement, shift, question, volunteer job or fee. After that only the attendance record changes.
+- **Assistant keys (lead).** See and change on Attendance is enough; no Events access is needed. The question says who will see the meeting.
+
 ## Subteam attendance and who a meeting is for (December 28 and 30, 2026)
 
 Why: to encourage students to be there with their own subteam. The owner gave the go-ahead to build on December 30, 2026; going live needs the owner's OK. (owner) and (lead) mark whose decision a rule is; the rest is how it was built. Lead defaults were told to the owner on December 30. How it works: [ATTENDANCE_REPORT_IMPLEMENTATION.md](ATTENDANCE_REPORT_IMPLEMENTATION.md#subteam-attendance).

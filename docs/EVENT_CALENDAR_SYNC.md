@@ -2,7 +2,7 @@
 
 ## Agreed scope — October 19, 2026
 
-The owner authorized building Student Status event creation/linking and synchronization with the Google Calendar already read by Timeclock. New app events create a calendar entry or explicitly connect to an overlapping existing entry. Calendar-only entries do not automatically become app events. Timeclock manual unscheduled sessions currently stay Timeclock-only; this work does not add a separate Timeclock calendar publisher.
+The owner authorized building Student Status event creation/linking and synchronization with the Google Calendar already read by Timeclock. New app events create a calendar entry or explicitly connect to an overlapping existing entry. Calendar-only entries do not automatically become app events. A meeting started on VenomTime also becomes a Venom Status event ([built December 30, 2026](#meetings-started-on-venomtime-in-venom-status--december-30-2026), not released yet) but is never copied to Google.
 
 Add the exact checkbox label **Media Support Requested** to creation and editing. Show it on event details and in the linked calendar description. This is a request flag, not a notification or assignment workflow.
 
@@ -86,6 +86,14 @@ Released December 30, 2026. Rules: [DECISIONS.md](DECISIONS.md#meetings-made-in-
 - **Connecting an existing entry.** Until Google confirms it (`calendarEtag`), the entry and its meeting take nothing from the event, and the event keeps its own record beside them. An entry that is another event's meeting can't be chosen.
 - **Older Google versions.** A change saved in the app stamps `providerUpdatedAt`, so a refresh doesn't bring back an older Google version.
 - **Safety check.** After each `calendar.refresh` (scheduled or manual), also when Google is not configured or fails, `timeclock.alignUpcomingEvents` looks at events ending in the next 14 days. It adds a missing record and corrects an outdated, unopened `"app"` record. It leaves opened meetings, and the details on Team Calendar's records, as they are. A meeting saved before the release appears at its next save or at the first check that covers it.
+
+## Meetings started on VenomTime in Venom Status — December 30, 2026
+
+Built, not released. Rules: [DECISIONS.md](DECISIONS.md#meetings-started-on-venomtime-in-venom-status-december-30-2026). Fields and functions: [TIMECLOCK_BACKEND_HANDOFF.md](TIMECLOCK_BACKEND_HANDOFF.md#meetings-started-on-venomtime).
+
+- **Never on Google.** The event has `importedFrom: "tablet"` and no `calendarChoice` or `calendarSyncState`, so no push, conflict or needs-attention list includes it. `eventCalendar.connect` refuses to create or connect an entry: joining would turn the tablet's record into the entry's record, and Google's details could then change the meeting. `eventCalendar.status` says so with `canConnect: false`.
+- **Safety check.** `timeclock.alignUpcomingEvents` treats the tablet's own record as the event's record and changes nothing.
+- **Same meeting on Google.** If Team Calendar also lists the meeting, both are listed, as before.
 
 ## API references
 

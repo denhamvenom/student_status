@@ -94,7 +94,7 @@ describe("a season of 300 events", () => {
       return { student, group };
     });
     const used = await f.t.run(async ctx => {
-      await markRoomCategoryReview(ctx, student, f.ids.season, true);
+      await markRoomCategoryReview(ctx, student, f.ids.season);
       return await ctx.meta.getTransactionMetrics();
     });
     expect((await f.t.run(ctx => ctx.db.get(group)))!.needsReview).toBe(true);

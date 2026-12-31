@@ -54,7 +54,7 @@ export const studentProfile = query({
 /** Current events the app's list returns: a whole season of weekly meetings. */
 const APP_EVENT_LIST = 400;
 /** Current events an assistant's `events.list` returns: it has no paging, and a longer answer does not fit one result. */
-const ASSISTANT_EVENT_LIST = 200;
+export const ASSISTANT_EVENT_LIST = 200;
 
 export const listEvents = query({
   args: {}, returns: listEventsReturns,
@@ -66,7 +66,7 @@ export const listEvents = query({
  * list reads the windowed `app.staffEventsPage` (efficiency plan P2-10b). `app.listEvents` stays: event pickers, Home's
  * older-backend fallback and the assistant connector use it.
  */
-export async function listEventsFor(ctx: QueryCtx, user: Doc<"appUsers">, limit = ASSISTANT_EVENT_LIST) {
+export async function listEventsFor(ctx: QueryCtx, user: Doc<"appUsers">, limit: number) {
     const season = await activeSeason(ctx);
     const events = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false)).take(limit).then(rows => rows.sort((a, b) => a.startsAt - b.startsAt));
     if (isStaffListViewer(user)) return await staffListRows(ctx, user, events);

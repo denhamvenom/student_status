@@ -250,7 +250,7 @@ describe("assistant timeclock.createEvent", () => {
     const { token } = await f.newKey();
     const { status, body } = await f.run(token, "timeclock.createEvent", START, true);
     expect(status).toBe(200);
-    expect(body).toMatchObject({ status: "preview", needsApproval: true, preview: "Can I start the one-time VenomTime event “Saturday build” for 2 hours?", previewNote: ["It starts as soon as this is approved, and students can clock in then. It starts as Not required.", "Nobody is clocked in or out by this."], previewLines: [] });
+    expect(body).toMatchObject({ status: "preview", needsApproval: true, preview: "Can I start the one-time VenomTime event “Saturday build” for 2 hours?", previewNote: ["It starts as soon as this is approved, and students can clock in then. It starts as Not required.", "Students and parents will see this meeting in Venom Status. Nobody is clocked in or out by this."], previewLines: [] });
     expect(await f.events()).toEqual({ sessions: [], occurrences: [] });
     expect(await f.requests()).toEqual([]);
     expect(await f.t.run(ctx => ctx.db.query("timeclockCommands").collect())).toEqual([]);
@@ -951,6 +951,21 @@ describe("assistant and who a meeting is for", () => {
     expect((await f.run(token, "timeclock.createEvent", { ...START, subteams: ["Mechanical"] })).status).toBe(400);
   });
 
+  it.each([
+    [{}, "Students and parents will see this meeting in Venom Status.", ["Saturday build"]],
+    [{ subteams: ["Build"] }, "Students in Build and their parents will see this meeting in Venom Status.", ["Saturday build"]],
+    [{ subteams: ["Build", "CAD"] }, "Students in those subteams and their parents will see this meeting in Venom Status.", ["Saturday build"]],
+    [{ title: "Notes at www.example.invalid" }, "Its title has a web address, so students and parents won't see this meeting in Venom Status.", []],
+  ])("the question for %j says who will see it, and that is what happens", async (extra, note, events) => {
+    const f = await fixture(), unchanged = await f.someoneClockedIn();
+    const { token } = await f.newKey({ attendance: "write" }, "assistant"), args = { ...START, ...extra };
+    expect((await f.run(token, "timeclock.createEvent", args, true)).body.previewNote![1]).toBe(`${note} Nobody is clocked in or out by this.`);
+    // Attendance access is enough: this key has no Events access. A repeat makes no second event.
+    for (const _ of [1, 2]) expect((await f.run(token, "timeclock.createEvent", args)).body.status).toBe("done");
+    expect((await f.t.run(ctx => ctx.db.query("events").collect())).filter(event => event.importedFrom === "tablet").map(event => event.name)).toEqual(events);
+    await unchanged();
+  });
+
   it("corrects a held meeting after one clear question, and changes nothing else", async () => {
     const f = await fixture();
     const id = await meeting(f), before = await clockTimes(f);
@@ -966,6 +981,16 @@ describe("assistant and who a meeting is for", () => {
     await settle(f);
     expect(await groups(f, id)).toBeUndefined();
     expect(await clockTimes(f)).toEqual(before);
+  });
+
+  it("a correction says when the meeting's event changes too, and changes both", async () => {
+    const f = await fixture(), { token } = await f.newKey({ attendance: "write" }, "assistant");
+    const { sessionId } = (await f.run(token, "timeclock.createEvent", START)).body.result as { sessionId: Id<"timeclockSessions"> };
+    const args = { sessionId, subteams: ["Build"] }, note = "Its event in Venom Status will be for Build too.";
+    expect((await f.run(token, "attendance.setMeetingGroups", args, true)).body.previewNote!.join(" ")).toContain(note);
+    expect((await f.run(token, "attendance.setMeetingGroups", args)).body.status).toBe("done");
+    expect(await groups(f, sessionId)).toEqual(["Build"]);
+    expect((await f.t.run(ctx => ctx.db.query("events").collect())).find(event => event.importedFrom)).toMatchObject({ audienceKind: "subteams", audienceSubteams: ["Build"] });
   });
 
   it("the question says when required attendance changes, both ways, and approval is refused when that changed meanwhile", async () => {

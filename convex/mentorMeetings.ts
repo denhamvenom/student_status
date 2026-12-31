@@ -1,3 +1,4 @@
+import { asksForSignups } from "./lib/eventAudienceRules";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
@@ -79,7 +80,7 @@ export function meetingSummary(event: Doc<"events">, user: AppUser, invite: Doc<
     myStatus: invite?.status ?? null, mySource: invite?.source ?? null,
     questions: mentorQuestions(event), myAnswers: { canDriveStudents: invite?.canDriveStudents ?? null, needsHotelRoom: invite?.needsHotelRoom ?? null },
     seriesSignup: seriesSignupView(signup, event), isCreator,
-    canSignUp: current && invite?.status !== "accepted" && (invite !== null || (!isCreator && selfSignupEligible(user, event, now))),
+    canSignUp: current && invite?.status !== "accepted" && (invite !== null || (!isCreator && asksForSignups(event) && selfSignupEligible(user, event, now))),
     canWithdraw: current && invite?.status === "accepted", canManage,
   };
 }
