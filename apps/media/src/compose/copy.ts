@@ -177,7 +177,9 @@ export const compose = {
 
   sentNote: "You already sent this post. If you change it and send it again, it goes back to review.",
   changesNote: "This post came back with changes to make. Edit it, then send it again.",
+  editAgain: "Edit it, then send it again.",
   closedNote: "This post can’t be edited.",
+  rejectedNote: "This post was rejected. To try again, start a new post.",
 
   leave: {
     title: "Leave without saving?",

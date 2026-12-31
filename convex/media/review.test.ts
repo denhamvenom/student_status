@@ -263,8 +263,8 @@ describe("requesting changes and rejecting", () => {
     expect((await rows(f)).filter(row => row.postId === post.postId).map(row => row.decision)).toEqual(["submitted", "rejected"]);
     expect(await f.query("editor", "media/posts:get", { postId: post.postId })).toMatchObject({ feedback: { decision: "rejected", note: "Not this one" } });
     expect(await f.query("editor", "media/posts:get", { postId: quiet.postId })).toMatchObject({ feedback: { decision: "rejected", note: null } });
-    // The feedback is for the author only.
-    expect(await f.query("reviewer", "media/posts:get", { postId: post.postId })).not.toHaveProperty("feedback");
+    // The post as it stands, and the feedback on it, are for the author only.
+    expect(await f.query("reviewer", "media/posts:get", { postId: post.postId })).toBeNull();
   });
 
   it("shows no rejection on a post the author canceled after it came back", async () => {
@@ -474,24 +474,39 @@ describe("the history", () => {
 });
 
 describe("the hourly limit on decisions", () => {
-  it("counts posts, 600 a person an hour, for approving, asking for changes, rejecting and undoing", async () => {
+  it("counts posts, 600 a person an hour, for approving, asking for changes and rejecting, and never for undoing", async () => {
     const f = await mediaFixture(modules);
     const assetId = await video(f);
     const posts: Ref[] = [];
     for (let i = 0; i < 20; i++) posts.push(await send(f, { caption: `Post ${i}` }, "editor", assetId));
-    for (let round = 0; round < 14; round++) await undo(f, (await approve(f, posts)).map(result => result.reviewId));
-    // 560 so far. The last 40 are 20 approvals and their undoing.
-    await undo(f, (await approve(f, posts)).map(result => result.reviewId));
+    for (let round = 0; round < 29; round++) await undo(f, (await approve(f, posts)).map(result => result.reviewId));
+    // 580 so far. The last 20 reach the limit, and can still be taken back.
+    const last = (await approve(f, posts)).map(result => result.reviewId);
     const refused = "You’ve reached your hourly limit for review decisions. Try again in an hour.";
+    expect((await undo(f, last)).every(result => result.ok)).toBe(true);
     for (const call of [approve(f, [posts[0]]), changes(f, posts[0]), reject(f, posts[0])]) expect(await refusalOf(call)).toBe(refused);
     expect(await status(f, posts[0])).toBe("pending");
     // Each person has their own hour.
     const [{ reviewId }] = await approve(f, [posts[0]], "admin");
     expect(await undo(f, [reviewId], "admin")).toMatchObject([{ ok: true }]);
-    expect(await refusalOf(undo(f, [(await rows(f))[0]._id]))).toBe(refused);
     vi.setSystemTime(NOW + 3_600_000);
     expect(await approve(f, [posts[0]])).toMatchObject([{ ok: true }]);
-  }, 60_000);
+  }, 120_000);
+});
+
+describe("a caption that counts the days to an event", () => {
+  it.each<[string, (f: MediaFixture, eventId: Id<"events">) => Promise<unknown>]>([
+    ["canceled", (f, eventId) => f.patch(eventId, { cancelled: true })],
+    ["deleted", (f, eventId) => f.t.run(ctx => ctx.db.delete(eventId))],
+  ])("is flagged when the event was %s", async (_how, end) => {
+    const f = await mediaFixture(modules);
+    const eventId = await f.event({ startsAt: NOW + 9 * DAY });
+    const post = await send(f, { caption: "Pack up, we leave tomorrow", eventId, plannedAt: NOW + 8 * DAY });
+    const flags = async () => [(await queue(f))[0].flags, (await detail(f, post))!.flags];
+    expect(await flags()).toEqual([[], []]);
+    await end(f, eventId);
+    expect(await flags()).toEqual([["day_words_wrong"], ["day_words_wrong"]]);
+  });
 });
 
 describe("a graphic that counts the days to an event", () => {
@@ -614,5 +629,45 @@ describe("Convex’s limit of 4,096 reads in a request", () => {
     expect((await detail(f, posts[19]))!.flags).toEqual(["drive_not_found"]);
     expect(await approve(f, posts)).toHaveLength(20);
     expect((await undo(f, (await rows(f)).filter(row => row.decision === "approved").map(row => row._id))).every(result => result.ok)).toBe(true);
+  }, 120_000);
+});
+
+describe("Convex’s limits for a queue page that grew to 40 posts", () => {
+  it("holds for long posts of ten graphics each, about an event, read by a Student Reviewer", async () => {
+    const f = await mediaFixture(modules, { transactionLimits: true });
+    await studentReviewer(f);
+    const eventId = await f.event({ startsAt: NOW + 9 * DAY });
+    const posts: Ref[] = [];
+    let used = 0;
+    // Two authors, as one may have 30 in review.
+    for (const [who, count] of [["editor", 30], ["other", 10]] as const) {
+      const items = await f.t.run(async ctx => {
+        const made: Array<{ assetId: Id<"mediaAssets">; variantIds: Id<"mediaVariants">[] }> = [];
+        const file = { name: "photo.jpg", mimeType: "image/jpeg" as const, kind: "image" as const, bytes: 10, backend: "convex" as const, state: "ready" as const, createdBy: f.ids[who], createdAt: NOW };
+        const storageId = await ctx.storage.store(new Blob([who]));
+        for (let g = 0; g < 10; g++) {
+          const madeFrom: Id<"mediaAssets">[] = [];
+          // More library pictures than a page looks up: 900 between the first author's ten graphics and the second's.
+          for (let s = 0; s < 45; s++, used++) {
+            const driveFileId = `file-${used}`;
+            madeFrom.push(await ctx.db.insert("mediaAssets", { ...file, source: "drive", driveFileId }));
+            await ctx.db.insert("driveFiles", { driveFileId, driveId: FAKE_DRIVE.driveId, name: "a.jpg", folderId: "folder", folderPath: "", mimeType: "image/jpeg", kind: "image", bytes: 10, md5: "m", modifiedTime: 1, thumbState: "none", thumbTries: 0, thumbAfter: 0, removed: false, seenWalk: 1, searchText: "a", indexedAt: 1 });
+          }
+          const assetId = await ctx.db.insert("mediaAssets", { ...file, source: "canvas", madeFrom });
+          const variantId = await ctx.db.insert("mediaVariants", { assetId, target: "ig_feed", origin: "canvas", mimeType: "image/jpeg", width: 1080, height: 1350, bytes: 10, sha256: "s".repeat(64), issues: [], storageId, createdBy: f.ids[who], createdAt: NOW });
+          made.push({ assetId, variantIds: [variantId] });
+        }
+        return made;
+      });
+      for (let i = 0; i < count; i++) posts.push(await send(f, { type: "post", items, eventId, platforms: ["instagram", "facebook"], caption: "Go Venom. ".repeat(200), facebookCaption: "Go Venom! ".repeat(200) }, who, items[0].assetId));
+    }
+    type Page = { page: Array<{ flags: string[] }>; continueCursor: string };
+    const page = (paginationOpts: Record<string, unknown>) => f.query<Page>("kid", "media/review:queue", { paginationOpts, now: NOW });
+    const first = await page({ numItems: 20, cursor: null });
+    const second = await page({ numItems: 20, cursor: first.continueCursor });
+    // As the screen asks for it once posts have arrived: the same page, now ending where the second did.
+    const grown = await page({ numItems: 20, cursor: null, endCursor: second.continueCursor });
+    expect(grown.page).toHaveLength(40);
+    expect(grown.page.at(-1)!.flags).toContain("not_all_checked");
   }, 120_000);
 });

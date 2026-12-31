@@ -20,9 +20,13 @@ export type Target = { id: Id<"posts">; revision: number; title: string; authorN
 export const MAX_SELECTED = 20;
 export const UNDO_MS = 10_000;
 
-/** The server's flags, with the planned time checked again against this screen's clock. */
-export function flagsNow(flags: readonly Flag[], plannedAt: number | null, now: number): Flag[] {
-  return plannedAt !== null && plannedAt < now && !flags.includes("planned_passed") ? ["planned_passed", ...flags] : [...flags];
+/**
+ * The server's flags, with the planned time checked again against this screen's clock. Only a post that may still go out is checked, one waiting or
+ * approved; a row of the queue is a waiting one.
+ */
+export function flagsNow(flags: readonly Flag[], plannedAt: number | null, now: number, status: ReviewDetail["status"] = "pending"): Flag[] {
+  const mayGoOut = status === "pending" || status === "approved";
+  return mayGoOut && plannedAt !== null && plannedAt < now && !flags.includes("planned_passed") ? ["planned_passed", ...flags] : [...flags];
 }
 
 /** "Thu, Oct 29, 9:00 am", Central. */
@@ -59,11 +63,15 @@ export function toggled(selection: Selection, rows: readonly Pickable[], row: Pi
 
 export type LeftOut = { flagged: number; own: number; over: number };
 
-/** Every post that may be picked without a second look, longest waiting first: not flagged, not one's own, 20 at most. */
-export function allPicked(rows: readonly Pickable[], now: number): { selection: Selection; leftOut: LeftOut } {
+/**
+ * What "Select all" picks: what is already picked, a flagged post ticked by hand included, then every post that may be picked without a second look,
+ * longest waiting first: not flagged, not one's own, 20 at most in all.
+ */
+export function allPicked(rows: readonly Pickable[], now: number, ticked: Selection = new Map()): { selection: Selection; leftOut: LeftOut } {
   const leftOut = { flagged: 0, own: 0, over: 0 };
-  const selection = new Map<Id<"posts">, number>();
+  const selection = new Map<Id<"posts">, number>(chosen(ticked, rows).map(row => [row.id, row.revision]));
   for (const row of rows) {
+    if (selection.has(row.id)) continue;
     if (row.mine) leftOut.own += 1;
     else if (flagsNow(row.flags, row.plannedAt, now).length > 0) leftOut.flagged += 1;
     else if (selection.size >= MAX_SELECTED) leftOut.over += 1;

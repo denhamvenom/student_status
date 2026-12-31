@@ -9,18 +9,21 @@ import type { Flag } from "./logic";
 
 type Actions = { onApprove: () => void; onChanges: () => void; onReject: () => void };
 
-/** Approve, Request changes, Reject. Gold is only for the one set that is the screen's main action. `named` puts a row's title in the names a screen reader hears. */
-export function DecisionButtons({ busy, gold, onApprove, onChanges, onReject, short, small, named }: Actions & { busy: boolean; gold: boolean; short?: boolean; small?: boolean; named?: string }) {
+/**
+ * Approve, Request changes, Reject. Gold is only for the one set that is the screen's main action. `named` is a row's set: its title goes in the names
+ * a screen reader hears, and no key is named, as A and R act on the open post.
+ */
+export function DecisionButtons({ busy, gold, onApprove, onChanges, onReject, small, named }: Actions & { busy: boolean; gold: boolean; small?: boolean; named?: string }) {
   const size = small ? "btn sm" : "btn";
   const press = (run: () => void) => () => { if (!busy) run(); };
-  const keys = useShortcutSetting(setting => setting.on);
+  const keys = useShortcutSetting(setting => setting.on) && !named;
   const titled = (action: string, key: string) => (keys ? copy.withKey(action, key) : action);
   return (
     <>
       <button type="button" className={gold ? `${size} primary` : size} aria-disabled={busy} title={titled(copy.approve, "A")} aria-keyshortcuts={keys ? "A" : undefined} aria-label={named ? copy.approveNamed(named) : undefined} onClick={press(onApprove)}><Check aria-hidden="true" strokeWidth={2} /><span className="rv-label">{copy.approve}</span></button>
       <button type="button" className={size} aria-disabled={busy} title={titled(copy.requestChanges, "R")} aria-keyshortcuts={keys ? "R" : undefined} aria-label={named ? copy.changesNamed(named) : copy.requestChanges} onClick={press(onChanges)}>
         <MessageSquare aria-hidden="true" strokeWidth={1.75} />
-        {short ? <><span className="rv-label rv-long">{copy.requestChanges}</span><span className="rv-short">{copy.changesShort}</span></> : <span className="rv-label">{copy.requestChanges}</span>}
+        <span className="rv-label">{copy.requestChanges}</span>
       </button>
       <button type="button" className={`${size} quiet-danger`} aria-disabled={busy} title={copy.reject} aria-label={named ? copy.rejectNamed(named) : undefined} onClick={press(onReject)}><X aria-hidden="true" strokeWidth={1.75} /><span className="rv-label">{copy.reject}</span></button>
     </>

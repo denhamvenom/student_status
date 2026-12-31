@@ -9,7 +9,7 @@ import { authorTeamLabel, canUseAsset, requireMediaRole, shownName } from "../li
 import { hasVisibleText } from "../lib/mediaFields";
 import { fieldValues, type FieldValues } from "../lib/mediaFill";
 import { MAX_DRAFT_TEXT, MAX_POST_ITEMS, MAX_POST_TAGS, postTitle, sendCheck } from "../lib/mediaPost";
-import { postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, type MediaRole } from "../lib/mediaValidators";
+import { postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator } from "../lib/mediaValidators";
 import { libraryError } from "../lib/mediaLibrary";
 import { HOUR_MS } from "../lib/mediaUpload";
 import { libraryTopId } from "./drive";
@@ -28,7 +28,7 @@ const notFoundMessage = "We can’t find that post. Go back to My posts and open
 const staleMessage = "This post changed since you opened it. Close it and open it again, then redo your change.";
 const loadMessage = "My posts could not load. Reload the page and try again.";
 const MAX_OPEN_DRAFTS = 100;
-const MAX_IN_REVIEW = 100;
+const MAX_IN_REVIEW = 30;
 /** A person's hour. A canceled post and the frozen rows of every send stay for good, so these limit how fast they can grow. */
 const limiter = new RateLimiter(components.rateLimiter, {
   mediaPosts: { kind: "fixed window", rate: 60, period: HOUR_MS },
@@ -249,10 +249,6 @@ export const deleteDraft = mutation({
 
 // ---------- Reading ----------
 
-/** Who may read a post: its author, and a Reviewer and up once it was sent, when they may see its event. A draft, or one back with changes, is the author's. */
-const mayRead = async (ctx: QueryCtx, user: Doc<"appUsers">, role: MediaRole, post: Doc<"posts">) =>
-  post.authorId === user._id || (role !== "editor" && post.status !== "draft" && post.status !== "changes" && await maySeePostEvents(ctx, user, post));
-
 export const pictureView = v.object({ url: v.string(), width: v.number(), height: v.number() });
 type PictureView = Infer<typeof pictureView>;
 
@@ -326,21 +322,24 @@ const postDetail = v.object({
   items: v.array(v.object({ assetId: v.id("mediaAssets"), variantIds: v.array(v.id("mediaVariants")), coverMs: v.union(v.number(), v.null()), asset: v.union(assetView, v.null()), picture: v.union(pictureView, v.null()) })),
 });
 
-/** One post, for who may read it. Null for everyone else, as for a post that does not exist. */
+/**
+ * One post as it stands, for its author only. Null for everyone else, as for a post that does not exist: a Reviewer reads the copy that was sent
+ * (`review.get`), never what the author has changed since.
+ */
 export const get = query({
   args: { postId: v.id("posts") },
   returns: v.union(postDetail, v.null()),
   handler: async (ctx, args): Promise<Infer<typeof postDetail> | null> => {
     const { user, role } = await requireMediaRole(ctx, "editor");
     const post = await ctx.db.get(args.postId);
-    if (!post || !(await mayRead(ctx, user, role, post))) return null;
+    if (!post || post.authorId !== user._id) return null;
     const event = post.eventId ? await ctx.db.get(post.eventId) : null;
     const eventHidden = event !== null && !canSeeEvent(user, event);
     const sponsor = post.sponsorOrgId ? await ctx.db.get(post.sponsorOrgId) : null;
     const tags = await Promise.all(post.tags.map(async tag => ({ tag, org: await ctx.db.get(tag.orgId) })));
     return {
       ...summaryOf(post, eventHidden),
-      mine: post.authorId === user._id, ...(post.authorId === user._id ? await feedbackFor(ctx, post) : {}), authorTeamLabel: post.authorTeamLabel ?? null, caption: post.caption, facebookCaption: post.facebookCaption ?? null, captionTemplateId: post.captionTemplateId ?? null,
+      mine: true, ...await feedbackFor(ctx, post), authorTeamLabel: post.authorTeamLabel ?? null, caption: post.caption, facebookCaption: post.facebookCaption ?? null, captionTemplateId: post.captionTemplateId ?? null,
       event: event && !eventHidden ? { eventId: event._id, ...eventDetails(event), available: await eventForPost(ctx, user, event._id) !== null } : null,
       sponsor: sponsor ? { orgId: sponsor._id, name: sponsor.name, available: !sponsor.archived && sponsor.category === "sponsors" } : null,
       tags: tags.flatMap(({ tag, org }) => (org ? [{ orgId: org._id, name: org.name, available: !org.archived, inPhoto: tag.inPhoto ?? false }] : [])),
@@ -379,16 +378,21 @@ export const videoPreview = action({
   },
 });
 
-/** The object behind a ready video of a post the caller may read, for `videoPreview` only. */
+/**
+ * The object behind a ready video of a post, for `videoPreview` only. For its author, and for a Reviewer and up who may see its events while the copy
+ * last sent is of the post as it stands, whatever its status: so the video of a post just sent back still plays, and nothing changed since does.
+ */
 export const previewKey = internalQuery({
   args: { postId: v.id("posts"), assetId: v.id("mediaAssets") },
   returns: v.string(),
   handler: async (ctx, args) => {
     const { user, role } = await requireMediaRole(ctx, "editor");
     const post = await ctx.db.get(args.postId);
-    if (!post || !(await mayRead(ctx, user, role, post))) throw new ConvexError(noVideoMessage);
+    if (!post) throw new ConvexError(noVideoMessage);
     const kept = await latestSend(ctx, post._id);
-    const items = [...post.items, ...(kept?.revision === post.revision ? kept.snapshot.items : [])];
+    const current = kept?.revision === post.revision;
+    if (post.authorId !== user._id && !(role !== "editor" && current && await maySeePostEvents(ctx, user, post))) throw new ConvexError(noVideoMessage);
+    const items = [...post.items, ...(current ? kept.snapshot.items : [])];
     const asset = items.some(item => item.assetId === args.assetId) ? await ctx.db.get(args.assetId) : null;
     if (!asset || asset.kind !== "video" || !canUseAsset(user._id, role, asset)) throw new ConvexError(noVideoMessage);
     if (asset.state !== "ready" || !asset.r2Key) throw libraryError("video_not_ready");

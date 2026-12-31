@@ -17,6 +17,9 @@ import { useNow } from "../useNow";
 const PAGE_SIZE = 20;
 const MARK_MS = 4000;
 const TYPE_ICONS = { post: ImageIcon, reel: Film, story: CircleDashed } as const;
+/** What still waits for its author. Everything else has been submitted. */
+const TO_DO: readonly MyPost["status"][] = ["draft", "changes"];
+const GROUPS = [{ name: copy.toDo, toDo: true }, { name: copy.submitted, toDo: false }] as const;
 
 function PostRow({ post, now, marked, onSeen }: { post: MyPost; now: number; marked: boolean; onSeen: () => void }) {
   const row = useRef<HTMLLIElement>(null);
@@ -44,8 +47,10 @@ function PostRow({ post, now, marked, onSeen }: { post: MyPost; now: number; mar
           <strong>{post.title}</strong>
           <span className="mine-meta">{metaLine(post, now)}</span>
           {post.feedback ? <Feedback feedback={post.feedback} className="fb-row" /> : null}
+          {/* Part of the row's own link, drawn as the screen's gold action: one thing to tap, and one stop for the keyboard. */}
+          {post.status === "changes" ? <span className="btn primary mine-fix">{copy.fixThis}</span> : null}
         </span>
-        <StatusMark status={post.status} />
+        <StatusMark status={post.status} decision={post.feedback?.decision} />
       </Link>
     </li>
   );
@@ -58,7 +63,7 @@ function MineScreen() {
   const sent = useSentPost();
   const [seen, setSeen] = useState<string | null>(null);
   const announced = useRef<string | null>(null);
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const askedForMore = useRef(false);
   const onSeen = useCallback(() => setSeen(sent), [sent]);
 
@@ -81,9 +86,20 @@ function MineScreen() {
   else {
     body = (
       <>
-        <ul ref={list} tabIndex={-1} className="mine-list" aria-label={copy.listLabel}>
-          {results.map(post => <PostRow key={post.id} post={post} now={now} marked={post.id === sent && sent !== seen} onSeen={onSeen} />)}
-        </ul>
+        <div ref={list} tabIndex={-1} className="mine-groups" role="group" aria-label={copy.listLabel}>
+          {GROUPS.map(group => {
+            const rows = results.filter(post => TO_DO.includes(post.status) === group.toDo);
+            if (rows.length === 0) return null;
+            return (
+              <section key={group.name} className="mine-group">
+                <h2>{group.name}</h2>
+                <ul className="mine-list">
+                  {rows.map(post => <PostRow key={post.id} post={post} now={now} marked={post.id === sent && sent !== seen} onSeen={onSeen} />)}
+                </ul>
+              </section>
+            );
+          })}
+        </div>
         {status === "CanLoadMore" || status === "LoadingMore" ? (
           <div className="more"><button type="button" className="btn" aria-disabled={status === "LoadingMore"} onClick={() => { if (status === "CanLoadMore") { askedForMore.current = true; loadMore(PAGE_SIZE); } }}>{copy.showMore}</button></div>
         ) : null}

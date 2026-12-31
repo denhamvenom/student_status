@@ -32,7 +32,7 @@ const MAX_TIME = 8_640_000_000_000_000;
 /** Library pictures inside graphics that one queue page looks up. Each costs two of the 4,096 reads Convex allows a request. */
 const MAX_PAGE_SOURCES = 800;
 
-/** Counted in posts, not calls. */
+/** Counted in posts, not calls. Undo is not counted, so the last decisions of an hour can still be taken back. */
 const limiter = new RateLimiter(components.rateLimiter, { mediaDecisions: { kind: "fixed window", rate: 600, period: HOUR_MS } });
 
 const notFoundMessage = "We can’t find that post. Go back to Review queue and choose another one.";
@@ -110,10 +110,12 @@ async function flagsOf(ctx: QueryCtx, read: Lookups, post: Doc<"posts">, kept: K
   const filledFor = Math.max(plannedAt ?? kept.at, kept.at);
   const found = new Set<Flag>();
   const live = event ? await ctx.db.get(event.eventId) : null;
-  const eventMoved = event !== null && (!live || live.cancelled === true || chicagoDateString(live.startsAt) !== chicagoDateString(event.startsAt));
+  const eventGone = event !== null && (!live || live.cancelled === true);
+  const eventMoved = eventGone || (event !== null && chicagoDateString(live!.startsAt) !== chicagoDateString(event.startsAt));
   if (plannedAt !== null && plannedAt < now) found.add("planned_passed");
   if ([instagramText, facebookText].some(text => text !== null && DAY_WORDS.test(text))) {
-    const stillRight = event ? daysBetween(postingAt, live?.startsAt ?? event.startsAt) === daysBetween(filledFor, event.startsAt) : daysBetween(filledFor, postingAt) === 0;
+    // Words that count to an event that is canceled or deleted are wrong on any day.
+    const stillRight = event ? !eventGone && daysBetween(postingAt, live!.startsAt) === daysBetween(filledFor, event.startsAt) : daysBetween(filledFor, postingAt) === 0;
     if (!stillRight) found.add("day_words_wrong");
   }
   for (const item of items) {
@@ -396,7 +398,6 @@ export const undo = mutation({
   handler: async (ctx, args): Promise<Array<Infer<typeof undoResult>>> => {
     const { user } = await requireMediaRole(ctx, "reviewer");
     requireBatch(args.reviewIds, "undo");
-    await countDecisions(ctx, user, args.reviewIds.length);
     const now = Date.now();
     const results: Array<Infer<typeof undoResult>> = [];
     const restored: Id<"posts">[] = [];

@@ -46,6 +46,34 @@ describe("select all", () => {
   });
 });
 
+describe("select all after picking by hand", () => {
+  it("keeps a flagged post that was ticked, and does not count it as left out", () => {
+    const rows = [row("a"), row("b", { flags: ["media_unusable"] }), row("c", { flags: ["drive_not_found"] })];
+    const result = allPicked(rows, NOW, picks("b"));
+    expect([...result.selection.keys()].sort()).toEqual(["a", "b"]);
+    expect(result.leftOut).toEqual({ flagged: 1, own: 0, over: 0 });
+  });
+
+  it("keeps the ticked ones within the 20, and drops a tick on a post that was sent again", () => {
+    const rows = Array.from({ length: 23 }, (_, place) => row(`p${place}`));
+    const result = allPicked(rows, NOW, picks("p22"));
+    expect(result.selection.size).toBe(MAX_SELECTED);
+    expect(result.selection.has(id("p22"))).toBe(true);
+    expect(result.leftOut).toEqual({ flagged: 0, own: 0, over: 3 });
+    expect(allPicked([row("a", { revision: 2, flags: ["media_unusable"] })], NOW, picks("a")).selection.size).toBe(0);
+  });
+});
+
+describe("which posts the planned time is checked for", () => {
+  it.each(["pending", "approved"] as const)("is checked for a %s post", status => {
+    expect(flagsNow([], NOW - 1, NOW, status)).toEqual(["planned_passed"]);
+  });
+
+  it.each(["published", "failed", "cancelled", "changes"] as const)("is not checked for a %s post", status => {
+    expect(flagsNow([], NOW - 1, NOW, status)).toEqual([]);
+  });
+});
+
 describe("picking posts", () => {
   it("picks and drops one post", () => {
     const rows = [row("a"), row("b")];
@@ -128,9 +156,9 @@ describe("bulk answers", () => {
   });
 
   it("says why when Undo cannot take a decision back", () => {
-    expect(undoOutcome([{ reviewId: reviewId("r1"), ok: false, reason: "too_late" }])).toEqual({ undone: [], problem: "Can’t undo. The time to undo has passed." });
+    expect(undoOutcome([{ reviewId: reviewId("r1"), ok: false, reason: "too_late" }])).toEqual({ undone: [], problem: "Can’t undo. The 10 seconds to undo have passed. Open the post to check its status." });
     expect(undoOutcome([{ reviewId: reviewId("r1"), ok: true, postId: id("a") }, { reviewId: reviewId("r2"), ok: false, reason: "changed" }]))
-      .toEqual({ undone: ["a"], problem: "Can’t undo 1 post. The post changed after that." });
+      .toEqual({ undone: ["a"], problem: "Can’t undo 1 post. The post changed after that. Open it to check its status." });
   });
 });
 
@@ -215,7 +243,9 @@ describe("flag words", () => {
   it("names what to check for every flag, and never says a file was deleted", async () => {
     const { review } = await import("../copy");
     const flags: Flag[] = ["drive_not_found", "planned_passed", "day_words_wrong", "graphic_day_wrong", "media_unusable", "not_all_checked"];
-    for (const flag of flags) expect(review.flags[flag]).toMatch(/^Check /);
+    // Those two say what is wrong and what can still be done.
+    for (const flag of flags.filter(flag => flag !== "drive_not_found" && flag !== "not_all_checked")) expect(review.flags[flag]).toMatch(/^Check /);
+    expect(review.flags.not_all_checked).toMatch(/^Open this post/);
     expect(review.flags.drive_not_found).not.toMatch(/delet|removed|gone/i);
     expect(review.notInDrive).not.toMatch(/delet|removed|gone/i);
   });
