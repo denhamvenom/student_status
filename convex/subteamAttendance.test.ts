@@ -307,6 +307,18 @@ describe("30 minutes in a row", () => {
     expect([await build(f), ...await breakdown()]).toEqual(["0/0 null", 0, 1, 0, 0]);
   });
 
+  it("the clock corrections view gets the subteam rule for a subteam meeting only", async () => {
+    const f = await fixture(), { annId, benId } = f.ids;
+    const { id } = await tablet(f, [[SEC]]);
+    const rule = async (studentId: Id<"students">) => (await f.coach.query(api.timeclock.summary, { sessionId: id, studentId, asOf: Date.now() }))!;
+    expect(await rule(annId)).toMatchObject({ qualifies: false, subteamRule: { there: true, short: false } });
+    expect(await rule(benId)).toMatchObject({ subteamRule: { there: false, short: false } });
+    await f.t.run(ctx => ctx.db.patch(id, { closedAt: Date.now() - 30 * 24 * HOUR_MS }));
+    expect(await rule(annId)).toMatchObject({ subteamRule: { there: false, short: true } });
+    await f.t.run(ctx => ctx.db.patch(id, { subteams: undefined }));
+    expect((await rule(annId)).subteamRule).toBeUndefined();
+  });
+
   it("the tablet knows when the open meeting is for subteams", async () => {
     const f = await fixture();
     for (const [subteams, expected, profileId] of [[undefined, undefined, "synthetic-profile-0001"], [["Build"], true, "synthetic-profile-0002"]] as const) {

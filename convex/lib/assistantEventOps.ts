@@ -117,7 +117,7 @@ export const EVENT_OPERATIONS: RegistryPart<"events.create" | "events.updateDeta
       const travel = typeof args.travel === "string" && args.travel.trim() ? quoted(args.travel) : fields.travel;
       return {
         summary: `Can I create the ${String(args.type)} event ${quoted(fields.name)} on ${when(fields.startsAt)}?`,
-        note: [`${countsRequiredNote(args, true)}${audience}. ${fee}`, "Students and Parents it is for are told. It is not added to Team Calendar."],
+        note: [`${countsRequiredNote(args, true, fields.endsAt - fields.startsAt)}${audience}. ${fee}`, "Students and Parents it is for are told. It is not added to Team Calendar."],
         lines: [
           ...(studentNames.length > 1 ? [`Students: ${studentNames.join(", ")}`] : []),
           ...countsRequiredLines(args), `Place: ${place}`, `Ends: ${when(fields.endsAt)}`,

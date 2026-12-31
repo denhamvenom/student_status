@@ -47,7 +47,7 @@ type Extra = { name?: string; type?: "Team" | "Outreach" | "Fundraiser"; isOutre
 const create = (f: Fixture, date: string, extra: Extra = {}, who: "coach" | "lead" = "coach") => f[who].mutation(api.admin.createEvent, { name: TITLE, ...template, startsAt: evening(date), endsAt: evening(date) + 2 * HOUR_MS, signupMode: "open", requirements: [], audienceKind: "everyone", ...extra });
 const tuesdays = { startDate: "2026-11-10", weekdays: [2], intervalWeeks: 1, localStartTime: "18:00", durationMinutes: 120 };
 async function drain(f: Fixture, ms = 0) { for (let i = 0; i < 60; i++) { if (ms || i < 40) vi.advanceTimersByTime(ms); await f.t.finishInProgressScheduledFunctions(); } }
-async function series(f: Fixture, extra: Extra & { rule?: typeof tuesdays } = {}, who: "coach" | "lead" | "mentor" = "coach") {
+async function series(f: Fixture, extra: Extra & { rule?: typeof tuesdays & { untilDate?: string; count?: number } } = {}, who: "coach" | "lead" | "mentor" = "coach") {
   const { seriesId } = await f[who].mutation(api.eventSeries.create, { name: TITLE, ...template, audienceKind: "everyone", rule: tuesdays, ...extra });
   await drain(f);
   return seriesId;
@@ -182,6 +182,16 @@ describe("who can see and change it", () => {
 });
 
 describe("one meeting", () => {
+  it.each([[60, 1], [61, 0]])("planned for %i minutes: counted as too short for credit: %i", async (minutes, short) => {
+    const f = await fixture(), eventId = await create(f, "2026-11-12", { endsAt: evening("2026-11-12") + minutes * 60_000 } as Extra);
+    expect((await details(f, eventId)).thisMeeting).toMatchObject({ toRequired: 1, toRequiredShort: short });
+    await open(f, eventId);
+    expect((await details(f, eventId)).thisMeeting).toMatchObject({ toRequired: 1, toRequiredHeld: 1, toRequiredShort: short });
+    const seriesId = await series(f, { rule: { ...tuesdays, startDate: "2026-12-01", durationMinutes: minutes } });
+    const found = await details(f, (await rows(f, seriesId))[0]._id);
+    expect(found.later).toEqual({ choice: null, short: short === 1 });
+  });
+
   it("upcoming: changes only what it counts as, survives a move, Team Calendar and a new name, and tells nobody", async () => {
     const f = await fixture();
     const eventId = await create(f, "2026-11-17");
@@ -343,7 +353,7 @@ describe("a meeting VenomTime opened from Team Calendar before its event was con
 
 describe("a series", () => {
   /** Nine Tuesdays from November 10, the first `held` of them held. */
-  async function withHeld(held: number, extra: Extra = {}) {
+  async function withHeld(held: number, extra: Parameters<typeof series>[1] = {}) {
     const f = await fixture(), seriesId = await series(f, extra);
     const list = await rows(f, seriesId);
     for (const row of list.slice(0, held)) await open(f, row._id, true);
@@ -355,7 +365,7 @@ describe("a series", () => {
   it("whole series: held and upcoming meetings change, at most 7 held ones at a time, and a second time changes nothing", async () => {
     const { f, seriesId, list } = await withHeld(8);
     expect(list).toHaveLength(8);
-    expect((await details(f, list[2]._id)).series).toEqual({ meetings: 8, held: 8, toRequired: 8, toRequiredHeld: 8, toNotRequired: 0, toNotRequiredHeld: 0, cannotBeRequired: 0, oneWay: 0, requiredBlocker: null });
+    expect((await details(f, list[2]._id)).series).toEqual({ meetings: 8, held: 8, toRequired: 8, toRequiredHeld: 8, toRequiredShort: 0, toNotRequired: 0, toNotRequiredHeld: 0, cannotBeRequired: 0, oneWay: 0, requiredBlocker: null });
     expect((await details(f, list[2]._id)).thisAndLater).toMatchObject({ meetings: 6, toRequired: 6 });
     const { meetings, jobId } = await set(f, list[2]._id, true, "series");
     expect(meetings).toBe(8);
@@ -453,11 +463,11 @@ describe("a series", () => {
 
   it("the choice for meetings added later can be saved when every meeting there now already has it", async () => {
     const { f, list, seriesId } = await withHeld(0);
-    expect((await details(f, list[0]._id)).later).toEqual({ choice: null });
+    expect((await details(f, list[0]._id)).later).toEqual({ choice: null, short: false });
     for (const row of list) await set(f, row._id, true, "this");
     expect(await details(f, list[0]._id)).toMatchObject({ later: { choice: null }, series: { toRequired: 0 } });
     expect(await set(f, list[0]._id, true, "series")).toEqual({ meetings: 0, jobId: null });
-    expect((await details(f, list[0]._id)).later).toEqual({ choice: true });
+    expect((await details(f, list[0]._id)).later).toEqual({ choice: true, short: false });
     await f.t.run(ctx => ctx.db.patch(seriesId, { status: "ended" }));
     expect((await details(f, list[0]._id)).later).toBeNull();
   });
@@ -510,6 +520,15 @@ describe("a series", () => {
       await edit(f, who, seriesId);
     });
 
+    it("also when the added meetings are more than a year away", async () => {
+      const f = await fixture(), seriesId = await series(f, { rule: { ...tuesdays, count: 60 } }, "lead");
+      await set(f, (await rows(f, seriesId))[0]._id, true, "series");
+      await drain(f);
+      const longer = future({ end: { kind: "count", count: 104 } });
+      await expect(longer(f, "lead", seriesId)).rejects.toThrow(REFUSED);
+      await longer(f, "coach", seriesId);
+    });
+
     it("says so before the later end date is chosen", async () => {
       const { f, seriesId } = await marked("lead");
       const problem = async (who: "coach" | "lead", endDate: string) => (await f[who].query(api.eventSeries.endDateDetails, { seriesId, endDate }))?.preview?.problem;
@@ -540,6 +559,22 @@ describe("a series", () => {
   });
 
   describe("when the change is interrupted", () => {
+    it("a Coach finds it and finishes it after the last meeting was held; nobody else gets anything", async () => {
+      const { f, seriesId, list } = await withHeld(3, { rule: { ...tuesdays, untilDate: "2026-11-24" } });
+      const { jobId } = await set(f, list[0]._id, true, "series");
+      await f.t.run(ctx => ctx.db.patch(jobId!, { state: "failed", lastError: "Synthetic reason" }));
+      const listed = (who: Who) => f[who].query(api.requiredMeetings.unfinishedChanges, {});
+      expect(list).toHaveLength(3);
+      expect(await listed("coach")).toMatchObject([{ jobId, name: TITLE, required: true, state: "failed", done: 0, total: 3 }]);
+      for (const who of ["lead", "mentor", "member", "parent"] as const) expect(await listed(who)).toEqual([]);
+      expect(await f.t.query(api.requiredMeetings.unfinishedChanges, {})).toEqual([]);
+      await f.coach.mutation(api.requiredMeetings.retry, { jobId: jobId! });
+      expect(await listed("coach")).toMatchObject([{ state: "running" }]);
+      await drain(f);
+      expect(await listed("coach")).toEqual([]);
+      expect(await truth(f, seriesId)).toEqual([true, true, true]);
+    });
+
     it("Try again is recorded with who started it, and by which assistant key", async () => {
       const { f, list } = await withHeld(0);
       const { jobId } = await set(f, list[0]._id, true, "series");

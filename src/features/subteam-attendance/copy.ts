@@ -55,6 +55,10 @@ export const subteamCopy = {
     groups: 'Subteams',
     whoFor: 'Who is this meeting for',
   },
+  review: {
+    there: 'There at least 30 minutes in a row, so it’s enough for subteam attendance.',
+    notThere: 'Not there for 30 minutes in a row, so it’s not enough for subteam attendance.',
+  },
   change: {
     question: 'Who was this meeting for?',
     check: 'Check the change',

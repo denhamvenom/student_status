@@ -101,7 +101,7 @@ Meetings made in Venom Status on VenomTime (released December 30, 2026): a plain
 
 Choosing which meetings are Required: once any choice is saved, a plain revert is refused, because the older schema doesn't accept the new data. A rollback keeps `events.countsRequired`, `eventSeries.requiredChoices` and the `requiredChoiceJobs` table with its two indexes (`by_seasonId_and_state`, `by_groupKey_and_state`).
 
-- Before it, let running changes finish: no `requiredChoiceJobs` row with state `running`. Older code has no function to go on with them, so their scheduled steps fail and the rest stays unchanged. A row with state `failed` is a change that stopped partway: choose Try again on the event page first.
+- Before it, let running changes finish: no `requiredChoiceJobs` row with state `running`. Older code has no function to go on with them, so their scheduled steps fail and the rest stays unchanged. A row with state `failed` is a change that stopped partway: a Coach selects Try again under Attendance → Required meetings first.
 - Meanwhile, older code ignores the saved choices. An unopened meeting counts by the older rules: one on Team Calendar by the weekday, also when it is for certain subteams, certain students or Mentors only, and one only in Venom Status as Not required. Meetings already opened keep their mark.
 - Afterwards, check every meeting opened in that window. Its mark was set without the saved choice and doesn't correct itself when the newer code returns: a Coach sets it on the event page or under Attendance → Required meetings.
 

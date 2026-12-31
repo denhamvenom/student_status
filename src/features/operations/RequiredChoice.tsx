@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import { useMutation, useQueries } from 'convex/react'
 import { toast } from 'sonner'
 import { api } from '../../../convex/_generated/api'
@@ -10,8 +10,9 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../com
 import { RadioChoice } from '../event-setup/audience/RadioChoice'
 import {
   blocked, canSave, changeCountText, checkText, jobNotice, lineSentences, offersChange, pickScope, requiredChoiceCopy as copy, requiredUnavailable,
-  scopesFor, splitText, STALLED_AFTER, stepsFor, unfinished, type ChangeStep, type RequiredDetails, type RequiredScope,
+  scopesFor, splitText, stepsFor, unfinished, type ChangeStep, type RequiredDetails, type RequiredScope,
 } from './required-choice'
+import { useStallClock } from './use-stall-clock'
 import styles from './Operations.module.css'
 
 type Props = { eventId: Id<'events'>; eventName: string; when: string; isCoach: boolean }
@@ -35,7 +36,6 @@ function AttendanceLine({ eventId, eventName, when, isCoach, details }: Props & 
   const [busy, setBusy] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [retryError, setRetryError] = useState('')
-  const [now, setNow] = useState(() => Date.now())
   // The unfinished change this screen has seen, so its end is still reported, and a finished one that is now out of date.
   const [seen, setSeen] = useState<string | null>(null)
   const [dismissed, setDismissed] = useState<string | null>(null)
@@ -44,14 +44,7 @@ function AttendanceLine({ eventId, eventName, when, isCoach, details }: Props & 
   const { job } = details
   if (job && unfinished(job) && seen !== job.jobId) setSeen(job.jobId)
 
-  // A change that stops without saying so sends nothing new, so look at the clock once when it would count as stopped.
-  const staleAt = job?.state === 'running' ? job.updatedAt + STALLED_AFTER : null
-  useEffect(() => {
-    if (staleAt === null) return
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, staleAt - Date.now()) + 1000)
-    return () => window.clearTimeout(timer)
-  }, [staleAt])
-
+  const now = useStallClock(job)
   const notice = job && dismissed !== job.jobId ? jobNotice(job, { now, coach: isCoach && details.canChange, seen: seen === job.jobId }) : null
 
   async function tryAgain() {
@@ -87,7 +80,7 @@ function AttendanceLine({ eventId, eventName, when, isCoach, details }: Props & 
           setOpen(false)
           setRetryError('')
           if (jobId) { setSeen(jobId); return }
-          // An earlier change's "Saved for the series" would now be out of date.
+          // An earlier change's "Saved" would now be out of date.
           if (job) setDismissed(job.jobId)
           toast.success(scope === 'this' ? copy.savedOne(required) : copy.savedSeries(required))
         }} />

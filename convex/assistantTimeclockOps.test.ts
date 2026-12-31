@@ -442,7 +442,7 @@ describe("assistant attendance.setRequired", () => {
     await settle(f);
     expect((await listed(f, token))[second]).toBe(false);
     const on = await f.run(token, "attendance.setRequired", { sessionIds: [second], required: true }, true);
-    expect(on.body).toMatchObject({ needsApproval: false, preview: "Can I mark “Snow day” on Tue, Nov 3, 2026 Required?", previewNote: ["It will count toward required attendance for every student: attended for those who came, missed for those who didn't.", "No clock-in or clock-out times change."] });
+    expect(on.body).toMatchObject({ needsApproval: false, preview: "Can I mark “Snow day” on Tue, Nov 3, 2026 Required?", previewNote: ["It will count toward required attendance for every student: attended for those there at least 1 hour, missed for everyone else.", "No clock-in or clock-out times change."] });
     expect((await f.run(token, "attendance.setRequired", { sessionIds: [second], required: true })).body.status).toBe("done");
     await settle(f);
     expect(await overrides(f, [second])).toEqual([true]);
@@ -1004,7 +1004,7 @@ describe("assistant and who a meeting is for", () => {
       preview: "Can I change who “Shop night” on Thu, Nov 5, 2026 was for, from Build to the whole team, and make it Required?",
       previewNote: [
         "It will stop counting toward any subteam's attendance.",
-        "It is Not required now. It will count toward required attendance for every student: attended for those who came, missed for those who didn't. No clock-in or clock-out times change.",
+        "It is Not required now. It will count toward required attendance for every student: attended for those there at least 1 hour, missed for everyone else. No clock-in or clock-out times change.",
       ],
       previewLines: ["“Shop night” · Thu, Nov 5, 2026: Build → the whole team; Not required → Required"],
     });
@@ -1012,6 +1012,25 @@ describe("assistant and who a meeting is for", () => {
     await f.t.run(ctx => ctx.db.patch(id, { requiredOverride: false }));
     expect(await f.coach.mutation(approve, { requestId: asked.body.requestId! })).toEqual({ status: "failed", failureMessage: ASSISTANT_CHANGED_SINCE });
     expect(await groups(f, id)).toEqual(["Build"]);
+  });
+
+  it("each short-meeting note is said only for the attendance the meeting will count toward", async () => {
+    const f = await fixture(), id = await meeting(f), { token } = await f.newKey(), start = NOW - 5 * DAY;
+    const note = async (subteams: string[]) => (await f.run(token, "attendance.setMeetingGroups", { sessionId: id, subteams }, true)).body.previewNote!;
+    const plan = (minutes: number, groups?: string[]) => f.t.run(ctx => ctx.db.patch(id, { requiredOverride: true, scheduledEnd: start + minutes * MIN, effectiveEnd: start + minutes * MIN, closedAt: start + minutes * MIN, subteams: groups }));
+    const warning = "This meeting is planned for 1 hour or less.", stops = "It is Required now. It will stop counting toward required attendance for every student, both those who came and those who missed, and become an Other meeting. No clock-in or clock-out times change.";
+    await plan(40);
+    expect(await note(["Build"])).toEqual(["It won't count toward subteam attendance: it ran under 45 minutes. It won't count toward required attendance either.", stops]);
+    await plan(50);
+    expect(await note(["Build"])).toEqual([expect.stringContaining("there at least 30 minutes in a row"), stops]);
+    for (const [minutes, warned] of [[40, true], [60, true], [61, false]] as const) {
+      await plan(minutes, ["Build"]);
+      const [subteams, required] = await note([]);
+      expect(subteams).toBe("It will stop counting toward any subteam's attendance.");
+      expect([minutes, required.includes(warning)]).toEqual([minutes, warned]);
+    }
+    await f.t.run(ctx => ctx.db.patch(id, { requiredOverride: false, scheduledEnd: start + 40 * MIN }));
+    expect((await note([]))[1]).toBe("It stays Not required. No clock-in or clock-out times change.");
   });
 
   it("says a meeting for Mentors only already counts for no subteam", async () => {

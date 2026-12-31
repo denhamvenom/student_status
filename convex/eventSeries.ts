@@ -111,8 +111,10 @@ export const requiredAmong = (series: Doc<"eventSeries">, name: string, keys: st
 /** Dates from `fromKey` on that "this and following" adds: on the new rule, not on the current one, and with no meeting yet. */
 export function futureMeetingsToAdd(rule: SeriesRule, after: SeriesRule, rows: Doc<"events">[], fromKey: string): string[] {
   const known = new Set(rows.map(row => row.seriesOccurrenceKey));
-  // Just over a year: a series that ends does so within one, and a rule without an end repeats its pattern well before.
-  return ruleKeys(after, fromKey, addDays(fromKey, 400)).filter(key => !known.has(key) && !isOccurrence(rule, key));
+  // To the rule's own end: 104 weekly meetings run two years. A rule without an end repeats its pattern well within 400 days.
+  const to = after.endsOnDate !== undefined ? addDays(after.endsOnDate, 1)
+    : after.maxOccurrences !== undefined ? addDays(after.anchorDate, 7 * after.intervalWeeks * after.maxOccurrences + 7) : addDays(fromKey, 400);
+  return ruleKeys(after, fromKey, to).filter(key => !known.has(key) && !isOccurrence(rule, key));
 }
 /** The series grows by its own rule for everyone, but only a Coach may give it more meetings that would be Required. */
 function requiredAddBlocker(user: AppUser, series: Doc<"eventSeries">, name: string, keys: string[]): string | null {

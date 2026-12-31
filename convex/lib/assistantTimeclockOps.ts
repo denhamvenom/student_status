@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { isShortMeeting, SHORT_LATER_WARNING, shortMeetingWarning } from "../../shared/short-meetings";
 import { effectiveScopes, emptyAssistantScopes, levelAllows, type AssistantScopes } from "../../shared/assistant-keys";
 import { longDate, seriesSplits } from "../eventSeries";
 import { sessionRow, sessionsFor, setRequiredFor } from "../attendanceOperations";
@@ -15,7 +16,7 @@ import { effectiveIntervalRows } from "./effectiveIntervals";
 import { tokenHash } from "./invitationIdentity";
 import { currentGroups, meetingFor } from "./subteamAttendance";
 import { SHORT_SUBTEAM_MEETING, SUBTEAM_COUNTS_FROM_MS, tooShortForSubteams } from "./timeclock";
-import { isOneWay, needsSaving, withChoiceFrom, wouldChange, type MeetingFacts } from "./requiredChoice";
+import { isOneWay, needsSaving, withChoiceFrom, wouldChange, type MeetingFacts, type Shown } from "./requiredChoice";
 import { clockedInNow, sessionStudentsPage } from "./timeclockReads";
 
 /**
@@ -37,18 +38,20 @@ async function currentSession(ctx: QueryCtx, sessionId: Id<"timeclockSessions">)
  * key doesn't learn about events that are only in Venom Status: an opened one is "Team meeting", and null says to leave out an
  * unopened one. Every title in an Attendance answer, question or refusal goes through here.
  */
-export async function shownTitle(ctx: QueryCtx, scopes: AssistantScopes, title: string, id: string): Promise<string | null> {
-  if (levelAllows(scopes.events, "read")) return title;
+export const shownTitle = async (ctx: QueryCtx, scopes: AssistantScopes, title: string, id: string) => (await shownAs(ctx, scopes, title, id)).name;
+/** shownTitle, and whether the event is hidden from this key: then it isn't told who the event is for either. */
+async function shownAs(ctx: QueryCtx, scopes: AssistantScopes, title: string, id: string): Promise<Shown> {
+  if (levelAllows(scopes.events, "read")) return { name: title, hidden: false };
   const sessionId = ctx.db.normalizeId("timeclockSessions", id), occurrenceId = ctx.db.normalizeId("timeclockOccurrences", id);
   const session = sessionId && await ctx.db.get(sessionId);
   const occurrence = session ? await ctx.db.get(session.occurrenceId) : occurrenceId && await ctx.db.get(occurrenceId);
-  if (occurrence?.source !== "app") return title;
-  return session ? "Team meeting" : null;
+  if (occurrence?.source !== "app") return { name: title, hidden: false };
+  return { name: session ? "Team meeting" : null, hidden: true };
 }
 /** sessionRow with the title this key may see. */
 async function shownRow(ctx: QueryCtx, scopes: AssistantScopes, session: Doc<"timeclockSessions">) {
-  const row = await sessionRow(ctx, session);
-  return { ...row, title: await shownTitle(ctx, scopes, row.title, session._id) ?? row.title };
+  const row = await sessionRow(ctx, session), { name, hidden } = await shownAs(ctx, scopes, row.title, session._id);
+  return { ...row, title: name ?? row.title, hidden };
 }
 /** What the key behind a change may see. A key that no longer exists sees nothing. */
 async function scopesOf(ctx: QueryCtx, { keyId }: RunMeta): Promise<AssistantScopes> {
@@ -88,7 +91,7 @@ function requiredQuestion(changes: { title: string; scheduledStart: number }[], 
 function requiredEffect(required: boolean, one: boolean) {
   const they = one ? "It" : "They";
   return required
-    ? `${they} will count toward required attendance for every student: attended for those who came, missed for those who didn't.`
+    ? `${they} will count toward required attendance for every student: attended for those there at least 1 hour, missed for everyone else.`
     : `${they} will stop counting toward required attendance for every student, both those who came and those who missed, and become ${one ? "an Other meeting" : "Other meetings"}.`;
 }
 
@@ -123,6 +126,12 @@ function oneWayNote(count: number, all: number) {
   return ` ${count} of these meetings can't be changed back: ${count === 1 ? "it is" : "they are"} Outreach or only for some people, so ${count === 1 ? "it" : "they"} can't be Required again.`;
 }
 
+/** Said before these opened meetings become Required; empty when none that can be is planned for an hour or less. */
+function shortNote(changes: { scheduledStart: number; scheduledEnd: number; neverRequired?: boolean }[]) {
+  const warning = shortMeetingWarning(changes.filter(meeting => !meeting.neverRequired && isShortMeeting(meeting.scheduledStart, meeting.scheduledEnd)).length, changes.length);
+  return warning && ` ${warning}`;
+}
+
 /** The meetings a split keeps out of this scope; empty when there are none. */
 async function splitNote(ctx: QueryCtx, series: Doc<"eventSeries"> | null, scope: RequiredScope) {
   if (!series || scope === "this") return "";
@@ -132,22 +141,23 @@ async function splitNote(ctx: QueryCtx, series: Doc<"eventSeries"> | null, scope
 }
 
 /** What this key may call a meeting that may not have been opened yet; null when it may not know of it. */
-const meetingName = async (ctx: QueryCtx, scopes: AssistantScopes, meeting: MeetingFacts) =>
-  levelAllows(scopes.events, "read") ? meeting.title : meeting.occurrenceId && await shownTitle(ctx, scopes, meeting.title, meeting.sessions[0]?.sessionId ?? meeting.occurrenceId);
+const meetingAs = async (ctx: QueryCtx, scopes: AssistantScopes, meeting: MeetingFacts): Promise<Shown> =>
+  levelAllows(scopes.events, "read") ? { name: meeting.title, hidden: false } : meeting.occurrenceId ? await shownAs(ctx, scopes, meeting.title, meeting.sessions[0]?.sessionId ?? meeting.occurrenceId) : { name: null, hidden: true };
+const meetingName = async (ctx: QueryCtx, scopes: AssistantScopes, meeting: MeetingFacts) => (await meetingAs(ctx, scopes, meeting)).name;
 
 /** The event a Required choice is about, by the name this key may see. One it may not know of is refused as one that doesn't exist. */
 async function choiceEvent(ctx: QueryCtx, args: Args, scopes: AssistantScopes) {
   const eventId = args.eventId as Id<"events">, [meeting] = await scopeFacts(ctx, eventId, "this");
-  const name = meeting && meeting.event.seasonId === (await activeSeason(ctx))._id ? await meetingName(ctx, scopes, meeting) : null;
+  const { name, hidden } = meeting && meeting.event.seasonId === (await activeSeason(ctx))._id ? await meetingAs(ctx, scopes, meeting) : { name: null, hidden: true };
   if (name === null) throw assistantError("not_found", "That event isn't in the current season.", "Use events.list to see this season's events.");
-  return { eventId, name };
+  return { eventId, name, hidden };
 }
 
 /** The checked plan of a Required choice and the name of every meeting in it. */
 async function choicePlan(ctx: QueryCtx, actor: AppUser, args: Args, meta: RunMeta) {
-  const scopes = await scopesOf(ctx, meta), { eventId, name } = await choiceEvent(ctx, args, scopes);
+  const scopes = await scopesOf(ctx, meta), { eventId, name, hidden } = await choiceEvent(ctx, args, scopes);
   const change = { eventId, required: args.required as boolean, scope: args.scope as RequiredScope };
-  const plan = await requiredPlan(ctx, actor, change, async () => name);
+  const plan = await requiredPlan(ctx, actor, change, async () => ({ name, hidden }));
   const meetings = [];
   for (const meeting of plan.meetings) {
     if (meeting.state !== "held" && meeting.state !== "upcoming") continue;
@@ -169,11 +179,14 @@ async function choicePreview(ctx: QueryCtx, actor: AppUser, args: Args, meta: Ru
   const reach = scope === "series" ? `every meeting in the series of ${from}` : `${from} and all later meetings of its series`;
   const left = required ? meetings.filter(meeting => meeting.refusal && !meeting.required).length : 0;
   const follow = scope === "this" ? "" : ` Meetings added to the series later will be ${words} too.`;
+  // Keeping one meeting Required changes nothing now, but it is still marked.
+  const marked = scope === "this" ? meetings.filter(meeting => needsSaving(meeting, required)) : changes, short = marked.filter(meeting => meeting.short).length;
+  const warning = !required ? "" : short ? shortMeetingWarning(short, marked.length) : newRule && isShortMeeting(0, series.durationMinutes * 60_000) ? SHORT_LATER_WARNING : "";
   return {
     summary: scope === "this" ? changes.length ? requiredQuestion([{ title: name, scheduledStart: changes[0].startsAt }], required) : `Can I keep ${from} ${words}, also if it moves to another day?`
       : `Can I mark ${reach} ${words}? ${changes.length ? `${plural(changes.length, "meeting")} will change.` : "No meeting there now will change."}`,
     note: [
-      `${changes.length ? requiredEffect(required, changes.length === 1) : "It counts the same as now."}${follow}${required ? "" : oneWayNote(changes.filter(isOneWay).length, changes.length)}`,
+      `${changes.length ? requiredEffect(required, changes.length === 1) : scope === "this" ? "It counts the same as now." : "No meeting there now counts differently."}${follow}${warning && ` ${warning}`}${required ? "" : oneWayNote(changes.filter(isOneWay).length, changes.length)}`,
       `No clock times, signups or fees change, and nobody is notified.${left ? ` ${plural(left, "meeting")} can't be Required (Outreach, or only for some people) and will stay as ${left === 1 ? "it is" : "they are"}.` : ""}${split}`,
     ],
     lines: changes.map(meeting => `${quoted(meeting.name)} · ${meetingDay(meeting.startsAt)}${meeting.state === "held" ? ", already held or in progress" : ""}: ${requiredWords(!required)} → ${words}${!required && isOneWay(meeting) ? NOT_BACK : ""}`),
@@ -193,10 +206,10 @@ export async function requireAddRequiredAccess(ctx: QueryCtx, count: number, met
   if (!count || levelAllows((await scopesOf(ctx, meta)).attendance, "write")) return;
   throw assistantError("forbidden", "This change adds meetings that count as Required, and this assistant key can't add those. Nothing was changed.", "Ask the Coach who owns the key to give it See and change on Attendance in Venom Status, or to make this change there.");
 }
-/** Starts the note of a new event or series, which the Coach sees without opening the details; empty when countsRequired was left out. */
-export function countsRequiredNote(args: Args, one: boolean) {
+/** Starts the note of a new event or series, which the Coach sees without opening the details; empty when countsRequired was left out. `durationMs`: the planned length. */
+export function countsRequiredNote(args: Args, one: boolean, durationMs: number) {
   if (args.countsRequired === undefined) return "";
-  return args.countsRequired ? `${one ? "This meeting counts" : "These meetings count"} toward required attendance and the 80% goal. `
+  return args.countsRequired ? `${one ? "This meeting counts" : "These meetings count"} toward required attendance and the 80% goal. ${isShortMeeting(0, durationMs) ? `${one ? shortMeetingWarning(1, 1) : shortMeetingWarning(2, 2)} ` : ""}`
     : `${one ? "This meeting doesn't" : "These meetings don't"} count toward required attendance or the 80% goal. `;
 }
 /** The preview's line for countsRequired; none when it was left out. */
@@ -216,7 +229,7 @@ function refusal(code: string | undefined, limit: number | undefined) {
   switch (code) {
     case "SEASON_TRANSITION": return "The season is being updated, so new VenomTime events are paused. Ask for it again after the Coach finishes the season change.";
     case "UNSCHEDULED_DAY_LIMIT": return `The Coach who owns this key has already created ${limit} unscheduled VenomTime events today, the most one person can create in a day. Use an event that is already under Today's events in VenomTime, or ask another Coach, Mentor or Travel Lead to sign in to VenomTime and create one.`;
-    case "UNSCHEDULED_MONTH_LIMIT": return "No more unscheduled VenomTime events can be created this month. Save this meeting as an event in Venom Status instead: it shows in VenomTime right away, and saved events don't count toward this limit. Or a Coach or Travel Lead can add it to the Team Calendar, then choose Refresh Calendar in VenomTime.";
+    case "UNSCHEDULED_MONTH_LIMIT": return "No more unscheduled VenomTime events can be created this month. Save this meeting as an event in Venom Status instead: it shows in VenomTime right away, and this limit doesn't stop saved events. Or a Coach or Travel Lead can add it to the Team Calendar, then choose Refresh Calendar in VenomTime.";
     case "EVENT_TOO_LONG": return `A one-time VenomTime event can last up to ${limit} hours. Choose a shorter length.`;
     case "INVALID_WINDOW": return "That event name or length isn't valid. Send a name of 1 to 160 characters and a whole number of minutes.";
     case "FINISHED": return "The event from this request has already finished, so nothing new was started. Ask the assistant to send a new request.";
@@ -281,7 +294,7 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
           totalMinutes: intervalMinutes(visits), adjustedByCoach: corrected,
         });
       }
-      const { oneWay: _oneWay, ...event } = await shownRow(ctx, scopes, session);
+      const { oneWay: _oneWay, neverRequired: _neverRequired, hidden: _hidden, ...event } = await shownRow(ctx, scopes, session);
       return { event, items, nextCursor: isDone ? null : `u:${students[students.length - 1].studentId}` };
     },
   },
@@ -315,7 +328,7 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
       const { session, groups, audience, next, required, nextRequired } = await groupsMeeting(ctx, args);
       const scopes = await scopesOf(ctx, meta), row = await shownRow(ctx, scopes, session);
       // A key that can't see the event isn't told who it was for, only what it asked for.
-      const hidden = !levelAllows(scopes.events, "read") && (await ctx.db.get(session.occurrenceId))?.source === "app";
+      const { hidden } = row;
       const before = meetingForWords(audience), after = hidden ? andList(groups) || forWords.everyone : meetingForWords(next);
       // A canceled meeting goes on to `run`, so it is refused with the app's own reason.
       if (session.state !== "cancelled" && currentGroups(session.subteams ?? []).join() === groups.join()) {
@@ -326,7 +339,7 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
         summary: `Can I change who ${quoted(row.title)} on ${meetingDay(row.scheduledStart)} was for${hidden ? "" : `, from ${before}`} to ${after}${changes ? `, and make it ${then}` : ""}?`,
         note: [
           groupsEffect(session, groups, hidden),
-          `${changes ? `It is ${now} now. ${requiredEffect(nextRequired, true)}` : `It stays ${now}.`} No clock-in or clock-out times change.`,
+          `${changes ? `It is ${now} now. ${requiredEffect(nextRequired, true)}${nextRequired ? shortNote([session]) : ""}` : `It stays ${now}.`} No clock-in or clock-out times change.`,
         ],
         lines: [`${quoted(row.title)} · ${meetingDay(row.scheduledStart)}${row.state === "open" ? ", in progress" : ""}: ${hidden ? "" : `${before} `}→ ${after}; ${changes ? `${now} → ${then}` : `stays ${now}`}`],
       };
@@ -349,14 +362,14 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
       }
       return {
         summary: requiredQuestion(changes, required),
-        note: [`${requiredEffect(required, changes.length === 1)}${required ? "" : oneWayNote(changes.filter(meeting => meeting.oneWay).length, changes.length)}`, "No clock-in or clock-out times change."],
+        note: [`${requiredEffect(required, changes.length === 1)}${required ? shortNote(changes) : oneWayNote(changes.filter(meeting => meeting.oneWay).length, changes.length)}`, "No clock-in or clock-out times change."],
         lines: meetings.map(meeting => `${quoted(meeting.title)} · ${meetingDay(meeting.scheduledStart)}${meeting.state === "open" ? ", in progress" : ""}: ${meeting.required === required ? `${requiredWords(required)}, stays the same` : `${requiredWords(meeting.required)} → ${requiredWords(required)}${!required && meeting.oneWay ? NOT_BACK : ""}`}`),
       };
     },
     fingerprint: async (ctx, args) => JSON.stringify([(await activeSeason(ctx))._id, (await chosenMeetings(ctx, args)).map(meeting => [meeting.sessionId, meeting.state, meeting.required, meeting.outreach, meeting.oneWay])]),
     run: async (ctx, actor, args, meta) => {
       const scopes = await scopesOf(ctx, meta);
-      return await setRequiredFor(ctx, actor, { sessionIds: args.sessionIds as Id<"timeclockSessions">[], required: args.required as boolean }, (title, sessionId) => shownTitle(ctx, scopes, title, sessionId));
+      return await setRequiredFor(ctx, actor, { sessionIds: args.sessionIds as Id<"timeclockSessions">[], required: args.required as boolean }, (title, sessionId) => shownAs(ctx, scopes, title, sessionId));
     },
   },
   "attendance.setRequiredChoice": {
@@ -367,7 +380,7 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
     },
     run: async (ctx, actor, args, meta) => {
       const { change, plan } = await choicePlan(ctx, actor, args, meta), scopes = await scopesOf(ctx, meta);
-      const { meetings, jobId } = await setRequiredChoiceFor(ctx, actor, change, plan, (title, sessionId) => shownTitle(ctx, scopes, title, sessionId));
+      const { meetings, jobId } = await setRequiredChoiceFor(ctx, actor, change, plan, (title, sessionId) => shownAs(ctx, scopes, title, sessionId));
       return { meetingsChanging: meetings, finished: jobId === null };
     },
   },

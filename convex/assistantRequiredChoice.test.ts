@@ -61,7 +61,7 @@ it("names every meeting that would change, changes nothing until it is approved,
   const before = await f.clock(), { token, keyId } = await f.newKey(FULL, "all"), args = { eventId: first._id, required: true, scope: "series" };
   const question = {
     preview: `Can I mark every meeting in the series of “${NAME}” on Tue, Nov 10, 2026 Required? 2 meetings will change.`,
-    previewNote: ["They will count toward required attendance for every student: attended for those who came, missed for those who didn't. Meetings added to the series later will be Required too.", "No clock times, signups or fees change, and nobody is notified."],
+    previewNote: ["They will count toward required attendance for every student: attended for those there at least 1 hour, missed for everyone else. Meetings added to the series later will be Required too.", "No clock times, signups or fees change, and nobody is notified."],
     previewLines: [`“${NAME}” · Tue, Nov 10, 2026, already held or in progress: Not required → Required`, `“${NAME}” · Tue, Nov 24, 2026: Not required → Required`],
   };
   expect((await f.run(token, SET, args, true)).body).toMatchObject({ status: "preview", ...question });
@@ -159,7 +159,7 @@ it("a key without Events isn't told about other meetings of the series, and a re
     void _id; void _creationTime; void rowId; void created;
     await ctx.db.insert("timeclockSessions", { ...session, occurrenceId: await ctx.db.insert("timeclockOccurrences", row), outreachOverride: true });
   });
-  await expect(f.t.run(async ctx => setRequiredChoiceFor(ctx, (await ctx.db.get(f.ids.user))!, { eventId: first._id, required: true, scope: "this" }, undefined, async () => "Team meeting"))).rejects.toThrow("“Team meeting” is an Outreach meeting");
+  await expect(f.t.run(async ctx => setRequiredChoiceFor(ctx, (await ctx.db.get(f.ids.user))!, { eventId: first._id, required: true, scope: "this" }, undefined, async () => ({ name: "Team meeting", hidden: true })))).rejects.toThrow("“Team meeting” is an Outreach meeting");
 });
 
 it("a change to a series costs five of the ten changes a key can make at once", async () => {
@@ -203,9 +203,67 @@ describe("adding meetings to a series marked Required", () => {
   });
 });
 
+const SHORT_ONE = "This meeting is planned for 1 hour or less. Students need 1 full hour in the planned time to get credit, so most will be marked down as missing it.";
+const SHORT_BOTH = "These meetings are planned for 1 hour or less. Students need 1 full hour in the planned time to get credit, so most will be marked down as missing them.";
+
+it("warns before a meeting planned for 1 hour or less becomes Required", async () => {
+  const f = await fixture(), [first, second] = await f.rows(), { token } = await f.newKey(FULL, "all");
+  const plan = (row: typeof first, minutes: number) => f.t.run(async ctx => {
+    await ctx.db.patch(row._id, { endsAt: row.startsAt + minutes * 60_000 });
+    for (const occurrence of await ctx.db.query("timeclockOccurrences").withIndex("by_eventId", q => q.eq("eventId", row._id)).take(5)) await ctx.db.patch(occurrence._id, { scheduledEnd: row.startsAt + minutes * 60_000 });
+  });
+  const note = async (operation: string, args: object) => (vi.setSystemTime(Date.now() + 60_000), await f.run(token, operation, { ...args }, true)).body.previewNote!.join(" ");
+  await plan(first, 61);
+  expect(await note(SET, { eventId: first._id, required: true, scope: "this" })).not.toContain("1 hour or less");
+  await plan(first, 60);
+  expect(await note(SET, { eventId: first._id, required: true, scope: "this" })).toContain(SHORT_ONE);
+  expect(await note(SET, { eventId: first._id, required: true, scope: "series" })).toContain(SHORT_ONE.replace("This meeting is", "1 of these meetings is"));
+  await plan(second, 30);
+  expect(await note(SET, { eventId: first._id, required: true, scope: "series" })).toContain(SHORT_BOTH.replace("These meetings are", "2 of these meetings are"));
+  const sessionId = await f.open(first._id);
+  expect(await note("attendance.setRequired", { sessionIds: [sessionId], required: true })).toContain(SHORT_ONE);
+  await f.t.run(async ctx => { const session = (await ctx.db.get(sessionId))!; await ctx.db.patch(sessionId, { scheduledEnd: session.scheduledStart + 61 * 60_000 }); });
+  expect(await note("attendance.setRequired", { sessionIds: [sessionId], required: true })).not.toContain("1 hour or less");
+});
+
+it("never warns about, or gets stuck on, a short meeting that was corrected to certain subteams", async () => {
+  const f = await fixture(), [first, second] = await f.rows(), { token } = await f.newKey(FULL, "all");
+  const held = await f.open(first._id), other = await f.open(second._id);
+  const correct = (sessionId: Id<"timeclockSessions">, subteams: string[]) => f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId, subteams });
+  await f.t.run(async ctx => { for (const id of [held, other]) { const session = (await ctx.db.get(id))!; await ctx.db.patch(id, { requiredOverride: false, scheduledEnd: session.scheduledStart + 50 * 60_000 }); } });
+  await correct(held, ["Build"]);
+  // One of the two short ones can still be Required, so the warning counts only that one.
+  expect((await f.coach.query(api.requiredMeetings.forEvent, { eventId: second._id }))!.series).toMatchObject({ toRequired: 2, toRequiredShort: 1, cannotBeRequired: 1 });
+  expect((await f.run(token, SET, { eventId: second._id, required: true, scope: "series" }, true)).body.previewNote!.join(" ")).toContain("1 of these meetings is planned for 1 hour or less.");
+  expect((await f.coach.query(api.attendanceOperations.sessions, { paginationOpts: { numItems: 5, cursor: null } })).page.map(row => [row.sessionId, row.neverRequired])).toEqual([[other, false], [held, true]]);
+  expect(JSON.stringify((await f.run(token, "timeclock.event", { sessionId: held })).body)).not.toContain("neverRequired");
+  // The second one is corrected too, after the change began and stopped with only these two left.
+  const { jobId } = await f.coach.mutation(api.requiredMeetings.setForEvent, { eventId: second._id, required: true, scope: "series" });
+  await correct(other, ["CAD"]);
+  await f.t.run(ctx => ctx.db.patch(jobId!, { state: "failed", pending: [first._id, second._id] }));
+  await f.coach.mutation(api.requiredMeetings.retry, { jobId: jobId! });
+  await f.drain();
+  expect(await f.coach.query(api.requiredMeetings.unfinishedChanges, {})).toEqual([]);
+  expect(await f.t.run(ctx => ctx.db.get(jobId!))).toMatchObject({ state: "complete", changed: 0, skipped: 2 });
+  expect((await f.clock()).sessions.map(session => session.subteams)).toEqual([["Build"], ["CAD"]]);
+});
+
+it.each<[string, object]>([["Mentors only", { audienceKind: "mentorsOnly" }], ["certain students", { audienceKind: "students" }], ["certain subteams", { audienceKind: "subteams", audienceSubteams: ["Build"] }]])("a key without Events isn't told that a hidden event is for %s when Required is refused", async (who, audience) => {
+  const f = await fixture(), [first] = await f.rows();
+  await f.t.run(ctx => ctx.db.patch(first._id, audience));
+  const sessionId = await f.open(first._id);
+  const refusals = async (scopes: Partial<AssistantScopes>) => {
+    const { token } = await f.newKey(scopes);
+    return [(await f.run(token, "attendance.setRequired", { sessionIds: [sessionId], required: true })).body.error!.message, (await f.run(token, SET, { eventId: first._id, required: true, scope: "this" })).body.error!.message];
+  };
+  const hidden = "“Team meeting” can't be Required. A Coach can see why in Venom Status. Nothing was changed.";
+  expect(await refusals({ attendance: "write" })).toEqual([`${hidden} Leave it out and try again.`, hidden]);
+  for (const message of await refusals(FULL)) expect(message).toContain(`is for ${who}.`);
+});
+
 describe("countsRequired on a new event or series", () => {
   const event = { permissionRequired: false, firstRequired: false, name: "Synthetic build", type: "Team", startsAt: NOW + 24 * HOUR_MS, endsAt: NOW + 26 * HOUR_MS, location: "onsite", feeCents: 0, allowWithdrawal: true, audience: "everyone", required: false, requestKey: "synthetic-request-1" };
-  const meetings = { name: "Synthetic build", weekdays: ["Monday"], startDate: "2026-11-16", startTime: "18:00", durationMinutes: 60, meetingCount: 2, location: "onsite", allowWithdrawal: true, audience: "everyone", required: false, requestKey: "synthetic-request-2" };
+  const meetings = { name: "Synthetic build", weekdays: ["Monday"], startDate: "2026-11-16", startTime: "18:00", durationMinutes: 61, meetingCount: 2, location: "onsite", allowWithdrawal: true, audience: "everyone", required: false, requestKey: "synthetic-request-2" };
   const made = (f: Fixture) => f.t.run(async ctx => (await ctx.db.query("events").take(50)).filter(row => row.name === "Synthetic build").map(row => row.countsRequired));
   it.each<[string, Record<string, unknown>, boolean[]]>([["events.create", event, [true]], ["events.createSeries", meetings, [true, true]]])("%s: states the choice, and is refused without See and change on Attendance", async (operation, args, saved) => {
     const f = await fixture();
@@ -222,6 +280,11 @@ describe("countsRequired on a new event or series", () => {
     expect(await note({ countsRequired: true })).toMatch(new RegExp(`^${these} count${s} toward required attendance and the 80% goal\\. Optional signup`));
     expect(await note({ countsRequired: false })).toMatch(new RegExp(`^${these} ${dont} count toward required attendance or the 80% goal\\. Optional signup`));
     expect(await note({})).toMatch(/^Optional signup/);
+    // 61 minutes says nothing about the length; 60 does, and only for Required.
+    const planned = (minutes: number) => operation === "events.create" ? { endsAt: event.startsAt + minutes * 60_000 } : { durationMinutes: minutes };
+    const short = operation === "events.create" ? SHORT_ONE : SHORT_BOTH;
+    expect(await note({ countsRequired: true, ...planned(60) })).toMatch(new RegExp(`80% goal\\. ${short} Optional signup`));
+    for (const extra of [{ countsRequired: true, ...planned(61) }, { countsRequired: false, ...planned(60) }]) expect(await note(extra)).not.toContain("1 hour or less");
     // Attendance access taken away before the Coach approves: nothing is created.
     const asked = (await f.run(token, operation, { ...args, countsRequired: true })).body;
     await f.coach.mutation(updateKey, { keyId, scopes: { ...emptyAssistantScopes(), events: "write" } });

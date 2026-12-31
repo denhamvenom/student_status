@@ -3,7 +3,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import { activeSeason, audit, requireRole, timeclockOperator, viewer, type AppUser } from "./lib/access";
-import { addDaysToDateKey, assertIdempotencyKey, assertNoOverlap, assertProfileId, chicagoDateKey, chicagoDayBounds, chicagoMonthBoundsAt, classifiedTime, HALF_HOUR_MS, HOUR_MS, MAX_ALL_DAY_SPAN_DAYS, MAX_CARRY_IN_MS, MAX_CLOCK_INS_PER_STUDENT, MAX_CORRECTIONS_PER_STUDENT, MAX_EVENT_MS, MAX_EXTENSION_MS, MAX_GROUP_SIZE, MAX_SESSIONS_FOR_UNSCHEDULED, MAX_SESSIONS_PER_MONTH, MAX_UNSCHEDULED_PER_DAY } from "./lib/timeclock";
+import { addDaysToDateKey, assertIdempotencyKey, assertNoOverlap, assertProfileId, chicagoDateKey, chicagoDayBounds, chicagoMonthBoundsAt, classifiedTime, HALF_HOUR_MS, HOUR_MS, MAX_ALL_DAY_SPAN_DAYS, MAX_CARRY_IN_MS, MAX_CLOCK_INS_PER_STUDENT, MAX_CORRECTIONS_PER_STUDENT, MAX_EVENT_MS, MAX_EXTENSION_MS, MAX_GROUP_SIZE, MAX_SESSIONS_FOR_UNSCHEDULED, MAX_SESSIONS_PER_MONTH, MAX_UNSCHEDULED_PER_DAY, tooShortForSubteams, wasAtSubteamMeeting } from "./lib/timeclock";
 import { verifyTimeclockPin } from "./lib/timeclockPin";
 import { requireTimeclockSeasonWritable, timeclockTransitionLocked } from "./lib/timeclockTransition";
 import { invalidateAttendanceSession, invalidateAttendanceSessionAfterTap, outreachFromTitle } from "./lib/attendanceReports";
@@ -833,15 +833,16 @@ export const endEvent = mutation({
   },
 });
 
+/** One student's time at one meeting. `subteamRule` is present only for a meeting for certain subteams, where `qualifies` (the whole team's rule) doesn't decide. */
 export const summary = query({
-  args: { sessionId, studentId, asOf: v.number() }, returns: v.union(v.null(), v.object({ sessionId, studentId, state: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled")), totalMs: v.number(), earlyMs: v.number(), scheduledMs: v.number(), extendedMs: v.number(), longestScheduledMs: v.number(), qualifies: v.boolean(), intervalCount: v.number(), needsReview: v.boolean() })),
+  args: { sessionId, studentId, asOf: v.number() }, returns: v.union(v.null(), v.object({ sessionId, studentId, state: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled")), totalMs: v.number(), earlyMs: v.number(), scheduledMs: v.number(), extendedMs: v.number(), longestScheduledMs: v.number(), qualifies: v.boolean(), intervalCount: v.number(), needsReview: v.boolean(), subteamRule: v.optional(v.object({ there: v.boolean(), short: v.boolean() })) })),
   handler: async (ctx, args) => {
     const actor = await viewer(ctx); requireRole(actor, "coach");
     const session = await ctx.db.get(args.sessionId);
     if (!session) return null;
     const intervals = await effectiveIntervals(ctx, session, args.studentId, args.asOf);
     const capped = intervals.map(x => ({ inAt: x.inAt, outAt: Math.min(x.outAt, args.asOf) })).filter(x => x.outAt > x.inAt);
-    return { sessionId: session._id, studentId: args.studentId, state: session.state, ...classifiedTime(capped, session.scheduledStart, session.scheduledEnd, session.effectiveEnd), intervalCount: capped.length, needsReview: session.needsReview };
+    return { sessionId: session._id, studentId: args.studentId, state: session.state, ...classifiedTime(capped, session.scheduledStart, session.scheduledEnd, session.effectiveEnd), intervalCount: capped.length, needsReview: session.needsReview, ...(isSubteamMeeting(session) ? { subteamRule: { there: wasAtSubteamMeeting(capped, session), short: tooShortForSubteams(session) } } : {}) };
   },
 });
 
