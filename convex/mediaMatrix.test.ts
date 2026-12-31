@@ -113,7 +113,7 @@ const MATRIX: Record<string, Entry> = {
   "media/graphicTemplates:archive": { min: "reviewer", args: ids => ({ templateId: ids.graphic, expectedRevision: 1 }) },
   "media/graphicTemplates:restore": { min: "reviewer", args: ids => ({ templateId: ids.archivedGraphic, expectedRevision: 2 }) },
   // Meta accounts (M8). Meta is not set up in this file, so neither calls out; the rest is in convex/media/metaAccounts.test.ts.
-  "media/metaAccounts:status": { min: "reviewer", args: () => ({}) },
+  "media/metaAccounts:status": { min: "editor", args: () => ({}) },
   "media/metaAccounts:recheck": { min: "admin", args: () => ({}) },
 };
 

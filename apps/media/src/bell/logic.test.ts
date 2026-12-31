@@ -16,7 +16,7 @@ describe("a notice’s words", () => {
     expect(words("published", null)).toBe("“Meet the drive team” was published");
     expect(words("partial", null)).toBe("“Meet the drive team” was only partly published");
     expect(words("failed", null)).toBe("“Meet the drive team” didn’t publish");
-    expect(noticeWords({ kind: "account", title: "Instagram", actorName: null })).toBe("The team’s Instagram account needs attention");
+    expect(noticeWords({ kind: "account", title: "Instagram", actorName: null })).toBe("The team’s Instagram account stopped working");
   });
 
   it("has words for every kind the server can send, with or without a name", () => {

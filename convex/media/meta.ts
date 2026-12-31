@@ -26,15 +26,22 @@ export class MetaFailure extends Error {
 }
 
 // Source: Meta for Developers, "Graph API: Handling Errors" (general codes), "Rate Limits" (4, 17, 32, 613, 800xx) and "Instagram Platform: Error
-// Codes" (publishing subcodes). Written from those documents as known on 2026-12-31, not checked against a live answer: a code that is not listed
-// with certainty is "unknown", which changes no account's status. `processing_timeout` has no Meta code; M9 sets it when its own waiting runs out.
+// Codes" (publishing subcodes). Checked on 2026-12-31 against the Handling Errors and Instagram Error Codes pages: 341 and subcodes 2207001,
+// 2207003, 2207050, 2207051 and 2207057. The other entries were written from those documents as known on that day. No entry has been checked
+// against a live answer. A code that is not listed with certainty is "unknown", which changes no account's status. `processing_timeout` has no Meta code; M9 sets it when its own waiting runs out.
 const BY_SUBCODE: ReadonlyMap<number, MetaCode> = new Map([
   [2207004, "media_spec"], // Instagram: picture too large
   [2207005, "media_spec"], // Instagram: picture format not supported
   [2207009, "media_spec"], // Instagram: aspect ratio not supported
   [2207010, "media_spec"], // Instagram: caption too long
   [2207026, "media_spec"], // Instagram: video format not supported
-  [2207042, "rate_limited"], // Instagram: the daily publishing limit is used up
+  // Instagram: the daily publishing limit is used up. It lasts until the next day, so M9 must not use its short retries for this one.
+  [2207042, "rate_limited"],
+  [2207001, "server"], // Instagram: server error
+  [2207003, "server"], // Instagram: took too long to download the media
+  [2207050, "permission"], // Instagram: the account is restricted
+  [2207051, "permission"], // Instagram: the action is blocked
+  [2207057, "media_spec"], // Instagram: the video's cover frame time is out of range
 ]);
 const BY_CODE: ReadonlyMap<number, MetaCode> = new Map([
   [1, "server"], // unknown error, described as possibly temporary
@@ -46,6 +53,7 @@ const BY_CODE: ReadonlyMap<number, MetaCode> = new Map([
   [32, "rate_limited"], // Page call limit
   [102, "auth"], // session is no longer valid
   [190, "auth"], // token expired, revoked or malformed
+  [341, "rate_limited"], // application limit reached
   [613, "rate_limited"], // custom call limit
   [80001, "rate_limited"], // Pages business use case limit
   [80002, "rate_limited"], // Instagram business use case limit

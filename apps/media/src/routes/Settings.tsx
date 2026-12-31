@@ -8,8 +8,8 @@ import { NotificationChoices } from "./NotificationChoices";
 import { PictureLimits } from "./PictureLimits";
 
 /**
- * Who is signed in, the Sign out button the phone layout has no other place for, and help to install the app. A Reviewer or Admin also sees the
- * team's accounts, and an Admin sets picture limits here.
+ * Who is signed in, the Sign out button the phone layout has no other place for, whether the team's accounts are connected, and help to install
+ * the app. An Admin also sets picture limits here.
  */
 export function Component() {
   const member = useOutletContext<Member>();
@@ -24,7 +24,7 @@ export function Component() {
         </dl>
         <button type="button" className="btn" onClick={signOut}>{settings.signOut}</button>
       </section>
-      {member.role === "editor" ? null : <Accounts />}
+      <Accounts />
       <NotificationChoices role={member.role} />
       {member.role === "admin" ? <PictureLimits /> : null}
       <InstallHelp />

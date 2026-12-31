@@ -1,9 +1,13 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { inspect } from "node:util";
 import { internal } from "../_generated/api";
+import { DEVELOPER_SIGN_IN_CLOUD_URL } from "../lib/developerSignIn";
+import { TEAM_ACCOUNT_HASHES } from "../lib/metaConfig";
+import { sha256Hex } from "../lib/r2";
 import { mediaFixture, refusalOf, type MediaFixture, type Who } from "../../testMediaFixture";
 import { platformMayPublish } from "./metaAccounts";
-import { withPageToken } from "./meta";
+import { MetaFailure, metaRead, withPageToken, type MetaFetch } from "./meta";
 
 // The health of the Meta accounts, what Settings and the bell get, and that nothing secret gets out (IMPLEMENTATION.md 5.2). Meta is a stub and
 // every value is made up. The clock is fixed: Friday, January 1, 2027, noon Central.
@@ -11,9 +15,10 @@ const modules = import.meta.glob("/convex/**/*.ts");
 const NOW = Date.parse("2027-01-01T18:00:00Z");
 const PAGE = "111111111111111";
 const IG = "22222222222222222";
-const TOKEN = "FAKE-token-not-a-real-meta-token";
-const PAGE_TOKEN = "FAKE-page-token-not-a-real-one";
-const SECRET = "fake-app-secret-0000000000";
+// Short enough to read as an Instagram username, so that a secret sent back as a name gets as far as the check for it.
+const TOKEN = "fake.token_0000000000";
+const PAGE_TOKEN = "fake.page_00000000000";
+const SECRET = "fake.secret_0000";
 const HERE = "https://made-up-deployment.convex.cloud";
 const SECRETS = [TOKEN, PAGE_TOKEN, SECRET, "graph.facebook.com", "appsecret_proof"];
 
@@ -21,6 +26,8 @@ type Platform = "facebook" | "instagram";
 /** How the stub answers for one platform. */
 type Mood = "ok" | "auth" | "permission" | "network" | "server";
 let mood: Record<Platform, Mood>;
+/** How the publishing limit read answers, when it differs from Instagram's other read. */
+let limitMood: Mood | null;
 let calls: string[];
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -33,10 +40,11 @@ async function stub(address: string): Promise<Response> {
   calls.push(address);
   const url = new URL(address);
   const platform: Platform = url.pathname.includes(PAGE) ? "facebook" : "instagram";
-  const now = mood[platform];
+  const limit = url.pathname.endsWith("/content_publishing_limit");
+  const now = (limit ? limitMood : null) ?? mood[platform];
   if (now === "network") throw new TypeError("fetch failed");
   if (now !== "ok") return ERRORS[now]();
-  if (url.pathname.endsWith("/content_publishing_limit")) return answer({ data: [{ quota_usage: 0 }] });
+  if (limit) return answer({ data: [{ quota_usage: 0 }] });
   return platform === "facebook" ? answer({ id: PAGE, name: "Made-up Page" }) : answer({ id: IG, username: "made.up_team" });
 }
 
@@ -44,6 +52,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
   mood = { facebook: "ok", instagram: "ok" };
+  limitMood = null;
   calls = [];
   vi.stubGlobal("fetch", stub);
   for (const [name, value] of Object.entries({ MEDIA_FB_PAGE_ID: PAGE, MEDIA_IG_USER_ID: IG, META_SYSTEM_USER_TOKEN: TOKEN, META_APP_SECRET: SECRET, CONVEX_CLOUD_URL: HERE, MEDIA_PUBLISH_CLOUD_URL: HERE })) vi.stubEnv(name, value);
@@ -153,6 +162,87 @@ describe("the health check", () => {
     await check(f);
     expect(await states(f)).toEqual(["check_failed", "check_failed"]);
     expect((await f.rows("socialAccounts")).map(row => row.status)).toEqual(["unconfigured", "unconfigured"]);
+    expect(await mayPublish(f, "facebook")).toBe(false);
+  });
+
+  it("may not publish before a first check has passed", async () => {
+    const f = await mediaFixture(modules);
+    for (const platform of ["facebook", "instagram"] as const) expect(await mayPublish(f, platform)).toBe(false);
+    await check(f);
+    for (const platform of ["facebook", "instagram"] as const) expect(await mayPublish(f, platform)).toBe(true);
+  });
+
+  it.each([["no subcode", undefined], ["subcode 33", 33]])("calls an account refused with code 100 and %s invalid, and tells each Admin once", async (_what, subcode) => {
+    const f = await mediaFixture(modules);
+    await check(f);
+    vi.stubGlobal("fetch", async () => answer({ error: { code: 100, error_subcode: subcode } }, 400));
+    await check(f);
+    await check(f);
+    expect((await status(f)).accounts.map(account => [account.state, account.reason])).toEqual([["attention", "permission"], ["attention", "permission"]]);
+    expect((await notices(f)).map(row => `${row.userId} ${row.platform}`).sort()).toEqual([f.ids.admin, f.ids.coach].flatMap(id => [`${id} facebook`, `${id} instagram`]).sort());
+    for (const platform of ["facebook", "instagram"] as const) expect(await mayPublish(f, platform)).toBe(false);
+  });
+
+  it("counts code 100 on the publishing limit alone as refused too", async () => {
+    const f = await mediaFixture(modules);
+    await check(f);
+    vi.stubGlobal("fetch", async (address: string) => (address.includes("content_publishing_limit") ? answer({ error: { code: 100 } }, 400) : stub(address)));
+    await check(f);
+    expect(await states(f)).toEqual(["working", "attention"]);
+  });
+
+  it("calls Instagram invalid when only its publishing limit is refused", async () => {
+    const f = await mediaFixture(modules);
+    await check(f);
+    limitMood = "permission";
+    await check(f);
+    expect(await states(f)).toEqual(["working", "attention"]);
+    expect(await mayPublish(f, "instagram")).toBe(false);
+  });
+
+  it("keeps Instagram’s status when only its publishing limit can’t be reached", async () => {
+    const f = await mediaFixture(modules);
+    await check(f);
+    limitMood = "network";
+    await check(f);
+    expect((await status(f)).accounts[1]).toMatchObject({ state: "check_failed", reason: "network", name: "made.up_team" });
+    expect(await mayPublish(f, "instagram")).toBe(true);
+  });
+
+  it("keeps why an account was refused through a later outage, and clears it when it works again", async () => {
+    const f = await mediaFixture(modules);
+    const facebook = async () => (await f.rows("socialAccounts")).find(row => row.platform === "facebook")!;
+    mood.facebook = "auth";
+    await check(f);
+    for (const passing of ["network", "server"] as const) {
+      mood.facebook = passing;
+      await check(f);
+      expect(await facebook()).toMatchObject({ status: "invalid", lastErrorCode: "auth", lastCheckedAt: Date.now() });
+    }
+    mood.facebook = "ok";
+    await check(f);
+    expect((await facebook()).lastErrorCode).toBeUndefined();
+    mood.facebook = "auth";
+    await check(f);
+    expect((await notices(f)).filter(row => row.userId === f.ids.admin)).toHaveLength(2);
+    expect(await notices(f)).toHaveLength(4);
+  });
+
+  it.each([
+    ["hidden characters and doubled spaces", "  Made\u200b-up \u202e Page\ud800 ", "Made-up Page"],
+    ["a line break", "Made-up\nPage", "Made-upPage"],
+  ])("cleans a Page name with %s", async (_what, given, shown) => {
+    const f = await mediaFixture(modules);
+    vi.stubGlobal("fetch", async (address: string) => (address.includes(PAGE) ? answer({ id: PAGE, name: given }) : stub(address)));
+    await check(f);
+    expect((await status(f)).accounts[0]).toMatchObject({ state: "working", name: shown });
+  });
+
+  it.each([["only hidden characters", "\u200b\u200b "], ["nothing", ""], ["far too much", "x".repeat(201)]])("calls a Page name of %s a failed check", async (_what, given) => {
+    const f = await mediaFixture(modules);
+    vi.stubGlobal("fetch", async (address: string) => (address.includes(PAGE) ? answer({ id: PAGE, name: given }) : stub(address)));
+    await check(f);
+    expect((await status(f)).accounts[0]).toMatchObject({ state: "check_failed", name: null, reason: "unknown" });
   });
 
   it("checks each platform on its own, and pauses only the refused one", async () => {
@@ -186,21 +276,34 @@ describe("the health check", () => {
     await check(f);
     vi.stubEnv("MEDIA_FB_PAGE_ID", "333333333333333");
     expect((await status(f)).accounts[0]).toEqual({ platform: "facebook", state: "not_checked", name: null, handle: null, checkedAt: null, reason: null });
-    expect(await mayPublish(f, "facebook")).toBe(true);
+    expect(await mayPublish(f, "facebook")).toBe(false);
   });
 
-  it("makes no call while Meta is not set up, and Check now forgets the old results", async () => {
+  it("takes down what was stored while Meta is not set up, without a call, and writes only once", async () => {
     const f = await mediaFixture(modules);
+    mood.facebook = "network";
     await check(f);
     vi.stubEnv("META_APP_SECRET", "");
     calls = [];
     await check(f);
     expect(await states(f)).toEqual(["not_set_up", "not_set_up"]);
-    expect((await f.rows("socialAccounts")).map(row => row.status)).toEqual(["ok", "ok"]);
+    const taken = await f.rows("socialAccounts");
+    expect(taken.map(row => [row.status, row.lastErrorCode])).toEqual([["unconfigured", undefined], ["unconfigured", undefined]]);
+    await check(f);
     await f.action("admin", "media/metaAccounts:recheck");
-    expect((await f.rows("socialAccounts")).map(row => row.status)).toEqual(["unconfigured", "unconfigured"]);
+    expect(await f.rows("socialAccounts")).toEqual(taken);
     expect(calls).toEqual([]);
     expect((await status(f)).publishingOn).toBe(false);
+    expect(await mayPublish(f, "instagram")).toBe(false);
+  });
+
+  it("says not checked yet when the same accounts are set again, not the old result", async () => {
+    const f = await mediaFixture(modules);
+    await check(f);
+    vi.stubEnv("META_APP_SECRET", "");
+    await check(f);
+    vi.stubEnv("META_APP_SECRET", SECRET);
+    expect(await states(f)).toEqual(["not_checked", "not_checked"]);
     expect(await mayPublish(f, "facebook")).toBe(false);
   });
 
@@ -214,7 +317,56 @@ describe("the health check", () => {
   });
 });
 
+describe("the team’s accounts on the development deployment", () => {
+  /** Stands in for the team's hashes, so that no real ID is written here. */
+  async function teamPage() {
+    const hash = await sha256Hex(PAGE);
+    vi.spyOn(TEAM_ACCOUNT_HASHES, "has").mockImplementation(value => value === hash);
+  }
+  const at = (address: string) => { for (const name of ["CONVEX_CLOUD_URL", "MEDIA_PUBLISH_CLOUD_URL"]) vi.stubEnv(name, address); };
+
+  it.each([
+    ["developer sign-in off", {}],
+    ["all three developer sign-in settings on", { DEVELOPER_SIGN_IN_ENABLED: "true", DEVELOPER_SIGN_IN_KEY: "made-up-developer-key-0000000000000000" }],
+  ] as const)("are refused by its address, with %s", async (_what, settings) => {
+    await teamPage();
+    const f = await mediaFixture(modules);
+    at(DEVELOPER_SIGN_IN_CLOUD_URL);
+    for (const [name, value] of Object.entries(settings)) vi.stubEnv(name, value);
+    await check(f);
+    await f.action("admin", "media/metaAccounts:recheck");
+    expect(await states(f)).toEqual(["not_set_up", "not_set_up"]);
+    expect(calls).toEqual([]);
+    for (const platform of ["facebook", "instagram"] as const) expect(await mayPublish(f, platform)).toBe(false);
+  });
+
+  it("are accepted at another address with developer sign-in off", async () => {
+    await teamPage();
+    const f = await mediaFixture(modules);
+    await check(f);
+    expect(await states(f)).toEqual(["working", "working"]);
+    expect(await mayPublish(f, "facebook")).toBe(true);
+  });
+});
+
 describe("who gets what", () => {
+  it("gives an Editor the state only, a Reviewer the name and time, an Admin the reason and publishing too", async () => {
+    const f = await mediaFixture(modules);
+    mood.facebook = "network";
+    await check(f);
+    const at = Date.now();
+    expect(await status(f, "editor")).toEqual({ publishingOn: null, accounts: [
+      { platform: "facebook", state: "check_failed", name: null, handle: null, checkedAt: null, reason: null },
+      { platform: "instagram", state: "working", name: null, handle: null, checkedAt: null, reason: null },
+    ] });
+    const reviewed = [
+      { platform: "facebook", state: "check_failed", name: null, handle: null, checkedAt: at, reason: null },
+      { platform: "instagram", state: "working", name: "made.up_team", handle: "made.up_team", checkedAt: at, reason: null },
+    ];
+    expect(await status(f, "reviewer")).toEqual({ publishingOn: null, accounts: reviewed });
+    expect(await status(f, "admin")).toEqual({ publishingOn: true, accounts: [{ ...reviewed[0], reason: "network" }, reviewed[1]] });
+  });
+
   it("gives a Reviewer the status without the reason or the publishing line, and nothing with an ID", async () => {
     const f = await mediaFixture(modules);
     mood.facebook = "auth";
@@ -232,7 +384,7 @@ describe("who gets what", () => {
     expect(calls).toEqual([]);
     for (let turn = 0; turn < 10; turn += 1) await expect(f.action("admin", "media/metaAccounts:recheck")).resolves.toBeNull();
     const made = calls.length;
-    expect(await refusalOf(f.action("admin", "media/metaAccounts:recheck"))).toBe("You’ve checked 10 times in the last hour. Try again later.");
+    expect(await refusalOf(f.action("admin", "media/metaAccounts:recheck"))).toBe("You’ve used all 10 checks for now. Try again in an hour.");
     expect(calls).toHaveLength(made);
     await expect(f.action("coach", "media/metaAccounts:recheck")).resolves.toBeNull();
   });
@@ -240,22 +392,38 @@ describe("who gets what", () => {
 
 describe("nothing secret gets out", () => {
   const loud = (address: string) => `request to ${address} with ${TOKEN} ${PAGE_TOKEN} ${SECRET} failed`;
+  const names = (value: string) => async (address: string) => answer({ id: address.includes(PAGE) ? PAGE : IG, name: value, username: value, data: [] });
+  const config = { pageId: PAGE, igUserId: IG, token: TOKEN, appSecret: SECRET };
+  const thrown = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error as Error & { data?: unknown });
   it.each([
     ["fetch throws an error holding them", async (address: string): Promise<Response> => { throw new Error(loud(address), { cause: new Error(loud(address)) }); }],
     ["Meta answers with them in an error", async (address: string) => answer({ error: { code: 190, message: loud(address), error_user_msg: loud(address), fbtrace_id: TOKEN } }, 400)],
-    ["Meta answers with them as names", async (address: string) => answer({ id: address.includes(PAGE) ? PAGE : IG, name: loud(address), username: TOKEN, data: [] })],
+    ["Meta answers with the token as a name", names(TOKEN)],
+    ["Meta answers with the secret as a name", names(SECRET)],
   ])("when %s", async (_what, hostile) => {
-    const written: unknown[] = [];
-    for (const method of ["log", "info", "warn", "error", "debug", "trace"] as const) vi.spyOn(console, method).mockImplementation((...args: unknown[]) => { written.push(args.map(String)); });
+    const written: string[] = [];
+    for (const method of ["log", "info", "warn", "error", "debug", "trace"] as const) vi.spyOn(console, method).mockImplementation((...args: unknown[]) => { written.push(...args.map(arg => inspect(arg, { depth: null, showHidden: true }))); });
     const f = await mediaFixture(modules);
     const requested: string[] = [];
     vi.stubGlobal("fetch", (address: string) => { requested.push(address); return hostile(address); });
     const returned = [await f.action("admin", "media/metaAccounts:recheck"), await f.t.action(internal.media.metaAccounts.dailyCheck, {})];
     for (let turn = 0; turn < 9; turn += 1) await f.action("admin", "media/metaAccounts:recheck");
-    const refusal = await f.action("admin", "media/metaAccounts:recheck").then(() => null, (error: unknown) => error as Error & { data?: unknown });
-    const pageFailure = await withPageToken({ pageId: PAGE, igUserId: IG, token: TOKEN, appSecret: SECRET }, async () => null).then(() => null, (error: unknown) => error as Error);
+    const refusal = await thrown(f.action("admin", "media/metaAccounts:recheck"));
+    // A Page token that was really fetched, then used for a call that fails and held in an error of the caller's own.
+    const fetchFn: MetaFetch = async address => (address.includes("access_token") ? answer({ id: PAGE, access_token: PAGE_TOKEN }) : hostile(address));
+    const handed: string[] = [];
+    const pageFailures = [
+      await thrown(withPageToken(config, async token => { handed.push(token); return metaRead(config, token, { kind: "page", id: PAGE }, { fetchFn: async address => { requested.push(address); throw new Error(loud(address)); } }); }, { fetchFn })),
+      await thrown(withPageToken(config, async token => { throw new Error(loud(token)); }, { fetchFn })),
+      await thrown(metaRead(config, TOKEN, { kind: "page", id: PAGE }, { fetchFn: async address => { throw new Error(loud(address), { cause: new Error(TOKEN) }); } })),
+    ];
+    expect(handed).toEqual([PAGE_TOKEN]);
+    for (const failure of pageFailures) {
+      expect(failure).toBeInstanceOf(MetaFailure);
+      expect(failure?.cause).toBeUndefined();
+    }
     const seen = JSON.stringify([
-      returned, await status(f), refusal?.message, refusal?.data, pageFailure?.message, pageFailure?.stack, pageFailure?.cause, pageFailure,
+      returned, await status(f), refusal?.message, refusal?.data, pageFailures.map(failure => [failure?.message, failure?.stack, inspect(failure, { depth: null, showHidden: true })]),
       await f.rows("socialAccounts"), await f.rows("mediaNotifications"), await f.rows("audit"), written,
     ]);
     for (const secret of SECRETS) expect(seen).not.toContain(secret);

@@ -21,14 +21,15 @@ function CheckNow() {
   const start = () => {
     if (busy || offline) return;
     setCheck({ status: "checking" });
-    recheck({}).then(() => setCheck({ status: "finished" }), (error: unknown) => setCheck({ status: "failed", message: messageFor(error, copy.failed) }));
+    recheck({}).then(() => setCheck({ status: "finished" }), (error: unknown) => setCheck({ status: "failed", message: messageFor(error, copy.unconfirmed) }));
   };
   return (
     <div className="accounts-check">
       {offline ? <p className="muted accounts-note" role="status">{copy.offline}</p> : null}
       {check.status === "failed" ? <p className="form-error" role="alert">{check.message}</p> : null}
       <button type="button" className="btn" aria-disabled={busy || offline} onClick={start}>{busy ? copy.checking : copy.check}</button>
-      <p className="muted accounts-note" role="status">{check.status === "finished" ? copy.done : ""}</p>
+      {/* One line that is always there, so that both are announced. While checking, the button already shows it. */}
+      <p className={busy ? "sr" : "muted accounts-note"} role="status">{busy ? copy.checking : check.status === "finished" ? copy.done : ""}</p>
     </div>
   );
 }
@@ -43,7 +44,9 @@ function AccountList() {
     <>
       <ul className="accounts-list">
         {answer.accounts.map(account => {
-          const help = admin ? helpFor(account) : null;
+          const help = admin ? helpFor(account) : account.state === "attention" ? copy.tellCoach : null;
+          // A check that did not go through only tried.
+          const when = account.state === "check_failed" ? copy.lastTried : copy.checked;
           const name = account.handle ? `@${account.handle}` : account.name;
           return (
             <li key={account.platform}>
@@ -52,7 +55,7 @@ function AccountList() {
                 <span className={`conn ${dotOf(account.state)}`}>{copy.states[account.state]}</span>
               </span>
               {name ? <span>{name}</span> : null}
-              {account.checkedAt === null ? null : <span className="muted accounts-note">{copy.checked(agoInWords(account.checkedAt, now))}</span>}
+              {account.checkedAt === null ? null : <span className="muted accounts-note">{when(agoInWords(account.checkedAt, now))}</span>}
               {help ? <span className="accounts-note">{help}</span> : null}
             </li>
           );
@@ -65,7 +68,7 @@ function AccountList() {
   );
 }
 
-/** The team's Facebook Page and Instagram account. Settings mounts this for Reviewers and Admins: the query behind it refuses an Editor. */
+/** The team's Facebook Page and Instagram account. How much of it a person sees is the server's choice: an Editor gets the state only. */
 export function Accounts() {
   return (
     <section className="accounts" aria-labelledby="accounts-heading">

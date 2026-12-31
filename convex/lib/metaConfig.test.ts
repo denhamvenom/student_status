@@ -6,7 +6,7 @@ import { isAnyTeamAccount, loadMetaConfig, publishingAllowed, TEAM_ACCOUNT_HASHE
 const PAGE = "111111111111111";
 const IG = "22222222222222222";
 const SET: MetaEnvSource = { MEDIA_FB_PAGE_ID: PAGE, MEDIA_IG_USER_ID: IG, META_SYSTEM_USER_TOKEN: "FAKE-token-not-a-real-meta-token", META_APP_SECRET: "fake-app-secret-0000000000" };
-const off = { developerSignIn: false };
+const off = { refuseTeamAccounts: false };
 
 describe("Meta settings", () => {
   it("is set up with all four values", async () => {
@@ -19,6 +19,8 @@ describe("Meta settings", () => {
     ["no token", { META_SYSTEM_USER_TOKEN: undefined }],
     ["no app secret", { META_APP_SECRET: undefined }],
     ["an ID that is not only digits", { MEDIA_FB_PAGE_ID: "12a45" }],
+    ["an ID that starts with 0", { MEDIA_FB_PAGE_ID: "011111111111111" }],
+    ["an ID that is only 0", { MEDIA_IG_USER_ID: "0" }],
     ["an ID with a space around it", { MEDIA_IG_USER_ID: ` ${IG}` }],
     ["a token with a line break", { META_SYSTEM_USER_TOKEN: "FAKE-token-not-a-real-meta-token\n" }],
     ["a token that is far too short", { META_SYSTEM_USER_TOKEN: "short" }],
@@ -27,14 +29,14 @@ describe("Meta settings", () => {
     await expect(loadMetaConfig({ ...SET, ...change }, off)).resolves.toBeNull();
   });
 
-  it.each([["the Page", PAGE], ["Instagram", IG]])("refuses the team’s %s account where developer sign-in is on, and only there", async (_what, teamId) => {
+  it.each([["the Page", PAGE], ["Instagram", IG]])("refuses the team’s %s account where team accounts are refused, and only there", async (_what, teamId) => {
     const teamHashes = new Set([await sha256Hex(teamId)]);
-    await expect(loadMetaConfig(SET, { developerSignIn: true, teamHashes })).resolves.toBeNull();
-    await expect(loadMetaConfig(SET, { developerSignIn: false, teamHashes })).resolves.not.toBeNull();
+    await expect(loadMetaConfig(SET, { refuseTeamAccounts: true, teamHashes })).resolves.toBeNull();
+    await expect(loadMetaConfig(SET, { refuseTeamAccounts: false, teamHashes })).resolves.not.toBeNull();
   });
 
-  it("lets other accounts through where developer sign-in is on", async () => {
-    await expect(loadMetaConfig(SET, { developerSignIn: true })).resolves.not.toBeNull();
+  it("lets other accounts through where team accounts are refused", async () => {
+    await expect(loadMetaConfig(SET, { refuseTeamAccounts: true })).resolves.not.toBeNull();
     await expect(isAnyTeamAccount([PAGE, IG], TEAM_ACCOUNT_HASHES)).resolves.toBe(false);
     expect([...TEAM_ACCOUNT_HASHES]).toHaveLength(2);
     for (const hash of TEAM_ACCOUNT_HASHES) expect(hash).toMatch(/^[0-9a-f]{64}$/);

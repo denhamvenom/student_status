@@ -208,7 +208,7 @@ export const bell = {
   partial: (title: string) => `“${title}” was only partly published`,
   failed: (title: string) => `“${title}” didn’t publish`,
   /** About no post: `platform` is "Facebook" or "Instagram". */
-  account: (platform: string) => `The team’s ${platform} account needs attention`,
+  account: (platform: string) => `The team’s ${platform} account stopped working`,
 } as const;
 
 export const notificationChoices = {
@@ -240,30 +240,34 @@ export const settings = {
 const figure = (value: number) => value.toLocaleString("en-US");
 
 /**
- * Settings, Reviewers and Admins: the team's Facebook Page and Instagram account (convex/media/metaAccounts.ts). What to do about a problem is for
- * Admins; `help` is keyed by the server's reason, or by the state where there is none.
+ * Settings, everyone: the team's Facebook Page and Instagram account (convex/media/metaAccounts.ts). The server gives an Editor the state only. What
+ * to do about a problem is for Admins; `help` is keyed by the server's reason, or by the state where there is none.
  */
 export const accounts = {
-  heading: "Accounts",
-  loadFailed: "Accounts could not load. Try again. If it keeps happening, contact a Coach.",
+  heading: "Team accounts",
+  loadFailed: "Team accounts could not load. Try again. If it keeps happening, contact a Coach.",
   platforms: { facebook: "Facebook", instagram: "Instagram" },
-  states: { working: "Working", attention: "Needs attention", not_set_up: "Not set up", not_checked: "Not checked yet", check_failed: "Last check didn’t go through" },
+  states: { working: "Connected", attention: "Needs attention", not_set_up: "Not set up", not_checked: "Not checked yet", check_failed: "Last check didn’t go through" },
   checked: (ago: string) => `Checked ${ago}`,
+  lastTried: (ago: string) => `Last tried ${ago}`,
+  /** For everyone but an Admin, when an account needs attention. */
+  tellCoach: "Tell a Coach.",
   help: {
-    auth: "The key that connects this account stopped working. A Coach replaces it outside the app. Then press Check now.",
-    permission: "This account isn’t letting the app post. A Coach fixes that outside the app. Then press Check now.",
+    auth: "The key that connects this account stopped working. A Coach needs to replace it outside the app, then press Check now.",
+    permission: "This account isn’t letting the app in. A Coach needs to fix that outside the app, then press Check now.",
     rate_limited: "Meta is busy with the team’s account. Press Check now in an hour.",
-    noAnswer: "Meta didn’t answer. Press Check now in a few minutes.",
+    noAnswer: "Meta couldn’t be reached or had a problem. Press Check now in a few minutes.",
     other: "Press Check now in a few minutes. If it keeps happening, contact a Coach.",
-    not_set_up: "A Coach sets this up outside the app.",
-    not_checked: "Press Check now to check it.",
+    not_set_up: "A Coach needs to set this up outside the app.",
+    not_checked: "Press Check now.",
   },
   publishingOff: "Publishing is turned off here.",
   check: "Check now",
   checking: "Checking…",
   offline: "You’re offline. Reconnect to check the accounts.",
-  done: "Check finished.",
-  failed: "The check didn’t go through. Try again. If it keeps happening, contact a Coach.",
+  done: "Check finished. The results are above.",
+  /** The connection dropped, or something else that is not the server saying no: the check may still have run. */
+  unconfirmed: "The result of that check couldn’t be confirmed. Look at the time above. If it hasn’t changed, try again.",
 } as const;
 
 /** Settings, Admin only: how many pictures each person may save (convex/media/library.ts, `pictureLimits`). */

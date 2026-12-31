@@ -1,5 +1,5 @@
-// The Meta settings of one deployment (Venom Media, IMPLEMENTATION.md 4, 5.1). Pure: callers pass the env values and the developer sign-in answer,
-// tests pass made-up ones. Nothing is trimmed or repaired: a value that is missing or not well formed means Meta is not set up here.
+// The Meta settings of one deployment (Venom Media, IMPLEMENTATION.md 4, 5.1). Pure: callers pass the env values and whether the team's accounts
+// are refused here, tests pass made-up ones. Nothing is trimmed or repaired: a value that is missing or not well formed means Meta is not set up here.
 import { sha256Hex } from "./r2";
 
 export type MetaEnvSource = {
@@ -13,7 +13,7 @@ export type MetaEnvSource = {
 
 export type MetaConfig = { pageId: string; igUserId: string; token: string; appSecret: string };
 
-const ID_PATTERN = /^\d{1,32}$/;
+const ID_PATTERN = /^[1-9]\d{0,31}$/;
 /** Printable ASCII with no spaces, so that nothing can break out of the Authorization header. */
 const TOKEN_PATTERN = /^[\x21-\x7E]{20,1000}$/;
 const SECRET_PATTERN = /^[\x21-\x7E]{16,200}$/;
@@ -30,14 +30,14 @@ export async function isAnyTeamAccount(ids: readonly string[], teamHashes: Reado
 }
 
 /**
- * The four values, or null for "not set up". `developerSignIn` is true on a deployment where developer sign-in is on: there the team's own
- * accounts are refused, because its made-up Coaches must never reach them.
+ * The four values, or null for "not set up". `refuseTeamAccounts` is true on the development deployment, whether developer sign-in is on or not:
+ * there the team's own accounts are refused, because its made-up Coaches must never reach them.
  */
-export async function loadMetaConfig(source: MetaEnvSource, options: { developerSignIn: boolean; teamHashes?: ReadonlySet<string> }): Promise<MetaConfig | null> {
+export async function loadMetaConfig(source: MetaEnvSource, options: { refuseTeamAccounts: boolean; teamHashes?: ReadonlySet<string> }): Promise<MetaConfig | null> {
   const { MEDIA_FB_PAGE_ID: pageId, MEDIA_IG_USER_ID: igUserId, META_SYSTEM_USER_TOKEN: token, META_APP_SECRET: appSecret } = source;
   if (!pageId || !igUserId || !token || !appSecret) return null;
   if (!ID_PATTERN.test(pageId) || !ID_PATTERN.test(igUserId) || !TOKEN_PATTERN.test(token) || !SECRET_PATTERN.test(appSecret)) return null;
-  if (options.developerSignIn && await isAnyTeamAccount([pageId, igUserId], options.teamHashes ?? TEAM_ACCOUNT_HASHES)) return null;
+  if (options.refuseTeamAccounts && await isAnyTeamAccount([pageId, igUserId], options.teamHashes ?? TEAM_ACCOUNT_HASHES)) return null;
   return { pageId, igUserId, token, appSecret };
 }
 

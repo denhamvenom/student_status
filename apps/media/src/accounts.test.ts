@@ -48,6 +48,7 @@ afterEach(async () => {
 
 const mount = (answer: unknown) => { server.answer = answer; return act(async () => { root.render(createElement(Accounts)); }); };
 const button = () => all(host, "BUTTON").at(-1) as Node;
+const statusLine = () => all(host, "P").filter(line => line.getAttribute("role") === "status").at(-1) as Node;
 const press = () => act(async () => { button().fire("click"); });
 
 describe("Settings › Accounts", () => {
@@ -56,7 +57,8 @@ describe("Settings › Accounts", () => {
     const [facebook, instagram] = all(host, "LI").map(row => row.textContent);
     expect(facebook).toContain("Facebook");
     expect(facebook).toContain("Made-up Page");
-    expect(facebook).toContain("Working");
+    expect(facebook).toContain("Connected");
+    expect(host.textContent).toContain("Team accounts");
     expect(facebook).toContain("Checked just now");
     expect(instagram).toContain("@made.up_team");
     expect(host.textContent).not.toContain(copy.publishingOff);
@@ -87,12 +89,32 @@ describe("Settings › Accounts", () => {
     expect(all(host, "BUTTON")).toEqual([]);
   });
 
-  it("gives a Reviewer the status only", async () => {
+  it("gives a Reviewer the status only, and says to tell a Coach about a problem", async () => {
     await mount(reviewer({ state: "attention" }));
-    expect(host.textContent).toContain("Needs attention");
+    const [facebook, instagram] = all(host, "LI").map(row => row.textContent);
+    expect(facebook).toContain("Needs attention");
+    expect(facebook).toContain("Tell a Coach.");
+    expect(instagram).not.toContain("Tell a Coach.");
     expect(host.textContent).not.toContain(helpFor({ state: "attention", reason: null })!);
     expect(host.textContent).not.toContain(copy.publishingOff);
     expect(all(host, "BUTTON")).toEqual([]);
+  });
+
+  it("shows an Editor the states, with no name, time or button", async () => {
+    const hidden = { name: null, handle: null, checkedAt: null } as const;
+    await mount({ publishingOn: null, accounts: [account("facebook", { ...hidden, state: "attention" }), account("instagram", { ...hidden, state: "check_failed" })] });
+    const [facebook, instagram] = all(host, "LI").map(row => row.textContent);
+    expect(facebook).toBe("FacebookNeeds attentionTell a Coach.");
+    expect(instagram).toBe("InstagramLast check didn’t go through");
+    expect(all(host, "BUTTON")).toEqual([]);
+  });
+
+  it("says when a check that did not go through was last tried, not that it was checked", async () => {
+    await mount(admin({ state: "check_failed", reason: "network" }));
+    const [facebook, instagram] = all(host, "LI").map(row => row.textContent);
+    expect(facebook).toContain("Last tried just now");
+    expect(facebook).not.toContain("Checked");
+    expect(instagram).toContain("Checked just now");
   });
 
   it("says it is checking, asks once, then says it finished", async () => {
@@ -103,15 +125,20 @@ describe("Settings › Accounts", () => {
     await press();
     expect(server.checks).toBe(1);
     expect(button().textContent).toBe(copy.checking);
+    expect(statusLine().textContent).toBe(copy.checking);
+    expect(statusLine().getAttribute("class")).toBe("sr");
     await act(async () => { finish(); });
     expect(button().textContent).toBe(copy.check);
-    expect(host.textContent).toContain(copy.done);
+    expect(statusLine().textContent).toBe("Check finished. The results are above.");
+    expect(statusLine().getAttribute("class")).not.toBe("sr");
+    await press();
+    expect(host.textContent).not.toContain(copy.done);
   });
 
   it.each([
-    ["the server’s sentence", new ConvexError("You’ve checked 10 times in the last hour. Try again later."), "You’ve checked 10 times in the last hour. Try again later."],
-    ["its own for anything else", new Error("https://example.invalid failed"), copy.failed],
-  ])("shows %s when the check fails", async (_what, error, words) => {
+    ["the server’s own sentence when it refuses", new ConvexError("You’ve used all 10 checks for now. Try again in an hour."), "You’ve used all 10 checks for now. Try again in an hour."],
+    ["that the result couldn’t be confirmed when the connection drops", new Error("Connection lost while action was in flight https://example.invalid"), copy.unconfirmed],
+  ])("shows %s", async (_what, error, words) => {
     server.check = () => Promise.reject(error);
     await mount(admin());
     await press();

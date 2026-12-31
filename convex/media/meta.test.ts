@@ -92,6 +92,7 @@ describe("Meta’s error codes", () => {
     [4, undefined, 400, "rate_limited"], [17, undefined, 400, "rate_limited"], [32, undefined, 400, "rate_limited"], [613, undefined, 400, "rate_limited"],
     [80001, undefined, 400, "rate_limited"], [80002, undefined, 400, "rate_limited"], [9, 2207042, 400, "rate_limited"], [undefined, undefined, 429, "rate_limited"],
     [100, 2207004, 400, "media_spec"], [100, 2207005, 400, "media_spec"], [100, 2207009, 400, "media_spec"], [100, 2207010, 400, "media_spec"], [100, 2207026, 400, "media_spec"],
+    [341, undefined, 400, "rate_limited"], [100, 2207001, 400, "server"], [100, 2207003, 400, "server"], [100, 2207050, 400, "permission"], [100, 2207051, 400, "permission"], [100, 2207057, 400, "media_spec"],
     [1, undefined, 500, "server"], [2, undefined, 500, "server"], [undefined, undefined, 503, "server"],
     [100, 33, 400, "unknown"], [368, undefined, 400, "unknown"], [300, undefined, 400, "unknown"], [undefined, undefined, 401, "unknown"], [undefined, undefined, 404, "unknown"],
   ] as const)("code %s, subcode %s, status %i is %s", (code, subcode, status, mapped) => {
