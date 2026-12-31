@@ -146,9 +146,81 @@ export const myPosts = {
   loadFailed: "My posts could not load. Try again. If it keeps happening, contact a Coach.",
 } as const;
 
-/** The one plain line under an empty screen that has somewhere to start, or that is not built yet. */
-export const emptyNote = {
-  calendar: "Scheduled posts show here. Start with New post.",
+// ---- Calendar (M7, src/calendar) ----
+
+export const calendar = {
+  loadFailed: "Calendar could not load. Try again. If it keeps happening, contact a Coach.",
+  offline: "You’re offline. Reconnect to see the latest.",
+  viewLabel: "Calendar view",
+  views: { week: "Week", month: "Month", list: "List" },
+  statusLabel: "Status",
+  allStatuses: "All statuses",
+  showAllStatuses: "Show all statuses",
+  previous: { week: "Previous week", month: "Previous month", list: "Previous month" },
+  next: { week: "Next week", month: "Next month", list: "Next month" },
+  today: "Today",
+  todayHeading: (date: string) => `Today · ${date}`,
+  eventsRow: "Events",
+  nextEvent: (name: string) => `Next: ${name}`,
+  inDays: "in",
+  days: (count: number) => (count === 1 ? "day" : "days"),
+  summaryLabel: "Posts shown",
+  posts: (count: number) => (count === 1 ? "1 post" : `${count} posts`),
+  inReview: (count: number) => `${count} in review`,
+  needChanges: (count: number) => (count === 1 ? "1 needs changes" : `${count} need changes`),
+  failed: (count: number) => `${count} failed`,
+  truncated: {
+    week: "Some posts or events in this week aren’t shown.",
+    month: "Some posts or events aren’t shown. Choose Week to see more.",
+    list: "Some posts or events aren’t shown. Choose Week to see more.",
+  },
+  more: (count: number) => `+${count} more`,
+  moreShort: (count: number) => `+${count}`,
+  dayName: (date: string, posts: number, events: number) => `${date}, ${posts === 1 ? "1 post" : `${posts} posts`}${events === 0 ? "" : events === 1 ? ", 1 event" : `, ${events} events`}`,
+  selectedDay: "Selected day",
+  noPosts: "No posts",
+  you: "You",
+  timeAxis: "Posts by time",
+} as const;
+
+// ---- The bell and the notification choices (M7, src/bell) ----
+
+export const bell = {
+  title: "Notifications",
+  /** The bell's name for a screen reader. `more` means there may be more unread than `count` says. */
+  name: (count: number, more: boolean) => (count === 0 ? "Notifications" : more ? `Notifications, at least ${count} unread` : `Notifications, ${count} unread`),
+  unread: "New",
+  markAll: "Mark all as read",
+  showMore: "Show more notifications",
+  none: "No notifications",
+  loadFailed: "Notifications could not load. Try again. If it keeps happening, contact a Coach.",
+  markFailed: "They weren’t marked as read. Try again.",
+  offline: "You’re offline. Reconnect to see new notifications.",
+  someone: "Someone",
+  sent: (name: string, title: string) => `${name} sent “${title}” for review`,
+  approved: (name: string, title: string) => `${name} approved your post “${title}”`,
+  changes: (name: string, title: string) => `${name} asked for changes to “${title}”`,
+  rejected: (name: string, title: string) => `${name} rejected your post “${title}”`,
+  published: (title: string) => `“${title}” was published`,
+  partial: (title: string) => `“${title}” was only partly published`,
+  failed: (title: string) => `“${title}” didn’t publish`,
+} as const;
+
+export const notificationChoices = {
+  heading: "Notifications",
+  note: "These show in the app only.",
+  review: "Posts to review",
+  decisions: "Decisions on my posts",
+  failed: "Posts that failed",
+  loadFailed: "Notification choices could not load. Try again. If it keeps happening, contact a Coach.",
+  saveFailed: "That didn’t save. Try again. If it keeps happening, contact a Coach.",
+} as const;
+
+/** What a Reviewer decided, shown to the author of a post that came back or was rejected. */
+export const feedback = {
+  changes: (name: string) => `${name} asked for changes`,
+  rejected: (name: string) => `${name} rejected this post`,
+  note: (words: string) => `“${words}”`,
 } as const;
 
 export const settings = {
@@ -257,6 +329,7 @@ export const review = {
   onlyCoach: "Only a Coach can approve their own post. Ask another Reviewer to review it.",
   sending: "Sending…",
   shortcuts: "Keyboard shortcuts",
+  shortcutsSwitch: "Single-key shortcuts",
   shortcutRows: [["J", "Next post"], ["K", "Previous post"], ["A", "Approve"], ["R", "Request changes"], ["?", "Keyboard shortcuts"]],
   sentBy: (name: string, when: string) => `This is what ${name} sent on ${when}.`,
   sentByYou: (when: string) => `This is what you sent on ${when}.`,
@@ -293,6 +366,7 @@ export const review = {
     graphic_day_wrong: "Check the day count on the graphic. It no longer matches the date.",
     media_unusable: "Check the photo or video. It isn’t ready to post.",
     drive_not_found: "Check the Media library. A file can’t be found in the team Drive right now; this post keeps its own copy.",
+    not_all_checked: "Check the pictures in the team Drive. Open the post: this list couldn’t check all of them.",
   },
   historyLabel: "Earlier decisions",
   decisions: { submitted: "Sent", approved: "Approved", changes: "Changes requested", rejected: "Rejected", undone: "Decision undone" },
@@ -329,7 +403,6 @@ export const dialogs = {
   cancel: "Cancel",
   save: "Save",
   saving: "Saving…",
-  shortcutsSwitch: "Single-key shortcuts",
   undo: "Undo",
   discardTitle: "Discard changes?",
   discard: "Discard",
@@ -366,7 +439,6 @@ export const directory = {
   copyFailed: "Couldn’t copy. Select the text and copy it.",
   instagram: "Instagram",
   facebook: "Facebook Page",
-    not_all_checked: "Check the pictures in the team Drive. Open the post: this list couldn’t check all of them.",
   teamNumber: "Team number",
   addTitle: "Add entry",
   editTitle: "Edit entry",

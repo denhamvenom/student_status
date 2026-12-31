@@ -8,6 +8,7 @@ import { hasVisibleText } from "../../../../convex/lib/mediaFields";
 import type { PostType } from "../../../../convex/lib/mediaValidators";
 import { dialogs, sentPostTitle } from "../copy";
 import { Dialog } from "../Dialog";
+import { Feedback } from "../Feedback";
 import { useWide } from "../library/LibraryBrowser";
 import { usePageTitle } from "../pageTitle";
 import { StatusMark } from "../postStatus";
@@ -22,7 +23,7 @@ import type { ComposeIncoming } from "./incoming";
 import { createLeaving } from "./leaving";
 import { LeaveGuard } from "./LeaveGuard";
 import { MediaPart } from "./MediaPart";
-import { removePlace, templateWords, type CaptionTemplate, type PostContent, type PostStatus, type Words } from "./post";
+import { removePlace, templateWords, type CaptionTemplate, type PostContent, type PostStatus, type ServerPost, type Words } from "./post";
 import { Preview } from "./Preview";
 import { SendBar } from "./SendBar";
 import { openSentPost } from "./sentPost";
@@ -39,7 +40,7 @@ export type Opened = { stored: { postId: Id<"posts">; revision: number; status: 
 type Props = {
   opened: Opened;
   /** The post as it is on the server now, while it is known. */
-  live: { revision: number; status: PostStatus } | null;
+  live: { revision: number; status: PostStatus; feedback?: ServerPost["feedback"] } | null;
   /** What another screen handed over. Called once: it gives it only the first time. */
   takeIncoming: () => ComposeIncoming | null;
   /** "My posts" for the roles that don't have it in their navigation. */
@@ -186,6 +187,7 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLo
             </div>
           ) : null}
           {sent ? <p className="np-note">{copy.sentNote}</p> : status === "changes" ? <p className="np-note">{copy.changesNote}</p> : null}
+          {status === "changes" && live?.feedback ? <Feedback feedback={live.feedback} className="np-note" /> : null}
 
           <div className="seg np-types" role="group" aria-label={copy.type}>
             {TYPES.map(type => <button key={type} type="button" aria-pressed={words.type === type} onClick={() => changeType(type)}>{copy.types[type]}</button>)}

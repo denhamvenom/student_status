@@ -3,6 +3,7 @@ import { Link, NavLink, Navigate, Outlet, matchPath, useLocation } from "react-r
 import { Moon, Plus, Sun } from "lucide-react";
 import type { Member } from "./accessRefusal";
 import { homePath } from "./access";
+import { Bell } from "./bell/Bell";
 import { brand, roles, shell } from "./copy";
 import { Logo } from "./components";
 import { navFor } from "./nav";
@@ -93,6 +94,7 @@ export function Shell({ member }: { member: Member }) {
               <span className="t-s">{ownTitle ?? route.phoneTitle}</span>
             </h1>
             <div className="tools">
+              <Bell />
               <ThemeButton />
             </div>
             {newPost !== "hide" ? <Link className={newPost === "show" ? "btn primary new-post" : "btn new-post"} to="/compose" onPointerEnter={() => preloadRoute("compose")} onFocus={() => preloadRoute("compose")}><Plus aria-hidden="true" strokeWidth={2} />{shell.newPost}</Link> : null}

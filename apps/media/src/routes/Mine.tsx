@@ -6,6 +6,7 @@ import { api } from "../../../../convex/_generated/api";
 import { useSentPost } from "../compose/sentPost";
 import { EmptyState } from "../components";
 import { empty, myPosts as copy, shell } from "../copy";
+import { Feedback } from "../Feedback";
 import { metaLine, type MyPost } from "../myPosts";
 import { StatusMark } from "../postStatus";
 import { ScreenBoundary } from "../ScreenBoundary";
@@ -42,6 +43,7 @@ function PostRow({ post, now, marked, onSeen }: { post: MyPost; now: number; mar
         <span className="mine-main">
           <strong>{post.title}</strong>
           <span className="mine-meta">{metaLine(post, now)}</span>
+          {post.feedback ? <Feedback feedback={post.feedback} className="fb-row" /> : null}
         </span>
         <StatusMark status={post.status} />
       </Link>
