@@ -19,14 +19,18 @@ describe("complete synthetic season transition",()=>{
     return await ctx.db.insert("requiredChoiceJobs", { groupKey: "synthetic-series", seasonId: f.ids.season, actorId: f.ids.coach, required: true, scope: "series", state: "running", pending: [eventId], total: 1, changed: 0, skipped: 0, startedAt: now, updatedAt: now });
    });
    const confirm = async () => { const plan = (await f.t.run(ctx => ctx.db.get(planId)))!; return await f.coach.mutation(api.seasonTransition.confirm, { planId, expectedRevision: plan.revision, confirmationName: plan.targetName }); };
-   const STOPPED = "A change to which meetings are Required stopped partway. Open “Synthetic shop night” in Events. Under Attendance, choose Try again, or choose Change and make a new choice for those meetings. Then confirm the season change again.";
+   const STOPPED = "A change to which meetings are Required stopped partway. Go to Attendance, then Required meetings, and select Try again. Then confirm the season change again.";
    await expect(confirm()).rejects.toThrow("Meetings are still being changed to Required or Not required. Wait until that finishes, then confirm the season change again.");
    vi.setSystemTime(now + 3 * 60_000);
    await expect(confirm()).rejects.toThrow(STOPPED);
    await f.t.run(ctx => ctx.db.patch(jobId, { state: "failed", updatedAt: Date.now() }));
    await expect(confirm()).rejects.toThrow(STOPPED);
    expect((await f.t.run(ctx => ctx.db.get(planId)))?.state).toBe("draft");
-   await f.t.run(ctx => ctx.db.patch(jobId, { state: "complete", pending: [] }));
+   // The meeting is over, so no upcoming meeting offers Try again: the Attendance page does.
+   expect(await f.coach.query(api.requiredMeetings.unfinishedChanges, {})).toMatchObject([{ jobId, name: "Synthetic shop night", state: "failed", required: true, done: 0, total: 1 }]);
+   await f.coach.mutation(api.requiredMeetings.retry, { jobId });
+   for (let i = 0; i < 10; i++) { vi.advanceTimersByTime(0); await f.t.finishInProgressScheduledFunctions(); }
+   expect(await f.coach.query(api.requiredMeetings.unfinishedChanges, {})).toEqual([]);
    await confirm();
    expect((await f.t.run(ctx => ctx.db.get(planId)))?.state).toBe("draining");
   } finally { vi.useRealTimers(); }

@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { isShortMeeting } from "../../shared/short-meetings";
 import type { AppUser } from "./access";
 import { quoted } from "./assistantOpKit";
 import { outreachForSession, outreachFromTitle, requiredForSession } from "./attendanceReports";
@@ -106,6 +107,8 @@ export type MeetingFacts = {
   required: boolean;
   /** Why it can't be Required, as the end of a sentence. */
   refusal: string | null;
+  /** Planned for an hour or less, so as Required it would give credit to almost nobody. */
+  short: boolean;
 };
 
 export async function meetingFacts(ctx: QueryCtx, event: Doc<"events">, season: Doc<"seasons">, kickoffAt: number | null, now: number): Promise<MeetingFacts> {
@@ -124,12 +127,13 @@ export async function meetingFacts(ctx: QueryCtx, event: Doc<"events">, season: 
     return {
       event, state: "held", sessions, title: held[0].title, startsAt: held[0].session.scheduledStart, occurrenceId: held[0].session.occurrenceId, choice: held[0].session.requiredOverride ?? null, outreach,
       required: sessions.some(session => session.required), refusal: heldRefusal(event, outreach),
+      short: held.some(({ session }) => isShortMeeting(session.scheduledStart, session.scheduledEnd)),
     };
   }
   const row = occurrences.find(occurrence => !occurrence.cancelled);
   const title = row?.title ?? event.name, startsAt = row?.scheduledStart ?? event.startsAt;
   const state = event.cancelled || canceledSession ? "canceled" : (row?.scheduledEnd ?? event.endsAt) <= now ? "notHeld" : "upcoming";
-  const facts = { event, state, title, startsAt, occurrenceId: row?._id ?? null, choice: event.countsRequired ?? null, outreach: upcomingOutreach(event, title), refusal: requiredRefusal(event, title) } as const;
+  const facts = { event, state, title, startsAt, occurrenceId: row?._id ?? null, choice: event.countsRequired ?? null, outreach: upcomingOutreach(event, title), refusal: requiredRefusal(event, title), short: isShortMeeting(startsAt, row?.scheduledEnd ?? event.endsAt) } as const;
   return { ...facts, sessions: [], required: state === "upcoming" && upcomingRequired(event, row ?? { source: event.calendarChoice === undefined ? "app" : "calendar", title }, startsAt, kickoffAt) };
 }
 

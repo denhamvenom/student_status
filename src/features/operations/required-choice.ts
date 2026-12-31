@@ -2,6 +2,7 @@
 // "Required" here is required attendance (convex/requiredMeetings.ts), not required signup.
 import type { FunctionArgs, FunctionReturnType } from 'convex/server'
 import type { api } from '../../../convex/_generated/api'
+import { SHORT_LATER_WARNING, shortMeetingWarning } from '../../../shared/short-meetings'
 import { operationsText } from '../../lib/operations-copy'
 import { audienceCopy } from '../event-setup/audience/audience-copy'
 
@@ -9,6 +10,8 @@ export type RequiredDetails = NonNullable<FunctionReturnType<typeof api.required
 export type RequiredScope = FunctionArgs<typeof api.requiredMeetings.setForEvent>['scope']
 export type ScopeCounts = RequiredDetails['thisMeeting']
 export type ChoiceJob = NonNullable<RequiredDetails['job']>
+/** A change listed on the Attendance page. */
+export type UnfinishedJob = FunctionReturnType<typeof api.requiredMeetings.unfinishedChanges>[number]
 export type ChangeStep = 'choice' | 'which' | 'check'
 
 /** As the server's (convex/requiredMeetings.ts): a running change that hasn't moved for this long was interrupted. */
@@ -115,7 +118,7 @@ const longDate = (key: string) => new Date(`${key}T12:00:00Z`).toLocaleDateStrin
 
 /** The meetings an earlier "This and all future meetings" edit split off, which no choice here reaches. Without `scope`: all of them. */
 export function splitText({ splitBefore, splitAfter }: RequiredDetails, scope: RequiredScope = 'series'): string[] {
-  const line = (date: string, which: string) => `This series was split on ${longDate(date)}. Meetings ${which} are a separate series and don't change here. To change them, open one of those meetings and change it there.`
+  const line = (date: string, which: string) => `This series was split on ${longDate(date)}. Meetings ${which} are a separate series and don't change here. To change them, open an upcoming one. For ones already held, go to Attendance, then Required meetings.`
   return [
     ...(splitBefore && scope === 'series' ? [line(splitBefore, 'before that day')] : []),
     ...(splitAfter && scope !== 'this' ? [line(splitAfter, 'from that day on')] : []),
@@ -127,7 +130,7 @@ export function changeCountText(details: RequiredDetails, required: boolean, sco
   const { count, held } = changesIn(countsFor(details, scope) ?? details.thisMeeting, required)
   if (!count) return laterDiffers(details, required, scope) ? 'Only meetings added later would change.' : 'No meeting would change.'
   const total = `${meetings(count)} would change.`
-  if (count === 1) return `${total} ${held ? 'It was already held.' : "It hasn't been held yet."}`
+  if (count === 1) return `${total} ${held ? 'It has already started.' : "It hasn't been held yet."}`
   if (!held) return `${total} None were held yet.`
   if (held === count) return `${total} All were already held.`
   return `${total} ${held} ${held === 1 ? 'was' : 'were'} already held.`
@@ -161,21 +164,27 @@ export function checkText(details: RequiredDetails, required: boolean, scope: Re
   const effect = !count && laterDiffers(details, required, scope)
     ? `Only meetings added to the series later are affected: they will be ${word(required)}. No meeting there now changes.${unfinished(details.job) ? ' The unfinished change stops for the meetings you chose.' : ''}`
     : effectText(required, scope, count, held)
-  return [effect, ...(required ? [] : operationsText.requiredMeetings.oneWay(counts.oneWay, count)), requiredChoiceCopy.unchanged, ...left, ...splitText(details, scope)]
+  return [effect, ...(required ? shortWarning(details, scope, counts) : operationsText.requiredMeetings.oneWay(counts.oneWay, count)), requiredChoiceCopy.unchanged, ...left, ...splitText(details, scope)]
+}
+
+/** Said before meetings planned for an hour or less become Required. */
+function shortWarning(details: RequiredDetails, scope: RequiredScope, counts: ScopeCounts): string[] {
+  const warning = shortMeetingWarning(counts.toRequiredShort ?? 0, counts.toRequired)
+  return warning ? [warning] : laterDiffers(details, true, scope) && details.later?.short ? [SHORT_LATER_WARNING] : []
 }
 
 function effectText(required: boolean, scope: RequiredScope, count: number, held: number): string {
   if (!count) return 'No meeting counts differently, and the unfinished change stops for the meetings you chose.'
   if (scope === 'this') {
     if (held) return required
-      ? "Students who weren't there will be marked down as missing this meeting, and students who came get credit for it."
+      ? "Students who weren't there, or were there less than 1 hour, will be marked down as missing this meeting. Students there at least 1 hour get credit."
       : 'Students who missed this meeting are no longer marked down, and students who came lose their required attendance credit for it.'
     return required ? 'This meeting will count toward required attendance for every student.' : "This meeting won't count toward required attendance for any student."
   }
-  const all = `${meetings(count)} will change to ${word(required)}, and meetings added to the series later will be ${word(required)} too.`
+  const all = `${meetings(count)} will change to ${word(required)} for every student, and meetings added to the series later will be ${word(required)} too. This changes students' attendance percentages.`
   if (!held) return all
   const those = held === count ? (held === 1 ? 'It was already held' : 'All were already held') : `${held} ${held === 1 ? 'was' : 'were'} already held`
-  return `${all} ${those}: ${required ? "students who weren't there are marked down, and students who came get credit." : 'students who missed are no longer marked down, and students who came lose that credit.'}`
+  return `${all} ${those}: ${required ? 'students absent or there less than 1 hour are marked down, and students there at least 1 hour get credit.' : 'students who missed are no longer marked down, and students who came lose that credit.'}`
 }
 
 export type JobNotice =
@@ -186,19 +195,20 @@ export type JobNotice =
 /**
  * What to say about the latest change to a series. `now`: this device's clock, to notice one that stopped without
  * saying so. The server's canRetry was true only when it answered, so it isn't used here.
+ * `name`: the series, where the screen doesn't already say it.
  * `coach`: who can try again. `seen`: this screen saw it unfinished, so its end is reported however long it took.
  */
-export function jobNotice(job: ChoiceJob | null, { now, coach, seen }: { now: number; coach: boolean; seen: boolean }): JobNotice | null {
+export function jobNotice(job: ChoiceJob | null, { now, coach, seen, name }: { now: number; coach: boolean; seen: boolean; name?: string | null }): JobNotice | null {
   if (!job) return null
   const progress = `${job.done} of ${meetings(job.total)} done`
   if (job.state === 'complete') {
     if (!seen && now - job.updatedAt > SHOW_FINISHED_FOR) return null
     const changed = job.changed ? `${meetings(job.changed)} changed to ${word(job.required)}.` : 'No meeting needed to change.'
     const left = job.skipped ? ` ${meetings(job.skipped)} ${job.skipped === 1 ? 'was left as it was' : 'were left as they were'}.` : ''
-    return { kind: 'finished', text: `Saved for the series. ${changed}${left}` }
+    return { kind: 'finished', text: `Saved. ${changed}${left}` }
   }
-  if (job.state === 'running' && now - job.updatedAt <= STALLED_AFTER) return { kind: 'running', text: `Changing the series to ${word(job.required)}: ${progress}.` }
-  const stopped = `The change of the series to ${word(job.required)} stopped: ${progress}.`
+  if (job.state === 'running' && now - job.updatedAt <= STALLED_AFTER) return { kind: 'running', text: `Changing ${name ? `“${name}”` : 'meetings'} to ${word(job.required)}: ${progress}.` }
+  const stopped = `The change${name ? ` of “${name}”` : ''} to ${word(job.required)} stopped: ${progress}.`
   if (!coach) return { kind: 'stopped', text: `${stopped} A Coach can try again.`, retry: false }
-  return { kind: 'stopped', text: job.error ? `${stopped} ${job.error}` : stopped, retry: true }
+  return { kind: 'stopped', text: `${stopped} ${job.error ?? 'Select Try again to finish.'}`, retry: true }
 }

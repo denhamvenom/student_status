@@ -40,8 +40,9 @@ const series = (over: Partial<RequiredDetails> = {}) => details({ thisAndLater: 
 const job = (over: Partial<ChoiceJob> = {}): ChoiceJob => ({ jobId: 'job1' as ChoiceJob['jobId'], scope: 'series', required: true, state: 'running', total: 12, done: 3, changed: 3, skipped: 0, error: null, canRetry: false, updatedAt: 1_000_000, ...over })
 const OUTREACH = '“Food drive” is an Outreach meeting, and Outreach is never Required.'
 const CANCELED = '“Team meeting” was canceled, so it never counts.'
-const before = "This series was split on November 10, 2026. Meetings before that day are a separate series and don't change here. To change them, open one of those meetings and change it there."
-const after = "This series was split on December 1, 2026. Meetings from that day on are a separate series and don't change here. To change them, open one of those meetings and change it there."
+const before = "This series was split on November 10, 2026. Meetings before that day are a separate series and don't change here. To change them, open an upcoming one. For ones already held, go to Attendance, then Required meetings."
+const after = "This series was split on December 1, 2026. Meetings from that day on are a separate series and don't change here. To change them, open an upcoming one. For ones already held, go to Attendance, then Required meetings."
+const SHORT_ONE = 'This meeting is planned for 1 hour or less. Students need 1 full hour in the planned time to get credit, so most will be marked down as missing it.'
 const blockedCounts = (reason: string) => counts({ toRequired: 0, requiredBlocker: reason })
 
 describe('the Attendance line', () => {
@@ -91,7 +92,7 @@ describe('the Change dialog', () => {
   it.each<[number, number, string]>([
     [0, 0, 'No meeting would change.'],
     [1, 0, "1 meeting would change. It hasn't been held yet."],
-    [1, 1, '1 meeting would change. It was already held.'],
+    [1, 1, '1 meeting would change. It has already started.'],
     [5, 0, '5 meetings would change. None were held yet.'],
     [5, 1, '5 meetings would change. 1 was already held.'],
     [5, 5, '5 meetings would change. All were already held.'],
@@ -115,10 +116,16 @@ describe('the Change dialog', () => {
   const unchanged = "Clock times and signups don't change, and nobody gets a notice."
   it.each<[string, RequiredDetails, boolean, RequiredScope, boolean, string[]]>([
     ['one upcoming meeting', details(), true, 'this', true, ['This meeting will count toward required attendance for every student.', unchanged]],
+    ['one held meeting, Required', details({ state: 'held', thisMeeting: counts({ held: 1, toRequiredHeld: 1 }) }), true, 'this', true,
+      ["Students who weren't there, or were there less than 1 hour, will be marked down as missing this meeting. Students there at least 1 hour get credit.", unchanged]],
+    ['one short meeting', details({ thisMeeting: counts({ toRequiredShort: 1 }) }), true, 'this', true, ['This meeting will count toward required attendance for every student.', SHORT_ONE, unchanged]],
+    ['one short meeting, Not required', details({ required: true, thisMeeting: counts({ toRequired: 0, toNotRequired: 1, toRequiredShort: 0 }) }), false, 'this', true, ["This meeting won't count toward required attendance for any student.", unchanged]],
+    ['a series where only later meetings differ, all short', series({ later: { choice: false, short: true }, series: counts({ meetings: 12, toRequired: 0 }) }), true, 'series', true,
+      ['Only meetings added to the series later are affected: they will be Required. No meeting there now changes.', SHORT_ONE.replace('This meeting is', 'Meetings added to the series later are').replace('missing it', 'missing them'), unchanged]],
     ['one held meeting, Not required', details({ required: true, state: 'held', thisMeeting: counts({ held: 1, toRequired: 0, toNotRequired: 1, toNotRequiredHeld: 1 }) }), false, 'this', true,
       ['Students who missed this meeting are no longer marked down, and students who came lose their required attendance credit for it.', unchanged]],
     ['a whole series with held meetings and some that cannot be', series({ series: counts({ meetings: 12, held: 4, toRequired: 10, toRequiredHeld: 3, cannotBeRequired: 2 }) }), true, 'series', true,
-      ["10 meetings will change to Required, and meetings added to the series later will be Required too. 3 were already held: students who weren't there are marked down, and students who came get credit.", unchanged, "2 meetings can't be Required (Outreach, or only for some people), so they stay Not required."]],
+      ["10 meetings will change to Required for every student, and meetings added to the series later will be Required too. This changes students' attendance percentages. 3 were already held: students absent or there less than 1 hour are marked down, and students there at least 1 hour get credit.", unchanged, "2 meetings can't be Required (Outreach, or only for some people), so they stay Not required."]],
     ['already so', details({ required: true, thisMeeting: counts({ toRequired: 0, toNotRequired: 1 }) }), true, 'this', false, ['Nothing would change. This meeting already counts as Required.']],
     ['a series already so', series({ later: { choice: true }, splitAfter: '2026-12-01', series: counts({ meetings: 12, toRequired: 0 }) }), true, 'series', false, ['Nothing would change. All 12 meetings already count as Required.', after]],
     ['a series where only later meetings differ', series({ later: { choice: false }, series: counts({ meetings: 12, toRequired: 0 }) }), true, 'series', true,
@@ -126,7 +133,7 @@ describe('the Change dialog', () => {
     ['one held meeting that can never go back', details({ required: true, state: 'held', thisMeeting: counts({ held: 1, toRequired: 0, toNotRequired: 1, toNotRequiredHeld: 1, oneWay: 1 }) }), false, 'this', true,
       ['Students who missed this meeting are no longer marked down, and students who came lose their required attendance credit for it.', "This can't be changed back: the meeting is Outreach or only for some people, so it can't be Required again.", unchanged]],
     ['several, of which two can never go back', series({ later: { choice: true }, series: counts({ meetings: 5, toNotRequired: 5, oneWay: 2 }) }), false, 'series', true,
-      ['5 meetings will change to Not required, and meetings added to the series later will be Not required too.', "2 of these meetings can't be changed back: they are Outreach or only for some people, so they can't be Required again.", unchanged]],
+      ['5 meetings will change to Not required for every student, and meetings added to the series later will be Not required too. This changes students\' attendance percentages.', "2 of these meetings can't be changed back: they are Outreach or only for some people, so they can't be Required again.", unchanged]],
     ['stopping an unfinished change', series({ later: { choice: false }, job: job({ state: 'failed' }), series: counts({ meetings: 12, toNotRequired: 0 }) }), false, 'series', true,
       ['No meeting counts differently, and the unfinished change stops for the meetings you chose.', unchanged]],
   ])('says what saving does: %s', (_name, value, required, scope, saves, lines) => {
@@ -137,18 +144,20 @@ describe('the Change dialog', () => {
 
 describe('the progress of a change to a series', () => {
   const now = 1_000_000 + 1_000
-  it.each<[string, ChoiceJob, { now?: number; coach?: boolean; seen?: boolean }, unknown]>([
-    ['running', job(), {}, { kind: 'running', text: 'Changing the series to Required: 3 of 12 meetings done.' }],
-    ['not moved for two minutes', job(), { now: 1_000_000 + STALLED_AFTER + 1 }, { kind: 'stopped', text: 'The change of the series to Required stopped: 3 of 12 meetings done.', retry: true }],
-    ['answered while it had stopped, but it has moved since', job({ canRetry: true }), {}, { kind: 'running', text: 'Changing the series to Required: 3 of 12 meetings done.' }],
-    ['running, Not required', job({ required: false }), {}, { kind: 'running', text: 'Changing the series to Not required: 3 of 12 meetings done.' }],
+  it.each<[string, ChoiceJob, { now?: number; coach?: boolean; seen?: boolean; name?: string }, unknown]>([
+    ['running', job(), {}, { kind: 'running', text: 'Changing meetings to Required: 3 of 12 meetings done.' }],
+    ['not moved for two minutes', job(), { now: 1_000_000 + STALLED_AFTER + 1 }, { kind: 'stopped', text: 'The change to Required stopped: 3 of 12 meetings done. Select Try again to finish.', retry: true }],
+    ['answered while it had stopped, but it has moved since', job({ canRetry: true }), {}, { kind: 'running', text: 'Changing meetings to Required: 3 of 12 meetings done.' }],
+    ['running, Not required', job({ required: false }), {}, { kind: 'running', text: 'Changing meetings to Not required: 3 of 12 meetings done.' }],
     ['failed', job({ state: 'failed', canRetry: true, error: 'Some meetings were not changed. Choose Try again to finish the rest.' }), {},
-      { kind: 'stopped', text: 'The change of the series to Required stopped: 3 of 12 meetings done. Some meetings were not changed. Choose Try again to finish the rest.', retry: true }],
+      { kind: 'stopped', text: 'The change to Required stopped: 3 of 12 meetings done. Some meetings were not changed. Choose Try again to finish the rest.', retry: true }],
     ['failed, for a Travel Lead', job({ state: 'failed', canRetry: true, error: 'Choose Try again.' }), { coach: false },
-      { kind: 'stopped', text: 'The change of the series to Required stopped: 3 of 12 meetings done. A Coach can try again.', retry: false }],
-    ['finished', job({ state: 'complete', done: 12, changed: 1, skipped: 2 }), {}, { kind: 'finished', text: 'Saved for the series. 1 meeting changed to Required. 2 meetings were left as they were.' }],
+      { kind: 'stopped', text: 'The change to Required stopped: 3 of 12 meetings done. A Coach can try again.', retry: false }],
+    ['finished', job({ state: 'complete', done: 12, changed: 1, skipped: 2 }), {}, { kind: 'finished', text: 'Saved. 1 meeting changed to Required. 2 meetings were left as they were.' }],
     ['finished long ago', job({ state: 'complete' }), { now: 1_000_000 + SHOW_FINISHED_FOR + 1 }, null],
-    ['finished long ago, but watched here', job({ state: 'complete', changed: 0 }), { now: 1_000_000 + SHOW_FINISHED_FOR + 1, seen: true }, { kind: 'finished', text: 'Saved for the series. No meeting needed to change.' }],
+    ['finished long ago, but watched here', job({ state: 'complete', changed: 0 }), { now: 1_000_000 + SHOW_FINISHED_FOR + 1, seen: true }, { kind: 'finished', text: 'Saved. No meeting needed to change.' }],
+    ['running, on the Attendance page', job(), { name: 'Shop night' }, { kind: 'running', text: 'Changing “Shop night” to Required: 3 of 12 meetings done.' }],
+    ['stopped, on the Attendance page', job({ state: 'failed', error: null }), { name: 'Shop night' }, { kind: 'stopped', text: 'The change of “Shop night” to Required stopped: 3 of 12 meetings done. Select Try again to finish.', retry: true }],
   ])('%s', (_name, value, over, notice) => {
     expect(jobNotice(value, { now, coach: true, seen: false, ...over })).toEqual(notice)
   })

@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { isShortMeeting, SHORT_LATER_WARNING, shortMeetingWarning } from "../../shared/short-meetings";
 import { effectiveScopes, emptyAssistantScopes, levelAllows, type AssistantScopes } from "../../shared/assistant-keys";
 import { longDate, seriesSplits } from "../eventSeries";
 import { sessionRow, sessionsFor, setRequiredFor } from "../attendanceOperations";
@@ -85,7 +86,7 @@ function requiredQuestion(changes: { title: string; scheduledStart: number }[], 
 function requiredEffect(required: boolean, one: boolean) {
   const they = one ? "It" : "They";
   return required
-    ? `${they} will count toward required attendance for every student: attended for those who came, missed for those who didn't.`
+    ? `${they} will count toward required attendance for every student: attended for those there at least 1 hour, missed for everyone else.`
     : `${they} will stop counting toward required attendance for every student, both those who came and those who missed, and become ${one ? "an Other meeting" : "Other meetings"}.`;
 }
 
@@ -95,6 +96,12 @@ function oneWayNote(count: number, all: number) {
   if (!count) return "";
   if (all === 1) return " This can't be changed back: the meeting is Outreach or only for some people, so it can't be Required again.";
   return ` ${count} of these meetings can't be changed back: ${count === 1 ? "it is" : "they are"} Outreach or only for some people, so ${count === 1 ? "it" : "they"} can't be Required again.`;
+}
+
+/** Said before these opened meetings become Required; empty when none is planned for an hour or less. */
+function shortNote(changes: { scheduledStart: number; scheduledEnd: number }[]) {
+  const warning = shortMeetingWarning(changes.filter(meeting => isShortMeeting(meeting.scheduledStart, meeting.scheduledEnd)).length, changes.length);
+  return warning && ` ${warning}`;
 }
 
 /** The meetings a split keeps out of this scope; empty when there are none. */
@@ -143,11 +150,14 @@ async function choicePreview(ctx: QueryCtx, actor: AppUser, args: Args, meta: Ru
   const reach = scope === "series" ? `every meeting in the series of ${from}` : `${from} and all later meetings of its series`;
   const left = required ? meetings.filter(meeting => meeting.refusal && !meeting.required).length : 0;
   const follow = scope === "this" ? "" : ` Meetings added to the series later will be ${words} too.`;
+  // Keeping one meeting Required changes nothing now, but it is still marked.
+  const marked = scope === "this" ? meetings.filter(meeting => needsSaving(meeting, required)) : changes, short = marked.filter(meeting => meeting.short).length;
+  const warning = !required ? "" : short ? shortMeetingWarning(short, marked.length) : newRule && isShortMeeting(0, series.durationMinutes * 60_000) ? SHORT_LATER_WARNING : "";
   return {
     summary: scope === "this" ? changes.length ? requiredQuestion([{ title: name, scheduledStart: changes[0].startsAt }], required) : `Can I keep ${from} ${words}, also if it moves to another day?`
       : `Can I mark ${reach} ${words}? ${changes.length ? `${plural(changes.length, "meeting")} will change.` : "No meeting there now will change."}`,
     note: [
-      `${changes.length ? requiredEffect(required, changes.length === 1) : "It counts the same as now."}${follow}${required ? "" : oneWayNote(changes.filter(isOneWay).length, changes.length)}`,
+      `${changes.length ? requiredEffect(required, changes.length === 1) : scope === "this" ? "It counts the same as now." : "No meeting there now counts differently."}${follow}${warning && ` ${warning}`}${required ? "" : oneWayNote(changes.filter(isOneWay).length, changes.length)}`,
       `No clock times, signups or fees change, and nobody is notified.${left ? ` ${plural(left, "meeting")} can't be Required (Outreach, or only for some people) and will stay as ${left === 1 ? "it is" : "they are"}.` : ""}${split}`,
     ],
     lines: changes.map(meeting => `${quoted(meeting.name)} · ${meetingDay(meeting.startsAt)}${meeting.state === "held" ? ", already held or in progress" : ""}: ${requiredWords(!required)} → ${words}${!required && isOneWay(meeting) ? NOT_BACK : ""}`),
@@ -167,10 +177,10 @@ export async function requireAddRequiredAccess(ctx: QueryCtx, count: number, met
   if (!count || levelAllows((await scopesOf(ctx, meta)).attendance, "write")) return;
   throw assistantError("forbidden", "This change adds meetings that count as Required, and this assistant key can't add those. Nothing was changed.", "Ask the Coach who owns the key to give it See and change on Attendance in Venom Status, or to make this change there.");
 }
-/** Starts the note of a new event or series, which the Coach sees without opening the details; empty when countsRequired was left out. */
-export function countsRequiredNote(args: Args, one: boolean) {
+/** Starts the note of a new event or series, which the Coach sees without opening the details; empty when countsRequired was left out. `durationMs`: the planned length. */
+export function countsRequiredNote(args: Args, one: boolean, durationMs: number) {
   if (args.countsRequired === undefined) return "";
-  return args.countsRequired ? `${one ? "This meeting counts" : "These meetings count"} toward required attendance and the 80% goal. `
+  return args.countsRequired ? `${one ? "This meeting counts" : "These meetings count"} toward required attendance and the 80% goal. ${isShortMeeting(0, durationMs) ? `${one ? shortMeetingWarning(1, 1) : shortMeetingWarning(2, 2)} ` : ""}`
     : `${one ? "This meeting doesn't" : "These meetings don't"} count toward required attendance or the 80% goal. `;
 }
 /** The preview's line for countsRequired; none when it was left out. */
@@ -190,7 +200,7 @@ function refusal(code: string | undefined, limit: number | undefined) {
   switch (code) {
     case "SEASON_TRANSITION": return "The season is being updated, so new VenomTime events are paused. Ask for it again after the Coach finishes the season change.";
     case "UNSCHEDULED_DAY_LIMIT": return `The Coach who owns this key has already created ${limit} unscheduled VenomTime events today, the most one person can create in a day. Use an event that is already under Today's events in VenomTime, or ask another Coach, Mentor or Travel Lead to sign in to VenomTime and create one.`;
-    case "UNSCHEDULED_MONTH_LIMIT": return "No more unscheduled VenomTime events can be created this month. Save this meeting as an event in Venom Status instead: it shows in VenomTime right away, and saved events don't count toward this limit. Or a Coach or Travel Lead can add it to the Team Calendar, then choose Refresh Calendar in VenomTime.";
+    case "UNSCHEDULED_MONTH_LIMIT": return "No more unscheduled VenomTime events can be created this month. Save this meeting as an event in Venom Status instead: it shows in VenomTime right away, and this limit doesn't stop saved events. Or a Coach or Travel Lead can add it to the Team Calendar, then choose Refresh Calendar in VenomTime.";
     case "EVENT_TOO_LONG": return `A one-time VenomTime event can last up to ${limit} hours. Choose a shorter length.`;
     case "INVALID_WINDOW": return "That event name or length isn't valid. Send a name of 1 to 160 characters and a whole number of minutes.";
     case "FINISHED": return "The event from this request has already finished, so nothing new was started. Ask the assistant to send a new request.";
@@ -293,7 +303,7 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
       }
       return {
         summary: requiredQuestion(changes, required),
-        note: [`${requiredEffect(required, changes.length === 1)}${required ? "" : oneWayNote(changes.filter(meeting => meeting.oneWay).length, changes.length)}`, "No clock-in or clock-out times change."],
+        note: [`${requiredEffect(required, changes.length === 1)}${required ? shortNote(changes) : oneWayNote(changes.filter(meeting => meeting.oneWay).length, changes.length)}`, "No clock-in or clock-out times change."],
         lines: meetings.map(meeting => `${quoted(meeting.title)} · ${meetingDay(meeting.scheduledStart)}${meeting.state === "open" ? ", in progress" : ""}: ${meeting.required === required ? `${requiredWords(required)}, stays the same` : `${requiredWords(meeting.required)} → ${requiredWords(required)}${!required && meeting.oneWay ? NOT_BACK : ""}`}`),
       };
     },
