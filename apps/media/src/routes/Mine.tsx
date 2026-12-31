@@ -21,7 +21,7 @@ const TYPE_ICONS = { post: ImageIcon, reel: Film, story: CircleDashed } as const
 const TO_DO: readonly MyPost["status"][] = ["draft", "changes"];
 const GROUPS = [{ name: copy.toDo, toDo: true }, { name: copy.submitted, toDo: false }] as const;
 
-function PostRow({ post, now, marked, onSeen }: { post: MyPost; now: number; marked: boolean; onSeen: () => void }) {
+function PostRow({ post, now, marked, gold, onSeen }: { post: MyPost; now: number; marked: boolean; /** Whether its "Fix this" is the screen's one gold action. */ gold: boolean; onSeen: () => void }) {
   const row = useRef<HTMLLIElement>(null);
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   const { picture } = post;
@@ -47,8 +47,8 @@ function PostRow({ post, now, marked, onSeen }: { post: MyPost; now: number; mar
           <strong>{post.title}</strong>
           <span className="mine-meta">{metaLine(post, now)}</span>
           {post.feedback ? <Feedback feedback={post.feedback} className="fb-row" /> : null}
-          {/* Part of the row's own link, drawn as the screen's gold action: one thing to tap, and one stop for the keyboard. */}
-          {post.status === "changes" ? <span className="btn primary mine-fix">{copy.fixThis}</span> : null}
+          {/* Part of the row's own link, drawn as a button: one thing to tap, and one stop for the keyboard. */}
+          {post.status === "changes" ? <span className={gold ? "btn primary mine-fix" : "btn mine-fix"}>{copy.fixThis}</span> : null}
         </span>
         <StatusMark status={post.status} decision={post.feedback?.decision} />
       </Link>
@@ -80,6 +80,8 @@ function MineScreen() {
     if (status === "Exhausted" && document.activeElement === document.body) list.current?.focus({ preventScroll: true });
   }, [status]);
 
+  // One gold action on the screen: the first "Fix this". While it shows, index.css makes New post quiet and hides its phone button.
+  const firstToFix = results.find(post => post.status === "changes")?.id;
   let body;
   if (status === "LoadingFirstPage") body = <RowsSkeleton />;
   else if (results.length === 0 && status === "Exhausted") body = <EmptyState title={empty.mine} action={{ label: shell.newPost, to: "/compose" }} />;
@@ -94,7 +96,7 @@ function MineScreen() {
               <section key={group.name} className="mine-group">
                 <h2>{group.name}</h2>
                 <ul className="mine-list">
-                  {rows.map(post => <PostRow key={post.id} post={post} now={now} marked={post.id === sent && sent !== seen} onSeen={onSeen} />)}
+                  {rows.map(post => <PostRow key={post.id} post={post} now={now} marked={post.id === sent && sent !== seen} gold={post.id === firstToFix} onSeen={onSeen} />)}
                 </ul>
               </section>
             );

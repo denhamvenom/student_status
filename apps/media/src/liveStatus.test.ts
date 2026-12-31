@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
 import { act, createElement, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { getFunctionName, type FunctionReference } from "convex/server";
@@ -126,6 +127,21 @@ describe("a status change that arrives from the server", () => {
 
     await arrives("media/posts:listMine", [mine("pending")]);
     expect(groups()).toEqual(["Submitted"]);
+  });
+
+  it("keeps one gold action on My posts: the first Fix this, with New post quiet and its phone button gone", async () => {
+    server.answers.set("media/posts:listMine", [mine("draft"), mine("changes", { id: "p2" }), mine("changes", { id: "p3" })]);
+    await mount(createElement(Mine));
+    const fixes = () => all(host, child => (child.getAttribute?.("class") ?? "").includes("mine-fix")).map(node => node.getAttribute("class"));
+    expect(fixes()).toEqual(["btn primary mine-fix", "btn mine-fix"]);
+
+    await arrives("media/posts:listMine", [mine("draft")]);
+    expect(fixes()).toEqual([]);
+
+    // New post is the shell's, outside this screen: the stylesheet is what steps it back. There is no layout here, so the rules are read.
+    const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+    expect(css).toMatch(/body:has\([^)]*\.mine-fix[^)]*\) \.topbar \.new-post\.primary \{ background: var\(--surface\)/);
+    expect(css).toMatch(/body:has\([^)]*\.mine-fix[^)]*\) \.fab \{ display: none; \}/);
   });
 
   it("says Rejected to the author of a rejected post, and Canceled of one they canceled", async () => {

@@ -476,10 +476,10 @@ body:has(.update-bar) .content { padding-bottom: 180px; }
 [data-theme="dark"] .selbar { background: #2C2C31; border-color: var(--line2); }
 .selbar .btn:not(.primary) { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .24); }
 .selbar .btn:not(.primary):hover { background: rgba(255, 255, 255, .08); }
-/* While files are chosen, "Use in post" is the one gold action: New post steps back, and its phone button leaves. */
-body:has(.selbar) .topbar .new-post.primary { background: var(--surface); border-color: var(--line2); color: var(--text); font-weight: 500; }
-body:has(.selbar) .topbar .new-post.primary:hover { background: var(--hover); }
-body:has(.selbar) .fab { display: none; }
+/* While files are chosen, "Use in post" is the one gold action, and while a post on My posts needs changes, "Fix this" is: New post steps back, and its phone button leaves. */
+body:has(.selbar, .mine-fix) .topbar .new-post.primary { background: var(--surface); border-color: var(--line2); color: var(--text); font-weight: 500; }
+body:has(.selbar, .mine-fix) .topbar .new-post.primary:hover { background: var(--hover); }
+body:has(.selbar, .mine-fix) .fab { display: none; }
 @media (min-width: 861px) { body:has(.update-bar) .selbar { bottom: 120px; } }
 @media (max-width: 860px) { .selbar { bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 12px); } }
 
