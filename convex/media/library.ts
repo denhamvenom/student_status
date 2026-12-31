@@ -230,7 +230,7 @@ export async function viewAsset(ctx: QueryCtx, asset: Doc<"mediaAssets">): Promi
 
 /**
  * What `asset` and `videoPreview` answer for, and what a post may be made of: the caller's own files and Drive files, whatever their role (IMPLEMENTATION.md 3.5). A Reviewer sees
- * other people's in the post they are in (`posts.get`), so this asks the rule as an Editor.
+ * other people's through the post's own read, so this asks the rule as an Editor.
  */
 export const ownOrDrive = (user: Doc<"appUsers">, row: Doc<"mediaAssets">) => canUseAsset(user._id, "editor", row);
 

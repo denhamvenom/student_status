@@ -21,6 +21,7 @@ async function open({ before = (_data: Map<string, string>) => {}, broken = fals
   const documentEvents = new EventTarget();
   let visibility: DocumentVisibilityState = "visible";
   const loads: string[] = [];
+  const locked: (() => unknown)[] = []; // what waits for the renewal lock, until the test frees it
   const storage = {
     get length() { return data.size; },
     key: (index: number) => [...data.keys()][index] ?? null,
@@ -33,7 +34,7 @@ async function open({ before = (_data: Map<string, string>) => {}, broken = fals
     document: { addEventListener: documentEvents.addEventListener.bind(documentEvents), get visibilityState() { return visibility; } },
     localStorage: storage,
     sessionStorage: storage,
-    navigator: {},
+    navigator: { locks: { request: (_name: string, run: () => unknown) => { locked.push(run); return Promise.resolve(); } } },
     history: { replaceState: () => {} },
     location: { replace: (url: string) => { loads.push(url); } },
   } as unknown as Page;
@@ -57,7 +58,8 @@ async function open({ before = (_data: Map<string, string>) => {}, broken = fals
   store.add([new File(["x"], "a.jpg", { type: "image/jpeg" }), new File(["x"], "b.jpg", { type: "image/jpeg" })], "picker");
 
   return {
-    data, loads, store, signals, page, session,
+    data, loads, store, signals, page, session, onStopAll,
+    lockFree: () => { for (const run of locked.splice(0)) run(); },
     stopped: () => store.getSnapshot().uploads.length === 0 && signals.every(signal => signal.aborted),
     fire: (type: string, extra: object = {}) => { events.dispatchEvent(Object.assign(new Event(type), extra)); },
     hide: () => { visibility = "hidden"; documentEvents.dispatchEvent(new Event("visibilitychange")); },
@@ -118,6 +120,41 @@ it("leaves uploads and saved hashes alone without a sign-out: a load, a hidden p
   app.fire("storage", { key: "venom-media:theme" });
   expect(app.stopped()).toBe(false);
   expect(app.data.has(HASHES)).toBe(true);
+});
+
+// A load that found an unfinished sign-out clears the keys again once the renewal lock is free: another window may have been renewing.
+describe("when the renewal lock comes free", () => {
+  async function opened() {
+    const app = await open({ before: data => { data.set(FLAG, "1"); } });
+    const stops: boolean[] = [];
+    app.onStopAll(forgetHashes => { stops.push(forgetHashes); });
+    app.data.set(HASHES, "{}"); // by now these may be the next person's
+    return { app, stops };
+  }
+
+  it("stops the uploads of a window in use whose keys were just removed, and leaves the saved hashes", async () => {
+    const { app, stops } = await opened();
+    app.data.set(AUTH, "renewed");
+    app.lockFree();
+    expect(app.stopped()).toBe(true);
+    expect([stops, app.data.has(HASHES), app.loads]).toEqual([[false], true, ["/"]]);
+  });
+
+  it("stops nothing when there was no key to remove", async () => {
+    const { app, stops } = await opened();
+    app.lockFree();
+    expect(app.stopped()).toBe(false);
+    expect([stops, app.loads]).toEqual([[], []]);
+  });
+
+  it.each(ways.slice(0, 2))("stops nothing more once %s", async (_way, _forgets, leave) => {
+    const { app, stops } = await opened();
+    leave(app);
+    app.data.set(AUTH, "renewed");
+    app.data.set(HASHES, "{}");
+    app.lockFree();
+    expect([stops, app.data.has(HASHES), app.data.has(AUTH)]).toEqual([[true], true, false]);
+  });
 });
 
 it("adds no picture, compose or upload-store code to the first screen", () => {

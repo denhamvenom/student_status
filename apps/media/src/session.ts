@@ -151,6 +151,7 @@ function clearAfterRenewal(page: Page) {
     // In a window still in use, the sign-in library has heard the renewal's keys and gets no event for our removal: it would go on with them.
     if (removed && state === "none") {
       become("following");
+      stopUploads(null); // the saved hashes may be the next person's by now
       loadStartPage(page);
     }
   });
