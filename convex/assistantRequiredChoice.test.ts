@@ -61,7 +61,7 @@ it("names every meeting that would change, changes nothing until it is approved,
   const before = await f.clock(), { token, keyId } = await f.newKey(FULL, "all"), args = { eventId: first._id, required: true, scope: "series" };
   const question = {
     preview: `Can I mark every meeting in the series of “${NAME}” on Tue, Nov 10, 2026 Required? 2 meetings will change.`,
-    previewNote: ["They will count toward required attendance for every student: attended for those there at least 1 hour, missed for everyone else. Meetings added to the series later will be Required too.", "No clock times, signups or fees change, and nobody is notified."],
+    previewNote: ["They will count toward required attendance for every student: attended for those there for 1 hour in a row during the planned time, missed for everyone else. Meetings added to the series later will be Required too.", "No clock times, signups or fees change, and nobody is notified."],
     previewLines: [`“${NAME}” · Tue, Nov 10, 2026, already held or in progress: Not required → Required`, `“${NAME}” · Tue, Nov 24, 2026: Not required → Required`],
   };
   expect((await f.run(token, SET, args, true)).body).toMatchObject({ status: "preview", ...question });
@@ -203,8 +203,8 @@ describe("adding meetings to a series marked Required", () => {
   });
 });
 
-const SHORT_ONE = "This meeting is planned for 1 hour or less. Students need 1 full hour in the planned time to get credit, so most will be marked down as missing it.";
-const SHORT_BOTH = "These meetings are planned for 1 hour or less. Students need 1 full hour in the planned time to get credit, so most will be marked down as missing them.";
+const SHORT_ONE = "This meeting is planned for 1 hour or less. Students need 1 hour in a row during the planned time to get credit, so most or all will be marked down as missing it.";
+const SHORT_BOTH = "These meetings are planned for 1 hour or less. Students need 1 hour in a row during the planned time to get credit, so most or all will be marked down as missing them.";
 
 it("warns before a meeting planned for 1 hour or less becomes Required", async () => {
   const f = await fixture(), [first, second] = await f.rows(), { token } = await f.newKey(FULL, "all");

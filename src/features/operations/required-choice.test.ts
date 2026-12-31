@@ -42,7 +42,7 @@ const OUTREACH = '“Food drive” is an Outreach meeting, and Outreach is never
 const CANCELED = '“Team meeting” was canceled, so it never counts.'
 const before = "This series was split on November 10, 2026. Meetings before that day are a separate series and don't change here. To change them, open an upcoming one. For ones already held, go to Attendance, then Required meetings."
 const after = "This series was split on December 1, 2026. Meetings from that day on are a separate series and don't change here. To change them, open an upcoming one. For ones already held, go to Attendance, then Required meetings."
-const SHORT_ONE = 'This meeting is planned for 1 hour or less. Students need 1 full hour in the planned time to get credit, so most will be marked down as missing it.'
+const SHORT_ONE = 'This meeting is planned for 1 hour or less. Students need 1 hour in a row during the planned time to get credit, so most or all will be marked down as missing it.'
 const blockedCounts = (reason: string) => counts({ toRequired: 0, requiredBlocker: reason })
 
 describe('the Attendance line', () => {
@@ -117,7 +117,7 @@ describe('the Change dialog', () => {
   it.each<[string, RequiredDetails, boolean, RequiredScope, boolean, string[]]>([
     ['one upcoming meeting', details(), true, 'this', true, ['This meeting will count toward required attendance for every student.', unchanged]],
     ['one held meeting, Required', details({ state: 'held', thisMeeting: counts({ held: 1, toRequiredHeld: 1 }) }), true, 'this', true,
-      ["Students who weren't there, or were there less than 1 hour, will be marked down as missing this meeting. Students there at least 1 hour get credit.", unchanged]],
+      ["Students there for 1 hour in a row during the planned time get credit. Everyone else will be marked down as missing this meeting.", unchanged]],
     ['one short meeting', details({ thisMeeting: counts({ toRequiredShort: 1 }) }), true, 'this', true, ['This meeting will count toward required attendance for every student.', SHORT_ONE, unchanged]],
     ['one short meeting, Not required', details({ required: true, thisMeeting: counts({ toRequired: 0, toNotRequired: 1, toRequiredShort: 0 }) }), false, 'this', true, ["This meeting won't count toward required attendance for any student.", unchanged]],
     ['a series where only later meetings differ, all short', series({ later: { choice: false, short: true }, series: counts({ meetings: 12, toRequired: 0 }) }), true, 'series', true,
@@ -125,7 +125,7 @@ describe('the Change dialog', () => {
     ['one held meeting, Not required', details({ required: true, state: 'held', thisMeeting: counts({ held: 1, toRequired: 0, toNotRequired: 1, toNotRequiredHeld: 1 }) }), false, 'this', true,
       ['Students who missed this meeting are no longer marked down, and students who came lose their required attendance credit for it.', unchanged]],
     ['a whole series with held meetings and some that cannot be', series({ series: counts({ meetings: 12, held: 4, toRequired: 10, toRequiredHeld: 3, cannotBeRequired: 2 }) }), true, 'series', true,
-      ["10 meetings will change to Required for every student, and meetings added to the series later will be Required too. This changes students' attendance percentages. 3 were already held: students absent or there less than 1 hour are marked down, and students there at least 1 hour get credit.", unchanged, "2 meetings can't be Required (Outreach, or only for some people), so they stay Not required."]],
+      ["10 meetings will change to Required for every student, and meetings added to the series later will be Required too. This changes students' attendance percentages. 3 were already held: students there for 1 hour in a row during the planned time get credit, and everyone else is marked down.", unchanged, "2 meetings can't be Required (Outreach, or only for some people), so they stay Not required."]],
     ['already so', details({ required: true, thisMeeting: counts({ toRequired: 0, toNotRequired: 1 }) }), true, 'this', false, ['Nothing would change. This meeting already counts as Required.']],
     ['a series already so', series({ later: { choice: true }, splitAfter: '2026-12-01', series: counts({ meetings: 12, toRequired: 0 }) }), true, 'series', false, ['Nothing would change. All 12 meetings already count as Required.', after]],
     ['a series where only later meetings differ', series({ later: { choice: false }, series: counts({ meetings: 12, toRequired: 0 }) }), true, 'series', true,

@@ -5,7 +5,7 @@
 export const isShortMeeting = (start: number, end: number) => end - start <= 60 * 60_000
 
 const warning = (which: string, them: 'it' | 'them') =>
-  `${which} planned for 1 hour or less. Students need 1 full hour in the planned time to get credit, so most will be marked down as missing ${them}.`
+  `${which} planned for 1 hour or less. Students need 1 hour in a row during the planned time to get credit, so most or all will be marked down as missing ${them}.`
 
 /** For `short` of the `all` meetings that become Required; empty when none is short. */
 export function shortMeetingWarning(short: number, all: number): string {

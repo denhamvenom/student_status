@@ -86,7 +86,7 @@ function requiredQuestion(changes: { title: string; scheduledStart: number }[], 
 function requiredEffect(required: boolean, one: boolean) {
   const they = one ? "It" : "They";
   return required
-    ? `${they} will count toward required attendance for every student: attended for those there at least 1 hour, missed for everyone else.`
+    ? `${they} will count toward required attendance for every student: attended for those there for 1 hour in a row during the planned time, missed for everyone else.`
     : `${they} will stop counting toward required attendance for every student, both those who came and those who missed, and become ${one ? "an Other meeting" : "Other meetings"}.`;
 }
 
