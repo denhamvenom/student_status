@@ -177,14 +177,14 @@ function effectText(required: boolean, scope: RequiredScope, count: number, held
   if (!count) return 'No meeting counts differently, and the unfinished change stops for the meetings you chose.'
   if (scope === 'this') {
     if (held) return required
-      ? "Students who weren't there, or were there less than 1 hour, will be marked down as missing this meeting. Students there at least 1 hour get credit."
+      ? "Students there for 1 hour in a row during the planned time get credit. Everyone else will be marked down as missing this meeting."
       : 'Students who missed this meeting are no longer marked down, and students who came lose their required attendance credit for it.'
     return required ? 'This meeting will count toward required attendance for every student.' : "This meeting won't count toward required attendance for any student."
   }
   const all = `${meetings(count)} will change to ${word(required)} for every student, and meetings added to the series later will be ${word(required)} too. This changes students' attendance percentages.`
   if (!held) return all
   const those = held === count ? (held === 1 ? 'It was already held' : 'All were already held') : `${held} ${held === 1 ? 'was' : 'were'} already held`
-  return `${all} ${those}: ${required ? 'students absent or there less than 1 hour are marked down, and students there at least 1 hour get credit.' : 'students who missed are no longer marked down, and students who came lose that credit.'}`
+  return `${all} ${those}: ${required ? 'students there for 1 hour in a row during the planned time get credit, and everyone else is marked down.' : 'students who missed are no longer marked down, and students who came lose that credit.'}`
 }
 
 export type JobNotice =

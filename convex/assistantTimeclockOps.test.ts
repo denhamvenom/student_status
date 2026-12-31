@@ -442,7 +442,7 @@ describe("assistant attendance.setRequired", () => {
     await settle(f);
     expect((await listed(f, token))[second]).toBe(false);
     const on = await f.run(token, "attendance.setRequired", { sessionIds: [second], required: true }, true);
-    expect(on.body).toMatchObject({ needsApproval: false, preview: "Can I mark “Snow day” on Tue, Nov 3, 2026 Required?", previewNote: ["It will count toward required attendance for every student: attended for those there at least 1 hour, missed for everyone else.", "No clock-in or clock-out times change."] });
+    expect(on.body).toMatchObject({ needsApproval: false, preview: "Can I mark “Snow day” on Tue, Nov 3, 2026 Required?", previewNote: ["It will count toward required attendance for every student: attended for those there for 1 hour in a row during the planned time, missed for everyone else.", "No clock-in or clock-out times change."] });
     expect((await f.run(token, "attendance.setRequired", { sessionIds: [second], required: true })).body.status).toBe("done");
     await settle(f);
     expect(await overrides(f, [second])).toEqual([true]);
@@ -1004,7 +1004,7 @@ describe("assistant and who a meeting is for", () => {
       preview: "Can I change who “Shop night” on Thu, Nov 5, 2026 was for, from Build to the whole team, and make it Required?",
       previewNote: [
         "It will stop counting toward any subteam's attendance.",
-        "It is Not required now. It will count toward required attendance for every student: attended for those there at least 1 hour, missed for everyone else. No clock-in or clock-out times change.",
+        "It is Not required now. It will count toward required attendance for every student: attended for those there for 1 hour in a row during the planned time, missed for everyone else. No clock-in or clock-out times change.",
       ],
       previewLines: ["“Shop night” · Thu, Nov 5, 2026: Build → the whole team; Not required → Required"],
     });

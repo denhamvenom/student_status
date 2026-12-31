@@ -148,7 +148,7 @@ describe('Required meetings section', () => {
     await press('short')
     await press('Mark required (3)')
     expect(container.textContent).toContain('short, Tue, Nov 10, 2026 (1 hour or less)')
-    expect(container.textContent).toContain('1 of these meetings is planned for 1 hour or less. Students need 1 full hour in the planned time to get credit, so most will be marked down as missing it.')
+    expect(container.textContent).toContain('1 of these meetings is planned for 1 hour or less. Students need 1 hour in a row during the planned time to get credit, so most or all will be marked down as missing it.')
     await press('Cancel')
     await press('on')
     await press('Mark not required (1)')

@@ -96,7 +96,7 @@ describe('changing who a meeting was for', () => {
 
   test('the check step warns only when a meeting planned for 1 hour or less becomes Required', () => {
     const hour = { ...build, state: 'closed', needsReview: false, short: false, required: false, requiredIfWholeTeam: true, scheduledStart: 0, scheduledEnd: 3_600_000 } as const
-    const warning = 'This meeting is planned for 1 hour or less. Students need 1 full hour in the planned time to get credit, so most will be marked down as missing it.'
+    const warning = 'This meeting is planned for 1 hour or less. Students need 1 hour in a row during the planned time to get credit, so most or all will be marked down as missing it.'
     expect(changeEffects(hour, [])).toEqual([copy.change.willStop, copy.change.becomesRequired, warning, copy.change.clockTimes])
     for (const [meeting, next] of [[{ ...hour, scheduledEnd: 3_660_000 }, []], [{ ...hour, requiredIfWholeTeam: false }, []], [hour, ['CAD']]] as const) expect(changeEffects(meeting, [...next])).not.toContain(warning)
   })
