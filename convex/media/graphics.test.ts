@@ -103,9 +103,7 @@ describe("uploadGraphic", () => {
     const { postId } = await f.mutation<{ postId: Id<"posts"> }>("editor", "media/posts:create", { content });
     const shown = { id: assetId, countsFrom: "2028-02-29" };
     expect(await f.query("editor", "media/library:asset", { assetId })).toMatchObject(shown);
-    // Others read a post only once it was sent.
-    await f.patch(postId, { status: "pending" });
-    expect(await f.query("reviewer", "media/posts:get", { postId })).toMatchObject({ items: [{ asset: shown }] });
+    expect(await f.query("editor", "media/posts:get", { postId })).toMatchObject({ items: [{ asset: shown }] });
     expect(await f.query("editor", "media/library:myAssets", page)).toMatchObject({ page: [{ id: plain.assetId, countsFrom: null }, shown] });
     expect(await f.query("editor", "media/library:asset", { assetId: await f.asset(f.ids.other) })).toMatchObject({ source: "drive", countsFrom: null });
   });

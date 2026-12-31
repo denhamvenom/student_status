@@ -66,10 +66,14 @@ function Rows({ entries, role, now }: { entries: readonly Entry[]; role: StaffRo
   );
 }
 
-function EventBars({ events, now }: { events: readonly CalendarEvent[]; now: number }) {
+/** `timed`: the time is in the words, where there is room for it. In a grid it is only the box's title. */
+function EventBars({ events, now, timed = false }: { events: readonly CalendarEvent[]; now: number; timed?: boolean }) {
   return (
     <ul className="cal-events" aria-label={copy.eventsRow}>
-      {events.map(event => <li key={event._id} className="cal-event" title={event.allDay ? event.name : `${event.name} · ${timeWords(event.startsAt, now)}`}>{event.name}</li>)}
+      {events.map(event => {
+        const words = event.allDay ? event.name : `${event.name} · ${timeWords(event.startsAt, now)}`;
+        return <li key={event._id} className="cal-event" title={words}>{timed ? words : event.name}</li>;
+      })}
     </ul>
   );
 }
@@ -81,7 +85,7 @@ export function DayList({ days, posts, events, role, today, now }: Shown) {
       {days.filter(day => posts.has(day) || events.has(day)).map(day => (
         <section key={day} className="cal-day">
           <h3>{headingFor(day, today, now)}</h3>
-          {events.has(day) ? <EventBars events={events.get(day) ?? []} now={now} /> : null}
+          {events.has(day) ? <EventBars events={events.get(day) ?? []} now={now} timed /> : null}
           {posts.has(day) ? <Rows entries={posts.get(day) ?? []} role={role} now={now} /> : null}
         </section>
       ))}
@@ -172,7 +176,7 @@ export function MonthGrid({ days, posts, events, role, today, now, selected, onS
       </div>
       <section className="cal-selected" aria-label={copy.selectedDay} aria-live="polite">
         <h3>{headingFor(selected, today, now)}</h3>
-        {chosenEvents.length > 0 ? <EventBars events={chosenEvents} now={now} /> : null}
+        {chosenEvents.length > 0 ? <EventBars events={chosenEvents} now={now} timed /> : null}
         {chosenPosts.length > 0 ? <Rows entries={chosenPosts} role={role} now={now} /> : <p className="muted">{copy.noPosts}</p>}
       </section>
     </>

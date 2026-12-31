@@ -5,6 +5,7 @@ import { getFunctionName, type FunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Bell } from "./bell/Bell";
 import { Component as Calendar } from "./routes/Calendar";
+import { Component as Compose } from "./routes/Compose";
 import { Component as Mine } from "./routes/Mine";
 
 // Each screen is mounted once. A later answer from a query is pushed to it, as Convex does, and the screen must show it without being mounted again.
@@ -15,12 +16,14 @@ const server = vi.hoisted(() => {
   const answers = new Map<string, unknown>();
   const listeners = new Set<() => void>();
   let version = 0;
+  const address = { search: "view=list&day=2026-12-15" };
   return {
     answers,
+    address,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     version: () => version,
     push(name: string, value: unknown) { answers.set(name, value); version += 1; for (const listener of listeners) listener(); },
-    reset() { answers.clear(); listeners.clear(); },
+    reset() { answers.clear(); listeners.clear(); address.search = "view=list&day=2026-12-15"; },
   };
 });
 
@@ -38,12 +41,16 @@ vi.mock("convex/react", () => {
     usePaginatedQuery: (query: FunctionReference<"query">) => ({ results: useAnswer(query) ?? [], status: "Exhausted", loadMore: () => {} }),
     useConvexConnectionState: () => ({ hasEverConnected: true, isWebSocketConnected: true }),
     useMutation: () => () => Promise.resolve(null),
+    useConvex: () => ({ action: () => Promise.resolve(null) }),
   };
 });
 vi.mock("react-router", () => ({
   Link: ({ to, children }: { to: string; children: ReactNode }) => createElement("a", { href: to }, children),
   useOutletContext: () => ({ name: "Alex Example", role: "editor" }),
-  useSearchParams: () => [new URLSearchParams("view=list&day=2026-12-15"), () => {}],
+  useSearchParams: () => {
+    useSyncExternalStore(server.subscribe, server.version);
+    return [new URLSearchParams(server.address.search), (next: Record<string, string>) => { server.address.search = new URLSearchParams(next).toString(); server.push("address", null); }];
+  },
   useLocation: () => ({ pathname: "/mine", search: "", hash: "", state: null }),
   useNavigate: () => () => {},
 }));
@@ -104,6 +111,76 @@ describe("a status change that arrives from the server", () => {
     expect(shows()).toContain("Ms. Alvarez asked for changes");
     expect(shows()).toContain("“Name the sponsor.”");
     expect(shows()).not.toContain("In review");
+  });
+
+  it("moves a post of My posts from To do to Submitted, with Fix this only while it needs changes", async () => {
+    server.answers.set("media/posts:listMine", [mine("changes")]);
+    await mount(createElement(Mine));
+    const groups = () => all(host, child => child.nodeName === "H2").map(node => node.textContent);
+    expect(groups()).toEqual(["To do"]);
+    expect(shows()).toContain("Fix this");
+
+    await arrives("media/posts:listMine", [mine("pending"), mine("draft", { id: "p2" })]);
+    expect(groups()).toEqual(["To do", "Submitted"]);
+    expect(shows()).not.toContain("Fix this");
+
+    await arrives("media/posts:listMine", [mine("pending")]);
+    expect(groups()).toEqual(["Submitted"]);
+  });
+
+  it("says Rejected to the author of a rejected post, and Canceled of one they canceled", async () => {
+    server.answers.set("media/posts:listMine", [mine("cancelled")]);
+    await mount(createElement(Mine));
+    expect(shows()).toContain("Canceled");
+    expect(shows()).not.toContain("Rejected");
+
+    await arrives("media/posts:listMine", [mine("cancelled", { feedback: { decision: "rejected", note: "Not this one.", at: Date.now(), byName: "Ms. Alvarez" } })]);
+    expect(shows()).toContain("Rejected");
+    expect(shows()).not.toContain("Canceled");
+  });
+
+  it("tells the author of a rejected post what to do, on the post itself", async () => {
+    const postId = "jd7a4k2m9x8c1v5b3n6q0w2e4r7t9y1u";
+    server.address.search = `post=${postId}`;
+    server.answers.set("media/posts:get", {
+      ...mine("cancelled", { id: postId }), mine: true, authorTeamLabel: null, caption: "Go team", facebookCaption: null, captionTemplateId: null, event: null, sponsor: null, tags: [], items: [],
+      feedback: { decision: "rejected", note: "Not this one.", at: Date.now(), byName: "Ms. Alvarez" },
+    });
+    await mount(createElement(Compose));
+    expect(shows()).toContain("This post was rejected. To try again, start a new post.");
+    expect(shows()).toContain("Ms. Alvarez rejected this post");
+    expect(shows()).not.toContain("Canceled");
+  });
+
+  it("presses a count of the calendar, and a second press shows every post again", async () => {
+    server.answers.set("media/calendar:range", { posts: [onCalendar("pending"), { ...onCalendar("approved"), title: "Pit crew" }], events: [], truncated: false });
+    server.answers.set("media/events:forMedia", []);
+    await mount(createElement(Calendar));
+    const count = () => all(host, child => child.nodeName === "BUTTON" && child.textContent === "1 in review")[0];
+    const press = () => act(async () => {
+      const node = count();
+      const props = Object.entries(node).find(([key]) => key.startsWith("__reactProps"));
+      (props?.[1] as { onClick: () => void }).onClick();
+    });
+    expect(count().getAttribute("aria-pressed")).toBe("false");
+
+    await press();
+    expect(count().getAttribute("aria-pressed")).toBe("true");
+    expect(listed()).not.toContain("Pit crew");
+
+    await press();
+    expect(count().getAttribute("aria-pressed")).toBe("false");
+    expect(listed()).toContain("Pit crew");
+  });
+
+  it("writes a timed event’s time in the list, and no time for one that takes all day", async () => {
+    const event = (name: string, allDay: boolean) => ({ _id: name, name, startsAt: Date.UTC(2026, 11, 20, 15), endsAt: Date.UTC(2026, 11, 20, 17), allDay });
+    server.answers.set("media/calendar:range", { posts: [], events: [event("Build day", false), event("Travel", true)], truncated: false });
+    server.answers.set("media/events:forMedia", []);
+    await mount(createElement(Calendar));
+    expect(listed()).toContain("Build day · 9:00 am");
+    expect(listed()).toContain("Travel");
+    expect(listed()).not.toContain("Travel ·");
   });
 
   it("changes the bell’s count and its name", async () => {

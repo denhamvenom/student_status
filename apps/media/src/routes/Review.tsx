@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useOutletContext, useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { usePaginatedQuery, useQuery } from "convex/react";
 import { ChevronRight, CircleDashed, Film, Image as ImageIcon } from "lucide-react";
 import { subteamOptions } from "../../../../src/lib/subteams";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import type { Member } from "../accessRefusal";
 import { EmptyState } from "../components";
 import { backToReview, empty, review as copy } from "../copy";
 import { Decide, targetOf } from "../review/Decide";
-import { useLeftNotice, useOffline, usePane, useShortcuts } from "../review/hooks";
+import { useLeftNotice, useLoadedAt, useOffline, usePane, useShortcuts } from "../review/hooks";
 import { History, KeptDetails, KeptPreview } from "../review/KeptCopy";
 import type { KeyCommand } from "../review/keys";
 import { MAX_SELECTED, afterDecision, allPicked, anyLeftOut, chosen, flagsNow, metaWords, stepped, toggled, type LeftOut, type QueueRow, type Refused, type Selection } from "../review/logic";
@@ -68,10 +67,10 @@ function Row({ row, now, pane, to, current, picked, full, busy, onOpen, onPick, 
   );
 }
 
-type PaneProps = { postId: Id<"posts">; loadedAt: number; now: number; mayBeCoach: boolean; to: string; next: Id<"posts"> | null; decisions: Decisions; onBack: () => void };
+type PaneProps = { postId: Id<"posts">; loadedAt: number; now: number; to: string; next: Id<"posts"> | null; decisions: Decisions; onBack: () => void };
 
 /** The preview beside the list on a wide screen, with the screen's gold Approve. */
-function Pane({ postId, loadedAt, now, mayBeCoach, to, next, decisions, onBack }: PaneProps) {
+function Pane({ postId, loadedAt, now, to, next, decisions, onBack }: PaneProps) {
   const detail = useQuery(api.media.review.get, { postId, now: loadedAt });
   if (detail === undefined) return <RowsSkeleton />;
   if (detail === null) return <EmptyState title={empty.reviewPost}><button type="button" className="btn" onClick={onBack}>{backToReview}</button></EmptyState>;
@@ -81,13 +80,13 @@ function Pane({ postId, loadedAt, now, mayBeCoach, to, next, decisions, onBack }
       <h2 className="rv-title">{detail.title}</h2>
       <p className="mine-meta">{metaWords(detail, now)}</p>
       <Decide
-        detail={detail} now={now} busy={decisions.busy} mayBeCoach={mayBeCoach}
+        detail={detail} now={now} busy={decisions.busy}
         onApprove={() => void decisions.approve([target], next, false)}
         onChanges={() => decisions.open("changes", target, next)}
         onReject={() => decisions.open("reject", target, next)}
         onApproveOwn={() => void decisions.approveOwn(target, next)}
       />
-      <Flags flags={flagsNow(detail.flags, detail.plannedAt, now)} heading />
+      <Flags flags={flagsNow(detail.flags, detail.plannedAt, now, detail.status)} heading />
       <KeptPreview detail={detail} now={now} />
       <KeptDetails detail={detail} now={now} />
       <History decisions={detail.decisions} now={now} />
@@ -97,12 +96,11 @@ function Pane({ postId, loadedAt, now, mayBeCoach, to, next, decisions, onBack }
 }
 
 function QueueScreen() {
-  const member = useOutletContext<Member>();
   const [params, setParams] = useSearchParams();
   const team = subteamOptions.find(option => option === params.get("team")) ?? null;
-  // Held still while the screen is open: a new value would start the list again from its first page. The planned time is also checked against `now`.
-  const [loadedAt] = useState(() => Date.now());
   const now = useNow();
+  // Held still through the day. The planned time is also checked against `now`.
+  const loadedAt = useLoadedAt(now);
   const { results: rows, status, loadMore } = usePaginatedQuery(api.media.review.queue, team ? { now: loadedAt, teamLabel: team } : { now: loadedAt }, { initialNumItems: PAGE_SIZE });
   const pane = usePane();
   const offline = useOffline();
@@ -120,8 +118,9 @@ function QueueScreen() {
   const ids = rows.map(row => row.id);
   const picked = chosen(selection.picked, rows);
   const pickedIds = new Set(picked.map(row => row.id));
-  const everything = allPicked(rows, now);
-  const allOn = everything.selection.size > 0 && [...everything.selection.keys()].every(id => pickedIds.has(id));
+  // What "Select all" would give. Hand-ticked posts stay, so it is all on once nothing more would be added.
+  const everything = allPicked(rows, now, selection.picked);
+  const allOn = picked.length > 0 && everything.selection.size === picked.length;
   const suffix = team ? `?team=${encodeURIComponent(team)}` : "";
 
   const decisions: Decisions = useDecisions({
@@ -144,6 +143,9 @@ function QueueScreen() {
   });
   useLeftNotice(decisions.announce);
 
+  // The loaded page was all decided, or all left out by the server, and more wait: fetch the next one rather than show a blank list.
+  useEffect(() => { if (rows.length === 0 && status === "CanLoadMore") loadMore(PAGE_SIZE); }, [rows.length, status, loadMore]);
+
   const rowElement = (id: Id<"posts">) => area.current?.querySelector<HTMLElement>(`[data-row="${id}"]`);
 
   // When the button that was pressed leaves with its row, the focus goes to the row that took its place. Focus that is elsewhere stays there.
@@ -162,6 +164,7 @@ function QueueScreen() {
 
   function run(command: KeyCommand) {
     if (command === "help") return sheet.openSheet();
+    if (command === "undo") return decisions.undoShown();
     if (command === "next" || command === "previous") {
       const id = stepped(ids, openId, command === "next" ? 1 : -1);
       if (!id) return;
@@ -230,8 +233,8 @@ function QueueScreen() {
                 />
               ))}
             </ul>
-          ) : emptyList ? <p className="qempty">{empty.review}</p> : status === "LoadingMore" ? <RowsSkeleton /> : null}
-          {status === "CanLoadMore" || status === "LoadingMore" ? (
+          ) : emptyList ? <p className="qempty">{empty.review}</p> : <RowsSkeleton />}
+          {rows.length > 0 && (status === "CanLoadMore" || status === "LoadingMore") ? (
             <div className="more"><button type="button" className="btn" aria-disabled={status === "LoadingMore"} onClick={() => { if (status === "CanLoadMore") loadMore(PAGE_SIZE); }}>{copy.showMore}</button></div>
           ) : null}
         </div>
@@ -240,7 +243,7 @@ function QueueScreen() {
             {/* A new pane for each post, so a second press of Enter never lands on the next post's Approve. */}
             <ScreenBoundary key={openId} message={copy.previewLoadFailed}>
               <Pane
-                postId={openId} loadedAt={loadedAt} now={now} mayBeCoach={member.role === "admin"} to={`/review/${openId}${suffix}`} next={nextTo(openId)} decisions={decisions}
+                postId={openId} loadedAt={loadedAt} now={now} to={`/review/${openId}${suffix}`} next={nextTo(openId)} decisions={decisions}
                 onBack={() => setOpenId(null)}
               />
             </ScreenBoundary>

@@ -179,15 +179,15 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLo
         <div className="np-form-in" inert={busy}>
           {showStatus || linkToMine ? (
             <div className="np-top">
-              {showStatus ? <StatusMark status={status} /> : <span />}
+              {showStatus ? <StatusMark status={status} decision={live?.feedback?.decision} /> : <span />}
               <div className="np-top-end">
                 {linkToMine ? <Link className="np-link" to="/mine">{copy.myPosts}</Link> : null}
                 {removeAt === "top" ? removePost : null}
               </div>
             </div>
           ) : null}
-          {sent ? <p className="np-note">{copy.sentNote}</p> : status === "changes" ? <p className="np-note">{copy.changesNote}</p> : null}
-          {status === "changes" && live?.feedback ? <Feedback feedback={live.feedback} className="np-note" /> : null}
+          {status === "changes" && live?.feedback ? <Feedback feedback={live.feedback} className="np-note" next={copy.editAgain} />
+            : sent ? <p className="np-note">{copy.sentNote}</p> : status === "changes" ? <p className="np-note">{copy.changesNote}</p> : null}
 
           <div className="seg np-types" role="group" aria-label={copy.type}>
             {TYPES.map(type => <button key={type} type="button" aria-pressed={words.type === type} onClick={() => changeType(type)}>{copy.types[type]}</button>)}

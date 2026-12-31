@@ -10,6 +10,7 @@ import { useToasts } from "../Toasts";
 import { userFacingMessage } from "../userFacingMessage";
 import { approvalOutcome, singleFlight, undoMsLeft, undoOutcome, type Refused, type Target } from "./logic";
 import type { Notice, Undoable } from "./handoff";
+import { useShortcutSetting } from "./keys";
 
 // Every decision a screen makes: what is out, which dialog is open, the toast with Undo and what comes after.
 
@@ -17,7 +18,7 @@ const MAX_NOTE = 1000;
 
 export type DialogKind = "changes" | "reject" | "own";
 type Send = { status: "idle" } | { status: "sending" } | { status: "failed"; message: string };
-type Flow = { at: "idle" } | { at: "approving" } | { at: "dialog"; kind: DialogKind; target: Target; next: Id<"posts"> | null; send: Send };
+type Flow = { at: "idle" } | { at: "dialog"; kind: DialogKind; target: Target; next: Id<"posts"> | null; send: Send };
 
 /** `notice` is for the screen to show, now or after it moves on. */
 export type Decided = { decided: Id<"posts">[]; next: Id<"posts"> | null; notice: Notice | null; refused: Refused[] };
@@ -27,9 +28,11 @@ export function useDecisions({ offline, onDecided, onUndone }: { offline: boolea
   const changesMutation = useMutation(api.media.review.requestChanges);
   const rejectMutation = useMutation(api.media.review.reject);
   const undoMutation = useMutation(api.media.review.undo);
-  const { show, region } = useToasts();
+  const { show, runAction, region } = useToasts();
   const [flow, setFlow] = useState<Flow>({ at: "idle" });
   const [once] = useState(singleFlight);
+  // A decision is on its way. It is apart from the dialog, which can be closed while its request is still out.
+  const [out, setOut] = useState(false);
   // The post whose dialog is open, so an answer that arrives after it was closed is still told.
   const dialogFor = useRef<Id<"posts"> | null>(null);
   const handlers = useRef({ onDecided, onUndone });
@@ -51,14 +54,15 @@ export function useDecisions({ offline, onDecided, onUndone }: { offline: boolea
   const announce = useCallback((notice: Notice) => {
     const back = notice.undo;
     const left = back ? undoMsLeft(back.sentAt, Date.now()) : 0;
-    show(notice.text, notice.tone, back && left > 0 ? { label: dialogs.undo, forMs: left, run: () => void undo(back) } : undefined);
+    const key = useShortcutSetting.getState().on ? { title: copy.withKey(dialogs.undo, "Z"), shortcut: "Z" } : {};
+    show(notice.text, notice.tone, back && left > 0 ? { label: dialogs.undo, forMs: left, run: () => void undo(back), ...key } : undefined);
   }, [show, undo]);
 
   const close = useCallback(() => { dialogFor.current = null; setFlow({ at: "idle" }); }, []);
 
   const approve = (targets: Target[], next: Id<"posts"> | null, bulk: boolean) => once(async () => {
     if (offline || targets.length === 0) return;
-    setFlow({ at: "approving" });
+    setOut(true);
     const sentAt = Date.now();
     try {
       const { reviewIds, approved, refused } = approvalOutcome(await approveMutation({ posts: targets.map(({ id, revision }) => ({ postId: id, expectedRevision: revision })) }), targets);
@@ -70,7 +74,7 @@ export function useDecisions({ offline, onDecided, onUndone }: { offline: boolea
     } catch (error) {
       show(userFacingMessage(error, copy.sendFailed), "error");
     } finally {
-      setFlow({ at: "idle" });
+      setOut(false);
     }
   });
 
@@ -92,6 +96,7 @@ export function useDecisions({ offline, onDecided, onUndone }: { offline: boolea
     const written = hasVisibleText(words) ? words.trim() : undefined;
     if (written === undefined && kind !== "reject") return fail(kind === "own" ? copy.ownReasonMissing : copy.noteMissing);
     setFlow({ at: "dialog", kind, target, next, send: { status: "sending" } });
+    setOut(true);
     const sentAt = Date.now();
     const post = { postId: target.id, expectedRevision: target.revision };
     try {
@@ -109,10 +114,13 @@ export function useDecisions({ offline, onDecided, onUndone }: { offline: boolea
         }
         default: return assertNever(kind);
       }
-      close();
+      // Only this post's dialog: the person may have closed it and be doing something else.
+      if (dialogFor.current === target.id) close();
       if (here.current) handlers.current.onDecided({ decided: [target.id], next, notice: { text, tone: "ok", undo: { reviewIds: [reviewId], sentAt, picked: [[target.id, target.revision]] } }, refused: [] });
     } catch (error) {
       fail(userFacingMessage(error, copy.sendFailed));
+    } finally {
+      setOut(false);
     }
   });
 
@@ -122,8 +130,10 @@ export function useDecisions({ offline, onDecided, onUndone }: { offline: boolea
 
   return {
     /** A request is out, so the buttons wait. */
-    busy: offline || flow.at === "approving" || (flow.at === "dialog" && flow.send.status === "sending"),
+    busy: offline || out,
     approve, approveOwn, open, announce, show,
+    /** Z: the Undo of the toast on screen. */
+    undoShown: runAction,
     /** The open dialog and the toasts, rendered once by the screen. */
     region: <>{dialog}{region}</>,
   };
@@ -141,6 +151,7 @@ function DecisionDialog({ flow, offline, onClose, onSubmit }: { flow: Extract<Fl
     <Dialog title={title} onClose={onClose}>
       {({ attemptClose, setDirty }) => (
         <form className="tform" noValidate onSubmit={(event: FormEvent) => { event.preventDefault(); if (!waiting) onSubmit(words); }}>
+          {kind === "reject" ? <p>{copy.rejectWarning(target.authorName)}</p> : null}
           <div className="field">
             <label htmlFor="rv-words">{label}</label>
             <textarea

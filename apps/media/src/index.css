@@ -500,7 +500,10 @@ body:has(.selbar) .fab { display: none; }
 
 /* My posts: hairline rows, the whole row a link. */
 .mine-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
-.mine-list:focus { outline: none; }
+.mine-groups:focus { outline: none; }
+.mine-group + .mine-group { margin-top: 32px; }
+.mine-group h2 { margin-bottom: 12px; }
+.mine-fix { align-self: start; margin-top: 6px; }
 .mine-row { border-bottom: 1px solid var(--line); }
 .mine-row a { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; grid-template-areas: "pic main status"; align-items: center; gap: 4px 12px; min-height: 72px; padding: 8px 4px; color: var(--text); text-decoration: none; transition: background .18s ease-out; }
 .mine-row a:hover { background: var(--hover); }
@@ -937,7 +940,6 @@ button.gt-tool:hover, .gt-tool[aria-pressed="true"] { color: var(--text); }
 .rq-pane > * { flex: none; }
 .rv-title { overflow-wrap: anywhere; }
 .rv-acts { display: flex; flex-wrap: wrap; gap: 8px; }
-.rv-short { display: none; }
 .rv-own { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .rv-decided { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
 .rv-decided .status { font-size: var(--fs-sm); color: var(--text); }
@@ -997,10 +999,18 @@ dialog.modal:has(.rv-keylist) { width: min(360px, calc(100% - 32px)); }
   .rv-first { padding: 0; background: none; }
   .rv-kept { gap: 8px; }
   .rv-frame { max-height: 42vh; }
-  .rv-bar { position: fixed; left: 0; right: 0; bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px)); z-index: 35; flex-wrap: nowrap; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface); box-shadow: 0 -4px 16px rgba(16, 16, 20, .08); }
-  .rv-bar .btn { flex: 1 1 0; min-width: 0; padding: 0 6px; }
-  .rv-bar .rv-long { display: none; }
-  .rv-bar .rv-short { display: inline; }
+  .rv-head { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .rv-bar { position: fixed; left: 0; right: 0; bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px)); z-index: 35; flex-wrap: nowrap; gap: 6px; padding: 8px; border-top: 1px solid var(--line); background: var(--surface); box-shadow: 0 -4px 16px rgba(16, 16, 20, .08); }
+  /* Full words, so no icons: "Request changes" has to fit on a narrow phone. */
+  .rv-bar .btn { flex: 1 1 auto; min-width: 0; padding: 0 6px; white-space: nowrap; }
+  .rv-bar .btn svg { display: none; }
+  /* New post would cover a row's Reject and its flags. */
+  body:has(.rq-rows) .fab { display: none; }
+  /* The bulk bar stays in view above the tab bar, and takes no room at the top, so the first tick moves no row. */
+  .rq-bulk { position: fixed; left: 8px; right: 8px; bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 8px); z-index: 35; max-height: 40vh; overflow-y: auto; margin: 0; box-shadow: var(--pop); }
+  .content:has(.rq-bulk) { padding-bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 184px); }
+  body:has(.rq-bulk) .toasts { bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 160px); }
+  body:has(.rq-bulk) .update-bar { bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 160px); }
 }
 
 /* The bell: a popover on a wide screen; on a phone the same list is in a sheet (demo: .bellwrap, .notif-panel, .nitem). */
@@ -1058,8 +1068,9 @@ dialog.bell-pop:focus { outline: none; }
 .cal-range { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .cal-range strong { min-width: 190px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
 .cal-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-bottom: 12px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
-.cal-summary button { display: inline-flex; align-items: center; min-height: 32px; padding: 0; border: 0; background: none; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+.cal-summary button { display: inline-flex; align-items: center; min-height: 32px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--r); background: none; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 .cal-summary button:hover { color: var(--text); }
+.cal-summary button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); color: var(--text); font-weight: 600; text-decoration: none; }
 .cal-note { margin-bottom: 16px; padding: 8px 12px; border: 1px solid var(--line2); border-radius: var(--r); font-size: 13px; }
 
 .cal-events { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; min-width: 0; }

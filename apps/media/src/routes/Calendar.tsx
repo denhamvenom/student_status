@@ -48,6 +48,9 @@ function CalendarScreen() {
     setParams({ view: next.view, day: next.day, ...(next.status === "all" ? {} : { status: next.status }) }, { replace: true });
   };
 
+  /** A count of the summary shows only its posts; pressed again, it shows them all. */
+  const count = (value: "pending" | "changes" | "failed", words: string) => <button type="button" aria-pressed={status === value} onClick={() => go({ status: status === value ? "all" : value })}>{words}</button>;
+
   let body;
   if (data === undefined) body = <RowsSkeleton />;
   else {
@@ -63,9 +66,9 @@ function CalendarScreen() {
         {total.posts > 0 ? (
           <div className="cal-summary" role="group" aria-label={copy.summaryLabel}>
             <span>{copy.posts(total.posts)}</span>
-            {total.inReview > 0 ? <button type="button" onClick={() => go({ status: "pending" })}>{copy.inReview(total.inReview)}</button> : null}
-            {total.needChanges > 0 ? <button type="button" onClick={() => go({ status: "changes" })}>{copy.needChanges(total.needChanges)}</button> : null}
-            {total.failed > 0 ? <button type="button" onClick={() => go({ status: "failed" })}>{copy.failed(total.failed)}</button> : null}
+            {total.inReview > 0 ? count("pending", copy.inReview(total.inReview)) : null}
+            {total.needChanges > 0 ? count("changes", copy.needChanges(total.needChanges)) : null}
+            {total.failed > 0 ? count("failed", copy.failed(total.failed)) : null}
           </div>
         ) : null}
         {data.truncated ? <p className="cal-note" role="status">{copy.truncated[view]}</p> : null}

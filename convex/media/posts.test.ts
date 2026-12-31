@@ -121,7 +121,7 @@ describe("what a draft may point at", () => {
     expect(await f.rows("posts")).toEqual([expect.objectContaining({ _id: draft.postId, revision: 1, items: [] })]);
   });
 
-  it.each<Who>(["reviewer", "admin"])("is not someone else’s graphic, for %s too, who still sees it in its own post", async who => {
+  it.each<Who>(["reviewer", "admin"])("is not someone else’s graphic, for %s too, who does not get its post as it stands either", async who => {
     const f = await mediaFixture(modules);
     const assetId = await f.asset(f.ids.editor, { source: "canvas" });
     const content = item(assetId, await f.variant(assetId, f.ids.editor));
@@ -129,7 +129,7 @@ describe("what a draft may point at", () => {
     expect(await f.rows("posts")).toEqual([]);
     const { postId } = await create(f, content);
     await f.patch(postId, { status: "pending" });
-    expect(await f.query(who, "media/posts:get", { postId })).toMatchObject({ mine: false, items: [{ asset: { id: assetId, source: "canvas" } }] });
+    expect(await f.query(who, "media/posts:get", { postId })).toBeNull();
   });
 
   it("may be unfinished: no media, a long caption, a file still being copied or one that failed", async () => {
@@ -347,13 +347,13 @@ describe("how many", () => {
     await act(f, "submit", draft);
   });
 
-  it("holds at most 100 posts in review a person", async () => {
+  it("holds at most 30 posts in review a person", async () => {
     const f = await mediaFixture(modules);
     const { post, content } = await sent(f);
     const draft = await create(f, content);
     const { _id, _creationTime, ...row } = (await f.row(post.postId))!;
-    const more = await f.t.run(async ctx => { const ids = []; for (let i = 0; i < 99; i++) ids.push(await ctx.db.insert("posts", row)); return ids; });
-    expect(await refusalOf(act(f, "submit", draft))).toBe("You already have 100 posts in review. Wait until some of them have been reviewed, then send this one.");
+    const more = await f.t.run(async ctx => { const ids = []; for (let i = 0; i < 29; i++) ids.push(await ctx.db.insert("posts", row)); return ids; });
+    expect(await refusalOf(act(f, "submit", draft))).toBe("You already have 30 posts in review. Wait until some of them have been reviewed, then send this one.");
     await change(f, "resubmit", post, { ...content, caption: "An edit is still fine" });
     await f.patch(more[0], { status: "approved" });
     await act(f, "submit", draft);
@@ -502,7 +502,7 @@ describe("reading posts", () => {
     }
     expect(await f.query("kid", "media/posts:listMine", { paginationOpts: { numItems: 5, cursor: null } })).toMatchObject({ page: [] });
     expect(await f.query("kid", "media/posts:get", { postId })).toBeNull();
-    expect(await f.query("reviewer", "media/posts:get", { postId })).toMatchObject({ event: { name: "Mentor dinner", available: true, allDay: false } });
+    expect(await f.query("editor", "media/posts:get", { postId })).toMatchObject({ event: { name: "Mentor dinner", available: true, allDay: false } });
     for (const gone of [{ cancelled: true }, { cancelled: false, archived: true }, { archived: false, seasonId: f.lastSeasonId }]) {
       await f.patch(eventId, gone);
       expect(await f.query("editor", "media/posts:get", { postId })).toMatchObject({ event: { eventId, available: false } });
@@ -545,7 +545,7 @@ describe("reading posts", () => {
     await f.patch(content.items[0].assetId, { source: "upload", sha256: "secretsha", storageId: await f.t.run(ctx => ctx.storage.store(new Blob(["original"]))) });
     const read = await f.query("editor", "media/posts:get", { postId });
     expect(read).toMatchObject({ event: { eventId, available: false }, sponsor: { available: false }, tags: [{ orgId, available: false, inPhoto: true }], items: [{ asset: null }] });
-    expect(await f.query("reviewer", "media/posts:get", { postId })).toMatchObject({ items: [{ asset: { previewUrl: expect.any(String) } }] });
+    expect(await f.query("reviewer", "media/posts:get", { postId })).toBeNull();
     expect(JSON.stringify(read)).not.toMatch(/secretsha|storageId|r2Key/);
   });
 });
@@ -593,17 +593,39 @@ describe("playing a video of a post", () => {
     }
   });
 
-  it.each(["draft", "changes"] as const)("keeps a %s post, and its video, from everyone but its author", async status => {
-    const f = await mediaFixture(modules);
-    const { assetId, postId } = status === "draft" ? await reelOf(f) : await sentReel(f);
-    if (status === "changes") await f.mutation("reviewer", "media/review:requestChanges", { postId, expectedRevision: (await f.row(postId))!.revision, note: "Again" });
-    expect((await f.row(postId))!.status).toBe(status);
-    const gone = await create(f, { caption: "Deleted" });
-    await act(f, "deleteDraft", gone);
-    for (const who of ["reviewer", "coach", "editor"] as const) {
-      expect(await f.query(who, "media/posts:get", { postId })).toBe(await f.query(who, "media/posts:get", { postId: gone.postId }));
-      expect(await refusalOf(play(f, who, postId, assetId))).toBe(NONE);
+  type Reel = Awaited<ReturnType<typeof reelOf>>;
+  type Step = "send" | "approve" | "changes" | "edit" | "cancel";
+  /** Takes the reel through these steps, in order. */
+  async function take(f: MediaFixture, { postId, assetId }: Reel, steps: Step[]) {
+    for (const step of steps) {
+      const post = { postId, revision: (await f.row(postId))!.revision }, expected = { postId, expectedRevision: post.revision };
+      if (step === "send") await act(f, "submit", post, "admin");
+      if (step === "approve") await f.mutation("reviewer", "media/review:approve", { posts: [expected] });
+      if (step === "changes") await f.mutation("reviewer", "media/review:requestChanges", { ...expected, note: "Again" });
+      if (step === "edit") await change(f, "updateDraft", post, { type: "reel", caption: "Never sent", platforms: ["instagram"], items: [{ assetId, variantIds: [] }] }, "admin");
+      if (step === "cancel") await act(f, "deleteDraft", post, "admin");
     }
+  }
+
+  it.each<[string, Step[], string, boolean]>([
+    ["a draft", [], "draft", false],
+    ["a pending post", ["send"], "pending", true],
+    ["an approved post", ["send", "approve"], "approved", true],
+    ["a post just sent back", ["send", "changes"], "changes", true],
+    ["a post sent back and edited since", ["send", "changes", "edit"], "changes", false],
+    ["a post edited after it came back, then canceled", ["send", "changes", "edit", "cancel"], "cancelled", false],
+  ])("keeps %s from everyone but its author, and plays it for a Reviewer only as it was sent", async (_name, steps, status, plays) => {
+    const f = await mediaFixture(modules);
+    const reel = await reelOf(f);
+    const { assetId, postId } = reel;
+    await take(f, reel, steps);
+    expect((await f.row(postId))!.status).toBe(status);
+    for (const who of ["reviewer", "coach", "editor"] as const) expect(await f.query(who, "media/posts:get", { postId })).toBeNull();
+    for (const who of ["reviewer", "coach"] as const) {
+      if (plays) expect((await play(f, who, postId, assetId)).url).toContain("synthetic-secret");
+      else expect(await refusalOf(play(f, who, postId, assetId))).toBe(NONE);
+    }
+    expect(await refusalOf(play(f, "editor", postId, assetId))).toBe(NONE);
     expect(await f.query("admin", "media/posts:get", { postId })).toMatchObject({ mine: true, status });
     expect((await play(f, "admin", postId, assetId)).url).toContain("synthetic-secret");
   });

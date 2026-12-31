@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useConvexConnectionState } from "convex/react";
+import { chicagoDateString } from "../../../../shared/chicago-time";
 import { keyCommand, takesTyping, useShortcutSetting, type KeyCommand } from "./keys";
 import { takeNotice, type Notice } from "./handoff";
 
@@ -11,6 +12,16 @@ const watchPane = (changed: () => void) => {
   return () => query.removeEventListener("change", changed);
 };
 export const usePane = () => useSyncExternalStore(watchPane, () => window.matchMedia(PANE).matches);
+
+/**
+ * The time the lists are asked about. It holds still while the Central day does, as a new value starts a list again from its first page, and moves
+ * when the day changes, so a screen left open overnight does not keep yesterday's day flags.
+ */
+export function useLoadedAt(now: number): number {
+  const [loadedAt, setLoadedAt] = useState(() => Date.now());
+  if (chicagoDateString(now) !== chicagoDateString(loadedAt)) setLoadedAt(now);
+  return loadedAt;
+}
 
 /** True once a connection that had been made is gone. Requests made then would wait and go out later, so none are made. */
 export function useOffline(): boolean {

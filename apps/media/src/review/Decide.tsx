@@ -9,8 +9,6 @@ export const targetOf = ({ id, revision, title, authorName }: Target): Target =>
 
 type Props = {
   detail: ReviewDetail; now: number; busy: boolean;
-  /** Not read: `detail.maySelfApprove` decides. The two routes still pass it. */
-  mayBeCoach?: boolean;
   /** Phones: the three decisions sit in a bar above the tab bar. */
   dock?: boolean;
   onApprove: () => void; onChanges: () => void; onReject: () => void; onApproveOwn: () => void;
@@ -31,12 +29,12 @@ export function Decide({ detail, now, busy, dock, onApprove, onChanges, onReject
       </div>
       {!waiting ? null : detail.mine ? (
         <div className="rv-own">
-          <p>{copy.ownPost}</p>
+          <p>{detail.maySelfApprove ? copy.ownPostOrApprove : copy.ownPost}</p>
           {detail.maySelfApprove ? <button type="button" className="btn" aria-disabled={busy} onClick={() => { if (!busy) onApproveOwn(); }}>{copy.approveOwn}</button> : null}
         </div>
       ) : (
         <div className={dock ? "rv-acts rv-bar" : "rv-acts"}>
-          <DecisionButtons busy={busy} gold short={dock} onApprove={onApprove} onChanges={onChanges} onReject={onReject} />
+          <DecisionButtons busy={busy} gold onApprove={onApprove} onChanges={onChanges} onReject={onReject} />
         </div>
       )}
     </>

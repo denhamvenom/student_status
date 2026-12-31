@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-// The review shortcuts (DESIGN.md section 5): J next, K previous, A approve, R request changes, ? the list of them.
+// The review shortcuts (DESIGN.md section 5): J next, K previous, A approve, R request changes, Z undo, ? the list of them.
 
 // Single-key shortcuts can be turned off (WCAG 2.1.4), on the "Keyboard shortcuts" sheet. The choice is kept on this device; on until turned off.
 const KEY = "venom-media:shortcuts";
@@ -21,7 +21,7 @@ export const useShortcutSetting = create<{ on: boolean; setOn: (on: boolean) => 
   },
 }));
 
-export type KeyCommand = "next" | "previous" | "approve" | "changes" | "help";
+export type KeyCommand = "next" | "previous" | "approve" | "changes" | "undo" | "help";
 
 type Press = { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; repeat: boolean; defaultPrevented: boolean };
 
@@ -35,6 +35,7 @@ export function keyCommand(press: Press, where: { typing: boolean; dialogOpen: b
     case "k": return "previous";
     case "a": return "approve";
     case "r": return "changes";
+    case "z": return "undo";
     default: return null;
   }
 }

@@ -1,16 +1,14 @@
-import { useState } from "react";
-import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { usePaginatedQuery, useQuery } from "convex/react";
 import { ChevronLeft } from "lucide-react";
 import { subteamOptions } from "../../../../src/lib/subteams";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import type { Member } from "../accessRefusal";
 import { EmptyState } from "../components";
 import { backToReview, empty, review as copy } from "../copy";
 import { Decide, targetOf } from "../review/Decide";
 import { leaveNotice } from "../review/handoff";
-import { useLeftNotice, useOffline, useShortcuts } from "../review/hooks";
+import { useLeftNotice, useLoadedAt, useOffline, useShortcuts } from "../review/hooks";
 import { History, KeptDetails, KeptPreview } from "../review/KeptCopy";
 import type { KeyCommand } from "../review/keys";
 import { flagsNow, metaWords, nextToReview, stepped } from "../review/logic";
@@ -18,6 +16,7 @@ import { Flags, Offline, useShortcutSheet } from "../review/parts";
 import { useDecisions } from "../review/useDecisions";
 import { ScreenBoundary } from "../ScreenBoundary";
 import { RowsSkeleton } from "../Skeleton";
+import { PHONE, useMedia } from "../useMedia";
 import { useNow } from "../useNow";
 
 const PAGE_SIZE = 20;
@@ -25,13 +24,13 @@ const PAGE_SIZE = 20;
 type Decisions = ReturnType<typeof useDecisions>;
 
 function PostScreen({ postId }: { postId: Id<"posts"> }) {
-  const member = useOutletContext<Member>();
+  const phone = useMedia(PHONE);
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const team = subteamOptions.find(option => option === params.get("team")) ?? null;
   const suffix = team ? `?team=${encodeURIComponent(team)}` : "";
-  const [loadedAt] = useState(() => Date.now());
   const now = useNow();
+  const loadedAt = useLoadedAt(now);
   const detail = useQuery(api.media.review.get, { postId, now: loadedAt });
   // The queue this post came from, to know which one comes next.
   const { results: rows } = usePaginatedQuery(api.media.review.queue, team ? { now: loadedAt, teamLabel: team } : { now: loadedAt }, { initialNumItems: PAGE_SIZE });
@@ -70,6 +69,7 @@ function PostScreen({ postId }: { postId: Id<"posts"> }) {
 
   function run(command: KeyCommand) {
     if (command === "help") return sheet.openSheet();
+    if (command === "undo") return decisions.undoShown();
     if (command === "next" || command === "previous") {
       const id = stepped(rows.map(row => row.id), postId, command === "next" ? 1 : -1);
       if (id && id !== postId) void navigate(open(id), { replace: true });
@@ -85,6 +85,13 @@ function PostScreen({ postId }: { postId: Id<"posts"> }) {
   if (detail === undefined) body = <RowsSkeleton />;
   else if (detail === null || !target) body = <EmptyState title={empty.reviewPost} action={{ label: backToReview, to: back }} />;
   else {
+    const heading = (
+      <>
+        <h2 className="rv-title">{detail.title}</h2>
+        <p className="mine-meta">{metaWords(detail, now)}</p>
+      </>
+    );
+    const flags = <Flags flags={flagsNow(detail.flags, detail.plannedAt, now, detail.status)} heading />;
     body = (
       <>
         <div className="row sb page-actions">
@@ -93,18 +100,19 @@ function PostScreen({ postId }: { postId: Id<"posts"> }) {
         </div>
         <Offline offline={offline} />
         <div className="rv-page">
+          {/* On a phone, what the post is and what to check come before it, ahead of the bar with Approve. */}
+          {phone ? <div className="rv-head">{heading}{flags}</div> : null}
           <div className="rv-first"><KeptPreview detail={detail} now={now} /></div>
           <div className="rv-side">
-            <h2 className="rv-title">{detail.title}</h2>
-            <p className="mine-meta">{metaWords(detail, now)}</p>
+            {phone ? null : heading}
             <Decide
-              detail={detail} now={now} busy={decisions.busy} mayBeCoach={member.role === "admin"} dock
+              detail={detail} now={now} busy={decisions.busy} dock
               onApprove={() => void decisions.approve([target], next, false)}
               onChanges={() => decisions.open("changes", target, next)}
               onReject={() => decisions.open("reject", target, next)}
               onApproveOwn={() => void decisions.approveOwn(target, next)}
             />
-            <Flags flags={flagsNow(detail.flags, detail.plannedAt, now)} heading />
+            {phone ? null : flags}
             <KeptDetails detail={detail} now={now} />
             <History decisions={detail.decisions} now={now} />
           </div>

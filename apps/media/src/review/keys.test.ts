@@ -6,7 +6,7 @@ const press = (key: string, extra: Partial<Parameters<typeof keyCommand>[0]> = {
 const idle = { typing: false, dialogOpen: false };
 
 describe("review shortcuts", () => {
-  it.each([["j", "next"], ["k", "previous"], ["a", "approve"], ["r", "changes"], ["?", "help"], ["J", "next"]])("%s means %s", (key, command) => {
+  it.each([["j", "next"], ["k", "previous"], ["a", "approve"], ["r", "changes"], ["?", "help"], ["J", "next"], ["z", "undo"]])("%s means %s", (key, command) => {
     expect(keyCommand(press(key), idle)).toBe(command);
   });
 
@@ -33,7 +33,7 @@ describe("review shortcuts", () => {
     expect(keyCommand(press("a", { defaultPrevented: true }), idle)).toBeNull();
   });
 
-  it.each(["j", "k", "a", "r", "?"])("does nothing for %s once shortcuts are turned off", key => {
+  it.each(["j", "k", "a", "r", "z", "?"])("does nothing for %s once shortcuts are turned off", key => {
     expect(keyCommand(press(key), { ...idle, off: true })).toBeNull();
   });
 
