@@ -5,6 +5,7 @@ import { isShortMeeting, SHORT_LATER_WARNING, shortMeetingWarning } from "../../
 import { effectiveScopes, emptyAssistantScopes, levelAllows, type AssistantScopes } from "../../shared/assistant-keys";
 import { longDate, seriesSplits } from "../eventSeries";
 import { sessionRow, sessionsFor, setRequiredFor } from "../attendanceOperations";
+import { eventFollowingGroups, titleShownInApp } from "./createEventCore";
 import { requiredWith, setMeetingSubteamsFor } from "../subteamAttendance";
 import { requiredDetailsFor, requiredPlan, scopeFacts, setRequiredChoiceFor, type RequiredScope } from "../requiredMeetings";
 import { createUnscheduledFor, todayEventsFor } from "../timeclock";
@@ -36,7 +37,7 @@ async function currentSession(ctx: QueryCtx, sessionId: Id<"timeclockSessions">)
 /**
  * What a key may call a VenomTime meeting (`id`: its session, or its row when nobody opened it). Without at least See on Events a
  * key doesn't learn about events that are only in Venom Status: an opened one is "Team meeting", and null says to leave out an
- * unopened one. Every title in an Attendance answer, question or refusal goes through here.
+ * unopened one. A meeting started on VenomTime keeps the name typed there; a name given to it in Venom Status is hidden the same way. Every title in an Attendance answer, question or refusal goes through here.
  */
 export const shownTitle = async (ctx: QueryCtx, scopes: AssistantScopes, title: string, id: string) => (await shownAs(ctx, scopes, title, id)).name;
 /** shownTitle, and whether the event is hidden from this key: then it isn't told who the event is for either. */
@@ -45,7 +46,7 @@ async function shownAs(ctx: QueryCtx, scopes: AssistantScopes, title: string, id
   const sessionId = ctx.db.normalizeId("timeclockSessions", id), occurrenceId = ctx.db.normalizeId("timeclockOccurrences", id);
   const session = sessionId && await ctx.db.get(sessionId);
   const occurrence = session ? await ctx.db.get(session.occurrenceId) : occurrenceId && await ctx.db.get(occurrenceId);
-  if (occurrence?.source !== "app") return { name: title, hidden: false };
+  if (occurrence?.source !== "app" && !occurrence?.renamedInApp) return { name: title, hidden: false };
   return { name: session ? "Team meeting" : null, hidden: true };
 }
 /** sessionRow with the title this key may see. */
@@ -113,7 +114,7 @@ async function groupsMeeting(ctx: QueryCtx, args: Args) {
   const occurrence = await ctx.db.get(session.occurrenceId);
   const groups = groupsIn(args);
   return {
-    session, groups, audience: await meetingFor(ctx, session, occurrence), next: await meetingFor(ctx, { ...session, subteams: groups }, occurrence),
+    session, groups, eventFollows: await eventFollowingGroups(ctx, occurrence) !== null, audience: await meetingFor(ctx, session, occurrence), next: await meetingFor(ctx, { ...session, subteams: groups }, occurrence),
     required: await requiredWith(ctx, session, occurrence, session.subteams), nextRequired: await requiredWith(ctx, session, occurrence, groups),
   };
 }
@@ -303,10 +304,12 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
     preview: async (_ctx, actor, args) => {
       requireRole(actor, "coach");
       const groups = groupsIn(args);
+      const shown = !titleShownInApp(String(args.title)) ? `Its name has a web address, so it won't be added to Events. ${groups.length ? `Students in ${andList(groups)} and their parents` : "Students and parents"} can still see the name on Attendance.`
+        : groups.length ? `Students in ${groups.length === 1 ? groups[0] : "those subteams"} and their parents will see this meeting in Venom Status.` : "Students and parents will see this meeting in Venom Status.";
       return {
         summary: `Can I start the one-time VenomTime event ${quoted(args.title)} for ${groups.length ? `${andList(groups)}, lasting ` : ""}${lasts(args.durationMinutes as number)}?`,
         // At most two lines fit in a note.
-        note: [`It starts as soon as this is approved, and ${groups.length ? "any student can clock in then" : "students can clock in then"}. It starts as Not required.${!groups.length ? "" : durationMs(args) < SUBTEAM_COUNTS_FROM_MS ? ` ${SHORT_SUBTEAM_MEETING}` : ` It counts toward subteam attendance only for students in ${groups.length === 1 ? groups[0] : "those subteams"} who are there at least 30 minutes in a row.`}`, "Nobody is clocked in or out by this."],
+        note: [`It starts as soon as this is approved, and ${groups.length ? "any student can clock in then" : "students can clock in then"}. It starts as Not required.${!groups.length ? "" : durationMs(args) < SUBTEAM_COUNTS_FROM_MS ? ` ${SHORT_SUBTEAM_MEETING}` : ` It counts toward subteam attendance only for students in ${groups.length === 1 ? groups[0] : "those subteams"} who are there at least 30 minutes in a row.`}`, `${shown} Nobody is clocked in or out by this.`],
         lines: [],
       };
     },
@@ -314,7 +317,7 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
     fingerprint: async ctx => JSON.stringify((await activeSeason(ctx))._id),
     run: async (ctx, actor, args, meta) => {
       requireRole(actor, "coach");
-      const result = await createUnscheduledFor(ctx, actor, { title: String(args.title), durationMs: durationMs(args), subteams: groupsIn(args), key: await commandKey(args, meta) });
+      const result = await createUnscheduledFor(ctx, actor, { title: String(args.title), durationMs: durationMs(args), subteams: groupsIn(args), key: await commandKey(args, meta), showInApp: true });
       // Thrown, not returned, so a refused event never reaches the Coach and leaves no receipt behind.
       if (!result.ok || !result.sessionId) throw new ConvexError(refusal(result.code, result.limit));
       const session = await currentSession(ctx, result.sessionId);
@@ -325,7 +328,7 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
   "attendance.setMeetingGroups": {
     preview: async (ctx, actor, args, meta) => {
       requireRole(actor, "coach");
-      const { session, groups, audience, next, required, nextRequired } = await groupsMeeting(ctx, args);
+      const { session, groups, eventFollows, audience, next, required, nextRequired } = await groupsMeeting(ctx, args);
       const scopes = await scopesOf(ctx, meta), row = await shownRow(ctx, scopes, session);
       // A key that can't see the event isn't told who it was for, only what it asked for.
       const { hidden } = row;
@@ -339,14 +342,14 @@ export const TIMECLOCK_OPERATIONS: RegistryPart<"timeclock.today" | "timeclock.c
         summary: `Can I change who ${quoted(row.title)} on ${meetingDay(row.scheduledStart)} was for${hidden ? "" : `, from ${before}`} to ${after}${changes ? `, and make it ${then}` : ""}?`,
         note: [
           groupsEffect(session, groups, hidden),
-          `${changes ? `It is ${now} now. ${requiredEffect(nextRequired, true)}${nextRequired ? shortNote([session]) : ""}` : `It stays ${now}.`} No clock-in or clock-out times change.`,
+          `${changes ? `It is ${now} now. ${requiredEffect(nextRequired, true)}${nextRequired ? shortNote([session]) : ""}` : `It stays ${now}.`} No clock-in or clock-out times change.${eventFollows ? ` Its event in Venom Status will be for ${after} too.` : ""}`,
         ],
         lines: [`${quoted(row.title)} · ${meetingDay(row.scheduledStart)}${row.state === "open" ? ", in progress" : ""}: ${hidden ? "" : `${before} `}→ ${after}; ${changes ? `${now} → ${then}` : `stays ${now}`}`],
       };
     },
     fingerprint: async (ctx, args) => {
-      const { session, audience, required, nextRequired } = await groupsMeeting(ctx, args);
-      return JSON.stringify([session.seasonId, session._id, session.state, audience.forWhom, audience.subteams, required, nextRequired]);
+      const { session, eventFollows, audience, required, nextRequired } = await groupsMeeting(ctx, args);
+      return JSON.stringify([session.seasonId, session._id, session.state, audience.forWhom, audience.subteams, required, nextRequired, ...(eventFollows ? ["event"] : [])]);
     },
     run: async (ctx, actor, args) => await setMeetingSubteamsFor(ctx, actor, { sessionId: args.sessionId as Id<"timeclockSessions">, subteams: groupsIn(args) }),
   },

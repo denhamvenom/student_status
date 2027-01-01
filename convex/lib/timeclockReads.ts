@@ -76,7 +76,7 @@ export async function eventCalendarIds(ctx: QueryCtx, event: Doc<"events">) {
   return entries;
 }
 
-/** Every VenomTime row of this event: its own ("app") and those of its Team Calendar entries. The one look-up from an event. */
+/** Every VenomTime row of this event: its own ("app", or "manual" when it was started on VenomTime) and those of its Team Calendar entries. The one look-up from an event. */
 export async function eventOccurrences(ctx: QueryCtx, event: Doc<"events">, entries?: Set<string>) {
   const occurrences = await ctx.db.query("timeclockOccurrences").withIndex("by_eventId", q => q.eq("eventId", event._id)).take(10);
   for (const entry of entries ?? await eventCalendarIds(ctx, event)) {

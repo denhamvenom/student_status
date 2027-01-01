@@ -28,6 +28,7 @@ import { MeetingActions, MeetingBadges, type RowAction } from './MentorMeetingRo
 import { useMentorActions } from './MentorHome'
 import { useNow } from '../student-home/useNow'
 import { blockHeading } from './rows'
+import { noSignups, startedOnTablet } from '@/lib/tablet-meeting'
 import { editableMeeting, meetingPlace, seriesStatus, typeLabel } from './logic'
 
 const copy = mentorHomeCopy
@@ -66,6 +67,8 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 function Meeting({ detail }: { detail: MentorMeetingDetail }) {
   const { meeting, mentors, pendingMentors, students, studentsTruncated } = detail
   const mentorsId = useId(), studentsId = useId()
+  // Nobody can sign up for a meeting started on VenomTime, so an empty student list is left out.
+  const noStudentList = noSignups(meeting) && !students?.length
   return <>
     <DashboardTile surface="hero" tone={meeting.cancelled ? 'overdue' : 'quiet'} className="gap-3 lg:px-8">
       <h1 className={cn('m-0! text-[1.55rem]! leading-[1.15]! tracking-[0.02em]! text-vs-heading lg:text-[2rem]!', userTitleFont(meeting.title), meeting.cancelled && 'line-through')}>{meeting.title}</h1>
@@ -73,7 +76,7 @@ function Meeting({ detail }: { detail: MentorMeetingDetail }) {
       {meeting.cancelled && <p role="status" className="m-0 text-[14px] font-semibold text-vs-urgent">{copy.meeting.canceled}</p>}
       <dl className="m-0 grid gap-3 sm:grid-cols-2">
         <Fact label={copy.page.when}>{eventSchedule(meeting)}</Fact>
-        <Fact label={copy.page.where}>{meetingPlace(meeting)}</Fact>
+        {meetingPlace(meeting) && <Fact label={copy.page.where}>{meetingPlace(meeting)}</Fact>}
         <Fact label={copy.page.who}>{meeting.audience.text}</Fact>
         {typeLabel(meeting) && <Fact label={copy.signup.review.type}>{typeLabel(meeting)}</Fact>}
         {meeting.myStatus === 'accepted' && seriesStatus(meeting) && <Fact label={copy.signup.review.which}>{seriesStatus(meeting)}</Fact>}
@@ -93,7 +96,7 @@ function Meeting({ detail }: { detail: MentorMeetingDetail }) {
           <ul className="m-0 flex list-none flex-col gap-1 p-0">{pendingMentors.map(mentor => <li key={mentor.userId} className="text-[14px] text-vs-text-2">{mentor.name} · {mentor.status === 'invited' ? copy.page.mentorInvited : copy.page.mentorDeclined}</li>)}</ul>
         </div>}
       </DashboardTile>
-      {meeting.audience.kind !== 'mentorsOnly' && <DashboardTile tone="quiet" aria-labelledby={studentsId} className="gap-3">
+      {meeting.audience.kind !== 'mentorsOnly' && !noStudentList && <DashboardTile tone="quiet" aria-labelledby={studentsId} className="gap-3">
         <TileTitle id={studentsId}>{copy.page.studentsComing}{students ? ` · ${students.length}` : ''}</TileTitle>
         {students === null ? <p className="m-0 text-[14px] text-vs-muted">{copy.page.studentsHidden}</p>
           : students.length ? <ul className={cn(inset, 'm-0 flex list-none flex-col gap-1 px-3 py-2')}>{students.map((student, index) => <li key={`${student.displayName}:${index}`} className="flex min-h-9 items-center justify-between gap-2 text-[14px]"><span>{student.displayName}</span><span className="text-[13px] text-vs-muted">{subteamDisplay(student.subteam)}</span></li>)}</ul>
@@ -185,7 +188,7 @@ function ManageActions({ meeting }: { meeting: MentorMeeting }) {
           {requiredDayNote && <p id={noteId} className="muted">{requiredDayNote}</p>}
           <label>{copy.edit.ends}<Input type="datetime-local" min={dateTimeBounds.min} max={dateTimeBounds.max} value={draft.end} onChange={e => setDraft({ ...draft, end: e.target.value })} required /></label>
           {placeEditable(event)
-            ? <label>{copy.edit.place}<Input value={draft.destination} maxLength={500} onChange={e => setDraft({ ...draft, destination: e.target.value })} required /></label>
+            ? <label>{copy.edit.place}<Input value={draft.destination} maxLength={500} onChange={e => setDraft({ ...draft, destination: e.target.value })} required={!startedOnTablet(meeting) || !!meeting.place} /></label>
             : <p className="muted">{copy.edit.placeLocked}</p>}
           {error && <p role="alert" className="open-text">{error}</p>}
           <div className="action-row">

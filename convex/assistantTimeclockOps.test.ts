@@ -250,7 +250,7 @@ describe("assistant timeclock.createEvent", () => {
     const { token } = await f.newKey();
     const { status, body } = await f.run(token, "timeclock.createEvent", START, true);
     expect(status).toBe(200);
-    expect(body).toMatchObject({ status: "preview", needsApproval: true, preview: "Can I start the one-time VenomTime event “Saturday build” for 2 hours?", previewNote: ["It starts as soon as this is approved, and students can clock in then. It starts as Not required.", "Nobody is clocked in or out by this."], previewLines: [] });
+    expect(body).toMatchObject({ status: "preview", needsApproval: true, preview: "Can I start the one-time VenomTime event “Saturday build” for 2 hours?", previewNote: ["It starts as soon as this is approved, and students can clock in then. It starts as Not required.", "Students and parents will see this meeting in Venom Status. Nobody is clocked in or out by this."], previewLines: [] });
     expect(await f.events()).toEqual({ sessions: [], occurrences: [] });
     expect(await f.requests()).toEqual([]);
     expect(await f.t.run(ctx => ctx.db.query("timeclockCommands").collect())).toEqual([]);
@@ -952,12 +952,28 @@ describe("assistant and who a meeting is for", () => {
   });
 
   it.each([
+    [{}, "Students and parents will see this meeting in Venom Status.", ["Saturday build"]],
+    [{ subteams: ["Build"] }, "Students in Build and their parents will see this meeting in Venom Status.", ["Saturday build"]],
+    [{ subteams: ["Build", "CAD"] }, "Students in those subteams and their parents will see this meeting in Venom Status.", ["Saturday build"]],
+    [{ title: "Notes at www.example.invalid" }, "Its name has a web address, so it won't be added to Events. Students and parents can still see the name on Attendance.", []],
+    [{ title: "Notes at www.example.invalid", subteams: ["Build", "CAD"] }, "Its name has a web address, so it won't be added to Events. Students in Build and CAD and their parents can still see the name on Attendance.", []],
+  ])("the question for %j says who will see it, and that is what happens", async (extra, note, events) => {
+    const f = await fixture(), unchanged = await f.someoneClockedIn();
+    const { token } = await f.newKey({ attendance: "write" }, "assistant"), args = { ...START, ...extra };
+    expect((await f.run(token, "timeclock.createEvent", args, true)).body.previewNote![1]).toBe(`${note} Nobody is clocked in or out by this.`);
+    // Attendance access is enough: this key has no Events access. A repeat makes no second event.
+    for (const _ of [1, 2]) expect((await f.run(token, "timeclock.createEvent", args)).body.status).toBe("done");
+    expect((await f.t.run(ctx => ctx.db.query("events").collect())).filter(event => event.importedFrom === "tablet").map(event => event.name)).toEqual(events);
+    await unchanged();
+  });
+
+  it.each([
     [44, ["Build"], "Subteam meetings under 45 minutes don't count toward subteam attendance."],
     [45, ["Build"], "It counts toward subteam attendance only for students in Build who are there at least 30 minutes in a row."],
     [120, ["CAD", "Build"], "It counts toward subteam attendance only for students in those subteams who are there at least 30 minutes in a row."],
   ])("says what counts for a %i-minute event for %j, and still starts it", async (durationMinutes, subteams, sentence) => {
     const f = await fixture(), { token } = await f.newKey(), args = { ...START, durationMinutes, subteams };
-    expect((await f.run(token, "timeclock.createEvent", args, true)).body.previewNote).toEqual([`It starts as soon as this is approved, and any student can clock in then. It starts as Not required. ${sentence}`, "Nobody is clocked in or out by this."]);
+    expect((await f.run(token, "timeclock.createEvent", args, true)).body.previewNote).toEqual([`It starts as soon as this is approved, and any student can clock in then. It starts as Not required. ${sentence}`, `Students in ${subteams.length === 1 ? subteams[0] : "those subteams"} and their parents will see this meeting in Venom Status. Nobody is clocked in or out by this.`]);
     const asked = await f.run(token, "timeclock.createEvent", args);
     expect(await f.coach.mutation(approve, { requestId: asked.body.requestId! })).toEqual({ status: "approved", failureMessage: null });
   });
@@ -984,6 +1000,28 @@ describe("assistant and who a meeting is for", () => {
     await settle(f);
     expect(await groups(f, id)).toBeUndefined();
     expect(await clockTimes(f)).toEqual(before);
+  });
+
+  it.each([["while it runs", false], ["after it ended", true]])("a name given in Venom Status %s is hidden from a key without Events access, as other events are", async (_, ended) => {
+    const f = await fixture(), { token } = await f.newKey({ attendance: "write" }, "assistant"), { token: events } = await f.newKey({ attendance: "write", events: "read" });
+    const { sessionId } = (await f.run(token, "timeclock.createEvent", START)).body.result as { sessionId: Id<"timeclockSessions"> };
+    const name = async (key: string) => ((await f.run(key, "timeclock.event", { sessionId })).body.result as { event: { title: string } }).event.title;
+    expect(await name(token)).toBe("Saturday build");
+    if (ended) await f.t.run(ctx => ctx.db.patch(sessionId, { state: "closed", closedAt: NOW }));
+    const event = (await f.t.run(ctx => ctx.db.query("events").collect())).find(row => row.importedFrom)!;
+    await f.coach.mutation(api.eventCalendar.update, { eventId: event._id, expectedRevision: 0, name: "Private plan" });
+    expect([await name(token), await name(events)]).toEqual(["Team meeting", "Private plan"]);
+    expect(JSON.stringify((await f.run(token, "attendance.setMeetingGroups", { sessionId, subteams: ["Build"] }, true)).body)).not.toContain("Private plan");
+  });
+
+  it("a correction says when the meeting's event changes too, and changes both", async () => {
+    const f = await fixture(), { token } = await f.newKey({ attendance: "write" }, "assistant");
+    const { sessionId } = (await f.run(token, "timeclock.createEvent", START)).body.result as { sessionId: Id<"timeclockSessions"> };
+    const args = { sessionId, subteams: ["Build"] }, note = "Its event in Venom Status will be for Build too.";
+    expect((await f.run(token, "attendance.setMeetingGroups", args, true)).body.previewNote!.join(" ")).toContain(note);
+    expect((await f.run(token, "attendance.setMeetingGroups", args)).body.status).toBe("done");
+    expect(await groups(f, sessionId)).toEqual(["Build"]);
+    expect((await f.t.run(ctx => ctx.db.query("events").collect())).find(event => event.importedFrom)).toMatchObject({ audienceKind: "subteams", audienceSubteams: ["Build"] });
   });
 
   it("the question says when required attendance changes, both ways, and approval is refused when that changed meanwhile", async () => {

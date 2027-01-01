@@ -5,6 +5,7 @@ import { mentorHomeCopy } from '@/copy/mentor-home-copy'
 import { canonicalSubteam, subteamDisplay } from '@/lib/subteams'
 import { formatWhen } from '../student-home/agenda'
 import { repeatSummary } from '../event-setup/audience/repeat'
+import { startedOnTablet } from '@/lib/tablet-meeting'
 import type { RepeatValue } from '../event-setup/audience/types'
 import type { EditableEvent } from '../operations/event-edit'
 import type { ClockedInData, JoinEntry, MentorHomeData, MentorMeeting, MentorSeries } from './contract'
@@ -21,16 +22,16 @@ export function upcoming<T extends Timed>(rows: readonly T[], now: number): T[] 
   return rows.filter(row => row.endsAt > now).sort(bySoonest)
 }
 
-/** Where the meeting is, in plain words. */
-export function meetingPlace(meeting: Pick<MentorMeeting, 'place' | 'virtual'>): string {
+/** Where the meeting is, in plain words; empty for a meeting started on VenomTime that has no place. */
+export function meetingPlace(meeting: Pick<MentorMeeting, 'place' | 'virtual' | 'importedFrom'>): string {
   if (meeting.virtual) return copy.meeting.virtual
   const place = meeting.place.trim()
   if (place === onsiteLocation) return copy.meeting.shop
-  return place || copy.meeting.noPlace
+  return place || (startedOnTablet(meeting) ? '' : copy.meeting.noPlace)
 }
 
 /** "Tue Nov 10, 6–8 PM · DSHS STEM Center (on site)". */
-export const meetingLine = (meeting: Pick<MentorMeeting, 'startsAt' | 'endsAt' | 'place' | 'virtual'>) => `${formatWhen(meeting.startsAt, meeting.endsAt)} · ${meetingPlace(meeting)}`
+export const meetingLine = (meeting: Pick<MentorMeeting, 'startsAt' | 'endsAt' | 'place' | 'virtual' | 'importedFrom'>) => [formatWhen(meeting.startsAt, meeting.endsAt), meetingPlace(meeting)].filter(Boolean).join(' · ')
 
 /** The Mentor's own part in the meeting, for a small badge; null when they have none yet. */
 export function myPartLabel(meeting: Pick<MentorMeeting, 'isCreator' | 'myStatus' | 'mySource'>): string | null {
