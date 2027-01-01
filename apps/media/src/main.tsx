@@ -4,12 +4,20 @@ import { RouterProvider } from "react-router";
 import { ConvexReactClient } from "convex/react";
 import { ConvexAuthProvider } from "@convex-dev/auth/react";
 import { failures } from "./copy";
+import { Loading } from "./Loading";
 import { UpdatePrompt } from "./pwa/UpdatePrompt";
 import { captureInstallPrompt } from "./pwa/useInstallPrompt";
 import { registerServiceWorker } from "./pwa/register";
 import { router } from "./router";
+import { guardSignOut, useIsSigningOut } from "./session";
 import "./theme";
 import "./index.css";
+
+/** From the tap on Sign out this page never shows the app again. The auth provider around it stays: the server sign-out still goes through it. */
+function Screens() {
+  if (useIsSigningOut()) return <Loading />;
+  return <><RouterProvider router={router} /><UpdatePrompt /></>;
+}
 
 const convexUrl: string | undefined = import.meta.env.VITE_CONVEX_URL;
 const root = document.getElementById("root");
@@ -23,11 +31,11 @@ if (!convexUrl) {
   registerServiceWorker();
   // On a shared device nothing may hold up signing out, so Convex's own "leave this page?" question is off. New post and the graphic editor ask by themselves.
   const client = new ConvexReactClient(convexUrl, { unsavedChangesWarning: false });
+  guardSignOut(); // Before the app renders, so it hears "beforeunload" before the sign-in library does.
   createRoot(root).render(
     <StrictMode>
       <ConvexAuthProvider client={client} storageNamespace={`media:${convexUrl}`}>
-        <RouterProvider router={router} />
-        <UpdatePrompt />
+        <Screens />
       </ConvexAuthProvider>
     </StrictMode>,
   );

@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { describe, expect, test, vi } from 'vitest'
+import { EVENT_CHANGED_MESSAGE } from '../../../convex/eventCalendar'
 import { ArchivedEvents } from '../../ArchivedEvents'
 import { canRename, canSaveName, readersLine, renameArgs, renameCopy, saveName, type PastMeeting } from './rename-past-meeting'
 
@@ -34,10 +35,11 @@ test.each([
   expect(html.includes('aria-label="Rename Practice, ')).toBe(shown)
 })
 
+const same = 'A new name shows there too. Clock times and what counts stay the same.'
 test.each([
-  [meeting, "Students and parents see this name in Attendance. Attendance doesn't change."],
-  [{ ...meeting, audienceKind: 'subteams', audienceSubteams: ['Build', 'CAD'] }, "Students in Build and CAD and their parents see this name in Attendance. Attendance doesn't change."],
-  [{ ...meeting, audienceKind: 'students' }, "Students and parents who can see this meeting read this name. Attendance doesn't change."],
+  [meeting, `Students and parents see this name in Attendance. ${same}`],
+  [{ ...meeting, audienceKind: 'subteams', audienceSubteams: ['Build', 'CAD'] }, `Students in Build and CAD, anyone else who clocked in, and their parents see this name in Attendance. ${same}`],
+  [{ ...meeting, audienceKind: 'students' }, `Students and parents who can see this meeting see this name in Attendance. ${same}`],
 ])('says who reads the name: %#', (event, line) => expect(readersLine(event)).toBe(line))
 
 test.each([['', false], ['   ', false], ['Practice', false], ['  Practice  ', false], ['practice', true], ['Shop night', true]])('the name %j can be saved: %s', (typed, can) => expect(canSaveName('Practice', typed)).toBe(can))
@@ -51,6 +53,7 @@ describe('saving', () => {
 
   test.each([
     ['a refusal', new ConvexError('This meeting is over, so only its title can be changed. Nothing was changed.'), 'This meeting is over, so only its title can be changed. Nothing was changed.'],
+    ['a change someone saved meanwhile', new ConvexError(EVENT_CHANGED_MESSAGE), 'Someone else changed this meeting. Choose Cancel, then Rename, and try again.'],
     ['an unexplained failure', new Error('[CONVEX M(eventCalendar:update)] Server Error'), renameCopy.failed],
   ])('%s is shown in the dialog', async (_name, thrown, shown) => {
     expect(await saveName(async () => { throw thrown }, renameArgs('e1', 'Shop night', 0))).toBe(shown)

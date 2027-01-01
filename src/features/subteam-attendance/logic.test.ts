@@ -1,6 +1,6 @@
 import { ConvexError } from 'convex/values'
 import { describe, expect, test } from 'vitest'
-import { backendKnowsSubteams, endingNowNote, lengthNote, meetingForText, subteamArgs, toggleMeetingGroup } from '../../../apps/timeclock/src/meetingFor'
+import { backendKnowsSubteams, endingNowNote, lengthNote, meetingForText, ranFor, subteamArgs, toggleMeetingGroup } from '../../../apps/timeclock/src/meetingFor'
 import { subteamCopy as copy } from './copy'
 import { changeEffects, reviewText, chosen, isChange, lineText, lockedReason, sortMembers, shortText, startingChoice, stateMessage, toggleGroup, unchangedText, whoFor, type MeetingFor, type Member } from './logic'
 
@@ -106,8 +106,15 @@ describe('changing who a meeting was for', () => {
     ['the whole team', build, [], 'Venom Status will show this meeting to all students and parents.'],
   ])('the check step says who will see a meeting whose event follows: %s', (_name, meeting, next, sentence) => {
     const row = { ...meeting, ...notRequired, state: 'closed', needsReview: false } as const
-    expect(changeEffects({ ...row, eventFollows: true }, next)).toContain(sentence)
+    expect(changeEffects({ ...row, hasEvent: true, eventFollows: true }, next)).toContain(sentence)
     expect(changeEffects(row, next).join(' ')).not.toContain('Venom Status will show')
+  })
+
+  test.each<[string, { hasEvent?: true; eventFollows?: true }, boolean]>([
+    ['an event that does not follow', { hasEvent: true }, true], ['an event that follows', { hasEvent: true, eventFollows: true }, false], ['no event', {}, false],
+  ])('the check step says the event stays as it is only for %s', (_name, event, said) => {
+    const lines = changeEffects({ ...build, ...notRequired, state: 'closed', needsReview: false, ...event }, ['CAD'])
+    expect(lines.includes('Its event stays visible to the same people.')).toBe(said)
   })
 
   test.each([
@@ -160,4 +167,8 @@ describe('VenomTime says when a subteam meeting is too short to count', () => {
     [true, 45 * MIN - 1, ' It has run for less than 45 minutes, so it won\'t count toward subteam attendance.'], [true, 45 * MIN, ''],
     [false, 45 * MIN, ' It has run for less than 1 hour, so nobody will be counted as having attended.'], [false, 60 * MIN, ''], [false, null, ''], [true, -MIN, ''],
   ])('ending it (for subteams: %s) %s ms after the start', (forSubteams, startedAgo, expected) => expect(endingNowNote(forSubteams, startedAgo)).toBe(expected))
+  // Ending 60 minutes after the planned start.
+  test.each([
+    ['opened 30 minutes late', 30 * MIN, 30 * MIN], ['opened early', -10 * MIN, 60 * MIN], ['on a backend that does not say when', undefined, 60 * MIN],
+  ])('a meeting %s has run for as long as the server counts', (_name, openedAt, ran) => expect(ranFor({ scheduledStart: 0, openedAt }, 60 * MIN)).toBe(ran))
 })

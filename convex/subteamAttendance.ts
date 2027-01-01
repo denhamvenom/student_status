@@ -76,6 +76,8 @@ export const meetings = query({
     required: v.boolean(), requiredIfWholeTeam: v.boolean(),
     /** Ran (or, still open, is planned to run) too short to count toward subteam attendance. */
     short: v.boolean(),
+    /** The meeting has an event of this season in Venom Status, whether or not a correction moves who sees it. */
+    hasEvent: v.optional(v.literal(true)),
     /** Changing who it was for also changes its event in Venom Status (eventFollowingGroups). Left out when it does not. */
     eventFollows: v.optional(v.literal(true)),
   })),
@@ -86,10 +88,12 @@ export const meetings = query({
     return { ...result, page: await Promise.all(result.page.map(async session => {
       const occurrence = await ctx.db.get(session.occurrenceId);
       const required = (subteams: string[] | undefined) => requiredWith(ctx, session, occurrence, subteams, season);
+      const event = occurrence?.eventId ? await ctx.db.get(occurrence.eventId) : null;
       return {
         sessionId: session._id, title: occurrence?.title ?? "Unavailable event", state: session.state, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, needsReview: session.needsReview,
         ...await meetingFor(ctx, session, occurrence), canChooseSubteams: session.state !== "cancelled" && session.subteamRosterId !== undefined,
         required: await required(session.subteams), requiredIfWholeTeam: await required([]), short: tooShortForSubteams(session),
+        ...(event?.seasonId === season._id ? { hasEvent: true as const } : {}),
         ...(await eventFollowingGroups(ctx, occurrence) ? { eventFollows: true as const } : {}),
       };
     })) };
