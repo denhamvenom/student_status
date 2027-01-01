@@ -2,13 +2,15 @@
 
 **Status: not merged and not deployed (PR ____).** Merging and the production deploy need the owner's approval. Media sign-in is off in production until M11, so nobody sees this there yet. Branch `feat/media-m6a-phone-upload`.
 
-It is built on the sign-out fix ([PR #193](https://github.com/denhamvenom/student_status/pull/193)), which is released first or with it.
+The sign-out fix it is built on ([PR #193](https://github.com/denhamvenom/student_status/pull/193)) is already merged and live in main (merge commit `3aef832`).
+
+The branch also holds M7 ([PR #195](https://github.com/denhamvenom/student_status/pull/195)) and M8 ([PR #196](https://github.com/denhamvenom/student_status/pull/196)). They are released before this one, each with its own note. **This note is about M6a alone**: what it says is new, or not changed, leaves M7 and M8 out.
 
 Commits on the branch: `d1a361a`, `bfd626c`, `04a9a2d`, `2970a2f`, `e82eb55`, `42e822a`, `9ebb0f5`, `5509407`, `bd70983`, `68e1682` and `ef67e70`, plus the merges `b5d80e9`, `a6355ff` and `cd1265c` (which also brings in `bc17fc3` of the sign-out fix, tests only), plus `____` for the final changes and this note. The head that was released is `____`, merge commit `____`.
 
 | Item | Value |
 | --- | --- |
-| Convex deploy | Yes, and it is all this release publishes. New functions for adding a photo, listing your unfinished videos and asking whether you may upload. No schema change, no new env name, no new scheduled job and no migration |
+| Convex deploy | Yes, and it is all this release publishes. New functions for adding a photo, listing your unfinished videos and asking whether you may upload. M6a itself has no schema change, no new env name, no new scheduled job and no migration. What M7 and M8 bring of those is in their own notes and goes out with them |
 | Frontend | Nothing new is published. The Media app has no public site before M11. Venom Status and VenomTime are unchanged |
 
 ## Scope
@@ -48,7 +50,7 @@ Code:
 **Safety.**
 - Signing out, a sign-in that ends, or another person signing in stops all uploads on that device.
 - Each new upload names the person it is for. The server refuses it when someone else is signed in by the time it arrives.
-- The server can tell that a file was uploaded, and what kind of account added it. No screen on this branch shows that; it comes with the review screen in M7.
+- The server can tell that a file was uploaded, and what kind of account added it. The review screen of M7 shows it.
 
 ## Share from Android
 **What people see.**
@@ -57,7 +59,7 @@ Code:
 - When something of the last share was left out, it says how many, why, and what to do. When a share brought nothing at all, it says that.
 - **Add to a new post** puts the files on the screen in New post, the same way as Add from phone and with the same checks, and New post opens at its media. Nothing is uploaded before that. A file that came meanwhile stays under Shared files.
 - **Not now** leaves the files there. On every other screen one line says how many shared files there are, with a button to see them.
-- Files shared while nobody was signed in are given to the next person who signs in on that phone, and the screen says so. Until then the sign-in page says "Sign in to see the files you shared. They stay on this phone for up to an hour."
+- Files shared while nobody was signed in are given to the next person who signs in on that phone, and the screen says so. Until then the sign-in page says "Sign in to see what you shared. Files stay on this phone for up to an hour."
 - Someone whose phone uploads are off sees the files and can remove them, but not add them.
 
 **Limits.**
@@ -84,9 +86,9 @@ Revert the merge commit on main and redeploy Convex from `wt-release`.
 
 From M11 on, **take the Media app back first**, then Convex. The other way round, the new app would be talking to the old server.
 
-- **Undone:** the new functions, and the new buttons and screens in the code. The sign-out fix goes too if it came in with the same merge.
+- **Undone:** the new functions, and the new buttons and screens in the code. The sign-out fix, M7 and M8 stay: they were merged on their own before.
 - **Not undone:** photos and videos already added stay stored. Drafts that use them keep them.
-- The schema is the same before and after, so stored rows should not block the redeploy. This was not tried.
+- M6a itself doesn't change the schema, so stored rows should not block the redeploy. This holds for going back to main with M7 and M8 in it, not to an older one. It was not tried.
 - In production there would be no such rows while Media sign-in is off.
 
 ## Limits
@@ -110,11 +112,13 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 - **Share:** the app has to be installed from Chrome on Android, and opened once before the first share. Without that, or with the phone's storage blocked or full, Share doesn't work and the rest of the app does.
 - **Share:** an app that is already installed can take a day or more to show up as a place to share to, or to learn of a change to the kinds of files. Installing it again is faster.
 - **Share:** any website can open the Shared files screen with files of its own. That is why it says where files came from, and why nothing is uploaded before Add. Such files also count toward the 10.
-- **Share:** files that were added and not uploaded yet are only in the open page, as with Add from phone. A new share at that moment loses them. So with more than 10 files: add, wait until they've uploaded, then share the rest. The screen says this.
-- **Share:** a file that is shared while a sign-out still waits for the connection is offered to the next person who signs in on that phone within the hour, under "Nobody was signed in when these were shared". Going to the other app hides Venom Media, and that finishes the sign-out first. This is accepted: it is the same as sharing while nobody is signed in.
+- **Share:** files that were added and not uploaded yet are only in the open page, as with Add from phone. A new share at that moment loses them. The screen says what to do with files that were left out: with more than 10, add these to a post, wait until they're all added, then share the rest for another post. When the 600 MB are full or a file arrived empty, add it in New post with Add from phone, which doesn't close the app.
+- **Share:** a file that is shared while a sign-out still waits for the connection is offered to the next person who signs in on that phone within the hour, under "Nobody was signed in when this was shared" (or "these were"). Going to the other app hides Venom Media, and that finishes the sign-out first. This is accepted: it is the same as sharing while nobody is signed in.
 - **Share:** when a sign-out was cut off and the app starts again later, what was shared in between is deleted without a word. This is accepted.
 - **Share:** when a share fails while nobody is signed in, the sign-in page doesn't say so.
 - **Share:** if the phone's storage doesn't answer, the app gives up after about 10 seconds and says that the share didn't come through, or offers Try again. An update of the app waits for it 2 seconds at most.
+- **Share:** on the virtual Android phone, the second of two 300 MB videos in one share arrived empty, both times it was tried. This has not been tried on a real phone yet. The screen says that a file arrived empty and sends people to Add from phone.
+- **Share:** shared files can't go into a draft that already exists, only into a new post. In a draft, Add from phone does it.
 
 ## What the owner should know
 - A photo goes into a post, not into the Media library, which only shows the team's Google Drive.
@@ -129,11 +133,11 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 ## Not changed
 - Venom Status and VenomTime.
 - The server's picture and video checks were not loosened.
-- No DNS change, no new env names and no new scheduled job.
+- M6a itself brings no DNS change, no new env names and no new scheduled job. For M7 and M8 see their notes.
 - Nothing is published to Instagram or Facebook, and nothing in Drive is changed.
 
 ## Production impact
-- One Convex deploy: new functions, additions only. No database change.
+- One Convex deploy. M6a itself only adds functions and doesn't change the database. M7 and M8 have been deployed by then.
 - Venom Status and VenomTime rebuild as on every merge, and are unchanged. No Media site is published.
 
 ## Validation
@@ -149,10 +153,12 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 | Real browser, re-check on `bd70983` | All points passed, also changing a Story to a Reel during a replacement. 0 High, 0 Medium, 3 Low. Loss of connection was simulated in the browser |
 | Trial runs of the tasks as a student, a mentor and a coach, on `bd70983` | Every task that exists on this branch was finished, with nothing High. The one shared trouble was the words "Add from phone", changed since |
 | Real browser check of the last changes (button words, offline sentence, Esc, long names) | On `68e1682`: button words (touch and mouse, 320 to 1440), sentences without a connection, Esc and long names all passed. On `ef67e70`: the "Keep Venom Media open" line and the upload bar passed (phone size, 320 px, 1440x900, light and dark, without a connection, reduced motion). Nothing High or Medium. Loss of connection was simulated |
-| Share: tests with the real service worker over a stand-in for the phone's storage | Limits, reasons, the hour, whose files they are, signing out, storage that doesn't answer, and Add. 66 faults were put into the code on purpose, one at a time, and each made a test fail |
+| Share: tests with the real service worker over a stand-in for the phone's storage | Limits, reasons, the hour, whose files they are, signing out, storage that doesn't answer, and Add. 74 times a fault was put into the code on purpose, one at a time, and each made a test fail |
+| Share on a **virtual** Android phone (not a real one), with the built app | First on `6f805fd`, 16 cases. Then on `5e3b9ef`: all repeated cases passed, except two 300 MB videos in one share, of which the second arrived empty. Also the app stopped by force right after a page load: still signed in, 3 of 3 |
 | Share on a real Android phone: first share, a share while the app is open, signed out, signing out, HEIC, a large video, a full phone | ____ |
-| Share: real browser, 390 px and 320 px, light and dark | ____ |
+| Share: real desktop browser at 390, 320 and 1440 px, light and dark, on `5e3b9ef` | All ten states passed. Nothing High or Medium, 6 Low. The files were put straight into the storage, and uploads were held |
 | Design score | Opus Reviewer, December 31, 2026, on `68e1682`: Modern 8, Avoids the AI-generic look 7, Judge-ready 7. Passed, each exactly at the minimum (8 / 7 / 7). Its one fault to fix at once, the sliding upload bar, is fixed in `ef67e70` |
+| Design score of the Share screens | January 1, 2027, on `5e3b9ef`: Modern 8, Avoids the AI-generic look 7, Judge-ready 7. Passed, each exactly at the minimum (8 / 7 / 7) |
 | Real Android phone | ____ |
 | Real iPhone | ____ |
 
@@ -187,6 +193,8 @@ For the owner to overrule.
   - The title is "Shared files", not "New post", because nothing is in a post yet.
   - Add takes only the files that were on the screen, in the order shown. One that came since stays under Shared files, and the line under the top bar leads to it.
   - Remove on one file doesn't ask. The original is still on the phone. Remove all asks.
+  - After Remove all, or when the last file is removed, the focus goes to the button that is there (New post or Close).
+  - A gold button on this screen turns gray while it can't be pressed, so its words can be read.
   - The line about shared files is under the top bar on every other screen. It moves the screen down once when it appears, and stays put from one screen to the next.
   - It says nothing when the phone's storage can't be read. The Shared files screen does.
   - It comes back with its count already there after the Shared files screen, so the screen doesn't move again.

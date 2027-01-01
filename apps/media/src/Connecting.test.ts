@@ -3,7 +3,7 @@ import { act, createElement, type ComponentType } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Connecting } from "./Connecting";
-import { loading, noConnection, sharedFilesStay, signIn } from "./copy";
+import { brand, loading, noConnection, sharedFilesStay, signIn } from "./copy";
 import { SignIn } from "./SignIn";
 
 // What someone sees before the app knows who they are: on a start without a connection, and when they share without being signed in.
@@ -46,7 +46,7 @@ describe("a start without a connection", () => {
     await pass(3_000);
     expect(text()).toBe(loading);
     await pass(2_000);
-    expect(text()).toBe(noConnection);
+    expect(text()).toBe(brand.name + noConnection);
     line.connected = true;
     await act(async () => { line.changed(); });
     expect(text()).toBe(loading);
@@ -55,7 +55,7 @@ describe("a start without a connection", () => {
   it.each([["/compose/shared", noConnection + sharedFilesStay], ["/compose/shared?share=failed", noConnection]])("at %s", async (address, words) => {
     await open(Connecting, address);
     await pass(5_000);
-    expect(text()).toBe(words);
+    expect(text()).toBe(brand.name + words);
   });
 });
 

@@ -1,4 +1,4 @@
-import { noConnection } from "../copy";
+import { addFromPhone, noConnection } from "../copy";
 import type { Words } from "./post";
 
 type PostType = Words["type"];
@@ -114,7 +114,7 @@ export const compose = {
 
   // Photos and videos from this phone.
   phone: {
-    add: "Add from phone",
+    add: addFromPhone,
     inLine: "In line",
     replace: "Replace from phone",
     newPost: "New post from phone",

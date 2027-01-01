@@ -1,10 +1,11 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
 import { act, createElement, Fragment, StrictMode, type ComponentType } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { uploadMessage } from "../../../../convex/lib/mediaUpload";
 import { takeHanded, type ComposeIncoming } from "../compose/incoming";
-import { failures, noConnection } from "../copy";
+import { failures, noConnection, shell } from "../copy";
 import { Component as Screen } from "../routes/ComposeShared";
 import { fileOf } from "../upload/phoneUploads";
 import { sawUser, stopAll } from "../upload/liveUploads";
@@ -99,7 +100,7 @@ describe("the shared files screen", () => {
     await waitFor(() => byTag("VIDEO").length === 1);
     expect(byTag("IMG")).toHaveLength(2);
     expect(["a.jpg", "b.mp4", "c.jpg"].map(name => named(copy.removeNamed(name)).length)).toEqual([1, 1, 1]);
-    expect([text().includes(copy.stays), text().includes(copy.missing), text().includes("your last share"), text().includes(copy.signedOut)]).toEqual([true, true, false, false]);
+    expect([text().includes(copy.stays), text().includes(copy.missing), text().includes("your last share"), text().includes(copy.signedOut(2))]).toEqual([true, true, false, false]);
   });
 
   it("plays nothing that only says it is a video", async () => {
@@ -113,7 +114,11 @@ describe("the shared files screen", () => {
   it("says when nobody was signed in", async () => {
     await worker.post({ files: [photo("a.jpg")] });
     await show();
-    expect(text()).toContain(copy.signedOut);
+    expect(text()).toContain(copy.signedOut(1));
+    await worker.post({ files: [photo("b.jpg")] });
+    await look(); // one share each, but at the same moment: one group
+    expect(text()).toContain(copy.signedOut(2));
+    expect([copy.signedOut(1), copy.signedOut(2)]).toEqual([expect.stringContaining("it’s yours"), expect.stringContaining("they’re yours")]);
   });
 
   it("says how many were left out and why", async () => {
@@ -140,6 +145,30 @@ describe("the shared files screen", () => {
     await worker.post({ files: [sized("b.heic", "image/heic", 5)] });
     await show();
     expect(text()).toContain(`${copy.sharedAt("12:41 pm", 0)}${copy.allLeftOut}${copy.reasons.heic(1)}${copy.sharedAt("12:40 pm", 1)}a.jpg`);
+  });
+
+  it("speaks of the files below only while there are some, and gives the focus to Close when the last one goes", async () => {
+    await signedIn();
+    await worker.post({ files: [sized("a.mp4", "video/mp4", 300_000_000), sized("b.mp4", "video/mp4", 290_000_000)] });
+    now += 60_000;
+    await worker.post({ files: [sized("c.mp4", "video/mp4", 20_000_000)] });
+    await show();
+    expect(text()).toContain(copy.reasons.full(1, true));
+    await press(named(copy.removeNamed("a.mp4"))[0]);
+    await press(named(copy.removeNamed("b.mp4"))[0]);
+    expect([text().includes(copy.reasons.full(1, false)), text().includes("below")]).toEqual([true, false]);
+    expect(browser.document.activeElement).toBe(named(copy.close)[0]);
+  });
+
+  it("can be read while it can’t be pressed, in both themes", () => {
+    const css = readFileSync(new URL("../index.css", import.meta.url), "utf8");
+    const rule = /\.sh \.btn\.primary\[aria-disabled="true"\] \{ opacity: 1;.* background: var\((--\w+)\); color: var\((--\w+)\); \}/.exec(css)!;
+    const light = (hex: string) => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255).map(part => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4)).reduce((sum, part, at) => sum + part * [0.2126, 0.7152, 0.0722][at], 0);
+    for (const theme of [":root {", '[data-theme="dark"] {']) {
+      const tokens = css.slice(css.indexOf(theme));
+      const [low, high] = [rule[1], rule[2]].map(token => light(new RegExp(`${token}: (#\\w{6})`).exec(tokens)![1])).sort((one, two) => one - two);
+      expect((high + 0.05) / (low + 0.05)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it("says so when a share brought nothing at all", async () => {
@@ -221,7 +250,7 @@ describe("the shared files screen", () => {
     expect(browser.document.activeElement).toBe(named(copy.removeNamed("b.jpg"))[0]);
     await press(named(copy.removeNamed("b.jpg"))[0]);
     expect([text().includes(copy.emptyTitle), said()]).toEqual([true, copy.removed("b.jpg")]);
-    expect(browser.document.activeElement.getAttribute("class")).toBe("sh");
+    expect(browser.document.activeElement).toBe(named(shell.newPost)[0]);
   });
 
   it("has no Remove all for one file", async () => {
@@ -246,6 +275,7 @@ describe("the shared files screen", () => {
     expect([kept(), text().includes(copy.emptyTitle)]).toEqual([[], true]);
     // The same element as before, or a screen reader says nothing.
     expect([said(), find(node => node.getAttribute("role") === "status")[0] === region]).toEqual([copy.removedAll, true]);
+    expect(browser.document.activeElement).toBe(named(shell.newPost)[0]);
   });
 
   it("lets go of every picture's address, and makes none again for a file that stays", async () => {
@@ -312,6 +342,7 @@ describe("the shared files screen", () => {
     app.allowed = { allowed: false };
     await show();
     expect([named(copy.add), text().includes(uploadMessage("phone_upload_off")), named(copy.removeNamed("a.jpg")).length]).toEqual([[], true, 1]);
+    expect(text()).not.toContain(copy.missing);
     expect(text().indexOf(uploadMessage("phone_upload_off"))).toBeLessThan(text().indexOf("a.jpg"));
   });
 

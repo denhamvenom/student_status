@@ -11,11 +11,13 @@ export const signIn = {
   documentTitle: "Sign in · Venom Media",
   button: "Sign in with Google",
   starting: "Signing in…",
-  sharedFiles: "Sign in to see the files you shared. They stay on this phone for up to an hour.",
+  sharedFiles: "Sign in to see what you shared. Files stay on this phone for up to an hour.",
   failed: "Sign-in could not start. Try again. If it keeps happening, contact a Coach.",
 } as const;
 
 export const loading = "Loading…";
+/** The button in New post. Other sentences send people to it. */
+export const addFromPhone = "Add from phone";
 export const noConnection = "No connection. Check your signal.";
 /** Under the above when the app was opened by a share. */
 export const sharedFilesStay = "The files you shared stay on this phone for up to an hour.";

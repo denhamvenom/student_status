@@ -60,13 +60,13 @@ const REASONS: readonly Reason[] = ["heic", "kind", "empty", "large", "many", "f
 const leftOutOf = (last: LastShare | null) => (last ? REASONS.reduce((sum, reason) => sum + last.leftOut[reason], 0) : 0);
 
 /** What was left out of the last share. Android may have dropped more without a word, so it never says that all of it came. */
-function LastShareWords({ last }: { last: LastShare }) {
+function LastShareWords({ last, below }: { last: LastShare; below: boolean }) {
   const leftOut = leftOutOf(last);
-  if (last.arrived === 0) return <p>{copy.nothingCame}</p>;
+  if (last.arrived === 0) return <p className="sh-last">{copy.nothingCame}</p>;
   return (
     <div className="sh-last">
       <p>{leftOut === last.arrived ? copy.allLeftOut : copy.leftOut(leftOut)}</p>
-      <ul>{REASONS.filter(reason => last.leftOut[reason] > 0).map(reason => <li key={reason}>{copy.reasons[reason](last.leftOut[reason])}</li>)}</ul>
+      <ul>{REASONS.filter(reason => last.leftOut[reason] > 0).map(reason => <li key={reason}>{copy.reasons[reason](last.leftOut[reason], below)}</li>)}</ul>
     </div>
   );
 }
@@ -109,14 +109,14 @@ export function SharedFiles() {
   const [said, setSaid] = useState("");
   const [asking, setAsking] = useState(false);
   const screen = useRef<HTMLDivElement>(null);
-  /** The file whose Remove gets the focus once the one that had it is gone, or "screen" when none is left. */
-  const refocus = useRef<number | "screen" | null>(null);
+  /** The file whose Remove gets the focus once the one that had it is gone, or "link" when none is left: the one way on from there. */
+  const refocus = useRef<number | "link" | null>(null);
 
   useEffect(() => {
     const to = refocus.current;
     if (to === null) return;
     refocus.current = null;
-    (screen.current?.querySelector<HTMLElement>(`[data-remove="${to}"]`) ?? screen.current)?.focus();
+    (screen.current?.querySelector<HTMLElement>(`[data-remove="${to}"]`) ?? screen.current?.querySelector("a"))?.focus();
   }, [seen]);
 
   /** One thing at a time: a second press finds the first still at it. */
@@ -144,14 +144,14 @@ export function SharedFiles() {
 
   const remove = (file: InboxFile, next: InboxFile | undefined) => act("removing", async () => {
     await removeFromInbox(file.id);
-    refocus.current = next?.id ?? "screen";
+    refocus.current = next?.id ?? "link";
     setSaid(copy.removed(nameOf(file)));
     await read();
   }, copy.removeFailed);
 
   const removeAll = () => act("removing", async () => {
     await emptyInbox();
-    refocus.current = "screen";
+    refocus.current = "link";
     setSaid(copy.removedAll);
     await read();
   }, copy.removeFailed);
@@ -170,11 +170,11 @@ export function SharedFiles() {
   const nothing = files.length === 0;
   const groups = groupsOf(files);
   const order = groups.flat();
-  const words = !shareFailed && last && (last.arrived === 0 || leftOutOf(last) > 0) ? <LastShareWords last={last} /> : null;
+  const words = !shareFailed && last && (last.arrived === 0 || leftOutOf(last) > 0) ? <LastShareWords last={last} below={!nothing} /> : null;
   const wordsAlone = words !== null && groups[0]?.[0].arrivedAt !== last?.arrivedAt;
   const headingOf = (arrivedAt: number, count: number) => copy.sharedAt(centralWords(arrivedAt, arrivedAt).time, count);
   return (
-    <div ref={screen} className="sh" tabIndex={-1}>
+    <div ref={screen} className="sh">
       {/* On the page in every state, so what it says is heard. */}
       <p className="sr" role="status">{said}</p>
       {nothing && !shareFailed && !words ? <EmptyState title={copy.emptyTitle} note={copy.emptyNote} action={{ label: shell.newPost, to: "/compose" }} /> : (
@@ -193,7 +193,7 @@ export function SharedFiles() {
               <section key={arrivedAt} aria-labelledby={`sh-${arrivedAt}`}>
                 <h3 id={`sh-${arrivedAt}`} className="lbl">{headingOf(arrivedAt, group.length)}</h3>
                 {place === 0 && !wordsAlone ? words : null}
-                {signedOut ? <p className="sh-check">{copy.signedOut}</p> : null}
+                {signedOut ? <p className="sh-check">{copy.signedOut(group.length)}</p> : null}
                 <ul className="sh-files">
                   {group.map(file => {
                     const at = order.indexOf(file), name = nameOf(file);
@@ -209,7 +209,7 @@ export function SharedFiles() {
               </section>
             );
           })}
-          {shareFailed || last?.arrived === 0 ? null : <p className="sh-note">{copy.missing}</p>}
+          {shareFailed || last?.arrived === 0 || allowed === false ? null : <p className="sh-note">{copy.missing}</p>}
           <div className="sh-bar">
             {problem ? <p className="form-error" role="alert">{problem}</p> : null}
             {!nothing && allowed === undefined ? <NoConnection /> : null}

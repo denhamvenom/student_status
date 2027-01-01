@@ -132,7 +132,8 @@ button { font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer
 [data-theme="dark"] .on-dark { display: block; }
 [data-theme="dark"] .on-light { display: none; }
 .boot { min-height: 100vh; padding: 32px; max-width: 640px; }
-.boot-words { display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+.boot-words { display: grid; place-items: center; max-width: none; }
+.boot-app { margin-bottom: 24px; color: var(--muted); font-weight: 500; }
 .skel { height: 56px; background: var(--surface2); border-radius: 6px; margin-bottom: 8px; }
 .notice { max-width: 480px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 32px 24px; }
 .notice h1 { font-size: var(--fs-xl); }
@@ -1190,9 +1191,11 @@ a.cal-chip:hover { background: var(--hover); }
 .sh-notice { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 48px; padding: 4px 32px; border-bottom: 1px solid var(--line); background: var(--surface); font-variant-numeric: tabular-nums; }
 .sh-notice .btn { flex: none; }
 .sh { display: flex; flex-direction: column; gap: 16px; max-width: 720px; }
-.sh:focus { outline: none; }
 .sh .btn[aria-disabled="true"] { opacity: .6; cursor: default; }
-.sh-last ul { margin: 8px 0 0; padding-left: 20px; }
+/* Gold seen through is too pale to read on, and gold at all looks ready to press. */
+.sh .btn.primary[aria-disabled="true"] { opacity: 1; border-color: var(--line2); background: var(--surface2); color: var(--muted); }
+.sh-last { margin-top: 8px; }
+.sh-last ul { margin: 8px 0 0; padding-left: 20px; list-style: disc; }
 .sh-last li + li { margin-top: 4px; }
 .sh-check { margin-top: 4px; font-weight: 500; }
 .sh-files { list-style: none; margin: 8px 0 0; padding: 0; border-top: 1px solid var(--line); }
