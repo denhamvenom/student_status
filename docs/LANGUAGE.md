@@ -14,7 +14,7 @@ This file holds the global rules, Roles, Terms and the wordmark. Screen-by-scree
 | Assistant keys (November 13) | [LANGUAGE_ASSISTANT_KEYS.md](LANGUAGE_ASSISTANT_KEYS.md) |
 | Student Home (October 27); Attendance page (October 27) | [LANGUAGE_STUDENT_SCREENS.md](LANGUAGE_STUDENT_SCREENS.md) |
 | Team spreadsheets card, Connecting Google Drive, Drive states, file names and contents (were listed under "Attendance page"); Team spreadsheets — sheet names and headers | [LANGUAGE_SPREADSHEETS.md](LANGUAGE_SPREADSHEETS.md) |
-| Edit students on an event (November 30); Bulk adult invitations (November 30); Venom Media access (December 15); Coach Home (December 24); Meeting still running notices (December 28); New event (December 31) | [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md) |
+| Edit students on an event (November 30); Bulk adult invitations (November 30); Venom Media access (December 15); Coach Home (December 24); Meeting still running notices (December 28); Meetings started on VenomTime (December 31); New event (December 31) | [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md) |
 | Volunteering (December 16): intro, Spot and slot, Words used everywhere (Parent side), Notices, Parent Home: Help needed and Your volunteer spots, Parent sign-up steps | [LANGUAGE_VOLUNTEERING.md](LANGUAGE_VOLUNTEERING.md) |
 | Volunteering (December 16), staff side: Words used everywhere (staff), Volunteer lists page and wizard, list detail, the Volunteers section of an event, the New event step, Refusals from the server; Open spots, Home card and Events list counts (December 17) | [LANGUAGE_VOLUNTEER_STAFF.md](LANGUAGE_VOLUNTEER_STAFF.md) |
 | Error standard (see Writing rules, the two lines on errors) and the mechanism behind it | [ACTIONABLE_ERRORS.md](ACTIONABLE_ERRORS.md) |
@@ -134,4 +134,21 @@ Released December 28, 2026. Strings are on the VenomTime screen (`apps/timeclock
 | Banner, not configured | Calendar is not configured. Last updated {time}. (or No successful update yet.) Open events may use the last confirmed schedule. | Select Refresh Calendar |
 | Banner, one entry skipped | 1 entry on Team Calendar was skipped because it couldn't be read. Everything else is up to date. In Google Calendar, make sure it has a title and ends after it starts. Then select Refresh Calendar. | sync, occurrence, error |
 | Banner, more than one | {n} entries on Team Calendar were skipped because they couldn't be read. Everything else is up to date. In Google Calendar, make sure each one has a title and ends after it starts. Then select Refresh Calendar. | sync, occurrence, error |
-| Create unscheduled event dialog, note | Starts as Not required. A Coach can change this in Venom Status, under Attendance. | optional, override |
+| Create unscheduled event dialog, note | Starts as Not required. A Coach can change this in Venom Status, under Attendance. (For certain subteams, the note below replaces it.) | optional, override |
+
+### VenomTime: who a meeting is for (December 30)
+
+Asked when starting an unscheduled meeting, before its name and length. Strings live in `apps/timeclock/src/main.tsx`. Nothing is chosen at first; Whole team takes one tap.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Step 1 | Step 1 of 2; Who is this meeting for?; Anyone can still clock in. For certain subteams, only their students get subteam attendance, after at least 30 minutes in a row.; Whole team; Certain subteams; Choose one or more.; Build; Electrical; Machining; Programming; Business/Media; CAD; Leadership; Cancel; Next | audience, restrict, invite |
+| Step 2 | Step 2 of 2; For: {Whole team or the chosen groups}; Event name; Duration in minutes; Cancel; Back; Create event | session |
+| Step 2 note, certain subteams | Starts as Not required. It counts toward subteam attendance for students there at least 30 minutes in a row. | override, goal |
+| Step 2, certain subteams and a length under 45 minutes | The note is only: Starts as Not required. Under the length: Subteam meetings under 45 minutes don't count toward subteam attendance. | too short, invalid |
+| End this event?, a subteam meeting under 45 minutes so far | It has run for less than 45 minutes, so it won't count toward subteam attendance. (a whole-team meeting under 1 hour: It has run for less than 1 hour, so nobody will be counted as having attended.) | |
+| Server not updated yet | No event was created. VenomTime is still finishing an update and can't start a meeting for certain subteams yet. Wait a few minutes and try again. If it keeps happening, contact the Coach. | backend, deploy, version |
+| Group not on the list | One of those subteams isn't on the list, so no event was created. Reload VenomTime and choose again. | error codes |
+| Step 2, above Event name (only when the server shows these meetings in Venom Status) | Students and parents will see this name in Venom Status. / Students in {chosen groups} and their parents will see this name in Venom Status. | published, public, visible, sync |
+| Step 2, under Event name, a name with a web address | This name has a web address, so it won't be added to Events. Students and parents can still see it on Attendance. Take the address out. (certain subteams: Students in {chosen groups} and their parents can still see it on Attendance.) | link, URL, blocked, not allowed |
+| Step 2, with the sentence about who will see the name | Operator PIN; a wrong one: That PIN was not accepted. | password, code |

@@ -47,7 +47,7 @@ export const correct = mutation({
     if (args.legalName !== undefined && (!args.legalName.trim() || args.legalName.trim().length > 160)) throw new ConvexError("Enter a legal name (up to 160 characters).");
     const request = args.requestId ? await ctx.db.get(args.requestId) : null;
     if (args.requestId && (!request || request.studentId !== student._id || request.status !== "pending" || request.field === "account" || request.field === "roomCategory" && args.roomCategory === undefined || request.field === "legalName" && args.legalName === undefined)) throw new ConvexError("This correction request was already reviewed or doesn't match this change. Reload the requests, then try again.");
-    if (args.roomCategory !== undefined && args.roomCategory !== student.roomCategory) await markRoomCategoryReview(ctx, student._id, student.seasonId, true);
+    if (args.roomCategory !== undefined && args.roomCategory !== student.roomCategory) await markRoomCategoryReview(ctx, student._id, student.seasonId);
     const changes = { ...(args.roomCategory !== undefined ? { roomCategory: args.roomCategory, roomCategoryLocked: true } : {}), ...(args.legalName !== undefined ? { legalName: args.legalName.trim() } : {}), profileRevision: (student.profileRevision ?? 0) + 1 };
     await ctx.db.patch(student._id, changes);
     if (request) await ctx.db.patch(request._id, { status: "approved", decidedBy: actor._id, decidedAt: Date.now(), reason: args.reason.trim() });

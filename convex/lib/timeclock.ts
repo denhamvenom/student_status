@@ -2,6 +2,12 @@ import { chicagoDateString, chicagoMidnight } from "../../shared/chicago-time";
 import { nextMonth } from "./attendanceReportView";
 export const HOUR_MS = 60 * 60 * 1000;
 export const HALF_HOUR_MS = HOUR_MS / 2;
+/** Subteam attendance (owner's rule, December 31, 2026): a student was there after this long in a row, from the start to the actual end. */
+export const SUBTEAM_THERE_MS = 30 * 60 * 1000;
+/** A subteam meeting that ran for less than this counts for nobody and against nobody: 30 minutes would be out of reach for people who clock in after the start. */
+export const SUBTEAM_COUNTS_FROM_MS = 45 * 60 * 1000;
+/** Said where a subteam meeting that short is about to be started. */
+export const SHORT_SUBTEAM_MEETING = "Subteam meetings under 45 minutes don't count toward subteam attendance.";
 export const MAX_EXTENSION_MS = 4 * HOUR_MS;
 /** An unscheduled event, and an all-day event from the moment it opens, lasts at most this long. Timed Team Calendar events keep their own length; an extension may go on top. */
 export const MAX_EVENT_MS = 18 * HOUR_MS;
@@ -37,6 +43,15 @@ export function classifiedTime(intervals: EffectiveInterval[], scheduledStart: n
   }
   return { totalMs, earlyMs, scheduledMs, extendedMs, longestScheduledMs, qualifies: longestScheduledMs >= HOUR_MS };
 }
+
+type SessionTimes = { scheduledStart: number; effectiveEnd: number; closedAt?: number };
+/** When a meeting actually ended, or is due to: added time counts, and End event ends it early without changing `effectiveEnd`. */
+const actualEnd = (session: SessionTimes) => Math.min(session.closedAt ?? session.effectiveEnd, session.effectiveEnd);
+/** Whether a meeting ran, or as planned now will run, too short to count toward subteam attendance. Nobody can clock in before it is opened, so a late opening shortens it. */
+export const tooShortForSubteams = (session: SessionTimes & { openedAt: number }) => actualEnd(session) - Math.max(session.scheduledStart, session.openedAt) < SUBTEAM_COUNTS_FROM_MS;
+/** Whether these visits count as being at a subteam meeting. The whole team's rule is `qualifies`, above. */
+export const wasAtSubteamMeeting = (intervals: EffectiveInterval[], session: SessionTimes) =>
+  intervals.some(({ inAt, outAt }) => Math.min(outAt, actualEnd(session)) - Math.max(inAt, session.scheduledStart) >= SUBTEAM_THERE_MS);
 
 export function assertNoOverlap(intervals: EffectiveInterval[]) {
   const ordered = [...intervals].sort((a, b) => a.inAt - b.inAt);

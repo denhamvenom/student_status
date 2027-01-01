@@ -71,6 +71,8 @@ export function NewEventForm({ role, year, children }: Props) {
   const [needsAsked, setNeedsAsked] = useState(false)
   const [error, setError] = useState<{ field: string; message: string; server: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
+  /** Create was tapped since the last change. */
+  const [tried, setTried] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const submitting = useRef(false)
   const separate = useRef<Separate | null>(null)
@@ -112,6 +114,7 @@ export function NewEventForm({ role, year, children }: Props) {
   const found = problems(view, mentorContext, calendarAsked && !lookup.loading ? lookup.items.length : 0)
   /** Why Create waits although nothing is wrong: a check or a look-up whose answer could change what is saved. */
   const held = view.attendance === 'checking' || view.attendance === 'failed' || (calendarAsked && lookup.loading && answers.calendar === null)
+  const listed = found.filter(problem => tried || !problem.atCreate)
   const order = steps(view, needsAsked)
   const index = order.indexOf(screen)
   // Who's going, Where and Team Calendar are side trips for a meeting: no step count of their own.
@@ -130,6 +133,7 @@ export function NewEventForm({ role, year, children }: Props) {
   const change = (next: (a: Answers) => Answers) => {
     setAnswers(next)
     setEdited(true)
+    setTried(false)
     setError(prior => prior?.server ? null : prior)
   }
   const update = (patch: Partial<Answers>) => change(a => ({ ...a, ...patch }))
@@ -222,7 +226,9 @@ export function NewEventForm({ role, year, children }: Props) {
 
   const submit = async () => {
     if (submitting.current || held) return
-    if (found.length) { fix(found[0]); return }
+    const wrong = found.find(problem => !problem.atCreate)
+    if (wrong) { fix(wrong); return }
+    if (found.length) { setTried(true); return }
     if (view.linked && !lookup.items.some(item => item.id === view.calendar)) {
       setError({ field: 'event-calendar', message: copy.calendar.unavailable, server: true })
       return
@@ -317,7 +323,7 @@ export function NewEventForm({ role, year, children }: Props) {
       case 'check': return <CheckScreen view={view} update={update} rows={rows()} onChange={jump}
         onAddMore={mentor ? undefined : () => { setNeedsAsked(true); jump('needs') }}
         calendar={calendarAsked && (lookup.items.length > 0 || lookup.loading || lookup.failed) ? calendarField : null}
-        problems={found} onFix={fix} onRetry={attendanceCheck.retry} onGoOn={attendanceCheck.goOnWithout} />
+        problems={listed} onFix={fix} onRetry={attendanceCheck.retry} onGoOn={attendanceCheck.goOnWithout} />
     }
   }
 
@@ -334,7 +340,7 @@ export function NewEventForm({ role, year, children }: Props) {
         <StepWizard key={screen} title={copy.title} step={side ? 1 : index + 1} total={side ? 1 : order.length} heading={copy.screens[screen]}
           className={side ? `${styles.wizard} ${styles.single}` : styles.wizard}
           onNext={next} nextLabel={onCheck ? busy ? copy.create.creating : createLabel(view) : side ? copy.done : copy.continue}
-          nextDisabled={onCheck && (found.length > 0 || held)}
+          nextDisabled={onCheck && (listed.length > 0 || held)}
           onBack={screen === 'basics' && !jumped ? undefined : back} onCancel={requestCancel} cancelFirst busy={busy} error={shown?.message ?? null}>
           <div className={styles.body} onKeyDown={event => {
             const target = event.target as HTMLElement

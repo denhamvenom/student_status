@@ -11,7 +11,7 @@ import { MentorInvitePicker } from '../audience/MentorInvitePicker'
 import type { MentorOption, PickerIssue, StudentOption } from '../audience/types'
 import { capacityApplies, whoCopy } from '../event-audience-wiring'
 import { newEventWizardCopy } from '../new-event-defaults'
-import type { Answers, View } from './answers'
+import { someOnlyText, type Answers, type View } from './answers'
 import { formCopy as copy } from './copy'
 import { ChangeRow, FieldError, invalidProps, type Shown } from './parts'
 import styles from './NewEventForm.module.css'
@@ -58,6 +58,6 @@ export function WhoScreen({ view, shown, update, students, mentors, mentorsAvail
     </fieldset> : invitesShown
       ? <MentorInvitePicker id="event-mentors" value={a.mentors} onChange={next => update({ mentors: next })} mentors={mentors} audience={invited} issue={issue('event-mentors')} />
       : <ChangeRow label={audienceCopy.mentors.legendOptional} value={mentorCountText(a.mentors, mentors, invited)} onChange={() => setInvitesOpen(true)} />}
-    {view.attendance === 'someOnly' && <p className={styles.note}><strong>{copy.attendance.legend}:</strong> {copy.attendance.someOnly}</p>}
+    {view.attendance === 'someOnly' && <p className={styles.note}><strong>{copy.attendance.legend}:</strong> {someOnlyText(view)}</p>}
   </div>
 }

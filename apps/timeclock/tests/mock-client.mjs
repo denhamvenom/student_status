@@ -10,20 +10,22 @@ const students = [
   { studentId: 'student-c', displayName: 'Casey C.', subteam: 'Build', collision: true },
 ];
 const event = { occurrenceId: 'occurrence-a', title: 'Synthetic build meeting', allDay: false, scheduledStart: now - 3600000, scheduledEnd: now + 3600000, effectiveEnd: now + 3600000, sessionId: 'session-a', state: 'open', available: true, revision: 1, needsReview: false };
-const state = { authenticated: true, allowed: true, selected: null, revision: 0, statuses: {}, calls: [], failNext: false, stale: false, closed: false, conflict: false, groupUnlocked: false, coach: false };
+const state = { authenticated: true, allowed: true, selected: null, revision: 0, statuses: {}, calls: [], failNext: false, stale: false, closed: false, conflict: false, groupUnlocked: false, coach: false, oldBackend: false, showsInApp: false };
 function emit() { version++; listeners.forEach(f => f()); }
 function subscribe(f) { listeners.add(f); return () => listeners.delete(f); }
 function watch() { useSyncExternalStore(subscribe, () => version); }
 function name(ref) { return ref[Symbol.for('functionName')]; }
 function read(ref, args) {
   switch (name(ref)) {
+    // Only used to learn whether the backend knows subteams: a refusal written by the server carries `data`, a missing function doesn't.
+    case 'subteamAttendance:student': throw state.oldBackend ? new Error('Server Error') : Object.assign(new Error('Server Error'), { data: 'Choose a student to see their attendance.' });
     case 'timeclock:previewGroup': return { ok: true, sessionRevision: event.revision, expected: args.studentIds.map(studentId => ({ studentId, intervalId: state.conflict ? 'other-interval' : state.statuses[studentId] === 'in' ? `interval-${studentId}` : null, sessionId: state.conflict ? 'other-session' : state.statuses[studentId] === 'in' ? 'session-a' : null })), conflicts: state.conflict ? args.studentIds.map(studentId => ({ studentId, sessionId: 'other-session', intervalId: 'other-interval' })) : [] };
     case 'timeclock:groupClockStatus': return { unlocked: state.groupUnlocked && state.selected === args.sessionId };
     case 'timeclockRoster:operatorStatus': return { allowed: state.allowed, role: state.allowed ? state.coach ? 'coach' : 'mentor' : null };
     case 'timeclockRoster:list': return { students, unreviewedCount: 1 };
     case 'calendarState:status': return { configured: true, lastSuccessAt: now, lastAttemptAt: now, stale: state.stale, error: null };
     case 'timeclock:todayEvents': return [event, { ...event, occurrenceId: 'occurrence-b', sessionId: null, title: 'Synthetic all-day outreach', allDay: true, scheduledStart: null, scheduledEnd: null, effectiveEnd: null, state: 'unopened' }, { ...event, occurrenceId: 'occurrence-c', title: 'Finished synthetic meeting', state: 'closed', available: false }];
-    case 'timeclock:consoleStatus': return { revision: state.revision, selectedSessionId: state.closed ? null : state.selected, session: state.selected && !state.closed ? { state: 'open', scheduledStart: event.scheduledStart, scheduledEnd: event.scheduledEnd, effectiveEnd: event.effectiveEnd, revision: event.revision, title: event.title } : null, activityStatus: true, ...(state.coach && state.selected && !state.closed ? { canEndEvent: true } : {}) };
+    case 'timeclock:consoleStatus': return { revision: state.revision, selectedSessionId: state.closed ? null : state.selected, session: state.selected && !state.closed ? { state: 'open', scheduledStart: event.scheduledStart, scheduledEnd: event.scheduledEnd, effectiveEnd: event.effectiveEnd, revision: event.revision, title: event.title } : null, activityStatus: true, ...(state.showsInApp ? { startsShowInApp: true } : {}), ...(state.coach && state.selected && !state.closed ? { canEndEvent: true } : {}) };
     // Only students with activity; the kiosk treats a missing student as no activity.
     case 'timeclockRoster:clockActivity': return { sessionId: args.sessionId, state: state.closed ? 'closed' : 'open', revision: event.revision, students: students.filter(s => state.statuses[s.studentId]).map(s => ({ studentId: s.studentId, status: state.statuses[s.studentId], activeSessionId: state.statuses[s.studentId] === 'in' ? args.sessionId : null, activeIntervalId: state.statuses[s.studentId] === 'in' ? `interval-${s.studentId}` : null, hasConflict: false })) };
     default: throw new Error(`Unmocked query ${name(ref)}`);

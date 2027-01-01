@@ -163,14 +163,16 @@ describe('the Team Calendar look-up', () => {
     expect(props(submitButton()).disabled).toBe(false)
   })
 
-  it('chooses nothing when Google already lists the time, and connects what the person picks', async () => {
+  it('chooses nothing when Google already lists the time, and lists it as a problem only once Create is tapped', async () => {
     mocks.find.mockResolvedValue({ items: [entry], error: null })
     await openCheck()
     expect(text()).toContain('Team Calendar already has this at that time. Choose it to connect, or you’ll have two entries.')
     expect(['gcal-1', 'create', 'none'].map(value => props(radio('calendar-choice', value)).checked)).toEqual([false, false, false])
-    expect(props(submitButton()).disabled).toBe(true)
+    expect(text()).not.toContain('Fix these before you create it.')
+    expect(props(submitButton()).disabled).toBe(false)
     await submit()
     expect(mocks.create).not.toHaveBeenCalled()
+    expect(text()).toContain('Fix these before you create it.')
     await choose('calendar-choice', 'gcal-1')
     await wait()
     await submit()

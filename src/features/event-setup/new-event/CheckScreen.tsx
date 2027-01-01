@@ -3,7 +3,7 @@ import { Fragment, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import { Button } from '../../../components/ui/button'
 import { RadioChoice } from '../audience/RadioChoice'
-import { isPast, laterText, meetingCount, notifyText, shortWarning, startHint, type Answers, type Problem, type Row, type Screen, type View } from './answers'
+import { isPast, laterText, meetingCount, notifyText, shortWarning, someOnlyText, startHint, type Answers, type Problem, type Row, type Screen, type View } from './answers'
 import { formCopy as copy } from './copy'
 import { ChangeRow } from './parts'
 import styles from './NewEventForm.module.css'
@@ -23,7 +23,7 @@ function Attendance({ view, update, onRetry, onGoOn }: AttendanceProps) {
     </div>
   </div>
   if (attendance === 'counts') return <ChangeRow label={words.legend} value={words.counts[view.counts ?? 'all']} />
-  if (attendance !== 'ask') return <ChangeRow label={words.legend} value={words[attendance]} />
+  if (attendance !== 'ask') return <ChangeRow label={words.legend} value={attendance === 'someOnly' ? someOnlyText(view) : words[attendance]} />
   const warning = shortWarning(view)
   const hint = startHint(view)
   return <fieldset className={styles.attendance}>

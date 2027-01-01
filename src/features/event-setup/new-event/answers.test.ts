@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseChicagoInput } from '../../../lib/chicago-time'
 import { WINDOW_DAYS } from '../../../../convex/lib/seriesGenerate'
 import { seriesCreateArgs } from '../series-support'
-import { ADDED_AHEAD_DAYS, laterText, notifyText, startHint, chooseType, checkRows, createLabel, dateRange, eventArgs, firstMeetingDate, firstOccurrence, helpJobs, isPast, initialAnswers, problems, read, seasonEndDate, serverProblem, shortWarning, steps, whenText, type Answers, type Context, type MentorContext } from './answers'
+import { ADDED_AHEAD_DAYS, someOnlyText, laterText, notifyText, startHint, chooseType, checkRows, createLabel, dateRange, eventArgs, firstMeetingDate, firstOccurrence, helpJobs, isPast, initialAnswers, problems, read, seasonEndDate, serverProblem, shortWarning, steps, whenText, type Answers, type Context, type MentorContext } from './answers'
 
 // Today is Thursday, Dec 31, 2026. 2027 kickoff is Saturday, Jan 9: Tuesday is the regular day before it, Monday from it.
 const NOW = parseChicagoInput('2026-12-31T10:00')
@@ -467,6 +467,27 @@ describe('time slots already added', () => {
 
   it('are explained on a repeating event, not dropped', () => {
     expect(problems(read(answers({ type: 'Fundraiser', repeat: weekly([6]), shifts: [slot] }), coach), mentors).map(problem => problem.message).join(' ')).toContain('Repeating meetings can’t have time slots')
+  })
+})
+
+describe('why a meeting for some people has no Required choice', () => {
+  const SUBTEAMS = 'Meetings for certain subteams count toward subteam attendance, not the 80% goal.'
+  const SHORT = 'Subteam meetings under 45 minutes don’t count toward subteam attendance.'
+  const OTHERS = 'Only a meeting for everyone can be Required. This one doesn’t count toward the team’s 80% goal.'
+  const subteams = { kind: 'subteams' as const, subteams: ['Programming'], studentIds: [], required: false }
+  const of = (audience: NonNullable<Answers['who']>['audience'], travelTeam = false) => ({ who: { travelTeam, audience } })
+
+  it.each<[string, Partial<Answers>, string[]]>([
+    ['certain subteams', of(subteams), [SUBTEAMS]],
+    ['certain subteams for 45 minutes', { ...of(subteams), endTime: '18:45' }, [SUBTEAMS]],
+    ['certain subteams for less than 45 minutes', { ...of(subteams), endTime: '18:44' }, [SUBTEAMS, SHORT]],
+    ['certain subteams with no end yet', { ...of(subteams), endTime: '' }, [SUBTEAMS]],
+    ['specific students', of({ kind: 'students', subteams: [], studentIds: ['s1'], required: false }), [OTHERS]],
+    ['Mentors only', of({ kind: 'mentors', subteams: [], studentIds: [], required: false }), [OTHERS]],
+    ['Travel Team, for a short time', { ...of(subteams, true), endTime: '18:30' }, [OTHERS]],
+  ])('says what is true for %s', (_label, patch, lines) => {
+    const view = read(answers(patch), coach)
+    expect([view.attendance, someOnlyText(view)]).toEqual(['someOnly', lines.join(' ')])
   })
 })
 

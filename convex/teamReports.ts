@@ -11,7 +11,7 @@ import { financeRow } from "./lib/financeRow";
 import { teamReportAttendanceGate, teamReportAttendanceRow } from "./lib/teamReportAttendance";
 import { studentReadiness } from "./lib/readModels";
 import { enrollmentPending } from "./lib/eventEnrollmentState";
-import { confirmedForShownStudents, participationByEvent } from "./lib/studentParticipation";
+import { confirmedForShownStudents, CURRENT_EVENT_BOUND, currentSeasonEvents, ownParticipations } from "./lib/studentParticipation";
 
 const nullableNumber = v.union(v.number(), v.null());
 const attendanceCounts = v.object({offTuesday:v.number(),offThursday:v.number(),offOutreach:v.number(),buildWeekday:v.number(),buildSaturday:v.number(),buildSunday:v.number(),buildOutreach:v.number(),buildWeekdayHeld:v.number(),buildWeekendAttended:v.number(),buildWeekendHeld:v.number(),buildMinutes:v.number(),buildWeekdayMinutes:v.number(),buildWeekendMinutes:v.number()});
@@ -25,6 +25,14 @@ async function requireViewer(ctx: QueryCtx) {
   if (!isCoachOrTravelLead(actor)) throw new ConvexError("Only a Coach or Travel Lead can open team reports.");
   return actor;
 }
+
+/** Most upcoming events the report's event picker offers (it is searched by name or date). */
+const PICKER_EVENTS = 400;
+/**
+ * One student's sign-up rows read to count their events: one per event of their season, past events included, so twice the
+ * events the count covers. A student above it shows an unknown count.
+ */
+const STUDENT_SIGNUP_ROWS = 2 * CURRENT_EVENT_BOUND;
 
 async function reportFinance(ctx: QueryCtx, studentId: Id<"students">) {
   const projection = await financeRow(ctx, studentId);
@@ -41,12 +49,12 @@ async function reportFinance(ctx: QueryCtx, studentId: Id<"students">) {
 async function reportRow(ctx: QueryCtx, student: Doc<"students">, attendance: Awaited<ReturnType<typeof teamReportAttendanceGate>>, event: Doc<"events"> | null, eventIds: Id<"events">[] | null) {
   const [finance, participations, selectedEvent, counts] = await Promise.all([
     reportFinance(ctx, student._id),
-    // One lookup per counted event (at most 50), and none when the count is unknown; never the student's whole history.
-    eventIds ? participationByEvent(ctx, student._id, eventIds) : null,
+    // The student's own sign-up rows in one read, then matched to the counted events; none when the count is unknown.
+    eventIds ? ownParticipations(ctx, student._id, STUDENT_SIGNUP_ROWS) : null,
     event ? studentReadiness(ctx, event, student) : null,
     attendance.state === "ready" && attendance.kickoff ? teamReportAttendanceRow(ctx, student.seasonId, student._id, attendance.kickoff.at) : null,
   ]);
-  const eventsCount = participations ? [...participations.values()].filter(p => p.status !== "withdrawn").length : null;
+  const eventsCount = participations && eventIds ? eventIds.filter(eventId => participations.has(eventId) && participations.get(eventId)!.status !== "withdrawn").length : null;
   let selected = null;
   if (event && selectedEvent) {
     const uncertain = enrollmentPending(event) || finance.state !== "ready" && selectedEvent.participation === "confirmed" || selectedEvent.open.some(item => item.includes("require review"));
@@ -61,15 +69,15 @@ export const context = query({args:{asOf:v.number()},returns:v.object({seasonId:
   await requireViewer(ctx);
   if (!Number.isSafeInteger(args.asOf)) throw new ConvexError("This report could not load. Reload the page and try again.");
   const season=await activeSeason(ctx);
-  const [attendance,eventPage]=await Promise.all([teamReportAttendanceGate(ctx,season._id,season.year),ctx.db.query("events").withIndex("by_seasonId_and_startsAt",q=>q.eq("seasonId",season._id)).take(51)]);
-  return {seasonId:season._id,attendance,eventsCoverage:eventPage.length>50?"unknown" as const:"complete" as const};
+  const [attendance,current]=await Promise.all([teamReportAttendanceGate(ctx,season._id,season.year),currentSeasonEvents(ctx,season._id)]);
+  return {seasonId:season._id,attendance,eventsCoverage:current.complete?"complete" as const:"unknown" as const};
 }});
 export const events = query({args:{asOf:v.number()},returns:v.object({items:v.array(eventChoice),coverage:v.union(v.literal("complete"),v.literal("unknown"))}),handler:async(ctx,args)=>{
   await requireViewer(ctx);
   if (!Number.isSafeInteger(args.asOf)) throw new ConvexError("This report could not load. Reload the page and try again.");
   const season=await activeSeason(ctx);
-  const page=await ctx.db.query("events").withIndex("by_seasonId_and_startsAt",q=>q.eq("seasonId",season._id).gte("startsAt",args.asOf)).take(51);
-  return {items:page.slice(0,50).filter(e=>!e.archived).map(e=>({eventId:e._id,name:e.name,startsAt:e.startsAt,type:e.type})),coverage:page.length>50?"unknown" as const:"complete" as const};
+  const page=await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_startsAt",q=>q.eq("seasonId",season._id).eq("archived",false).gte("startsAt",args.asOf)).take(PICKER_EVENTS+1);
+  return {items:page.slice(0,PICKER_EVENTS).map(e=>({eventId:e._id,name:e.name,startsAt:e.startsAt,type:e.type})),coverage:page.length>PICKER_EVENTS?"unknown" as const:"complete" as const};
 }});
 
 export const list = query({
@@ -81,24 +89,23 @@ export const list = query({
     const season=await activeSeason(ctx);
     const event=args.eventId?await ctx.db.get(args.eventId):null;
     if (args.eventId && (!event || event.seasonId!==season._id || event.archived)) throw new ConvexError("This event is no longer in the current season or has moved to Past events. Choose another event.");
-    const [page,attendance,eventPage]=await Promise.all([
+    const [page,attendance,current]=await Promise.all([
       ctx.db.query("students").withIndex("by_seasonId_and_active",q=>q.eq("seasonId",season._id).eq("active",true)).paginate({...args.paginationOpts,maximumRowsRead:Math.min(args.paginationOpts.maximumRowsRead??11,11)}),
       teamReportAttendanceGate(ctx,season._id,season.year),
-      ctx.db.query("events").withIndex("by_seasonId_and_startsAt",q=>q.eq("seasonId",season._id)).take(51),
+      currentSeasonEvents(ctx,season._id),
     ]);
     if (page.page.length>10) throw new ConvexError("Too many students to show at once. Reload the report to see them 10 at a time.");
-    const eventIds=eventPage.length>50?null:eventPage.filter(e=>!e.archived).map(e=>e._id);
+    const eventIds=current.complete?current.events.map(e=>e._id):null;
     return {...page,page:await Promise.all(page.page.map(student=>reportRow(ctx,student,attendance,event,eventIds))),seasonId:season._id,attendance,event:event?{eventId:event._id,name:event.name,startsAt:event.startsAt,type:event.type}:null,eventsCoverage:eventIds?"complete" as const:"unknown" as const};
   },
 });
 
 /**
- * Read bound, for any roster size. Fixed reads: up to 601 students (one extra tells whether the list is complete), 200 events and
- * 500 meetings (1,301), plus at most 500 attendance records per shown student (40 x 500 = 20,000). Sign-ups for the listed events
- * (confirmedForShownStudents): when events x shown students is at most 2,000, one point lookup per pair (at most 2,000 documents,
- * so 23,301 in all); otherwise one confirmed read per event that stops at whatever is left under Convex's 32,000-document limit
- * minus MENTOR_REPORT_READ_RESERVE, and refuses with a plain message instead of failing. On that path reads grow with the listed
- * events' confirmed sign-ups across the team, but never past that remaining read budget.
+ * Read bound, for any roster size. Fixed reads: up to 601 students (one extra tells whether the list is complete), 1,000 current
+ * events and 500 meetings (2,101), plus at most 500 attendance records per shown student (40 x 500 = 20,000). Sign-ups for the
+ * listed events (confirmedForShownStudents): when events x shown students is at most 2,000, one point lookup per pair; otherwise
+ * each shown student's own sign-up rows (one per event they are on). Both stop at whatever is left under Convex's 32,000-document
+ * limit minus MENTOR_REPORT_READ_RESERVE, and refuse with a plain message instead of failing.
  */
 const MENTOR_REPORT_MAX_STUDENTS = 40;
 /** Documents kept free under Convex's read limit after the sign-up reads (nothing else is read after them). */
@@ -123,7 +130,7 @@ export const mentorList = query({
     // Events are read newest-ending first so a long season keeps its upcoming and recent events.
     const [students,events,meetings]=await Promise.all([
       ctx.db.query("students").withIndex("by_seasonId_and_active",q=>q.eq("seasonId",season._id).eq("active",true)).take(MENTOR_REPORT_ROSTER_BOUND+1),
-      ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt",q=>q.eq("seasonId",season._id).eq("archived",false)).order("desc").take(200),
+      ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt",q=>q.eq("seasonId",season._id).eq("archived",false)).order("desc").take(CURRENT_EVENT_BOUND),
       ctx.db.query("attendanceMeetings").withIndex("by_seasonId_and_startsAt",q=>q.eq("seasonId",season._id)).take(500),
     ]);
     // Filter to the Mentor's subteams first (student documents are cheap); the cap applies only to the costly per-student reads.

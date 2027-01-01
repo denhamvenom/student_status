@@ -289,7 +289,7 @@ describe("Needs you counts", () => {
   it.each([
     ["exactly 100 waiting", 100, 1, { count: 100, capped: false }],
     ["more than 100 waiting, over two events", 101, 1, { count: 100, capped: true }],
-    ["more events than are read", 1, 151, { count: 1, capped: true }],
+    ["more events than are read", 1, 301, { count: 1, capped: true }],
   ])("sign-ups to approve: %s", async (_name, waiting, events, expected) => {
     const f = await fixture();
     const first = await f.add.event({ startsAt: NOW + HOUR }), second = await f.add.event({ startsAt: NOW + 2 * HOUR });
@@ -298,6 +298,18 @@ describe("Needs you counts", () => {
     for (let i = 2; i < events; i++) await f.add.event({ startsAt: NOW + (i + 1) * HOUR });
     expect((await f.summary()).needsYou.signupsToApprove).toEqual({ ...expected, eventId: first, eventName: "Build night" });
   });
+
+  it("counts a sign-up to approve on the 280th event of a season of 300", async () => {
+    const f = await fixture();
+    const student = await f.add.student();
+    let trip: Id<"events"> | undefined;
+    for (let i = 0; i < 300; i++) {
+      const event = await f.add.event({ name: i === 279 ? "Spring Trip" : `Meeting ${i}`, startsAt: NOW + (i + 1) * HOUR });
+      if (i === 279) trip = event;
+    }
+    await f.add.signUp(trip!, student, { status: "pending" });
+    expect((await f.summary()).needsYou.signupsToApprove).toEqual({ count: 1, capped: false, eventId: trip, eventName: "Spring Trip" });
+  }, 60_000);
 
   it("names the soonest event with a sign-up to approve, a repeating meeting included, and none when nobody waits", async () => {
     const f = await fixture();

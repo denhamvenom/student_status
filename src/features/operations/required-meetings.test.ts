@@ -148,11 +148,24 @@ describe('Required meetings section', () => {
     await press('short')
     await press('Mark required (3)')
     expect(container.textContent).toContain('short, Tue, Nov 10, 2026 (1 hour or less)')
-    expect(container.textContent).toContain('1 of these meetings is planned for 1 hour or less. Students need 1 full hour in the planned time to get credit, so most will be marked down as missing it.')
+    expect(container.textContent).toContain('1 of these meetings is planned for 1 hour or less. Students need 1 hour in a row during the planned time to get credit, so most or all will be marked down as missing it.')
     await press('Cancel')
     await press('on')
     await press('Mark not required (1)')
     expect(container.textContent).not.toContain('1 hour or less')
+  })
+
+  it('never names or counts a meeting that can\'t be Required in the short warning', async () => {
+    const short = { required: false, scheduledEnd: TUESDAY + HOUR }
+    await mount([meeting('build', { ...short, neverRequired: true }), meeting('team', short)])
+    await press('build')
+    await press('Mark required (1)')
+    expect(container.textContent).not.toContain('1 hour or less')
+    await press('Cancel')
+    await press('team')
+    await press('Mark required (2)')
+    expect(container.textContent).not.toContain('build, Tue, Nov 10, 2026 (1 hour or less)')
+    expect(container.textContent).toContain('1 of these meetings is planned for 1 hour or less.')
   })
 
   const change = { jobId: 'job1', name: 'Shop night', scope: 'series', required: true, state: 'failed', total: 40, done: 14, changed: 14, skipped: 0, error: null, canRetry: true, updatedAt: 1 }

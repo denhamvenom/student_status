@@ -40,12 +40,12 @@ try {
   await createButton.focus();
   await u.keyboard.press('Enter');
   const modal = u.getByRole('dialog');
-  await expect(modal.getByLabel('Event name')).toBeFocused();
+  await expect(modal.getByRole('button', { name: 'Whole team', exact: true })).toBeFocused();
   for (let i = 0; i < 8; i++) {
     await u.keyboard.press('Tab');
     expect(await modal.evaluate(node => node.contains(document.activeElement))).toBe(true);
   }
-  await modal.getByLabel('Event name').focus();
+  await modal.getByRole('button', { name: 'Whole team', exact: true }).focus();
   await u.keyboard.press('Shift+Tab');
   await expect(modal.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
   await u.keyboard.press('Escape');
@@ -168,6 +168,12 @@ try {
   await secondTab.close();
   await page.getByRole('button', { name: 'Create unscheduled event', exact: true }).click();
   let dialog = page.getByRole('dialog');
+  // The question comes first and nothing is chosen; one tap answers it for the whole team.
+  await expect(dialog.getByRole('heading', { name: 'Who is this meeting for?' })).toBeVisible();
+  await expect(dialog.getByLabel('Event name')).toHaveCount(0);
+  await expect(dialog.locator('[aria-pressed="true"]')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Whole team', exact: true }).click();
+  await expect(dialog.getByLabel('Event name')).toBeFocused();
   await dialog.getByLabel('Event name').fill('Synthetic extra session');
   await dialog.getByLabel('Duration in minutes').fill('1081');
   await dialog.getByRole('button', { name: 'Create event', exact: true }).click();
@@ -178,6 +184,8 @@ try {
   await expect(page.getByRole('heading', { name: 'Clock students' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'End event', exact: true })).toHaveCount(0);
   results.push('Unscheduled creation automatically selects session');
+  expect(await page.evaluate(() => window.__clockTest.state.calls.filter(c => c.method === 'timeclock:createUnscheduled').map(c => 'subteams' in c.args))).toEqual([false]);
+  results.push('A whole-team meeting sends no subteams argument');
   await page.evaluate(() => { window.__clockTest.state.conflict = true; window.__clockTest.emit(); });
   await page.locator('.tc-roster-row').filter({ hasText: 'Alex A.' }).getByRole('button', { name: 'Clock in', exact: true }).click();
   dialog = page.getByRole('dialog');
@@ -249,6 +257,65 @@ try {
     results.push(`Coach ends an event${lostResponse ? ' after a lost response, same-key retry' : ''}`);
     await coach.context.close();
   }
+  const subteam = await setup(320, 'light');
+  const s = subteam.page;
+  await s.setViewportSize({ width: 320, height: 640 });
+  await s.getByRole('button', { name: 'Create unscheduled event', exact: true }).click();
+  const create = s.getByRole('dialog');
+  await create.getByRole('button', { name: 'Certain subteams', exact: true }).click();
+  await expect(create.getByRole('group', { name: 'Subteams' }).getByRole('button')).toHaveCount(7);
+  await expect(create.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
+  await create.getByRole('button', { name: 'CAD', exact: true }).click();
+  await create.getByRole('button', { name: 'Build', exact: true }).click();
+  await expect(create.getByRole('button', { name: 'Build', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(await create.locator('button').evaluateAll(nodes => nodes.filter(node => node.getBoundingClientRect().height < 44 || node.getBoundingClientRect().width < 44).map(node => node.textContent))).toEqual([]);
+  expect(await create.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(false);
+  await create.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(create.getByText('For: Build and CAD')).toBeVisible();
+  await create.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(create.getByRole('button', { name: 'CAD', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await create.getByRole('button', { name: 'Next', exact: true }).click();
+  await create.getByLabel('Event name').fill('Synthetic subteam session');
+  const created = () => s.evaluate(() => window.__clockTest.state.calls.filter(c => c.method === 'timeclock:createUnscheduled').map(c => c.args));
+  // A backend that has not finished updating: say so, and send nothing.
+  await s.evaluate(() => { window.__clockTest.state.oldBackend = true; });
+  await create.getByRole('button', { name: 'Create event', exact: true }).click();
+  await expect(create.getByRole('alert')).toContainText('No event was created.');
+  expect(await created()).toEqual([]);
+  await s.evaluate(() => { window.__clockTest.state.oldBackend = false; window.__clockTest.state.failNext = true; });
+  await create.getByRole('button', { name: 'Create event', exact: true }).click();
+  await create.getByRole('button', { name: 'Retry same unscheduled event creation request', exact: true }).click();
+  await expect(s.getByRole('heading', { name: 'Clock students' })).toBeVisible();
+  const sent = await created();
+  expect(sent.map(args => args.subteams)).toEqual([['Build', 'CAD'], ['Build', 'CAD']]);
+  expect(sent[0].key).toBe(sent[1].key);
+  results.push('Subteam meeting: nothing chosen first, several groups, older backend message, same-key retry, fits 320px');
+  await subteam.context.close();
+  // A backend that shows meetings to families: told first, operator PIN, and nothing typed is lost after a wrong one.
+  const shared = await setup(320, 'light');
+  const f = shared.page;
+  await f.setViewportSize({ width: 320, height: 640 });
+  await f.evaluate(() => { window.__clockTest.state.showsInApp = true; window.__clockTest.emit(); });
+  await f.getByRole('button', { name: 'Create unscheduled event', exact: true }).click();
+  const named = f.getByRole('dialog');
+  await named.getByRole('button', { name: 'Whole team', exact: true }).click();
+  await expect(named.getByText('Students and parents will see this name in Venom Status.')).toBeInViewport();
+  await named.getByLabel('Event name').fill('Synthetic practice');
+  const start = named.getByRole('button', { name: 'Create event', exact: true });
+  await expect(start).toBeDisabled();
+  await named.getByLabel('Operator PIN').fill('wrong-pin');
+  await start.click();
+  await expect(named.getByRole('alert')).toBeInViewport();
+  await expect(named.getByLabel('Operator PIN')).toHaveValue('');
+  await expect(named.getByLabel('Event name')).toHaveValue('Synthetic practice');
+  await named.getByLabel('Operator PIN').fill('test-pin');
+  await start.click();
+  await expect(f.getByRole('heading', { name: 'Clock students' })).toBeVisible();
+  const tries = await f.evaluate(() => window.__clockTest.state.calls.filter(c => c.method === 'timeclock:createUnscheduled').map(c => c.args));
+  expect(tries.map(args => args.showInApp)).toEqual([true, true]);
+  expect(tries[0].key).toBe(tries[1].key);
+  results.push('Meeting shown in Venom Status: said before the name, operator PIN, wrong PIN cleared and reported, fits 320px');
+  await shared.context.close();
   const narrow = await setup(320, 'light');
   const n = narrow.page;
   await n.evaluate(() => { window.__clockTest.state.coach = true; window.__clockTest.emit(); });

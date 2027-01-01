@@ -72,6 +72,7 @@ export const formCopy = {
     goOn: 'Go on without it',
     outreach: 'Not required. Outreach meetings are never Required.',
     someOnly: 'Only a meeting for everyone can be Required. This one doesn’t count toward the team’s 80% goal.',
+    subteams: 'Meetings for certain subteams count toward subteam attendance, not the 80% goal.',
     otherType: 'Not required. It doesn’t count toward the 80% goal.',
     checking: 'Checking attendance choices…',
   },

@@ -82,6 +82,8 @@ export const reportCopy = {
     inProgress: 'This is happening now. Times show after it ends.',
     cancelled: 'This was cancelled, so it does not count.',
     underReview: 'A Coach is reviewing this meeting. Times and counts show after that.',
-    optional: 'This was optional, so missing it does not count against you.',
+    optional: 'This was optional, so missing it does not count against your required attendance.',
   } satisfies Record<Exclude<NeutralReason, 'notStarted'> | 'upcoming' | 'notHeld', string>,
+  /** The `optional` note as a linked Parent reads it. */
+  optionalNoteParent: 'This was optional, so missing it does not count against your student’s required attendance.',
 }

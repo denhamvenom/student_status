@@ -6,6 +6,8 @@ import type { api } from '../../../../convex/_generated/api'
 import { requiredMeetingDay } from '../../../../convex/lib/requiredMeetingDay'
 import { onsiteLocation, transportationLabel } from '../../../../convex/lib/transportation'
 import { shortMeetingWarning, isShortMeeting } from '../../../../shared/short-meetings'
+import { SUBTEAM_COUNTS_FROM_MS } from '../../../../convex/lib/timeclock'
+import { subteamCopy } from '../../subteam-attendance/copy'
 import { chicagoInputTime, parseChicagoInput } from '../../../lib/chicago-time'
 import { eventTypeLabel, type EventType } from '../../../lib/event-copy'
 import { virtualPlace } from '../../../lib/event-place'
@@ -217,7 +219,8 @@ export function steps(view: View, needsAsked: boolean): Screen[] {
   return view.meeting ? ['basics', ...(needsAsked ? ['needs' as const] : []), ...extra, 'check'] : ['basics', 'who', 'needs', ...extra, 'check']
 }
 
-export type Problem = { screen: Screen; field: string; message: string }
+/** `atCreate`: nothing is wrong yet, so Check and create lists it only once Create is tapped. */
+export type Problem = { screen: Screen; field: string; message: string; atCreate?: true }
 export type MentorContext = { options: readonly MentorOption[]; available: boolean; unavailableMessage: string }
 
 const extrasDraft = (view: View) => ({
@@ -277,7 +280,7 @@ export function problems(view: View, mentors: MentorContext, calendarMatches = 0
     }
   }
   // Nothing is chosen for them when Google already lists the time: connecting or adding a second entry is theirs to say.
-  if (calendarMatches > 0 && !view.mentor && !view.repeats && a.calendar === null) out.push({ screen: calendarScreen, field: 'event-calendar', message: copy.calendar.unavailable })
+  if (calendarMatches > 0 && !view.mentor && !view.repeats && a.calendar === null) out.push({ screen: calendarScreen, field: 'event-calendar', message: copy.calendar.unavailable, atCreate: true })
   if (view.repeats) {
     const extras = extrasDraft(view)
     const hasExtras = view.parts.slots || extras.questions.length > 0 || extras.requirements.length > 0
@@ -399,6 +402,13 @@ export function whenText(view: View): string {
 export const isPast = (view: View) => !view.repeats && !!view.start && view.start <= chicagoInputTime(view.ctx.now)
 
 export const shortWarning = (view: View) => view.required && isShortMeeting(parseChicagoInput(view.start), parseChicagoInput(view.end)) ? shortMeetingWarning(meetingCount(view), meetingCount(view)) : ''
+
+/** Why a meeting for some people has no Required choice. One for certain subteams counts in subteam attendance instead. */
+export function someOnlyText(view: View): string {
+  if (view.travelTeam || view.audience.kind !== 'subteams') return copy.attendance.someOnly
+  const length = parseChicagoInput(view.end) - parseChicagoInput(view.start)
+  return [copy.attendance.subteams, ...(length > 0 && length < SUBTEAM_COUNTS_FROM_MS ? [subteamCopy.change.plannedShort] : [])].join(' ')
+}
 
 export const typeLabel = (type: EventType) => type === 'Team' ? copy.teamType : eventTypeLabel(type)
 

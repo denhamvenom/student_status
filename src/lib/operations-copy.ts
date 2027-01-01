@@ -409,6 +409,11 @@ export const operationsText = {
     /** Required events sign students up automatically, so the count is who was assigned, not who chose to sign up. */
     assigned: (count: number) => `${count} assigned`,
     signupCloses: (date: string | null) => `Signup closes: ${date ?? 'not set'}`,
+    // A meeting started on VenomTime: it asks for no sign-up until the Coach removes the closing time.
+    startedOnTablet: 'Started on VenomTime.',
+    signupNotOpen: 'Signup is not open',
+    openSignupHint: 'To open it, clear “Signup closes (Central Time)” in Event settings, then choose Save settings.',
+    openSignupCoach: 'A Coach can open it.',
     approved: (name: string) => `${name} approved.`,
     declined: (name: string) => `${name} declined.`,
     promoted: (name: string) => `${name} promoted and confirmed.`,
@@ -434,7 +439,7 @@ export const operationsText = {
     effects: (required: boolean, count: number) => {
       const it = count === 1 ? 'it' : 'them'
       return required
-        ? [`Every student who wasn't there, or was there less than 1 hour, is marked down as missing ${it}.`, `Students there at least 1 hour get credit for ${it}.`, "Clock times and hours don't change."]
+        ? [`Students there for 1 hour in a row during the planned time get credit for ${it}.`, `Everyone else is marked down as missing ${it}.`, "Clock times and hours don't change."]
         : [`Students who missed ${it} are no longer marked down.`, `Students who came no longer get required attendance credit for ${it}. ${count === 1 ? 'It moves' : 'They move'} to Other meetings.`, "Clock times and hours don't change."]
     },
     /** Before marking Not required: how many of the `all` meetings couldn't be marked Required again. Also on the event page. */
