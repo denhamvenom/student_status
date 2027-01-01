@@ -125,7 +125,7 @@ Released December 30, 2026. Behavior: [EVENT_CALENDAR_SYNC.md](EVENT_CALENDAR_SY
 
 ### Meetings started on VenomTime
 
-Built December 30, 2026, not released. Behavior: [EVENT_CALENDAR_SYNC.md](EVENT_CALENDAR_SYNC.md#meetings-started-on-venomtime-in-venom-status--december-30-2026).
+Released January 1, 2027 ([receipt](releases/RELEASE_2027-01-01_TABLET_MEETINGS.md)). Behavior: [EVENT_CALENDAR_SYNC.md](EVENT_CALENDAR_SYNC.md#meetings-started-on-venomtime-in-venom-status--december-30-2026).
 
 - `createUnscheduled` with `showInApp: true` also makes the meeting an event. It checks `pin` before anything else (`PIN_REQUIRED`, `PIN_INVALID`, `PIN_RATE_LIMITED`, `PIN_UNCONFIGURED`; nothing is started, and the same key works again with the right PIN). Without `showInApp`, as a page from before sends it, there is no PIN and no event. Send both only when `consoleStatus.startsShowInApp` is present: an older backend refuses them. The assistant's `timeclock.createEvent` always makes the event and takes no PIN.
 - The server takes invisible characters out of the name and joins repeated spaces, then `titleShownInApp` looks for a web address.

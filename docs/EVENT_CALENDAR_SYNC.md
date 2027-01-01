@@ -2,7 +2,7 @@
 
 ## Agreed scope — October 19, 2026
 
-The owner authorized building Student Status event creation/linking and synchronization with the Google Calendar already read by Timeclock. New app events create a calendar entry or explicitly connect to an overlapping existing entry. Calendar-only entries do not automatically become app events. A meeting started on VenomTime also becomes a Venom Status event ([built December 30, 2026](#meetings-started-on-venomtime-in-venom-status--december-30-2026), not released yet) but is never copied to Google.
+The owner authorized building Student Status event creation/linking and synchronization with the Google Calendar already read by Timeclock. New app events create a calendar entry or explicitly connect to an overlapping existing entry. Calendar-only entries do not automatically become app events. A meeting started on VenomTime also becomes a Venom Status event ([released January 1, 2027](#meetings-started-on-venomtime-in-venom-status--december-30-2026)) but is never copied to Google.
 
 Add the exact checkbox label **Media Support Requested** to creation and editing. Show it on event details and in the linked calendar description. This is a request flag, not a notification or assignment workflow.
 
@@ -89,7 +89,7 @@ Released December 30, 2026. Rules: [DECISIONS.md](DECISIONS.md#meetings-made-in-
 
 ## Meetings started on VenomTime in Venom Status — December 30, 2026
 
-Built, not released. Rules: [DECISIONS.md](DECISIONS.md#meetings-started-on-venomtime-in-venom-status-december-30-2026). Fields and functions: [TIMECLOCK_BACKEND_HANDOFF.md](TIMECLOCK_BACKEND_HANDOFF.md#meetings-started-on-venomtime).
+Released January 1, 2027 ([receipt](releases/RELEASE_2027-01-01_TABLET_MEETINGS.md)). Rules: [DECISIONS.md](DECISIONS.md#meetings-started-on-venomtime-in-venom-status-december-30-2026). Fields and functions: [TIMECLOCK_BACKEND_HANDOFF.md](TIMECLOCK_BACKEND_HANDOFF.md#meetings-started-on-venomtime).
 
 - **Never on Google.** The event has `importedFrom: "tablet"` and no `calendarChoice` or `calendarSyncState`, so no push, conflict or needs-attention list includes it. `eventCalendar.connect` refuses to create or connect an entry: joining would turn the tablet's record into the entry's record, and Google's details could then change the meeting. `eventCalendar.status` says so with `canConnect: false`.
 - **Safety check.** `timeclock.alignUpcomingEvents` treats the tablet's own record as the event's record and changes nothing.
