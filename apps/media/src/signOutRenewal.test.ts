@@ -771,6 +771,7 @@ describe("the record of the last sign-out, where localStorage was not saved in t
   /** What a start leaves that found a sign-out to finish: nobody signed in, no flag, the other windows told. */
   const signedOut = (shared: ReturnType<typeof phone>, app: App) => [shared.authKeys(), shared.data.has(FLAG), shared.data.has(MARK), app.started(), app.devKey(), app.loads];
   const SIGNED_OUT = [[], false, true, true, null, []];
+  const recordTries = (shared: ReturnType<typeof phone>) => shared.disk.writing.filter(entry => entry.startsWith(RECORD_NAME)).length;
 
   it("signs the person out at the next start", async () => {
     const shared = phone();
@@ -792,7 +793,7 @@ describe("the record of the last sign-out, where localStorage was not saved in t
     app.storage.setItem = (key, value) => { order.push(key, String(shared.disk.writing.length)); flagged(key, value); };
     app.tapSignOut();
     expect(order.slice(0, 2)).toEqual([FLAG, "1"]);
-    expect(shared.disk.writing[0]).toBe(`${RECORD_NAME} strict`);
+    expect([shared.disk.writing[0], shared.disk.commits]).toEqual([`${RECORD_NAME} strict`, [RECORD_NAME]]);
     await shared.disk.settle();
     expect(shared.recorded()).toBe("session1");
   });
@@ -966,6 +967,87 @@ describe("the record of the last sign-out, where localStorage was not saved in t
     expect(shared.recorded()).toBe("session1");
   });
 
+  it.each([["has heard so", true], ["has not heard so yet", false]])("is written through a new connection when the browser dropped the old one and the page %s", async (_case, heard) => {
+    const shared = phone();
+    const app = await shared.open();
+    shared.disk.writing.length = 0;
+    shared.disk.drop(RECORD_NAME, { heard });
+    await shared.signedOutAndEnded(app);
+    expect([shared.recorded(), recordTries(shared)]).toEqual(["session1", heard ? 1 : 2]);
+    const next = await shared.open();
+    await flush();
+    expect(signedOut(shared, next)).toEqual(SIGNED_OUT);
+  });
+
+  it("is written again when the browser takes the write back after the commit", async () => {
+    const shared = phone();
+    const app = await shared.open();
+    shared.disk.writing.length = 0;
+    shared.disk.fails(RECORD_NAME, "aborts", 1);
+    app.tapSignOut();
+    await shared.disk.settle();
+    expect([shared.recorded(), recordTries(shared)]).toEqual(["session1", 2]);
+  });
+
+  it.each(["throws", "aborts"] as const)("is tried twice and no more when every write %s, and signing out goes on", async fault => {
+    const shared = phone();
+    const app = await shared.open();
+    shared.disk.writing.length = 0;
+    shared.disk.fails(RECORD_NAME, fault, Infinity);
+    const tap = app.tapSignOut();
+    expect([app.session.isSigningOut(), shared.data.get(FLAG)]).toEqual([true, "1"]);
+    await shared.disk.settle();
+    await tap.serverAnswers();
+    await shared.disk.settle();
+    expect([recordTries(shared), shared.recorded(), shared.authKeys(), app.loads]).toEqual([2, undefined, [], ["/"]]);
+  });
+
+  it("gives every sign-out a second try of its own", async () => {
+    const shared = phone();
+    await shared.open();
+    const { recordSignOut } = await import("./signOutRecord"); // the one this page uses
+    shared.disk.writing.length = 0;
+    shared.disk.fails(RECORD_NAME, "throws", 2);
+    recordSignOut("session1");
+    await shared.disk.settle();
+    expect([shared.recorded(), recordTries(shared)]).toEqual([undefined, 2]);
+    shared.disk.fails(RECORD_NAME, "throws", 1);
+    recordSignOut("session3");
+    await shared.disk.settle();
+    expect([shared.recorded(), recordTries(shared)]).toEqual(["session3", 4]);
+  });
+
+  it("does not hold up the start when the database opens but can’t be read", async () => {
+    const shared = phone();
+    await shared.signedOutAndEnded(await shared.open());
+    shared.disk.fails(RECORD_NAME, "unreadable", 1);
+    const app = await shared.open(); // no time passes on the clock
+    expect([app.started(), app.loads, shared.refresh()]).toEqual([true, [], ANA]);
+  });
+
+  it("names every session when the browser holds the keys of two servers", async () => {
+    const shared = phone();
+    shared.data.set("__convexAuthRefreshToken_other", BEN);
+    await shared.signedOutAndEnded(await shared.open());
+    expect(shared.recorded()).toBe("session1,session3");
+    const next = await shared.open();
+    await flush();
+    expect(signedOut(shared, next)).toEqual(SIGNED_OUT);
+  });
+
+  it("is left alone by a sign-in whose token names no session, which also does not wait", async () => {
+    const shared = phone({ signedIn: "token1" });
+    shared.becomes("hangs");
+    const app = await shared.openWithoutAnswer();
+    expect(app.started()).toBe(true);
+    shared.disk.letGo();
+    await shared.disk.settle();
+    shared.disk.writing.length = 0;
+    await app.tapSignOut().serverAnswers();
+    await shared.disk.settle();
+    expect([recordTries(shared), shared.recorded(), shared.authKeys(), app.loads]).toEqual([0, undefined, [], ["/"]]);
+  });
+
   it("does not stop signing out when it can’t be written", async () => {
     const shared = phone();
     const app = await shared.open();
@@ -984,7 +1066,7 @@ describe("the record of the last sign-out, where localStorage was not saved in t
     await one.tapSignOut().serverAnswers();
     await shared.disk.settle();
     expect([one.loads, two.loads]).toEqual([["/"], ["/"]]);
-    expect(shared.disk.writing.filter(entry => entry.startsWith(RECORD_NAME))).toHaveLength(1);
+    expect(recordTries(shared)).toBe(1);
   });
 
   it("signs out two windows that the browser opens again together", async () => {

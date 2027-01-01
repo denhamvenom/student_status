@@ -81,7 +81,7 @@ Other limits:
 | Same phone: force-stop Chrome 3 seconds after going Home | Signed out, 2 of 2 |
 
 - The phone results come from the tester's report. No log file of those runs was kept.
-- **Not tried:** a real Android device, a real iPhone, the installed app, and Google sign-in in these runs. The phones follow with M6a, before M6a merges.
+- **Not tried:** a real Android device, a real iPhone, the installed app, and Google sign-in in these runs. The phones follow with the sign-out record (see that note), before it merges.
 - **Also not tried:** the built app with its saved offline copy. The browser runs used the development server.
 
 ## Reviews

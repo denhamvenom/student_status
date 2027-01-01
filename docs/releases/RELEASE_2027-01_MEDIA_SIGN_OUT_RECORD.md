@@ -8,14 +8,15 @@
 | Frontend | Venom Media only. Venom Status and VenomTime are unchanged |
 
 ## Scope
-The fault: on the virtual Android phone, in the installed app and without a connection, someone tapped Sign out and swiped the app away. Android ended the app about 1 second after the tap. When it was opened again, the person was still signed in. Nothing the app had saved after the tap had reached the phone's storage yet. This was the first limit in [RELEASE_2026-12-31_MEDIA_SIGN_OUT.md](RELEASE_2026-12-31_MEDIA_SIGN_OUT.md).
+The fault: on the virtual Android phone, in the installed app and without a connection, someone tapped Sign out and swiped the app away. Android ended the app about 1 second after the tap. When it was opened again, the person was still signed in. The likely reason, not proven yet: nothing the app had saved after the tap had reached the phone's storage. This was the first limit in [RELEASE_2026-12-31_MEDIA_SIGN_OUT.md](RELEASE_2026-12-31_MEDIA_SIGN_OUT.md).
 
-What people will notice: nothing, except that a sign-out that was interrupted this way now holds. No words on any screen changed.
+What people will notice: nothing, except that a sign-out that was interrupted this way should now hold. The phone runs below still have to show it. No words on any screen changed.
 
 Code: `apps/media/src/signOutRecord.ts` (new), `apps/media/src/session.ts`, `apps/media/src/main.tsx`, a comment in `apps/media/killSwitchSw.js`, and the tests.
 
 ## How it works
-- The first thing the tap on Sign out does is save the ID of the sign-in that is ending. It goes into a small database of its own (`venom-sign-out-record`), and the browser is asked to put it on the disk at once. The database is open from the start of the app, so the write does not wait for it.
+- The first thing the tap on Sign out does is save the ID of the sign-in that is ending. It goes into a small database of its own (`venom-sign-out-record`), and the browser is asked to put it on the disk at once. The database is open from the start of the app, so the write does not wait for it. The aim is that the ID is saved before the phone ends the app.
+- If that write fails, for example because the browser closed the database while the app was in the background, it is tried once more. Signing out does not wait for it.
 - When the app opens and someone is signed in, it first reads that record. If it names the sign-in that is still stored, the app finishes the sign-out the way it already did after a crash: sign-in, uploads and shared files are cleared, and the other windows are told.
 - Every sign-in has a new ID, and renewing a sign-in keeps its ID. So an old record can't sign out anyone who signs in later, whether the same person or someone else.
 - The record is never removed, only replaced by the next sign-out. It holds the ID only: no sign-in key, no name and no email address.
@@ -33,9 +34,9 @@ Code: `apps/media/src/signOutRecord.ts` (new), `apps/media/src/session.ts`, `app
 
 | Check | Result |
 | --- | --- |
-| Type checks, lint, app tests and `check:media` on the working copy | Passed: 66 files, 1,465 tests |
-| Each new rule broken once on purpose (25 breaks) | A test failed every time |
-| First load of the app | 466.96 kB before, 468.00 kB now (145.75 kB and 146.13 kB compressed) |
+| Type checks, lint, app tests and `check:media` on the working copy | Passed: 66 files, 1,477 tests |
+| Each new rule broken once on purpose (36 breaks) | A test failed every time |
+| First load of the app | 466.96 kB before, 468.12 kB now (145.75 kB and 146.18 kB compressed) |
 | GitHub `check` | `____` |
 | Virtual Android phone, without this change: swipe the app away, ended about 1 second after the tap | Still signed in (one logged run) |
 | Same phone, with this change, 10 runs | `____` |
@@ -44,8 +45,9 @@ Code: `apps/media/src/signOutRecord.ts` (new), `apps/media/src/session.ts`, `app
 | Real Android phone and real iPhone | `____` |
 
 ## Reviews
-- **Security:** `____`
-- **Correctness:** `____`
+- **Security (Opus Reviewer):** 0 High, 0 Medium, 3 Low.
+- **Correctness (Opus):** 0 High, 0 Medium, 2 Low. One of them is the same as in the security review.
+- Of these, the second try for a failed write and the wording are fixed, and the missing tests are added. That only the last sign-out is recorded is accepted (see Limits).
 - **Wording:** no screen words changed.
 
 ## How to go back
