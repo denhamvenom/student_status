@@ -82,7 +82,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/lib/` money helpers: financeChanges, financeRow, financeRows, financeSummaries, financialAllocation, financialSources, financialWithdrawal, feeBulkMoney, feeDefinitions, chargeCorrection, chargeObligation, seasonFinance, seasonTransitionFinance | Money helpers | - |
 | `src/TeamMoney.tsx`, `PaymentAdministration.tsx`, `ChargeAdministration.tsx`, `FinanceExport.tsx`, `FeePaymentImport.tsx`, `FundraiserLinks.tsx`, `Fundraising.tsx`, `HistoricalFinancialCorrections.tsx`, `WithdrawnEventFee.tsx`, `CoachFinanceTable.tsx` (all under `src/`) | Money UIs | - |
 
-## 5 Personal data: minors, contact, health, emergency, parent links, exports (13)
+## 5 Personal data: minors, contact, health, emergency, parent links, exports (14)
 | Path | What it does | Evidence |
 |---|---|---|
 | `convex/schema.ts` | All PII tables (students, appUsers, consent profiles, permission drafts) | - |
@@ -92,6 +92,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/coachRoster.ts`, `historicalRoster.ts`, `profileSetup.ts`, `adultProfile.ts`, `coachProfileEdit.ts`, `lib/profileCorrections.ts`, `lib/contactEntry.ts`, `lib/contactValidation.ts`, `shared/contact-format.ts` | Student/adult profile and contact data | - |
 | `convex/coachHome.ts` | Coach Home lookups, Coach only: `whoIsHere` returns at most five short names of students (minors) clocked in now; `summary` returns counts, event facts and volunteer totals | `requireCoachHome`, `shortName`, `summary`, `whoIsHere` |
 | `convex/seasonFamilyLinks.ts`, `convex/lib/seasonFamilyLinks.ts`, `convex/familyLinkSeasonMigration.ts` | Parent-student links per season | - |
+| `convex/subteamAttendance.ts`, `convex/lib/subteamAttendance.ts` | Subteam attendance (added 2026-12-30): a student's own or a linked student's counts, the Coach's per-group list of students (minors) with their attendance, and the Coach's correction of which groups a meeting was for | `student` (`studentAccess`), `overview`, `meetings`, `setMeetingSubteams` (Coach only) |
 | `convex/travel.ts`, `convex/rooms.ts`, `convex/lib/transportation.ts` | Travel, rooming, drivers (minors' locations) | - |
 | `convex/setupWizard.ts`, `firstRegistration.ts`, `studentHome.ts`, `app.ts`, `workflowSummaries.ts`, `admin.ts` (under `convex/`) | Wizards and home queries returning PII | medical/emergency grep hits |
 | `convex/retentionReview.ts`, `convex/retentionSchema.ts`, `convex/lib/retention.ts` | Data-retention review / deletion | - |
@@ -138,7 +139,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/eventArchive.ts`, `notificationDigest.ts`, `notificationReminders.ts`, `volunteerNotices.ts`, `notifications.ts` (under `convex/`) | Scheduled targets (archive, notification sends) | crons.ts:7,11,14,15,17 |
 | `convex/feeBulkWorker.ts`, `feeMappingWorker.ts`, `feePriorityWorker.ts`, `financialOperationsWorker.ts` (under `convex/`) | Scheduled money workers | - |
 | `convex/seasonTransition.ts`, `seasonTransitionReview.ts`, `seasonConfirmation.ts`, `subteamMigration.ts`, `historicalCorrections.ts`, `timeclockHistoryImport.ts` (under `convex/`) | Bulk data migrations / transitions | - |
-| `convex/lib/attendanceReports.ts`, `convex/lib/attendanceTotals.ts`, `convex/attendanceReportMaintenance.ts`, `convex/attendanceOperations.ts`, `convex/requiredMeetings.ts`, `convex/lib/requiredChoice.ts` | Attendance projections and the per-student totals behind the Attendance spreadsheet (scheduled rebuild and fill workers); `setRequiredFor` in `attendanceOperations.ts` and `setRequiredChoiceFor` in `requiredMeetings.ts` change everyone's required attendance | `continueSession`, `continueSeason`, `continueStudentTotals` |
+| `convex/lib/attendanceReports.ts`, `convex/lib/attendanceTotals.ts`, `convex/attendanceReportMaintenance.ts`, `convex/attendanceOperations.ts`, `convex/requiredMeetings.ts`, `convex/lib/requiredChoice.ts` | Attendance projections and the per-student totals behind the Attendance spreadsheet (scheduled rebuild and fill workers); `setRequiredFor` in `attendanceOperations.ts` and `setRequiredChoiceFor` in `requiredMeetings.ts` change everyone's required attendance, and so can `setMeetingSubteamsFor` in `subteamAttendance.ts` | `continueSession`, `continueSeason`, `continueStudentTotals` |
 
 ## 10 Assistant and connector surfaces (8)
 | Path | What it does | Evidence |

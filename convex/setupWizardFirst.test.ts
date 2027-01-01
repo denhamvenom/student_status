@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { convexTest } from "convex-test";
 import { api } from "./_generated/api";
 import schema from "./schema";
@@ -51,6 +51,10 @@ describe("shared setup and season FIRST registration", () => {
     expect(stored?.consentProfileV2CompletedAt).toBe(123);
   });
   it("uses the Chicago eighteenth birthday for access and keeps minor medical data private", async () => {
+    // A fixed clock: the student born 2010-10-15 below must still be under 18.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-12T18:00:00Z"));
+    onTestFinished(() => { vi.useRealTimers(); });
     expect(age18("2008-10-15",Date.parse("2026-10-15T04:59:00Z"))).toBe(false);
     expect(age18("2008-10-15",Date.parse("2026-10-15T05:00:00Z"))).toBe(true);
     expect(age18("2099-01-01",Date.parse("2026-10-15T12:00:00Z"))).toBe(false);

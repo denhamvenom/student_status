@@ -60,7 +60,20 @@ Students and Parents. Strings live in `src/features/attendance/copy.ts`. The pag
 | Team attendance table (Coach, Travel Lead) | Build weekday; Build weekend; Build hours; {a} / {h}; {h}h {m}m; — when none held | |
 | Build total (top of the Build hours list) | {h} hour(s) {m} minute(s) from {n} day(s) (days appear once every day has loaded) | |
 | Meeting with no title | Required meeting; Meeting (Other); Outreach event; Build meeting | Untitled |
+| Monthly report, details of an optional meeting not attended | Student: This was optional, so missing it does not count against your required attendance. Parent: This was optional, so missing it does not count against your student’s required attendance. | does not count against you |
 | No linked student | No student is linked to this account yet. | |
 | Event settings and New event (Coach, Travel Lead) | Outreach event; Students see this event under Outreach on their Attendance page, not under Other meetings. | |
 
 The Team spreadsheets card, Google Drive connection and spreadsheet words that used to sit under this heading are in [LANGUAGE_SPREADSHEETS.md](LANGUAGE_SPREADSHEETS.md).
+
+## Subteam meetings (December 30)
+
+On the attendance report, below the tiles, for Students and Parents; the Coach's student record shows the same lines. Strings live in `src/features/subteam-attendance/copy.ts` (`lines`). Encouraging and neutral: no goal or target, no red or warning colors, and no one number across groups. Hidden for a student who has never been in a group.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Heading and note | Subteam meetings; This season’s meetings for certain subteams, counted only while in each group. A meeting counts as attended after at least 30 minutes in a row. Whole-team meetings aren’t included. This is separate from required attendance. | goal, target, behind |
+| One line per group the student is or was in | {group}: {a} of {h} meeting(s) ({p}%); Not in it now (tag on a group the student has left) | former, removed, absent, missed, earlier |
+| Nothing counted yet | No {group} meetings to count yet. | 0%, 0 of 0, none held |
+| Numbers not ready | Subteam meeting numbers are being worked out. Check back in a few minutes. | rebuilding, projection |
+| Numbers could not be worked out | Subteam meeting numbers couldn’t be worked out. Ask a Coach to check Attendance. On the Coach's student record: … Open Attendance to recalculate them. | error, failed |
