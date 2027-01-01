@@ -51,11 +51,17 @@ export const isPinRefusal = (code?: string) => !!code?.startsWith("PIN_");
 export const lengthNote = (groups: readonly string[], minutes: number) => groups.length && minutes > 0 && minutes * 60_000 < SUBTEAM_COUNTS_FROM_MS ? SHORT_SUBTEAM_MEETING : null;
 
 /**
+ * How long ending now would leave the meeting, as the server counts it: from its planned start, or from when staff opened it if
+ * that was later (tooShortForSubteams). An earlier backend sends no `openedAt`.
+ */
+export const ranFor = (session: { scheduledStart: number; openedAt?: number }, now: number) => now - Math.max(session.scheduledStart, session.openedAt ?? session.scheduledStart);
+
+/**
  * Added to the End event question when ending now means nobody gets credit: under 45 minutes for subteams, one hour for the whole
  * team. The minute of slack covers an event created since the last screen tick.
  */
-export function endingNowNote(forSubteams: boolean, startedAgo: number | null): string {
-  if (startedAgo === null || startedAgo <= -60_000 || startedAgo >= (forSubteams ? SUBTEAM_COUNTS_FROM_MS : HOUR_MS)) return "";
+export function endingNowNote(forSubteams: boolean, ran: number | null): string {
+  if (ran === null || ran <= -60_000 || ran >= (forSubteams ? SUBTEAM_COUNTS_FROM_MS : HOUR_MS)) return "";
   return forSubteams ? " It has run for less than 45 minutes, so it won't count toward subteam attendance." : " It has run for less than 1 hour, so nobody will be counted as having attended.";
 }
 

@@ -12,7 +12,7 @@ import { eventQueryTime, eventAvailableAt, calendarStaleAt, skippedEntriesNotice
 import { createRosterSnapshot, rosterSnapshotScope } from "./rosterSnapshot";
 import { prepareTypography } from "./prepare-typography";
 import { clockRowFor, clockSingle, previewAgain, singleTapRequest } from "./tapFlow";
-import { backendKnowsSubteams, createKeyFor, createRequest, endingNowNote, isPinRefusal, lengthNote, MEETING_GROUPS, meetingForText, nameReadersText, toggleMeetingGroup, webAddressNote, type CreateKey } from "./meetingFor";
+import { backendKnowsSubteams, createKeyFor, createRequest, endingNowNote, isPinRefusal, lengthNote, MEETING_GROUPS, meetingForText, nameReadersText, ranFor, toggleMeetingGroup, webAddressNote, type CreateKey } from "./meetingFor";
 import "./theme.css";
 import "./style.css";
 
@@ -337,7 +337,7 @@ function Timeclock({ role }: { role: "coach" | "mentor" }) {
     const command = () => createMutation(args).then(result => { if (!result.ok && isPinRefusal(result.code)) setPin(""); return result; });
     void run("Unscheduled event creation", command, async result => { createKey.current = null; close(); if (result.sessionId) await select(result.sessionId); });
   };
-  const endingNote = endingNowNote(!!consoleState?.session?.forSubteams, consoleState?.session ? now - consoleState.session.scheduledStart : null);
+  const endingNote = endingNowNote(!!consoleState?.session?.forSubteams, consoleState?.session ? ranFor(consoleState.session, now) : null);
   // The console returns to event selection by itself once the server closes the event.
   const endEvent = () => {
     if (!sessionId || !consoleState?.session || !pin) return;

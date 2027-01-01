@@ -59,7 +59,7 @@ const update = async (f: Fixture, change: { name?: string; startsAt?: number; en
 const attendance = async (f: Fixture) => ({
   build: (await f.coach.query(api.subteamAttendance.student, { studentId: f.ids.annId })).groups,
   programming: (await f.coach.query(api.subteamAttendance.student, { studentId: f.ids.benId })).groups,
-  meetings: (await f.coach.query(api.subteamAttendance.meetings, PAGE)).page.map(({ sessionId: _, eventFollows: _follows, ...row }) => row),
+  meetings: (await f.coach.query(api.subteamAttendance.meetings, PAGE)).page.map(({ sessionId: _, hasEvent: _event, eventFollows: _follows, ...row }) => row),
   summaries: await f.t.run(async ctx => (await ctx.db.query("timeclockAttendanceSummaries").take(20)).map(({ _id, _creationTime, sessionId: _session, ...row }) => row)),
 });
 
@@ -341,7 +341,7 @@ describe("who the meeting was for is corrected", () => {
     const f = await fixture();
     const { sessionId } = await start(f);
     const correct = async (subteams: string[]) => {
-      expect((await f.coach.query(api.subteamAttendance.meetings, PAGE)).page[0].eventFollows).toBe(true);
+      expect((await f.coach.query(api.subteamAttendance.meetings, PAGE)).page[0]).toMatchObject({ hasEvent: true, eventFollows: true });
       return await f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId, subteams });
     };
     await correct(["Build"]);
@@ -360,10 +360,24 @@ describe("who the meeting was for is corrected", () => {
     const f = await fixture();
     const { sessionId } = await start(f);
     await touch(f, (await theEvent(f))._id);
-    expect((await f.coach.query(api.subteamAttendance.meetings, PAGE)).page[0]).not.toHaveProperty("eventFollows");
+    const [row] = (await f.coach.query(api.subteamAttendance.meetings, PAGE)).page;
+    expect(row.hasEvent).toBe(true);
+    expect(row).not.toHaveProperty("eventFollows");
     expect(await f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId, subteams: ["Build"] })).toEqual({ changed: true, subteams: ["Build"] });
     expect((await session(f, sessionId)).subteams).toEqual(["Build"]);
     expect(await theEvent(f)).toMatchObject({ audienceKind: "everyone", audienceSubteams: [] });
+  });
+
+  it.each(["never made", "deleted", "of another season"])("a meeting whose event is %s doesn't say it has one", async how => {
+    const f = await fixture();
+    await start(f, how === "never made" ? { title: "Notes at www.example.invalid" } : {});
+    if (how !== "never made") await f.t.run(async ctx => {
+      const event = (await ctx.db.query("events").first())!;
+      if (how === "deleted") return await ctx.db.delete(event._id);
+      const { _id, _creationTime, ...season } = (await ctx.db.get(f.ids.season))!;
+      await ctx.db.patch(event._id, { seasonId: await ctx.db.insert("seasons", { ...season, status: "archived" }) });
+    });
+    expect((await f.coach.query(api.subteamAttendance.meetings, PAGE)).page[0]).not.toHaveProperty("hasEvent");
   });
 });
 
