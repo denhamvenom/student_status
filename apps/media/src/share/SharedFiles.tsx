@@ -170,21 +170,25 @@ export function SharedFiles() {
   const nothing = files.length === 0;
   const groups = groupsOf(files);
   const order = groups.flat();
-  const words = !shareFailed && last && (last.arrived === 0 || leftOutOf(last) > 0) ? <LastShareWords last={last} below={!nothing} /> : null;
+  const told = !shareFailed && last && (last.arrived === 0 || leftOutOf(last) > 0) ? last : null;
+  // Someone whose uploads are off is not told to add what was left out. That they are off is said instead, whether files are listed or only left out.
+  const off = allowed === false;
+  const words = told && !off ? <LastShareWords last={told} below={!nothing} /> : null;
+  const offSaid = off && (!nothing || leftOutOf(told) > 0);
   const wordsAlone = words !== null && groups[0]?.[0].arrivedAt !== last?.arrivedAt;
   const headingOf = (arrivedAt: number, count: number) => copy.sharedAt(centralWords(arrivedAt, arrivedAt).time, count);
   return (
     <div ref={screen} className="sh">
       {/* On the page in every state, so what it says is heard. */}
       <p className="sr" role="status">{said}</p>
-      {nothing && !shareFailed && !words ? <EmptyState title={copy.emptyTitle} note={copy.emptyNote} action={{ label: shell.newPost, to: "/compose" }} /> : (
+      {nothing && !shareFailed && !words && !offSaid ? <EmptyState title={copy.emptyTitle} note={copy.emptyNote} action={{ label: shell.newPost, to: "/compose" }} /> : (
         <>
           <div className="row sb">
             <h2>{copy.heading}</h2>
             {files.length > 1 ? <button type="button" className="btn quiet-danger" aria-disabled={busy !== "no"} onClick={() => { if (busy === "no") setAsking(true); }}>{copy.removeAll}</button> : null}
           </div>
           {nothing ? null : <p className="sh-note">{copy.stays}</p>}
-          {allowed === false && !nothing ? <p className="np-note">{uploadMessage("phone_upload_off")}</p> : null}
+          {offSaid ? <p className="np-note">{uploadMessage("phone_upload_off")}</p> : null}
           {shareFailed ? <p className="form-error" role="alert">{copy.shareFailed}</p> : null}
           {wordsAlone && last ? <section><h3 className="lbl">{headingOf(last.arrivedAt, 0)}</h3>{words}</section> : null}
           {groups.map((group, place) => {

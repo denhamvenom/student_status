@@ -4,13 +4,13 @@
 
 The sign-out fix it is built on ([PR #193](https://github.com/denhamvenom/student_status/pull/193)) is already merged and live in main (merge commit `3aef832`).
 
-The branch also holds M7 ([PR #195](https://github.com/denhamvenom/student_status/pull/195)) and M8 ([PR #196](https://github.com/denhamvenom/student_status/pull/196)). They are released before this one, each with its own note. **This note is about M6a alone**: what it says is new, or not changed, leaves M7 and M8 out.
+M7 ([PR #195](https://github.com/denhamvenom/student_status/pull/195)) and M8 ([PR #196](https://github.com/denhamvenom/student_status/pull/196)) are already released, each with its own note: #195 merged as `55d2bfb` and was deployed on January 1, 2027 at 3:36 PM Central, and #196 merged as `c5e86b6` and was deployed the same day at 3:39 PM Central. This branch has main with both in it. **This note is about M6a alone**: what it says is new, or not changed, leaves M7 and M8 out.
 
 Commits on the branch: `d1a361a`, `bfd626c`, `04a9a2d`, `2970a2f`, `e82eb55`, `42e822a`, `9ebb0f5`, `5509407`, `bd70983`, `68e1682` and `ef67e70`, plus the merges `b5d80e9`, `a6355ff` and `cd1265c` (which also brings in `bc17fc3` of the sign-out fix, tests only), plus `____` for the final changes and this note. The head that was released is `____`, merge commit `____`.
 
 | Item | Value |
 | --- | --- |
-| Convex deploy | Yes, and it is all this release publishes. New functions for adding a photo, listing your unfinished videos and asking whether you may upload. M6a itself has no schema change, no new env name, no new scheduled job and no migration. What M7 and M8 bring of those is in their own notes and goes out with them |
+| Convex deploy | Yes, and it is all this release publishes. New functions for adding a photo, listing your unfinished videos and asking whether you may upload. M6a itself has no schema change, no new env name, no new scheduled job and no migration. What M7 and M8 brought of those is in their own notes and is already released |
 | Frontend | Nothing new is published. The Media app has no public site before M11. Venom Status and VenomTime are unchanged |
 
 ## Scope
@@ -60,7 +60,7 @@ Code:
 - **Add to a new post** puts the files on the screen in New post, the same way as Add from phone and with the same checks, and New post opens at its media. Nothing is uploaded before that. A file that came meanwhile stays under Shared files.
 - **Not now** leaves the files there. On every other screen one line says how many shared files there are, with a button to see them.
 - Files shared while nobody was signed in are given to the next person who signs in on that phone, and the screen says so. Until then the sign-in page says "Sign in to see what you shared. Files stay on this phone for up to an hour."
-- Someone whose phone uploads are off sees the files and can remove them, but not add them.
+- Someone whose phone uploads are off sees the files and can remove them, but not add them. The screen says that uploads are off, and doesn't list what was left out.
 
 **Limits.**
 - JPG, PNG, MP4 and MOV. A photo up to 25 MB, a video up to 300 MB.
@@ -109,6 +109,7 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 - A graphic made from an uploaded photo would not be marked as an upload. No screen offers that today.
 - If the server stops between storing a photo and saving it, the stored file can stay behind, as for other pictures today.
 
+- On the installed Android app, signing out without a connection and swiping the app away about a second later can bring the sign-in back at the next start. Seen once on the virtual phone, in a run harsher than an ordinary swipe (the process was also ended by a command). It gets its own fix, separate from this release and required before the Media site opens (M11).
 - **Share:** the app has to be installed from Chrome on Android, and opened once before the first share. Without that, or with the phone's storage blocked or full, Share doesn't work and the rest of the app does.
 - **Share:** an app that is already installed can take a day or more to show up as a place to share to, or to learn of a change to the kinds of files. Installing it again is faster.
 - **Share:** any website can open the Shared files screen with files of its own. That is why it says where files came from, and why nothing is uploaded before Add. Such files also count toward the 10.
@@ -137,17 +138,17 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 - Nothing is published to Instagram or Facebook, and nothing in Drive is changed.
 
 ## Production impact
-- One Convex deploy. M6a itself only adds functions and doesn't change the database. M7 and M8 have been deployed by then.
+- One Convex deploy. M6a itself only adds functions and doesn't change the database. M7 and M8 are already deployed.
 - Venom Status and VenomTime rebuild as on every merge, and are unchanged. No Media site is published.
 
 ## Validation
 
 | Check | Result |
 | --- | --- |
-| Lint on the final commit | ____ |
-| Tests on the final commit | ____ |
-| Type check on the final commit | ____ |
-| `check:media` (lint, tests, type check and build) on the final commit | ____ |
+| Lint on the final commit | On the code of the final commit: `bun run --cwd apps/media lint` passed with 0 errors |
+| Tests on the final commit | On the code of the final commit: 3,687 passed in 93 files (`bunx vitest run apps/media convex/media convex/lib/media src/lib/media-access`) |
+| Type check on the final commit | On the code of the final commit: `bun run typecheck` passed with 0 errors |
+| `check:media` (lint, tests, type check and build) on the final commit | On the code of the final commit: passed, with 1,443 tests in 66 files. First load: 466.96 kB of script (145.75 kB gzip) and 89.21 kB of styles (18.09 kB gzip) |
 | GitHub `check` on the final commit | ____ |
 | Real browser: desktop Chrome set up as a 390x844 touch phone, light and dark, also 320 px, 1440x900 and 200% zoom, on `9ebb0f5` | Photos, a photo with a location sent without it, up to 10 files, real MP4 videos of 24 KB and 40 MB, lost connection, leaving, carrying on after a reload, removing and signing out in the middle all worked. 0 High, 1 Medium and 6 Low found and fixed |
 | Real browser, re-check on `bd70983` | All points passed, also changing a Story to a Reel during a replacement. 0 High, 0 Medium, 3 Low. Loss of connection was simulated in the browser |
@@ -157,6 +158,8 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 | Share on a **virtual** Android phone (not a real one), with the built app | First on `6f805fd`, 16 cases. Then on `5e3b9ef`: all repeated cases passed, except two 300 MB videos in one share, of which the second arrived empty. Also the app stopped by force right after a page load: still signed in, 3 of 3 |
 | Share on a real Android phone: first share, a share while the app is open, signed out, signing out, HEIC, a large video, a full phone | ____ |
 | Share: real desktop browser at 390, 320 and 1440 px, light and dark, on `5e3b9ef` | All ten states passed. Nothing High or Medium, 6 Low. The files were put straight into the storage, and uploads were held |
+| Share on the virtual Android phone, last words, on `788b030`, January 1, 2027 | The changed words and the "Checking…" button: 3 of 3 passed |
+| Share: second desktop browser look, on `788b030`, January 1, 2027 | 7 of 7 points passed. 0 High, 0 Medium, 2 Low: one (someone whose uploads are off was still told to add) is fixed since, and one is accepted (at 320 px with all six reasons at once you scroll to see the files) |
 | Design score | Opus Reviewer, December 31, 2026, on `68e1682`: Modern 8, Avoids the AI-generic look 7, Judge-ready 7. Passed, each exactly at the minimum (8 / 7 / 7). Its one fault to fix at once, the sliding upload bar, is fixed in `ef67e70` |
 | Design score of the Share screens | January 1, 2027, on `5e3b9ef`: Modern 8, Avoids the AI-generic look 7, Judge-ready 7. Passed, each exactly at the minimum (8 / 7 / 7) |
 | Real Android phone | ____ |
