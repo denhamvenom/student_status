@@ -106,6 +106,7 @@ function screen(server: Server, startFiles: PostFile[] = [], extra: Partial<Word
   const create = calls<[PostContent], { postId: Id<"posts">; revision: number }>();
   const update = calls<[Id<"posts">, number, PostContent], { revision: number }>();
   const watched = new Map<string, (asset: Asset | null) => void>();
+  const watchErrors = new Map<string, (error: unknown) => void>();
   const problems: string[] = [];
   const copies = calls<[string], Id<"mediaAssets">>();
   let held = contentOf(words(extra), startFiles);
@@ -115,7 +116,7 @@ function screen(server: Server, startFiles: PostFile[] = [], extra: Partial<Word
     stored: kept ? { postId: id("p"), revision, status: "draft" } : null, saved: kept ? held : null,
     words: words(extra), files: startFiles, online: true, onDuplicate() {}, phone: server.store, onPhoneProblem: message => problems.push(message),
     server: { create: create.call, update: kept ? save : update.call, submit: () => new Promise(() => {}), resubmit: () => new Promise(() => {}), remove: async () => null, read: async () => null, explain: () => "failed" },
-    work: { copy: copies.call, prepare: () => new Promise(() => {}), save: () => new Promise(() => {}), explain: () => "failed", gone: "gone", watch(assetId, onAsset) { watched.set(assetId, onAsset); return () => { watched.delete(assetId); }; } },
+    work: { copy: copies.call, prepare: () => new Promise(() => {}), save: () => new Promise(() => {}), explain: () => "failed", gone: "gone", watch(assetId, onAsset, onError) { watched.set(assetId, onAsset); watchErrors.set(assetId, onError); return () => { watched.delete(assetId); }; } },
   });
   session.start();
   const files = () => session.store.getState().files;
@@ -130,7 +131,7 @@ function screen(server: Server, startFiles: PostFile[] = [], extra: Partial<Word
   /** The files of the saved draft, once the save that is due has gone out. It is what a reload would open. */
   const draft = async () => { await vi.advanceTimersByTimeAsync(SAVE_AFTER_MS); return held.items.map(item => String(item.assetId)); };
   const block = () => sendBlock(session.store.getState().words, files(), NOW);
-  return { session, create, update, copies, watched, problems, files, at, names, says, answer, draft, block };
+  return { session, create, update, copies, watched, watchErrors, problems, files, at, names, says, answer, draft, block };
 }
 
 /** A video whose upload is under way: the server has taken it on and the first piece is on its way. */
@@ -903,6 +904,60 @@ describe("replacing the file of a Story or a Reel", () => {
     expect(await draft()).toEqual(KEPT);
   });
 
+  it("lets the video that has become the Reel’s own go on when the person leaves", async () => {
+    const server = phoneServer();
+    const { session, draft } = story(server);
+    session.addPhone([video("new.mp4")]);
+    await sending(server);
+    session.setType("reel");
+    expect(await draft()).toEqual(["asset-1"]);
+    expect(session.waitingFiles()).toBe(false);
+    const leaving = createLeaving(session);
+    expect(leaving.question().notes).not.toContain(copy.leave.filesNote);
+    leaving.leave();
+    expect(states(server)).toEqual(["sending"]);
+    await finish(server);
+    expect(server.abort).not.toHaveBeenCalled();
+  });
+
+  it("keeps that video whole for the draft through a reload, with nothing to warn of", async () => {
+    const server = phoneServer();
+    const { session, draft } = story(server);
+    session.addPhone([video("new.mp4")]);
+    await sending(server);
+    session.setType("reel");
+    expect(await draft()).toEqual(["asset-1"]);
+    expect(createLeaving(session).holdsPage()).toBe(false);
+    session.stop();
+    expect(server.abort).not.toHaveBeenCalled();
+  });
+
+  it("keeps the Story’s photo through a second video chosen while the post is a Reel", async () => {
+    const server = phoneServer();
+    const { session, at, names, draft } = story(server);
+    session.addPhone([video("first.mp4")]);
+    session.setType("reel");
+    session.addPhone([video("second.mp4", 1)]);
+    session.setType("story");
+    expect(names()).toEqual(["second.mp4"]);
+    expect(at().replaces?.name).toBe("old");
+    expect(await draft()).toEqual(KEPT);
+    session.removeFile(at().key);
+    expect(names()).toEqual(["old"]);
+  });
+
+  it("gives the good photo back when an Undo brings a tile whose upload is gone", async () => {
+    const server = phoneServer();
+    const { session, at, names, says } = story(server);
+    session.addPhone([video("new.mp4")]);
+    await sending(server);
+    const removal = session.removeFile(at().key)!;
+    server.store.remove(server.store.getSnapshot().uploads[0].id);
+    removal.undo();
+    expect(names()).toEqual(["old"]);
+    expect(says()).toEqual(["ready"]);
+  });
+
   it("does not put a photo into a Reel when the video that was replacing it fails, and has it again as a Story", async () => {
     const server = phoneServer();
     const { session, at, names, problems, draft } = story(server);
@@ -915,6 +970,64 @@ describe("replacing the file of a Story or a Reel", () => {
     expect(at().replaces?.name).toBe("old");
     expect(await draft()).toEqual(KEPT);
     expect(problems).toEqual([]);
+  });
+});
+
+describe("a tile that comes back after its upload is gone from the store", () => {
+  const forget = (server: Server) => server.store.remove(server.store.getSnapshot().uploads[0].id);
+
+  it("says the file is gone, and does not go on saying that it is on its way", () => {
+    const server = phoneServer();
+    const { session, at, says, block } = screen(server);
+    session.addPhone([photo("a.jpg")]);
+    const removal = session.removeFile(at().key)!;
+    forget(server);
+    removal.undo();
+    expect(says()).toEqual(["gone"]);
+    expect(at().failure?.again).toBe(false);
+    expect(block()?.words).toBe(copy.block.failed);
+  });
+
+  it("is watched by its asset when all of it was sent", async () => {
+    const server = phoneServer();
+    const { session, at, says, answer } = screen(server);
+    session.addPhone([photo("a.jpg")]);
+    await server.prepare.made[0].resolve(PICTURE);
+    await server.upload.made[0].resolve({ assetId: id("asset-1") });
+    const removal = session.removeFile(at().key)!;
+    forget(server);
+    removal.undo();
+    answer("asset-1");
+    await settled();
+    expect(says()).toEqual(["preparing"]);
+  });
+});
+
+describe("a video that has all arrived and can’t be watched", () => {
+  async function arrived() {
+    const server = phoneServer();
+    const shown = screen(server);
+    shown.session.addPhone([video("a.mp4")]);
+    await sending(server);
+    await finish(server);
+    return shown;
+  }
+
+  it("says it is gone, and does not keep asking", async () => {
+    const { watched, says } = await arrived();
+    watched.get("asset-1")!(null);
+    expect(says()).toEqual(["gone"]);
+    expect(watched.size).toBe(0);
+  });
+
+  it("keeps saying why until Try again, which watches it again", async () => {
+    const { session, at, watched, watchErrors, says, answer } = await arrived();
+    watchErrors.get("asset-1")!(new Error("offline"));
+    expect(says()).toEqual(["failed"]);
+    expect(watched.size).toBe(0);
+    session.retryFile(at().key);
+    answer("asset-1", { kind: "video", durationMs: 20_000 });
+    expect(says()).toEqual(["ready"]);
   });
 });
 

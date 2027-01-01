@@ -4,7 +4,7 @@ import type { DriveChoice } from "../library/choosing";
 import { fileProblem, type PhoneUploads } from "../upload/phoneUploads";
 import { compose as copy } from "./copy";
 import { takeHanded, type ComposeIncoming } from "./incoming";
-import { createFiles, fallbackOf, fitsType, sameFile, type FileWork, type PostFile } from "./files";
+import { createFiles, fallbackOf, fitsType, inDraft, sameFile, type FileWork, type PostFile } from "./files";
 import { endsUpload } from "./phoneFiles";
 import { contentOf, filesThatFit, maxFiles, type Editing, type PostContent, type PostStatus, type Words } from "./post";
 import { createSaver, type PostServer, type SaveView } from "./saving";
@@ -140,8 +140,8 @@ export function createSession({ stored, saved, words, files: startFiles, server,
     return problem ? (problem.code === "unknown" ? copy.phone.notRemoved : problem.message) : null;
   }
 
-  /** A video the server has taken on is in the draft, unless it is replacing a file and has not all arrived. */
-  const outsideDraft = ({ assetId, replaces, upload }: PostFile) => !assetId || (replaces !== null && upload !== null && upload.state.status !== "added");
+  /** A video the server has taken on is in the draft, unless the draft holds the file it is replacing. The same rule as what is saved. */
+  const outsideDraft = (file: PostFile) => !file.assetId || inDraft(file, store.getState().words.type) !== file;
 
   /**
    * Files that are not in the draft yet and still could be: in line, a photo not added, a copy not answered, a replacement not all there, or a phone

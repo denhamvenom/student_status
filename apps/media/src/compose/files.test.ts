@@ -35,6 +35,26 @@ function setup(startFiles: PostFile[] = [], type: PostType = "post") {
   };
 }
 const drive = (name: string, kind: "image" | "video" = "image") => ({ driveFileId: name, name, kind });
+
+describe("a file that is being replaced", () => {
+  it("comes back when the same library file was chosen to replace it, and that one is removed", async () => {
+    const { files, copy } = setup([file("old", { driveFileId: "old" })], "story");
+    files.addDrive([drive("old")], true);
+    await copy.made[0].reject(new Error("offline"));
+    files.remove(files.get()[0].key);
+    expect(files.get().map(item => item.key)).toEqual(["old"]);
+  });
+
+  it("is not added a second time once the post holds more than one", async () => {
+    const { files, copy, duplicates, setType } = setup([file("old")], "story");
+    files.addDrive([drive("new")], true);
+    setType("post");
+    files.addDrive([drive("again")]);
+    await copy.made[1].resolve(id("a-old"));
+    expect(files.get().map(item => item.name)).toEqual(["new"]);
+    expect(duplicates).toEqual(["again"]);
+  });
+});
 const saved = (name: string, width = 1000, height = 1000): SavedPicture => ({ variantId: id("v-" + name), url: "", width, height });
 const picture = new Blob(["jpeg"]);
 

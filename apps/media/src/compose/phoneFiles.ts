@@ -24,7 +24,8 @@ function follow(file: PostFile, entry: PhoneUpload): PostFile {
   const tied = { ...file, assetId, asset, cutOff: null, upload: { id, state } };
   switch (state.status) {
     // It stays tied until its asset is here to be shown, so the tile goes on saying that it is being checked.
-    case "added": return changed(file, { ...tied, upload: asset ? null : tied.upload, failure: null });
+    // A failure of the upload itself is over now. One that came from watching the asset stays, or the watch would start again and again.
+    case "added": return changed(file, { ...tied, upload: asset ? null : tied.upload, failure: file.upload?.state.status === "added" ? file.failure : null });
     case "failed": return changed(file, { ...tied, failure: { message: state.message, again: state.canRetry } });
     case "stopped": return changed(file, { ...tied, failure: { message: file.kind === "video" ? uploadWords.stopped : copy.phone.photoStopped, again: true } });
     case "waiting": case "preparing": case "sending": case "finishing": return changed(file, { ...tied, failure: null });

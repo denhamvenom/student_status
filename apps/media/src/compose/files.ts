@@ -73,9 +73,9 @@ export const fallbackOf = (file: PostFile, type: PostType) => (file.replaces && 
 /** What the saved draft holds for this tile. */
 export const inDraft = (file: PostFile, type: PostType): PostFile => (holds(file) ? file : fallbackOf(file, type) ?? file);
 
-/** The file a replacement of this tile must not lose. */
+/** The file a replacement of this tile must not lose. One the post’s type can’t hold now is still kept, for when the type changes back. */
 function keptBy(file: PostFile, type: PostType): PostFile | null {
-  const kept = fallbackOf(file, type) ?? (holds(file) ? file : null);
+  const kept = fallbackOf(file, type) ?? (holds(file) ? file : file.replaces);
   return kept && { ...kept, replaces: null };
 }
 
@@ -165,7 +165,10 @@ export function createFiles({ work, type: startType, files: startFiles, phone, o
     const again: string[] = [];
     const snapshot = phone?.getSnapshot();
     const { kept, refused } = settle(snapshot ? next.map(file => {
-      const back = before.some(old => old.key === file.key) ? null : restored(file, snapshot);
+      if (before.some(old => old.key === file.key)) return linked(file, snapshot);
+      const lost = forgotten(file, snapshot.uploads);
+      if (lost) return lost;
+      const back = restored(file, snapshot);
       if (back?.upload) again.push(back.upload.id);
       return back ?? linked(file, snapshot);
     }) : next);
@@ -189,11 +192,20 @@ export function createFiles({ work, type: startType, files: startFiles, phone, o
       if (stageOf(file, type).at === "ready") return { ...file, replaces: null };
       const back = fallbackOf(file, type);
       const fromPhone = file.upload !== null || file.asset?.source === "upload";
-      if (!back || !fromPhone || !file.failure || file.failure.again || next.some(other => sameFile(other, back))) return file;
+      if (!back || !fromPhone || !file.failure || file.failure.again || next.some(other => other !== file && sameFile(other, back))) return file;
       refused.push(file);
       return back;
     });
     return { kept, refused };
+  }
+
+  /** A tile that comes back after the store has dropped its upload, so that nothing would ever move it again. Null when the store still has it. */
+  function forgotten(file: PostFile, uploads: ReturnType<PhoneUploads["getSnapshot"]>["uploads"]): PostFile | null {
+    if (!file.upload || uploads.some(entry => entry.id === file.upload?.id)) return null;
+    // What was all sent is watched by its asset alone.
+    if (file.upload.state.status === "added") return { ...file, upload: null };
+    const old = fallbackOf(file, type);
+    return old ? forgotten(old, uploads) ?? old : { ...file, assetId: null, asset: null, upload: null, failure: { message: work.gone, again: false } };
   }
   const patch = (key: string, change: Partial<PostFile>) => set(files.map(file => (file.key === key ? { ...file, ...change } : file)));
 
@@ -246,7 +258,8 @@ export function createFiles({ work, type: startType, files: startFiles, phone, o
     try {
       const assetId = await work.copy(file.driveFileId);
       if (signal.aborted) return;
-      if (files.some(other => other.key !== file.key && other.assetId === assetId)) {
+      // One that a tile is replacing is still the post’s: it may be what is saved, and may come back.
+      if (files.some(other => other.key !== file.key && (other.assetId === assetId || other.replaces?.assetId === assetId))) {
         remove(file.key);
         onDuplicate(file.name);
       } else finish(file.key, signal, { assetId });
@@ -302,7 +315,7 @@ export function createFiles({ work, type: startType, files: startFiles, phone, o
     set(files.flatMap(file => {
       if (file.key !== key) return [file];
       const back = fallbackOf(file, type);
-      return back && !files.some(other => sameFile(other, back)) ? [back] : [];
+      return back && !files.some(other => other !== file && sameFile(other, back)) ? [back] : [];
     }));
   }
 
@@ -382,8 +395,8 @@ export function createFiles({ work, type: startType, files: startFiles, phone, o
     retry(key: string) {
       const file = find(key);
       if (!file?.failure?.again) return;
-      // The store's answer then changes the tile.
-      if (file.upload) { phone?.retry(file.upload.id); return; }
+      // The store's answer then changes the tile. An upload that is all sent failed at being watched, which is done again here.
+      if (file.upload && file.upload.state.status !== "added") { phone?.retry(file.upload.id); return; }
       // A copy that failed is made anew; a photo whose copy is there only needs its picture.
       patch(key, file.asset?.state === "ready" ? { failure: null } : file.driveFileId ? { failure: null, assetId: null, asset: null } : { failure: null });
     },
