@@ -249,9 +249,9 @@ describe('closing soon', () => {
   })
 
   it.each([
-    ['virtual, free', 0, 'Virtual (Discord)', 'Tue Nov 3, 6–8 PM · Optional · Free · Virtual (Discord)'],
-    ['place with a fee', 8500, 'Austin Convention Center', 'Tue Nov 3, 6–8 PM · Optional · $85 · Austin Convention Center'],
-    ['place not loaded', 1250, undefined, 'Tue Nov 3, 6–8 PM · Optional · $12.50'],
+    ['virtual, free', 0, 'Virtual (Discord)', 'Tue Nov 3, 6–8 PM · Optional signup · Free · Virtual (Discord)'],
+    ['place with a fee', 8500, 'Austin Convention Center', 'Tue Nov 3, 6–8 PM · Optional signup · $85 · Austin Convention Center'],
+    ['place not loaded', 1250, undefined, 'Tue Nov 3, 6–8 PM · Optional signup · $12.50'],
   ])('details line: %s', (_label, feeCents, place, expected) => {
     const startsAt = at('2026-11-03T18:00')
     expect(openSignupDetails({ startsAt, endsAt: startsAt + 2 * HOUR_MS, feeCents }, place)).toBe(expected)

@@ -50,8 +50,8 @@
  * approving pending requests; Zeffy, Team Calendar or other connection settings; payouts and transfers out of a
  * student's account; editing recorded payments; clocking anyone in or out; opening, extending or ending a VenomTime event
  * (starting a new one-time event is allowed: timeclock.createEvent); correcting attendance, meaning who was there and every
- * clock time (marking a held meeting Required or Not required is allowed: attendance.setRequired, owner decision December 28,
- * 2026, and it changes no clock record). Health is read-only at most.
+ * clock time (choosing whether a meeting is Required or Not required is allowed, held or upcoming: attendance.setRequired and
+ * attendance.setRequiredChoice, owner decision December 28, 2026, and it changes no clock record). Health is read-only at most.
  */
 
 import { subteamOptions } from "../src/lib/subteams";
@@ -124,7 +124,7 @@ export const ASSISTANT_CATEGORY_INFO: Record<AssistantCategory, { label: string;
   roster: { label: "Roster", description: "Student names, subteams, groups and signups. Never phone numbers, emails or addresses." },
   first: { label: "FIRST registration", description: "FIRST registration status and verification." },
   events: { label: "Events", description: "Events, settings, readiness, repeating meetings, signup answers, shifts and Past events. Phone numbers and emails typed in answers are hidden." },
-  attendance: { label: "Attendance", description: "Attendance and VenomTime records. See and change also lets it start a one-time VenomTime event and mark held meetings Required or Not required. It can never clock anyone in or out or change anyone's clock times." },
+  attendance: { label: "Attendance", description: "Attendance and VenomTime records. See and change also lets it start a one-time VenomTime event and choose which meetings are Required or Not required. It can never clock anyone in or out or change anyone's clock times." },
   permissions: { label: "Permission forms", description: "Whether each permission form is in or not. See only; it can never sign as a parent." },
   rooms: { label: "Rooms and travel", description: "Room groups and room choices. See only." },
   fees: { label: "Fees and payments", description: "Fees, payments and Balance due." },
@@ -347,6 +347,7 @@ export const ASSISTANT_OPERATIONS = {
     subteams: { kind: "list", minItems: 1, maxItems: 7, uniqueBy: "self", optional: true, description: "Subteams, when audience is subteams.", item: { kind: "enum", values: AUDIENCE_GROUPS, description: "A subteam." } },
     studentIds: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.audienceStudents, uniqueBy: "self", optional: true, description: "Students, when audience is students.", item: STUDENT_ID },
     required: { kind: "boolean", description: "Required: students in the audience are signed up automatically. Optional: they can sign up." },
+    countsRequired: { kind: "boolean", optional: true, description: "Whether it counts toward required attendance: true Required, false Not required. It isn't the same as required, which is about signups. Leave it out unless the Coach asked. It needs See and change on Attendance too, and Required needs a meeting for everyone that isn't Outreach." },
     needsApproval: { kind: "boolean", optional: true, description: "For an optional event: a Coach or Travel Lead approves each signup." },
     capacity: { kind: "number", integer: true, min: 1, max: 500, optional: true, description: "Most students, if limited." },
     signupClosesAt: { kind: "number", optional: true, description: "Signup deadline (Unix milliseconds)." },
@@ -379,6 +380,7 @@ export const ASSISTANT_OPERATIONS = {
     subteams: { kind: "list", minItems: 1, maxItems: 7, uniqueBy: "self", optional: true, description: "Subteams, when audience is subteams.", item: { kind: "enum", values: AUDIENCE_GROUPS, description: "A subteam." } },
     studentIds: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.audienceStudents, uniqueBy: "self", optional: true, description: "Students, when audience is students.", item: STUDENT_ID },
     required: { kind: "boolean", description: "Required: students in the audience are signed up automatically. Optional: they can sign up." },
+    countsRequired: { kind: "boolean", optional: true, description: "Whether these meetings count toward required attendance: true Required, false Not required. It isn't the same as required, which is about signups. Leave it out unless the Coach asked. It needs See and change on Attendance too, and Required needs a meeting for everyone that isn't Outreach." },
     needsApproval: { kind: "boolean", optional: true, description: "For optional meetings: a Coach or Travel Lead approves each signup." },
     capacity: { kind: "number", integer: true, min: 1, max: 500, optional: true, description: "Most students per meeting, if limited." },
     allowWithdrawal: { kind: "boolean", description: "Students may ask to withdraw." },
@@ -409,6 +411,8 @@ export const ASSISTANT_OPERATIONS = {
   "timeclock.event": { category: "attendance", access: "read", label: "One VenomTime event", description: "One VenomTime event: each student's clock-in and clock-out times and total time.", args: { sessionId: { kind: "id", table: "timeclockSessions", description: "The event's sessionId (from timeclock.events or timeclock.today)." }, ...PAGE_ARGS } },
   "timeclock.createEvent": { category: "attendance", access: "write", sensitive: true, label: "Start a VenomTime event", description: "Start a one-time VenomTime event at once, as soon as the change is made; it can't be scheduled for later. It never clocks anyone in or out.", args: { title: { kind: "string", minLength: 1, maxLength: 160, description: "Event name." }, durationMinutes: { kind: "number", integer: true, min: 1, max: 1080, description: "How long it runs, in minutes (1 to 1080)." }, ...REQUEST_KEY } },
   "attendance.setRequired": { category: "attendance", access: "write", sensitive: true, label: "Mark meetings Required or Not required", description: `Mark 1 to ${ASSISTANT_LIMITS.requiredMeetings} held or in-progress VenomTime meetings Required or Not required, for example one that should not have counted. This changes which meetings count toward required attendance for every student: a Not required meeting becomes an Other meeting, also for students who came. It never changes clock times and never clocks anyone in or out. Find the meetings with timeclock.events. Canceled meetings are refused, and so is marking an Outreach meeting Required.`, args: { sessionIds: { kind: "list", minItems: 1, maxItems: ASSISTANT_LIMITS.requiredMeetings, uniqueBy: "self", description: "The meetings to mark.", item: { kind: "id", table: "timeclockSessions", description: "A meeting's sessionId (from timeclock.events)." } }, required: { kind: "boolean", description: "true: Required; false: Not required." } } },
+  "attendance.setRequiredChoice": { category: "attendance", access: "write", sensitive: true, label: "Choose which meetings are Required", description: "Choose Required or Not required for one meeting, for it and all later meetings of its series, or for the whole series, held meetings included. It works before a meeting is held, and meetings added to the series later follow the choice. It decides what counts toward required attendance for every student (the team's 80% goal), not who is signed up. It never changes clock times, signups or fees, and nobody is notified. Outreach meetings and meetings for only some people can't be Required; one that counts as Required now can be marked Not required, but not back. A series split by an edit is two series: change each from one of its own meetings. A series is changed in the background: check attendance.requiredChoice until it is complete.", args: { ...EVENT, required: { kind: "boolean", description: "true: Required; false: Not required." }, scope: { kind: "enum", values: ["this", "thisAndLater", "series"], description: "this: only this meeting; thisAndLater: it and all later meetings of its series; series: every meeting of its series." } } },
+  "attendance.requiredChoice": { category: "attendance", access: "read", label: "Whether a meeting is Required", description: "For one event: what was chosen (choice: true Required, false Not required, null nothing yet), whether it counts as Required right now, whether that can change and why not, how many meetings each scope of attendance.setRequiredChoice would change and how many of those could never be marked Required again (oneWay), what meetings the series adds later will get (laterChoice, null when no one chose), where the series was split (splitBefore, splitAfter: the scopes stop there, so change the other part from one of its own meetings), and how far the last change to its series got (job).", args: { ...EVENT } },
 } as const satisfies Record<string, OperationDefinition>;
 
 export type AssistantOperationName = keyof typeof ASSISTANT_OPERATIONS;
@@ -445,7 +449,7 @@ export const ASSISTANT_SENSITIVE_EXTRAS = [
   "Roster changes (they can add a student to required events with fees)",
   "New events, event details, canceling an event and Edit students (they can add or cancel fees, tell families, void signed forms or update Team Calendar)",
   "Creating, changing and canceling repeating meetings, and starting a VenomTime event",
-  "Marking held meetings Required or Not required (it changes required attendance for every student)",
+  "Choosing which meetings are Required or Not required (it changes required attendance for every student)",
 ] as const;
 
 /** Sensitive area, or an operation marked sensitive because it can add or cancel fees. */
@@ -532,7 +536,7 @@ export type AssistantActivityItem = {
   kind: "alert"; alertId: string; alertKind: AssistantAlertKind; message: string; autoPaused: boolean; at: number;
 };
 /** Operations whose approval starts work that finishes in the background. */
-export const ASSISTANT_BACKGROUND_OPERATIONS: readonly AssistantOperationName[] = ["fundraisers.postTotals", "fees.correctCharge", "events.editStudents"];
+export const ASSISTANT_BACKGROUND_OPERATIONS: readonly AssistantOperationName[] = ["fundraisers.postTotals", "fees.correctCharge", "events.editStudents", "attendance.setRequiredChoice"];
 
 /*
  * CONNECTED APPS (Claude custom connector; owner decisions December 3, 2026).

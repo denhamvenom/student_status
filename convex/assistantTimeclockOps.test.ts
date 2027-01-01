@@ -310,7 +310,7 @@ describe("assistant timeclock.createEvent", () => {
     }, `already created ${MAX_UNSCHEDULED_PER_DAY} unscheduled VenomTime events today`],
     ["the month limit", async f => {
       for (let i = 0; i < MAX_SESSIONS_FOR_UNSCHEDULED; i++) await f.session(`Seeded ${i}`, NOW - 2 * DAY + i * MIN, NOW - 2 * DAY + i * MIN + MIN, { state: "closed" });
-    }, "No more unscheduled VenomTime events can be created this month."],
+    }, "No more unscheduled VenomTime events can be created this month. Save this meeting as an event in Venom Status instead"],
     ["a season change", async f => await f.t.run(ctx => ctx.db.insert("seasonTransitionPlans", { sourceSeasonId: f.ids.season, targetName: "Next", targetCompetitionYear: 2028, targetStartDate: "2027-09-01", targetEndDate: "2028-08-31", state: "draining", open: true, revision: 1, createdBy: f.ids.coach.user, updatedBy: f.ids.coach.user, createdAt: 0, updatedAt: 0, idempotencyKey: "synthetic-transition", requestHash: "test" })), "The season is being updated, so new VenomTime events are paused."],
   ];
   it.each(refusals)("says %s in plain words before anything waits for the Coach", async (_name, arrange, message) => {
@@ -360,7 +360,7 @@ describe("assistant timeclock.createEvent", () => {
     expect({ ...after, sessions: after.sessions.filter(row => row._id === other) }).toEqual(before);
 
     const writes = Object.entries(ASSISTANT_OPERATIONS).filter(([name, op]) => op.access === "write" && (op.category === "attendance" || name.startsWith("timeclock."))).map(([name]) => name);
-    expect(writes).toEqual(["timeclock.createEvent", "attendance.setRequired"]);
+    expect(writes).toEqual(["timeclock.createEvent", "attendance.setRequired", "attendance.setRequiredChoice"]);
     for (const operation of ["timeclock.clockIn", "timeclock.clockOut", "timeclock.clockOutAll", "timeclock.endEvent", "timeclock.extend", "timeclock.openEvent"]) {
       const { status, body } = await f.run(direct.token, operation, { sessionId: other, studentId: ann, requestKey: "synthetic-request-2" });
       expect(status, operation).toBe(404);
@@ -442,7 +442,7 @@ describe("assistant attendance.setRequired", () => {
     await settle(f);
     expect((await listed(f, token))[second]).toBe(false);
     const on = await f.run(token, "attendance.setRequired", { sessionIds: [second], required: true }, true);
-    expect(on.body).toMatchObject({ needsApproval: false, preview: "Can I mark “Snow day” on Tue, Nov 3, 2026 Required?", previewNote: ["It will count toward required attendance for every student: attended for those who came, missed for those who didn't.", "No clock-in or clock-out times change."] });
+    expect(on.body).toMatchObject({ needsApproval: false, preview: "Can I mark “Snow day” on Tue, Nov 3, 2026 Required?", previewNote: ["It will count toward required attendance for every student: attended for those there for 1 hour in a row during the planned time, missed for everyone else.", "No clock-in or clock-out times change."] });
     expect((await f.run(token, "attendance.setRequired", { sessionIds: [second], required: true })).body.status).toBe("done");
     await settle(f);
     expect(await overrides(f, [second])).toEqual([true]);

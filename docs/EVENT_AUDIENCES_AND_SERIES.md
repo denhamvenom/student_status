@@ -14,7 +14,7 @@ A student matches a subteam audience through their primary subteam (canonicalize
 
 ## Who an event is for
 
-The wizard asks "Who is this event for?" and then "Is this event required?":
+The wizard asks "Who is this event for?" and then "Is signup required?":
 
 | Audience | Required (Yes) | Optional (No) |
 | --- | --- | --- |
