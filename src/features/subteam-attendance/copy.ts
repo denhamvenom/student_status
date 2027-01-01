@@ -79,6 +79,10 @@ export const subteamCopy = {
     staysNotRequired: 'It stays Not required.',
     inProgress: 'It is in progress, so it counts after it ends.',
     underReview: 'It is being reviewed, so it does not count yet.',
+    // A meeting started on VenomTime whose event still follows who it was for. No groups: the whole team.
+    willShowTo: (groups: string) => `Venom Status will show this meeting to ${groups ? `students in ${groups} and their parents` : 'all students and parents'}.`,
+    // Its event doesn't follow: somebody has edited it or added to it, or it didn't start on VenomTime.
+    staysVisible: 'Its event stays visible to the same people.',
     clockTimes: 'No clock-in or clock-out times change.',
     saved: 'Change saved.',
     nothingChanged: 'Nothing changed. The meeting was already set that way.',

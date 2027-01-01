@@ -1,6 +1,7 @@
 import { chicagoDateString, TEAM_TIME_ZONE } from '../../../shared/chicago-time'
 import { cappedLabel, coachHomeCopy } from '@/copy/coach-home-copy'
 import { eventTypeLabel } from '@/lib/event-copy'
+import { noSignups } from '@/lib/tablet-meeting'
 import { ASSISTANT_KEYS_PATH } from '../../../shared/assistant-keys'
 import { formatMoney, formatShortDate, initialsOf } from '../student-home/format'
 import { paramForWindow, SHOW_PARAM } from '../volunteer/staff/openSpots'
@@ -200,7 +201,8 @@ export const percent = (filled: number, capacity: number) => (capacity > 0 ? Mat
 export function eventRow(event: ComingUpEvent, now: number, plan: FormsPlan, paused: boolean): EventRow {
   const days = daysUntil(event.startsAt, now)
   const meta = [eventTypeLabel(event.type), formatTime(event.startsAt), event.location, event.repeats ? copy.comingUp.repeats : null].filter((item): item is string => !!item).join(' · ')
-  const chips: EventChip[] = [{ key: 'signed', tone: 'calm', text: copy.comingUp.signedUp(event.signedUp), icon: null }]
+  // A meeting started on VenomTime asks for no sign-up, so "0 signed up" would only look like a problem.
+  const chips: EventChip[] = noSignups(event) && event.signedUp === 0 ? [] : [{ key: 'signed', tone: 'calm', text: copy.comingUp.signedUp(event.signedUp), icon: null }]
   const missing = event.forms?.missing ?? 0
   // Paused forms can't be turned in yet, so their chip raises no alarm however close the event is.
   if (event.forms && missing > 0) chips.push({ key: 'forms', tone: paused ? 'calm' : formsChipTone(days, event.eventId, plan), text: copy.comingUp.formsChip(missing, paused), icon: 'forms' })

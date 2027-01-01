@@ -54,7 +54,7 @@ function NextEvent({ next }: { next: MentorMeeting | null }) {
         <StatusBadge tone="success">✓ {copy.next.going}</StatusBadge>
       </span>
       <span className="text-[15px] text-vs-text">{formatWhen(next.startsAt, next.endsAt)}</span>
-      <span className="text-[14px] text-vs-text-2">{meetingPlace(next)}</span>
+      {meetingPlace(next) && <span className="text-[14px] text-vs-text-2">{meetingPlace(next)}</span>}
     </Link>
   </DashboardTile>
 }

@@ -4,7 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { ownStudent, requireRole, studentAccess, viewer, type AppUser } from "./lib/access";
 import { resolveAudience } from "./lib/eventAudienceRules";
 import { eventVisibleFor, familySeesMeeting, onEventFor, parentLinkedStudentsOrNull } from "./lib/eventVisibility";
-import { buildDayFromTitle, correctedIntervals, outreachForSession, requiredForSession } from "./lib/attendanceReports";
+import { buildDayForSession, buildDayFromTitle, correctedIntervals, outreachForSession, requiredForSession } from "./lib/attendanceReports";
 import { kickoffBoundaryForCompetitionYear } from "./lib/seasonCalendar";
 import { chicagoMonthBounds, chicagoMonthBoundsAt, classifiedTime, MAX_CLOCK_INS_PER_STUDENT, MAX_CORRECTIONS_PER_STUDENT, MAX_SESSIONS_PER_MONTH } from "./lib/timeclock";
 import { teamReportAttendanceGate } from "./lib/teamReportAttendance";
@@ -172,7 +172,7 @@ async function sessionEvent(ctx: QueryCtx, session: Doc<"timeclockSessions">, st
   const occurrence = await ctx.db.get(session.occurrenceId);
   const title = occurrence?.title ?? "";
   const outreach = outreachForSession(session, title);
-  const build = buildDayFromTitle(title, session.scheduledStart) !== null;
+  const build = buildDayForSession(session, title) !== null;
   const required = await requiredForSession(ctx, session, outreach);
   const [originals, corrections] = await Promise.all([
     ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId", q => q.eq("sessionId", session._id).eq("studentId", studentId)).take(MAX_CLOCK_INS_PER_STUDENT + 1),

@@ -97,10 +97,10 @@ describe("staff Events list pages", () => {
     expect(pages.slice(1).map(page => page.rows.length)).toEqual([50, 50, 50, 50, 40]);
     expect(pages.flatMap(page => page.rows.map(row => row.event._id))).toEqual(events);
     expect(pages.some(page => page.cut)).toBe(false);
-    // Before: the old list read 200 events and silently dropped the other 100. After: the first page reads its 60 events, one look
+    // The whole list (app.listEvents, event pickers) reads every event of the season. The first page reads its 60 events, one look
     // past the window, and the one creator (read once), whatever the season's size.
-    expect(before.result).toHaveLength(200);
-    expect(before.documentsRead).toBeGreaterThanOrEqual(200);
+    expect(before.result).toHaveLength(300);
+    expect(before.documentsRead).toBeGreaterThanOrEqual(300);
     expect(pages[0].documentsRead).toBeLessThanOrEqual(60 + 1 + 10);
     for (const page of pages) expect(page.documentsRead).toBeLessThanOrEqual(page.rows.length + 10);
     // The first page does not grow when the season does.

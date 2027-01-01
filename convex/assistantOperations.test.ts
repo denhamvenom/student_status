@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import rateLimiter from "@convex-dev/rate-limiter/test";
 import { makeFunctionReference } from "convex/server";
+import { ASSISTANT_EVENT_LIST } from "./app";
 import schema from "./schema";
 import { createTest } from "../testUtils";
 import { api } from "./_generated/api";
@@ -789,6 +790,21 @@ describe("assistant operations: what reads send (owner decision, December 2, 202
     expect(await creators()).toEqual([{ name: "Mentor", role: "Mentor" }, { name: "Coach", role: "Coach" }]);
   });
 
+  it("events.list says when there are more events than it lists", async () => {
+    const f = await fixture(), token = await f.newKey({ events: "read" }, "all");
+    const list = async () => (await f.runOp(token, "events.list", {})).body.result as { more: boolean; items: unknown[] };
+    const first = await list();
+    expect(first.more).toBe(false);
+    const add = (count: number) => f.t.run(async ctx => {
+      const { _id, _creationTime, ...event } = (await ctx.db.get(f.ids.event))!;
+      for (let i = 0; i < count; i++) await ctx.db.insert("events", event);
+    });
+    await add(ASSISTANT_EVENT_LIST - first.items.length);
+    expect(await list()).toMatchObject({ more: false, items: { length: ASSISTANT_EVENT_LIST } });
+    await add(1);
+    expect(await list()).toMatchObject({ more: true, items: { length: ASSISTANT_EVENT_LIST } });
+  });
+
   it("records a read only after it passed its checks, with short arguments", async () => {
     const f = await fixture();
     const token = await f.newKey({ roster: "read" }, "all");
@@ -1528,6 +1544,24 @@ describe("assistant operations: permissions.missing events", { timeout: SLOW_FIX
     const many = (await f.runOp(token, "permissions.missing", {})).body.result as Result;
     expect(many.events.map(event => event.name)).toEqual(Array.from({ length: 8 }, (_, n) => `Trip ${n}`));
     expect(many.note).toBe("2 more upcoming events that need a permission form were not checked. Pass eventId to check another event.");
+  });
+
+  it("finds a trip behind a season of meetings, and says when it did not look that far", async () => {
+    const f = await fixture();
+    const token = await f.newKey({ permissions: "read" }, "all");
+    const meetings = (from: number, to: number) => f.t.run(async ctx => {
+      for (let i = from; i < to; i++) await ctx.db.insert("events", { seasonId: f.ids.season, name: `Meeting ${i}`, type: "Team", startsAt: Date.now() + DAY + i * 60_000, endsAt: Date.now() + DAY + (i + 1) * 60_000, destination: "Synthetic Room", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, archived: false });
+    });
+    await meetings(0, 299);
+    const trip = await need(f, { name: "Spring Trip", startsAt: Date.now() + 30 * DAY, endsAt: Date.now() + 31 * DAY });
+    await sign(f, trip, f.ids.ava);
+    const all = (await f.runOp(token, "permissions.missing", {})).body.result as Result;
+    expect(all.events.map(event => event.name)).toEqual(["Spring Trip"]);
+    expect(all.items).toMatchObject([{ eventName: "Spring Trip" }]);
+    expect(all.note).toBeUndefined();
+    await meetings(299, 400);
+    const cut = (await f.runOp(token, "permissions.missing", {})).body.result as Result;
+    expect(cut.note).toMatch(/^Only the first 400 upcoming events were looked at, so an event after \w{3}, \w{3} \d{1,2} that needs a permission form is not included\. Pass eventId to check it\.$/);
   });
 });
 
