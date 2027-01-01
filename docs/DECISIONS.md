@@ -458,7 +458,7 @@ Released December 30, 2026 ([receipt](releases/RELEASE_2026-12-30_APP_MEETINGS_O
 
 ## Meetings started on VenomTime in Venom Status (December 30, 2026)
 
-Built, not released; going live needs the owner's OK. The owner asked for one meeting in all three places. (owner) and (lead) mark whose decision a rule is; the rest is how it was built.
+Released January 1, 2027 (#204, [receipt](releases/RELEASE_2027-01-01_TABLET_MEETINGS.md)). The owner asked for one meeting in all three places. (owner) and (lead) mark whose decision a rule is; the rest is how it was built.
 
 - **Also an event (owner).** A meeting started on the tablet, or by an assistant, is saved as a plain Team event for the same people: everyone, or the chosen subteams. Meetings started before the release get no event.
 - **Asks for nothing (lead).** Sign-up is closed from the start and no notice or reminder is sent. It isn't listed on Home among events to sign up for. A Coach can open sign-up by removing the deadline or setting a new one.
