@@ -262,6 +262,7 @@ describe("one run at a time", () => {
 
 describe("a full update", () => {
   it("writes each file once, skips unchanged files, and rewrites when data changes", async () => {
+    vi.setSystemTime(new Date("2026-11-12T18:00:00Z"));
     const f = await fixture();
     await f.coach.mutation(api.sheetExports.requestUpdate, {});
     const run = await finishRun(f);
