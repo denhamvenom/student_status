@@ -4,7 +4,7 @@
 
 It is built on the sign-out fix ([PR #193](https://github.com/denhamvenom/student_status/pull/193)), which is released first or with it.
 
-Commits on the branch: `d1a361a`, `bfd626c`, `04a9a2d`, `2970a2f`, `e82eb55`, `42e822a`, `9ebb0f5`, `5509407`, `bd70983` and `68e1682`, plus the merges `b5d80e9` and `a6355ff`, plus `____` for the last changes and this note. The head that was released is `____`, merge commit `____`.
+Commits on the branch: `d1a361a`, `bfd626c`, `04a9a2d`, `2970a2f`, `e82eb55`, `42e822a`, `9ebb0f5`, `5509407`, `bd70983`, `68e1682` and `ef67e70`, plus the merges `b5d80e9`, `a6355ff` and `cd1265c` (which also brings in `bc17fc3` of the sign-out fix, tests only), plus `____` for the final changes and this note. The head that was released is `____`, merge commit `____`.
 
 | Item | Value |
 | --- | --- |
@@ -17,6 +17,7 @@ What people will see:
 - The button that opens the team Drive files in New post now says **Add from library** (or **Replace from library**).
 - Each photo and video has its own tile: in line, preparing, uploading with a percent, checking, ready. One that fails says why and what to do.
 - The bar under a video shows how far it is.
+- While files are in line, being prepared or being sent, New post says "Keep Venom Media open until your files are added."
 - A video that was cut off can be finished by choosing the same video again on the same device. Unfinished videos are listed, because two of them stop new video uploads.
 - The app asks before a video is removed for good, and before you leave with files that aren't in the post yet.
 - Without a connection, a video and a photo still in line go on by themselves when you're back. A photo that was being sent needs **Try again**.
@@ -71,6 +72,8 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 - A photo chosen again after Remove or a reload can be added twice. The extra copy is in no post but counts toward the person's limit.
 - A photo or video added by mistake can't be deleted yet, also after **Remove** once it has been added. It is then in no post but stays stored, and nobody, a Coach included, can delete it. No cleanup is built. It is planned with the publishing work (M9), and the owner decides what it covers before students get the app (M11).
 - Files still in line are kept only while the app is open. If the phone closes it, those files have to be chosen again, and the app can't say so afterwards (a video that was partly sent is listed under "Unfinished videos"). The app asks you to keep it open while files are on their way. An iPhone may not ask before the page closes.
+- Video tiles in New post show a film icon instead of a picture, so two clips differ only by their names. This is planned as polish.
+- While the "Keep Venom Media open" sentence shows, Tag and the platform boxes move down by one line.
 - The app can't tell a video still uploading on another device from one that was cut off, so it says both and asks before removing.
 - If the answer to starting a video is lost, that video can show twice, once as failed and once as unfinished. The unfinished one can be removed.
 - A photo the connection was still holding when another window signed out can still be added to the library of the person who chose it, never to anyone else's.
@@ -109,8 +112,8 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 | Real browser: desktop Chrome set up as a 390x844 touch phone, light and dark, also 320 px, 1440x900 and 200% zoom, on `9ebb0f5` | Photos, a photo with a location sent without it, up to 10 files, real MP4 videos of 24 KB and 40 MB, lost connection, leaving, carrying on after a reload, removing and signing out in the middle all worked. 0 High, 1 Medium and 6 Low found and fixed |
 | Real browser, re-check on `bd70983` | All points passed, also changing a Story to a Reel during a replacement. 0 High, 0 Medium, 3 Low. Loss of connection was simulated in the browser |
 | Trial runs of the tasks as a student, a mentor and a coach, on `bd70983` | Every task that exists on this branch was finished, with nothing High. The one shared trouble was the words "Add from phone", changed since |
-| Real browser check of the last changes (button words, offline sentence, Esc, long names) | ____ |
-| Design score | ____ |
+| Real browser check of the last changes (button words, offline sentence, Esc, long names) | On `68e1682`: button words (touch and mouse, 320 to 1440), sentences without a connection, Esc and long names all passed. On `ef67e70`: the "Keep Venom Media open" line and the upload bar passed (phone size, 320 px, 1440x900, light and dark, without a connection, reduced motion). Nothing High or Medium. Loss of connection was simulated |
+| Design score | Opus Reviewer, December 31, 2026, on `68e1682`: Modern 8, Avoids the AI-generic look 7, Judge-ready 7. Passed, each exactly at the minimum (8 / 7 / 7). Its one fault to fix at once, the sliding upload bar, is fixed in `ef67e70` |
 | Real Android phone | ____ |
 | Real iPhone | ____ |
 
@@ -120,7 +123,7 @@ This may not be merged until both real phones pass.
 - **Server:** correctness 1 Medium, fixed. Security: nothing High or Medium.
 - **Screens and uploads:** correctness 2 Medium, fixed. Security 6 Low, all closed or accepted with a reason, and the last fixes re-checked on `42e822a` with nothing High or Medium. Wording and use 2 High and 9 Medium, fixed, both Highs confirmed closed.
 - **Fix round after the browser test** (`5509407`): correctness no High, 1 Medium and 5 Low, all fixed in `bd70983` (part of one Low is a limit above), confirmed by new tests and a reading of the changes.
-- **Overall review of `68e1682`:** nothing High, 4 Medium and 6 Low. The two in the app are fixed in the last commit. The rest were corrections to this note and the plan, or are limits above.
+- **Overall review of `68e1682`:** nothing High, 4 Medium and 6 Low. The two in the app are fixed in `ef67e70`. The rest were corrections to this note and the plan, or are limits above.
 
 ## Design checks (DESIGN section 11, b to e)
 - **b, words:** new or changed on the buttons and lines: "Add from library", "Replace from library", "Add from phone" or "Add from computer", "Replace from phone" or "from computer", "New post from phone" or "from computer", the tile words "In line", "Uploading" and "Checking…", "No connection. It goes on when you’re back online.", "No connection. Check your signal." and "Keep Venom Media open until your files are added." A Sonnet wording review read the upload screens, and its findings are fixed. The new button words and the last two sentences came after it. The banned-words test passes.
@@ -128,9 +131,10 @@ This may not be merged until both real phones pass.
   - Passed: Tab order and a visible focus (desktop), names on icon buttons, and 44px touch targets on a phone (only "Skip to content", off screen until the keyboard reaches it, is smaller). Light and dark were judged by eye.
   - Found: Esc did not close the Event and Template lists. Fixed since, with tests.
   - From the code: this branch adds no new color pair and no new animation. With reduced motion on, the styles turn off every animation and transition.
-  - Not checked: a real screen reader, measured contrast, and reduced motion in the running app.
+  - Since checked in the running app: with reduced motion on, the upload bar keeps the right width and nothing moves.
+  - Not checked: a real screen reader and measured contrast.
 - **d, one gold action per screen:** New post: Send for review or Send again (the button in the "Add media" window while it is open). Media library: New post, and Use in post while files are chosen. The buttons this branch adds or renames are not gold.
-- **e, DESIGN section 10 checklist:** ____
+- **e, DESIGN section 10 checklist:** 18 boxes pass, none fails, and 3 can't be judged without real use (avatars of more than two people, real team photos, real event names).
 
 ## Decisions I made
 For the owner to overrule.
