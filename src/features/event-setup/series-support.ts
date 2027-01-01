@@ -43,7 +43,7 @@ export function seriesCreateArgs(event: CreateEventArgs, repeat: RepeatValue, st
     feeCents: event.feeCents, signupMode: event.signupMode === 'approval' ? 'approval' as const : 'open' as const, capacity: event.capacity, allowWithdrawal: event.allowWithdrawal,
     permissionRequired: event.permissionRequired, firstRequired: event.firstRequired, mediaSupportRequested: event.mediaSupportRequested, isOutreach: event.isOutreach, onsite: event.onsite,
     audienceKind: event.audienceKind, audienceSubteams: event.audienceSubteams, mandatory: event.mandatory, audienceStudentIds: event.audienceStudentIds,
-    mentorInviteUserIds: event.mentorInviteUserIds, inviteSubteamMentors: event.inviteSubteamMentors, locationType: event.locationType,
+    mentorInviteUserIds: event.mentorInviteUserIds, inviteSubteamMentors: event.inviteSubteamMentors, locationType: event.locationType, countsRequired: event.countsRequired,
     rule: withoutUndefined({
       startDate: startInput.slice(0, 10), weekdays: [...repeat.weekdays], intervalWeeks: repeat.intervalWeeks, localStartTime: startInput.slice(11, 16),
       durationMinutes: Math.round((event.endsAt - event.startsAt) / 60_000),

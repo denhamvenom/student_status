@@ -1,0 +1,61 @@
+/* The New event form. The dialog itself is NewEvent.module.css; everything tappable here is 44px or more. */
+.scroll{flex:1 1 auto;min-width:0;min-height:0;overflow-y:auto;padding:3px}
+.wizard form{gap:14px}
+/* Step count and title first, then the progress bar, as on the board. */
+.wizard h3{order:-2;font:400 1.25rem/1.2 var(--font-display)}
+.wizard h3>span:not(:last-child){color:var(--text-muted);font:700 12px/1.4 var(--font-body);letter-spacing:.06em;text-transform:uppercase}
+.wizard form>div:first-child{order:-1}
+.single form>div:first-child{display:none}
+.wizard form>div:last-child{position:sticky;bottom:-3px;z-index:2;justify-content:flex-end;padding:12px 0 3px;border-top:1px solid var(--border-default);background:var(--surface-card)}
+/* A long last button wraps inside the footer instead of running past the dialog. */
+.wizard form>div:last-child>button{flex-shrink:1;min-width:0;max-width:100%;height:auto;min-height:48px;padding:6px 18px;border-radius:10px;font-size:15px;font-weight:700;white-space:normal}
+.wizard form>div:last-child>button:first-child{margin-right:auto;padding:0 8px;border-color:transparent;background:none;box-shadow:none;color:var(--text-muted);font-weight:400}
+.body{display:flex;flex-direction:column;gap:14px;min-width:0}
+
+.field{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:14px;font-weight:600}
+.body input:not([type=radio]):not([type=checkbox]),.body select{width:100%;min-width:0;min-height:44px;font-size:16px}
+.body :global([data-slot=native-select-wrapper]){width:100%}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media(max-width:374px){.grid{grid-template-columns:minmax(0,1fr)}}
+
+.pillGroup{display:flex;flex-direction:column;gap:8px;min-width:0;margin:0;padding:0;border:0}
+.pillGroup>legend{margin-bottom:6px;padding:0;font-size:14px;font-weight:700}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pill{min-height:44px;padding:0 16px;border:2px solid var(--border-default);border-radius:999px;background:var(--surface-card);color:var(--text-body);font-size:15px;font-weight:600;cursor:pointer}
+.pill[aria-pressed=true]{border-color:var(--purple-700);background:var(--purple-700);color:#fff}
+.pill:focus-visible,.change:focus-visible,.add:focus-visible{outline:3px solid var(--purple-700);outline-offset:2px}
+
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;padding:8px 6px 8px 12px;border:1px solid var(--border-default);border-radius:8px}
+.rowText{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
+.rowLabel{font-size:14px;font-weight:700}
+.rowValue{color:var(--text-muted);font-size:14px}
+.lines{margin:2px 0 0;padding-left:18px;color:var(--text-muted);font-size:13px}
+.change{flex:none;min-width:44px;min-height:44px;padding:0 6px;border:0;background:none;color:var(--accent-text);font-size:14px;font-weight:700;cursor:pointer}
+.add{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:48px;padding:6px 12px;border:1px solid var(--purple-700);border-radius:8px;background:var(--surface-card);color:var(--accent-text);font-size:15px;font-weight:700;cursor:pointer}
+
+.tick{display:flex;align-items:flex-start;gap:12px;min-height:52px;padding:12px 14px;border:2px solid var(--border-default);border-radius:8px;cursor:pointer}
+.tickOn{border-color:var(--purple-700);background:var(--purple-100)}
+.tick>button{flex:none;margin-top:2px}
+.tickText{display:flex;flex-direction:column;gap:2px;min-width:0}
+.tickText strong{font-size:15px}
+.tickText span{color:var(--text-muted);font-size:13px}
+.check{display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px;cursor:pointer}
+.check>button{flex:none}
+
+.attendance{display:flex;flex-direction:column;gap:8px;min-width:0;margin:0;padding:0;border:0}
+.attendance>legend{margin-bottom:6px;padding:0;font-size:14px;font-weight:700}
+.hint{margin:0;color:var(--text-muted);font-size:13px}
+.strong{margin:0;font-size:14px;font-weight:700}
+.note{margin:0;padding:10px 12px;border:1px solid var(--border-default);border-radius:8px;background:var(--surface-metal);font-size:14px}
+.warn{margin:0;padding:10px 12px;border-left:4px solid var(--chip-warning);background:var(--surface-card);font-size:14px}
+.error{display:block;margin:0;color:var(--stop-dot);font-size:14px;font-weight:400}
+.problems{display:flex;flex-direction:column;gap:8px;margin:0;padding:12px;border:1px solid var(--stop-dot);border-radius:8px;list-style:none;font-size:14px}
+.problems li{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+.wrap{display:flex;flex-direction:column;gap:14px;min-width:0}
+
+.confirm{display:flex;flex-direction:column;gap:10px}
+.confirm p{margin:0;font-weight:600}
+.confirm div{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.confirm button{min-height:48px;padding:0 18px;border-radius:10px;font-size:15px;font-weight:700}
+@media(max-width:399px){.panel{width:calc(100% - 16px);gap:10px;padding:16px}}
+.choicesRow{display:flex;flex-wrap:wrap;gap:8px}

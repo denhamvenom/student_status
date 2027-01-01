@@ -1,10 +1,11 @@
 # Handoff
 
-January 1, 2027 | main (#198)
+January 1, 2027 | main (#204)
 
 ## Student Status
 
-- Latest: January 1, 2027, subteam attendance (#198, main `30030eb`; production Convex deployed the same day): students, linked Parents and the Coach see meetings attended for each subteam, CAD and Leadership, and a Coach, or the Coach's assistant, can correct who a meeting was for. [Receipt](docs/releases/RELEASE_2027-01-01_SUBTEAM_ATTENDANCE.md), [decisions](docs/DECISIONS.md#subteam-attendance-and-who-a-meeting-is-for-december-28-and-30-2026).
+- Latest: January 1, 2027, tablet meetings in Venom Status (#204, main `06ae9f7`; production Convex deployed the same day): a meeting started on VenomTime is also an event, and a Coach can rename it later. [Receipt](docs/releases/RELEASE_2027-01-01_TABLET_MEETINGS.md), [decisions](docs/DECISIONS.md#meetings-started-on-venomtime-in-venom-status-december-30-2026).
+- January 1, subteam attendance (#198, main `30030eb`; production Convex deployed the same day): students, linked Parents and the Coach see meetings attended for each subteam, CAD and Leadership, and a Coach, or the Coach's assistant, can correct who a meeting was for. [Receipt](docs/releases/RELEASE_2027-01-01_SUBTEAM_ATTENDANCE.md), [decisions](docs/DECISIONS.md#subteam-attendance-and-who-a-meeting-is-for-december-28-and-30-2026).
 - January 1, choosing which meetings are Required (#197, main `f8da46f`; production Convex deployed the same day): a Coach, or the Coach's assistant, can choose Required or Not required for one meeting, this and later ones or a whole series, before or after they are held. [Receipt](docs/releases/RELEASE_2027-01-01_REQUIRED_CHOICES.md), [decisions](docs/DECISIONS.md#choosing-required-for-one-meeting-or-a-series-december-30-2026).
 - December 30, meetings made in Venom Status on VenomTime (#191, main `46315f0`; production Convex deployed the same day): a timed meeting of up to 18 hours is on VenomTime as soon as it is saved, on Team Calendar or not. [Receipt](docs/releases/RELEASE_2026-12-30_APP_MEETINGS_ON_VENOMTIME.md), [decisions](docs/DECISIONS.md#meetings-made-in-venom-status-on-venomtime-december-28-2026).
 - December 28, running meetings and Team Calendar (#189, main `81ee398`; production Convex deployed the same day): a calendar change no longer ends or shortens a running meeting, Team Calendar is checked every 15 minutes, and one-time VenomTime events start as Not required. [Receipt](docs/releases/RELEASE_2026-12-28_RUNNING_MEETINGS.md), [decisions](docs/DECISIONS.md#team-calendar-and-running-meetings-december-28-2026).
@@ -21,13 +22,14 @@ January 1, 2027 | main (#198)
 
 ## Timeclock
 
+- January 1, 2027 (#204): starting an unscheduled meeting now takes the operator PIN, because families see its name. Reload every VenomTime tablet once; until then meetings start as before, without an event. `TIMECLOCK_OPERATOR_PIN` is set on production (confirmed January 1, 2027; the value was not read). [Receipt](docs/releases/RELEASE_2027-01-01_TABLET_MEETINGS.md).
 - January 1, 2027 (#198): starting an unscheduled meeting asks who it is for, the whole team or certain subteams. Reload every VenomTime tablet once; until then it starts whole-team meetings. [Receipt](docs/releases/RELEASE_2027-01-01_SUBTEAM_ATTENDANCE.md).
 - December 23, VenomTime event limits and End event (#168, main `47ee8ab`; production Convex deployed the same day; 790 functions): at most 10 unscheduled events per person per Chicago day, no new ones once the month holds 100 VenomTime sessions, 18 hours at most for unscheduled and all-day events, and a Coach can end an open event early with the operator PIN. [Decisions](docs/DECISIONS.md#venomtime-event-limits-and-end-event-december-22-2026).
-- Clocking, PIN controls, automatic closing, fixed event roster and historical import are implemented; rollout reached 100% (shown as VenomTime since the brand alignment). Calendar checks run every 15 minutes plus manual refresh (released December 28, 2026; before that 6 AM/3 PM Central). Coaches, Mentors and Travel Leads sign in; Group clock-in asks for the PIN ([receipt](docs/releases/RELEASE_2026-11-08_TIMECLOCK_ACCESS_GROUP_PIN.md)). Group clock-in needs `TIMECLOCK_OPERATOR_PIN` on production (VERIFY; no receipt records it).
+- Clocking, PIN controls, automatic closing, fixed event roster and historical import are implemented; rollout reached 100% (shown as VenomTime since the brand alignment). Calendar checks run every 15 minutes plus manual refresh (released December 28, 2026; before that 6 AM/3 PM Central). Coaches, Mentors and Travel Leads sign in; Group clock-in asks for the PIN ([receipt](docs/releases/RELEASE_2026-11-08_TIMECLOCK_ACCESS_GROUP_PIN.md)). Group clock-in and starting an unscheduled meeting need `TIMECLOCK_OPERATOR_PIN` on production, and it is set (confirmed January 1, 2027; the value was not read).
 
 ## Venom Media
 
-- M1-M4 merged and deployed December 15 (`apps/media`; [M4 receipt](docs/releases/RELEASE_2026-12-15_MEDIA_M4_DIRECTORY_TEMPLATES.md)). M5, the Drive library, merged and deployed December 23 ([M5 receipt](docs/releases/RELEASE_2026-12-22_MEDIA_M5_DRIVE_LIBRARY.md)). M5a, the Drive index and Media library ([M5a receipt](docs/releases/RELEASE_2026-12-23_MEDIA_M5A_DRIVE_INDEX.md)), and M6, New post and graphic templates ([M6 receipt](docs/releases/RELEASE_2026-12-24_MEDIA_M6_COMPOSE_GRAPHICS.md)), merged and deployed December 24. A Media sign-out fix merged January 1, 2027, with no Convex deploy ([sign-out fix receipt](docs/releases/RELEASE_2026-12-31_MEDIA_SIGN_OUT.md)). Media sign-in stays off in production. Plan, design and its own current HANDOFF are in the `venom-media` repo.
+- M1 to M6 are merged and deployed (`apps/media`; December 15 to 24; receipts in `docs/releases/`). The [sign-out fix](docs/releases/RELEASE_2026-12-31_MEDIA_SIGN_OUT.md) merged January 1, 2027, with no Convex deploy. [M7](docs/releases/RELEASE_2026-12-31_MEDIA_M7_REVIEW_CALENDAR.md) (Review queue and Calendar) and [M8](docs/releases/RELEASE_2026-12-31_MEDIA_M8_META_ACCOUNTS.md) (Meta settings and account health) merged and deployed January 1. M6a, phone upload, is in draft [PR #194](https://github.com/denhamvenom/student_status/pull/194) and waits for tests on real phones. Media sign-in stays off in production. Plan, design and its own current HANDOFF are in the `venom-media` repo.
 
 ## In progress
 
@@ -37,14 +39,13 @@ January 1, 2027 | main (#198)
 
 ### Team meetings, steps still to come
 
-- Live: Required choices (#197) and subteam attendance (#198). The owner gave the go-ahead to build all steps on December 30, 2026; each one goes live by itself with the owner's OK.
+- Live: Required choices (#197), subteam attendance (#198) and meetings started on a tablet (#204). The owner gave the go-ahead to build all steps on December 30, 2026; each one goes live by itself with the owner's OK.
 - Next, in this order, each built and reviewed in its own local worktree, not pushed:
-  - (a) Meetings started on a tablet appear in Venom Status (`wt-meeting-import`, `feat/meeting-import`, `c17cf43`).
-  - (b) A simpler New event form (`wt-event-form`, `feat/simple-event-form`, `0a59aa2`).
-  - (c) Entries from Team Calendar become meetings in Venom Status (`wt-google-import`, `feat/google-import`, `39b5854`). One security re-check and one small gap are left. It ships switched off.
+  - (a) A simpler New event form (`wt-event-form`, `feat/simple-event-form`, `acd8faa`).
+  - (b) Entries from Team Calendar become meetings in Venom Status (`wt-google-import`, `feat/google-import`, `b4ba27a`). Both open points are closed. Still to do: merge main and run the full checks. It ships switched off.
 - Before each pull request: merge the newest main, then the full checks, `feeBulk` alone and `check:media`.
 - After those: copying new repeating meetings to Team Calendar, and adding a fee, forms or travel to an event that already exists. Neither is started.
-- Don't remove these three folders. Session notes, the plan and the open points are on the owner's computer in `C:\dev\denham-venom\.pandacode\team-meetings\HANDOFF.md`, not in this repository.
+- Don't remove `wt-event-form`, `wt-google-import` or `wt-meeting-import`. Session notes, the plan and the open points are on the owner's computer in `C:\dev\denham-venom\.pandacode\team-meetings\HANDOFF.md`, not in this repository.
 
 ## Owner decisions
 

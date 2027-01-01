@@ -32,8 +32,9 @@ Code: `apps/media/src/session.ts`, `apps/media/src/main.tsx` and their tests.
 **The browser is ended by force, with no internet.** If the browser is killed, force-stopped, or the whole browser or device crashes right after Sign out is tapped, the earlier person can still be signed in when it is opened again.
 - On a computer this was seen up to about 15 seconds after the tap.
 - On the virtual Android phone, a force-stop within about 1 second of the tap did it (6 of 6). An ordinary swipe, about 1.3 seconds after the tap, did not (3 of 3).
-- Three swipes are few. Before M6a merges, 10 fast swipes each are done on a real Android phone (Chrome and the installed app) and on the installed iPhone app. If the earlier person comes back even once, a stronger safeguard is added.
-- Security rates this Low.
+- On January 1, 2027, a virtual-phone run (connection off) swiped the app away and ended Chrome about a second after the tap, as Android can. The person stayed signed in; no proof was saved that the page took the tap.
+- Security: Low at the merge, Medium on the installed Android app after that run. It doesn't stop M6a. Its own pull request must fix it before students get the app (M11).
+- Its tests replace 10 swipes a phone: 10 virtual-phone runs that end Chrome, 3 ordinary swipes there that take the app off recent apps, then in the installed app 1 on a real Android and 5 on the iPhone. If the earlier person returns once, that fix doesn't merge.
 - The stronger safeguard for this limit is described in [RELEASE_2027-01_MEDIA_SIGN_OUT_RECORD.md](RELEASE_2027-01_MEDIA_SIGN_OUT_RECORD.md).
 
 Other limits:
@@ -73,7 +74,7 @@ Other limits:
 | App tests on `bc17fc3` | 45 files, 840 passed |
 | GitHub `check` on `bc17fc3` | Passed |
 | GitHub `check` on main right after the merge | Failed for one reason only: a Venom Status spreadsheet test had the year 2026 written in (1 failed file, 398 passed) |
-| GitHub `check` on main after #199 fixed that test (`efe42d5`) | Passed |
+| GitHub `check` on main after #199 (`926fc24`) fixed that test | Passed (also on `efe42d5`, #200) |
 | Real browser, before the fix | The fault was reproduced |
 | Real browser, this version, desktop Chrome | Every case of the last round passed: three windows, a crash in the middle, a late or failing renewal, hidden and kept pages, normal use |
 | Virtual Android phone, connection off just before the tap: swipe Chrome away about 1.3 seconds after the tap | Signed out, 3 of 3 |
