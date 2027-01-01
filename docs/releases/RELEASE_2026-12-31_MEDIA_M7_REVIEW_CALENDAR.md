@@ -1,8 +1,8 @@
 # Release 2026-12-31: Venom Media M7 Review queue and Calendar
 
-**Status: not merged, not deployed ([PR #195](https://github.com/denhamvenom/student_status/pull/195)).** Merging and deploying to production each need the owner's approval. Media sign-in is off in production until M11, so nobody will see this there yet. Branch `feat/media-m7-review`.
+**Status: merged and deployed on January 1, 2027 ([PR #195](https://github.com/denhamvenom/student_status/pull/195), merge commit `55d2bfb`).** The owner approved the merge and production deploy. Media sign-in is off in production until M11, so nobody sees this there yet. Branch `feat/media-m7-review`.
 
-Commits on the branch: `701e70a` (server), `186354d` (Review queue and Review post), `501b4cf` (review fixes), `08e2042` (calendar, bell and notification choices), `3f762ff` (review findings), `331f58e` (one gold button on My posts, wording, this note), then the fixes from the persona round and its re-check. Main was merged into the branch (`3aef832` and `efe42d5`). Final head: see pull request #195.
+Commits on the branch: `701e70a` (server), `186354d` (Review queue and Review post), `501b4cf` (review fixes), `08e2042` (calendar, bell and notification choices), `3f762ff` (review findings), `331f58e` (one gold button on My posts, wording, this note), then the fixes from the persona round and its re-check. Main was merged into the branch (`3aef832`, `efe42d5` and, last, `06ae9f7`). Final head: `ebfcccc`.
 
 | Item | Value |
 | --- | --- |
@@ -96,11 +96,11 @@ Calendar and bell:
 
 | Check | Result |
 | --- | --- |
-| App tests on the final head | `bun run check:media`: 1,000 passed in 53 files |
-| Server and access tests on the final head | `bunx vitest run convex/media convex/lib/media convex/mediaMatrix.test.ts convex/mediaAccessPolicy.test.ts src/lib/media-access`: 2,048 passed in 23 files |
-| Lint, type checks and Media build on the final head | Passed: `bun run typecheck`, and `bun run check:media` (Media lint, tests and build) |
-| GitHub `check` on the final head | See pull request #195 |
-| GitHub `check` on merged main | Not run: not merged |
+| App tests, before main (`06ae9f7`) was merged in | `bun run check:media`: 1,000 passed in 53 files |
+| Server and access tests, before main (`06ae9f7`) was merged in | `bunx vitest run convex/media convex/lib/media convex/mediaMatrix.test.ts convex/mediaAccessPolicy.test.ts src/lib/media-access`: 2,048 passed in 23 files |
+| Lint, type checks and Media build, before main (`06ae9f7`) was merged in | Passed: `bun run typecheck`, and `bun run check:media` (Media lint, tests and build) |
+| GitHub `check` on the final head `ebfcccc` | Passed (6 minutes 39 seconds) |
+| GitHub `check` on merged main | Not checked |
 | Live run on development (real build) | No run of a production build is recorded here. The persona round used the development server |
 | Persona round (C3) | Dec 31, 2026 at `331f58e`: Student (two visits), Mentor and Coach. High 1. See below |
 
@@ -117,19 +117,19 @@ Persona round findings:
 - **Wording and ease of use (Sonnet):** one High, fixed, and its re-check passed. All Medium findings fixed.
 
 ## Deploy receipt
-To fill in at release.
-- **PR and merge time:** ____
-- **Merge commit:** ____
-- **Final head:** ____
-- **Before the deploy (main and production):** ____
-- **Deployment and deploy time:** ____
-- **Dry run result:** ____
-- **Functions before and after:** ____
-- **Indexes added and removed:** ____
-- **Settings and jobs:** ____
-- **Production log checked until:** ____
-- **Sites and sign-in checked:** ____
-- **Not checked:** ____
+All times are January 1, 2027, in UTC (Central is UTC minus 6 hours).
+- **PR and merge time:** #195, merged at 21:35:17.
+- **Merge commit:** `55d2bfb58c2431b2dba35936d2de0ad6503bea56`.
+- **Final head:** `ebfcccc25583098662d08af28cb22bc8e09ce889`.
+- **Before the deploy (main and production):** main was `06ae9f7` (#204, another session's release), which that session had already deployed to production at about 21:09. Production had 867 functions, so only M7 and M8 went out. `wt-release` was clean, on main and equal to `origin/main`; `bun install --frozen-lockfile` made no changes; Convex 1.48.0.
+- **Deployment and deploy time:** production `amicable-eel-413`, 21:36:11 to 21:36:59, exit 0.
+- **Dry run result:** target `amicable-eel-413`; 13 new indexes, none deleted; no component change; schema validation complete; the usual blank Node line.
+- **Functions before and after:** 867 to 881: 14 added (13 public, 1 internal), none removed.
+- **Indexes added and removed:** the 13 indexes of the dry run were added; none removed.
+- **Settings and jobs:** 25 setting names before and after, none starting with `MEDIA` or `META`. No new scheduled job and no new setting.
+- **Production log checked until:** 21:43 (after M8's deploy too): no failures after the deploys.
+- **Sites and sign-in checked:** the site builds of `55d2bfb` succeeded (VenomTime 21:36:02, Venom Status 21:37:28). After both releases, students.team8044.org and timeclock.team8044.org answered 200. Sign-in was not checked.
+- **Not checked:** a signed-in look at either live site, and the Convex dashboard. `apps/media` has no public site before M11.
 
 ## Rollback
 Revert the merge commit on main and redeploy main from `wt-release`.

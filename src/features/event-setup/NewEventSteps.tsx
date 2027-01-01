@@ -91,7 +91,7 @@ export function SlotsStep({ event, shifts, onShifts, max, min, onMax, onMin, inv
     </section>
     <div id="new-event-slots" tabIndex={-1}>
       <p role="status" className={styles.intro}>{sorted.length ? copy.slotsCount(sorted.length) : copy.slotsNone}</p>
-      {invalid.field === 'new-event-slots' && <p className="open-text">{invalid.message}</p>}
+      {invalid.field === 'new-event-slots' && <p role="alert" className="open-text">{invalid.message}</p>}
       {sorted.length > 0 && <ul className={styles.list}>{sorted.map(s => {
         const overlaps = overlappingShifts(s, shifts, s.shiftId).length > 0
         const name = s.label || shiftTime(s.startsAt, s.endsAt)
@@ -102,8 +102,8 @@ export function SlotsStep({ event, shifts, onShifts, max, min, onMax, onMin, inv
       })}</ul>}
     </div>
     <div className={styles.fields}>
-      <label>{eventSetupCopy.newEvent.maxShifts}<Input id="event-max-shifts" aria-invalid={invalid.field === 'event-max-shifts'} aria-describedby={`${id}-max-hint`} type="number" min="1" max="100" step="1" inputMode="numeric" value={max} onChange={e => onMax(e.target.value)} /><span id={`${id}-max-hint`} className={styles.hint}>{eventSetupCopy.newEvent.maxShiftsHint}</span>{invalid.field === 'event-max-shifts' && <span className="open-text">{invalid.message}</span>}</label>
-      <label>{eventSetupCopy.newEvent.minShifts}<Input id="event-min-shifts" aria-invalid={invalid.field === 'event-min-shifts'} aria-describedby={`${id}-min-hint`} type="number" min="0" max="100" step="1" inputMode="numeric" value={min} onChange={e => onMin(e.target.value)} /><span id={`${id}-min-hint`} className={styles.hint}>{copy.minShiftsHint}</span>{invalid.field === 'event-min-shifts' && <span className="open-text">{invalid.message}</span>}</label>
+      <label>{eventSetupCopy.newEvent.maxShifts}<Input id="event-max-shifts" aria-invalid={invalid.field === 'event-max-shifts'} aria-describedby={`${id}-max-hint`} type="number" min="1" max="100" step="1" inputMode="numeric" value={max} onChange={e => onMax(e.target.value)} /><span id={`${id}-max-hint`} className={styles.hint}>{eventSetupCopy.newEvent.maxShiftsHint}</span>{invalid.field === 'event-max-shifts' && <span role="alert" className="open-text">{invalid.message}</span>}</label>
+      <label>{eventSetupCopy.newEvent.minShifts}<Input id="event-min-shifts" aria-invalid={invalid.field === 'event-min-shifts'} aria-describedby={`${id}-min-hint`} type="number" min="0" max="100" step="1" inputMode="numeric" value={min} onChange={e => onMin(e.target.value)} /><span id={`${id}-min-hint`} className={styles.hint}>{copy.minShiftsHint}</span>{invalid.field === 'event-min-shifts' && <span role="alert" className="open-text">{invalid.message}</span>}</label>
     </div>
     {message && <p role="status" className={styles.hint}>{message}</p>}
     <SkipButton onSkip={onSkip} skipCount={skipCount} />
@@ -118,7 +118,7 @@ export function QuestionsStep({ questions, onQuestions, invalid, onSkip, skipCou
     <p className={styles.intro}>{copy.questionsPurpose}</p>
     <p className={styles.hint}>{questionCopy.healthNote}</p>
     <p id="new-event-questions" tabIndex={-1} role="status" className={styles.intro}>{questions.length ? copy.questionsCount(questions.length) : copy.questionsNone}</p>
-    {invalid.field === 'new-event-questions' && <p className="open-text">{invalid.message}</p>}
+    {invalid.field === 'new-event-questions' && <p role="alert" className="open-text">{invalid.message}</p>}
     {questions.map((q, i) => {
       const fieldId = `new-event-question-${q.id}`, issueOnPrompt = invalid.field === fieldId, issueOnOption = !!invalid.field?.startsWith(`${fieldId}-option-`), bad = issueOnPrompt || issueOnOption, name = q.prompt || copy.questionLabel(i + 1)
       return <section key={q.id} className={styles.panel} aria-label={copy.questionLabel(i + 1)}>
@@ -135,7 +135,7 @@ export function QuestionsStep({ questions, onQuestions, invalid, onSkip, skipCou
           <div><Button type="button" variant="outline" disabled={q.options.length >= 20} onClick={() => change(q.id, { options: [...q.options, ''] })}>{questionCopy.addOption}</Button></div>
         </fieldset>}
         <label className={styles.check}><Checkbox checked={q.required} onCheckedChange={checked => change(q.id, { required: checked })} />{questionCopy.requiredToggle}</label>
-        {bad && <p id={`${fieldId}-error`} className="open-text">{invalid.message}</p>}
+        {bad && <p id={`${fieldId}-error`} role="alert" className="open-text">{invalid.message}</p>}
         <div className={styles.formActions}>
           <Button type="button" variant="outline" disabled={i === 0} aria-label={questionCopy.moveUp(name)} onClick={() => move(i, -1)}>{questionCopy.up}</Button>
           <Button type="button" variant="outline" disabled={i === questions.length - 1} aria-label={questionCopy.moveDown(name)} onClick={() => move(i, 1)}>{questionCopy.down}</Button>
@@ -167,7 +167,7 @@ export function RequirementsStep({ requirements, onRequirements, invalid, onSkip
           <label>{copy.requirementLink}<Input type="url" inputMode="url" value={r.url} maxLength={500} onChange={e => change(r.id, { url: e.target.value })} /></label>
           {r.kind !== 'info' && <label>{copy.requirementDueLabel}<Input type="datetime-local" min={dateTimeBounds.min} max={dateTimeBounds.max} value={r.dueAt} onChange={e => change(r.id, { dueAt: e.target.value })} /></label>}
         </div>
-        {bad && <p id={`${fieldId}-error`} className="open-text">{invalid.message}</p>}
+        {bad && <p id={`${fieldId}-error`} role="alert" className="open-text">{invalid.message}</p>}
         <div className={styles.formActions}><Button type="button" variant="outline" aria-label={copy.removeItem(name)} onClick={() => onRequirements(requirements.filter(x => x.id !== r.id))}>{copy.remove}</Button></div>
       </section>
     })}

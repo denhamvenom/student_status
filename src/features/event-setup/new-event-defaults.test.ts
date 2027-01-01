@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseChicagoInput } from '@/lib/chicago-time'
-import { calendarChoiceArg, calendarChoiceCopy, calendarOffDay, requiredDayEditHint, calendarReviewText, defaultCalendarChoice, eventTypeDefaults, initialRepeat, isLinkedCalendar, newEventStepOrder, repeatOnBasics, serverProblemStep, shownStep, stepChecks } from './new-event-defaults'
+import { calendarChoiceArg, calendarChoiceCopy, calendarOffDay, requiredDayEditHint, defaultCalendarChoice, eventTypeDefaults, isLinkedCalendar, serverProblemStep } from './new-event-defaults'
 
 describe('New event Team Calendar choice', () => {
   it.each([
@@ -36,12 +36,11 @@ describe('New event Team Calendar choice', () => {
   })
 
   it.each([
-    ['create', { kind: 'create' }, 'Create a separate entry', false],
-    ['none', { kind: 'none' }, 'Not added to Team Calendar', false],
-    ['google-123', { kind: 'link', eventId: 'google-123' }, 'Connect to existing entry', true],
-  ] as const)('%s is sent and reviewed correctly', (choice, arg, review, linked) => {
+    ['create', { kind: 'create' }, false],
+    ['none', { kind: 'none' }, false],
+    ['google-123', { kind: 'link', eventId: 'google-123' }, true],
+  ] as const)('%s is sent correctly', (choice, arg, linked) => {
     expect(calendarChoiceArg(choice)).toEqual(arg)
-    expect(calendarReviewText(choice)).toBe(review)
     expect(isLinkedCalendar(choice)).toBe(linked)
   })
 })
@@ -70,18 +69,6 @@ describe('Editing a Team meeting on Team Calendar onto a Required day (note only
   })
 })
 
-describe('New event repeat (owner decision, Nov 7 2026: one time by default)', () => {
-  const weekly = { repeats: true, intervalWeeks: 1, weekdays: [2], ends: 'onDate', endDate: '2027-05-31', count: 10 } as const
-  it('starts one time for every role, and keeps a repeating meeting handed over by the Team meeting sheet', () => {
-    expect(initialRepeat(null).repeats).toBe(false)
-    expect(initialRepeat(undefined).repeats).toBe(false)
-    expect(initialRepeat({ ...weekly, weekdays: [2] })).toMatchObject({ repeats: true, weekdays: [2] })
-  })
-  it.each([['Team', true], ['Competition', false], ['Outreach', false], ['Fundraiser', false]] as const)('%s asks "One time or repeating?" on Basics: %s', (type, onBasics) => {
-    expect(repeatOnBasics(type)).toBe(onBasics)
-  })
-})
-
 describe('eventTypeDefaults', () => {
   it('starts Team meetings at the shop for Everyone with no forms ticked', () => {
     expect(eventTypeDefaults('Team', true)).toEqual({ onsite: true, travelTeam: false, permission: false, first: false })
@@ -94,49 +81,18 @@ describe('eventTypeDefaults', () => {
 
 describe('serverProblemStep', () => {
   it.each([
-    ['Choose a Calendar entry from the list, then try again.', 0, 'event-calendar'],
-    ['Calendar updates are turned off in this copy of Venom Status. Create the series without Team Calendar.', 0, 'event-calendar'],
-    ['Start the series today or later.', 0, 'event-start'],
-    ['Check the event: it needs a name, an end after the start, a fee of $0 or more, and a capacity of at least 1 if set.', 0, 'event-name'],
-    ["On-site events have no rooms, so they can't have a room deadline. Clear the room deadline.", 0, 'event-onsite'],
-    ['Required subteam events include every matching student. Leave capacity blank.', 1, 'event-capacity'],
-    ['Choose Mentors from the list. One of them is no longer available.', 1, 'event-who'],
-    ['Each requirement needs its own short name, and pay, perm, first and room are reserved. Change the short name.', 8, 'event-requirements'],
-  ])('%s', (message, step, field) => {
-    expect(serverProblemStep(message)).toEqual({ step, field })
+    ['Choose a Calendar entry from the list, then try again.', 'basics', 'event-calendar'],
+    ['Calendar updates are turned off in this copy of Venom Status. Create the series without Team Calendar.', 'basics', 'event-calendar'],
+    ['Start the series today or later.', 'basics', 'event-start'],
+    ['Check the event: it needs a name, an end after the start, a fee of $0 or more, and a capacity of at least 1 if set.', 'basics', 'event-name'],
+    ["On-site events have no rooms, so they can't have a room deadline. Clear the room deadline.", 'basics', 'event-onsite'],
+    ['Required subteam events include every matching student. Leave capacity blank.', 'who', 'event-capacity'],
+    ['Choose Mentors from the list. One of them is no longer available.', 'who', 'event-who'],
+    ['Each requirement needs its own short name, and pay, perm, first and room are reserved. Change the short name.', 'requirements', 'event-requirements'],
+  ])('%s', (message, screen, field) => {
+    expect(serverProblemStep(message)).toEqual({ screen, field })
   })
   it('leaves unrelated failures on Review', () => {
     expect(serverProblemStep('Only a Coach or Travel Lead can create events.')).toBeNull()
-  })
-})
-
-describe('newEventStepOrder', () => {
-  it.each([
-    [{ shifts: false, noTravel: false, team: false, extras: false }, [0, 1, 2, 9, 4, 5]],
-    [{ shifts: false, noTravel: true, team: false, extras: false }, [0, 1, 2, 9, 5]],
-    [{ shifts: true, noTravel: true, team: false, extras: false }, [0, 1, 6, 2, 9, 5]],
-    // A Team meeting at our shop is Basics, Who's going, Cost, Review; Extras joins only when asked for.
-    [{ shifts: false, noTravel: true, team: true, extras: false }, [0, 1, 2, 5]],
-    [{ shifts: false, noTravel: true, team: true, extras: true }, [0, 1, 2, 9, 5]],
-    [{ shifts: false, noTravel: false, team: true, extras: false }, [0, 1, 2, 4, 5]],
-    // Help needed from families comes last before Review, after Travel.
-    [{ shifts: false, noTravel: false, team: false, extras: false, volunteers: true }, [0, 1, 2, 9, 4, 10, 5]],
-    [{ shifts: false, noTravel: true, team: false, extras: false, volunteers: true }, [0, 1, 2, 9, 10, 5]],
-    [{ shifts: false, noTravel: true, team: true, extras: true, volunteers: true }, [0, 1, 2, 9, 10, 5]],
-    [{ shifts: false, noTravel: true, team: true, extras: false, volunteers: false }, [0, 1, 2, 5]],
-  ])('%o', (choices, order) => {
-    expect(newEventStepOrder(choices)).toEqual(order)
-  })
-})
-
-describe('Extras step', () => {
-  it.each([
-    [3, 9], [7, 9], [8, 9], [2, 2], [1, 1],
-  ])('a problem on step %i is shown on step %i', (step, shown) => {
-    expect(shownStep(step)).toBe(shown)
-  })
-  it('checks every step it holds', () => {
-    expect(stepChecks(9)).toEqual([3, 7, 8])
-    expect(stepChecks(4)).toEqual([4])
   })
 })

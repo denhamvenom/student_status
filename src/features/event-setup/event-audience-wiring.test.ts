@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { defaultAudience, defaultMentorInvite } from './audience/audience-rules'
 import type { AudienceValue, MentorInviteValue, MentorOption } from './audience/types'
-import { audienceCreateArgs, capacityApplies, eventAudienceLabel, eventBadges, eventRequiredLabel, mentorMeetingCreateArgs, mentorMeetingEventArgs, seriesProgressNote, whoReviewText, whoSignupMode, type MentorMeetingDraft, type WhoChoice } from './event-audience-wiring'
+import { audienceCreateArgs, capacityApplies, eventAudienceLabel, eventBadges, eventRequiredLabel, mentorMeetingCreateArgs, mentorMeetingEventArgs, seriesProgressNote, whoSignupMode, type MentorMeetingDraft, type WhoChoice } from './event-audience-wiring'
 
 const mentors: MentorOption[] = [{ id: 'm1', name: 'Mentor One', subteams: ['Programming'] }, { id: 'm2', name: 'Mentor Two', subteams: [] }]
 const who = (audience: Partial<AudienceValue> = {}, invite: Partial<MentorInviteValue> = {}, travelTeam = false): WhoChoice =>
@@ -31,10 +31,6 @@ describe('New event audience → createEvent arguments', () => {
     expect([whoSignupMode(choice), capacityApplies(choice)]).toEqual([mode, capacity])
   })
 
-  it('reviews the choice in plain words', () => {
-    expect(whoReviewText(who({ kind: 'subteams', subteams: ['Mechanical', 'CAD'], required: true }))).toBe('Subteams: Build, CAD · Required — signed up automatically')
-    expect(whoReviewText(who({ kind: 'mentors' }))).toBe('Mentors only')
-  })
 })
 
 describe('saved event audience wording', () => {

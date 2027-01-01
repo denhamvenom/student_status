@@ -14,7 +14,7 @@ export const stepWizardCopy = {
  * The caller owns the step number and checks it: Continue stays disabled until `nextDisabled` is false.
  * Pressing Enter in a field does the same as Continue.
  */
-export function StepWizard({ title, step, total, heading, onNext, nextLabel, nextDisabled = false, hideNext = false, onBack,onCancel, cancelLabel = stepWizardCopy.cancel, busy = false, error, className, children }: {
+export function StepWizard({ title, step, total, heading, onNext, nextLabel, nextDisabled = false, hideNext = false, onBack,onCancel, cancelLabel = stepWizardCopy.cancel, cancelFirst = false, busy = false, error, className, children }: {
   /** The card's name, for screen readers (for example "Add a fee"). */
   title: string
   step: number
@@ -31,6 +31,8 @@ export function StepWizard({ title, step, total, heading, onNext, nextLabel, nex
   onCancel: () => void
   /** Replaces "Cancel" when the button means something more specific. */
   cancelLabel?: string
+  /** Puts Cancel before Back and Continue, for a footer that shows it on the left: the tab order follows what is seen. */
+  cancelFirst?: boolean
   busy?: boolean
   error?: string | null
   className?: string
@@ -39,6 +41,7 @@ export function StepWizard({ title, step, total, heading, onNext, nextLabel, nex
   const headingRef = useRef<HTMLHeadingElement>(null)
   useEffect(() => { headingRef.current?.focus() }, [step])
   const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !nextDisabled) onNext() }
+  const cancel = <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>{cancelLabel}</Button>
   return <section aria-label={title} className={className}>
     <form noValidate onSubmit={submit} className="grid min-w-0 gap-4">
       <div aria-hidden="true" className="flex gap-1">{Array.from({ length: total }, (_, i) => <span key={i} className={`h-1.5 flex-1 rounded-full ${i < step ? 'bg-primary' : 'bg-border'}`} />)}</div>
@@ -49,9 +52,10 @@ export function StepWizard({ title, step, total, heading, onNext, nextLabel, nex
       {children}
       {error && <p role="alert" className="m-0 rounded-sm border border-destructive p-3 text-sm font-semibold text-destructive">{error}</p>}
       <div className="flex flex-wrap gap-2">
+        {cancelFirst && cancel}
         {onBack && <Button type="button" variant="outline" disabled={busy} onClick={onBack}>{stepWizardCopy.back}</Button>}
         {!hideNext && <Button type="submit" disabled={busy || nextDisabled}>{nextLabel}</Button>}
-        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>{cancelLabel}</Button>
+        {!cancelFirst && cancel}
       </div>
     </form>
   </section>

@@ -13,7 +13,9 @@ export type DraftShift = { shiftId: string; label: string; startsAt: number; end
 export type DraftQuestion = { id: string; kind: QuestionKind; prompt: string; options: string[]; required: boolean }
 /** kind 'info' is Something to know (a note, no due date); omitted or 'checkoff' is checked off by a Coach or Travel Lead. */
 export type DraftRequirement = { id: string; label: string; instructions: string; url: string; dueAt: string; kind?: 'info' | 'checkoff' }
-export type ExtrasIssue = { step: 6 | 7 | 8; field: string; message: string; item?: number }
+/** The New event screens whose drafts are checked here. */
+export type ExtrasScreen = 'slots' | 'questions' | 'requirements'
+export type ExtrasIssue = { screen: ExtrasScreen; field: string; message: string; item?: number }
 
 let draftSerial = 0
 /** A draft id no other draft in this page session has used, so it stays unique when a step unmounts and remounts. */
@@ -77,30 +79,30 @@ export function requirementArgs(requirements: readonly DraftRequirement[]) {
 const slotOutside = (s: DraftShift, event: { startsAt: number; endsAt: number }) =>
   Number.isFinite(event.startsAt) && Number.isFinite(event.endsAt) && shiftTimesIssue(chicagoInputTime(s.startsAt), chicagoInputTime(s.endsAt), event) !== null
 
-/** What Skip for now removes from one step (6 Time slots, 7 Questions, 8 Requirements): only the drafts that could not be saved. Complete ones stay. */
-export function withoutInvalid<T extends { shifts: readonly DraftShift[]; questions: readonly DraftQuestion[]; requirements: readonly DraftRequirement[] }>(draft: T & { event: { startsAt: number; endsAt: number } }, step: 6 | 7 | 8) {
-  const shifts = step === 6 ? draft.shifts.filter(s => !slotOutside(s, draft.event)) : draft.shifts
-  const questions = step === 7 ? draft.questions.filter(q => !questionIssue(q)) : draft.questions
-  const requirements = step === 8 ? draft.requirements.filter(r => !requirementIssue(r)) : draft.requirements
+/** What Skip for now removes from one screen: only the drafts that could not be saved. Complete ones stay. */
+export function withoutInvalid<T extends { shifts: readonly DraftShift[]; questions: readonly DraftQuestion[]; requirements: readonly DraftRequirement[] }>(draft: T & { event: { startsAt: number; endsAt: number } }, screen: ExtrasScreen) {
+  const shifts = screen === 'slots' ? draft.shifts.filter(s => !slotOutside(s, draft.event)) : draft.shifts
+  const questions = screen === 'questions' ? draft.questions.filter(q => !questionIssue(q)) : draft.questions
+  const requirements = screen === 'requirements' ? draft.requirements.filter(r => !requirementIssue(r)) : draft.requirements
   return { shifts, questions, requirements, removed: draft.shifts.length - shifts.length + draft.questions.length - questions.length + draft.requirements.length - requirements.length }
 }
 
-/** The first problem in the optional steps, for one step (6 Time slots, 7 Questions, 8 Requirements) or all when `step` is omitted. */
-export function extrasIssue(draft: { shiftsOn: boolean; shifts: readonly DraftShift[]; questions: readonly DraftQuestion[]; requirements: readonly DraftRequirement[]; event: { startsAt: number; endsAt: number } }, step?: number): ExtrasIssue | null {
+/** The first problem in the optional screens, for one of them or for all when `screen` is omitted. */
+export function extrasIssue(draft: { shiftsOn: boolean; shifts: readonly DraftShift[]; questions: readonly DraftQuestion[]; requirements: readonly DraftRequirement[]; event: { startsAt: number; endsAt: number } }, screen?: ExtrasScreen): ExtrasIssue | null {
   const copy = eventSetupCopy.newEventSteps
-  if (draft.shiftsOn && (step === undefined || step === 6)) {
-    if (draft.shifts.length > MAX_SHIFTS) return { step: 6, field: 'new-event-slots', message: copy.tooManySlots }
-    if (draft.shifts.some(s => slotOutside(s, draft.event))) return { step: 6, field: 'new-event-slots', message: copy.slotOutside }
+  if (draft.shiftsOn && (screen === undefined || screen === 'slots')) {
+    if (draft.shifts.length > MAX_SHIFTS) return { screen: 'slots', field: 'new-event-slots', message: copy.tooManySlots }
+    if (draft.shifts.some(s => slotOutside(s, draft.event))) return { screen: 'slots', field: 'new-event-slots', message: copy.slotOutside }
   }
-  if (step === undefined || step === 7) {
-    if (draft.questions.length > MAX_QUESTIONS) return { step: 7, field: 'new-event-questions', message: copy.tooManyQuestions }
+  if (screen === undefined || screen === 'questions') {
+    if (draft.questions.length > MAX_QUESTIONS) return { screen: 'questions', field: 'new-event-questions', message: copy.tooManyQuestions }
     const at = draft.questions.findIndex(q => questionIssue(q))
-    if (at >= 0) return { step: 7, field: questionIssueField(draft.questions[at]), message: questionIssue(draft.questions[at]) ?? '', item: at + 1 }
+    if (at >= 0) return { screen: 'questions', field: questionIssueField(draft.questions[at]), message: questionIssue(draft.questions[at]) ?? '', item: at + 1 }
   }
-  if (step === undefined || step === 8) {
-    if (draft.requirements.length > MAX_REQUIREMENTS) return { step: 8, field: 'new-event-requirements', message: copy.tooManyRequirements }
+  if (screen === undefined || screen === 'requirements') {
+    if (draft.requirements.length > MAX_REQUIREMENTS) return { screen: 'requirements', field: 'new-event-requirements', message: copy.tooManyRequirements }
     const at = draft.requirements.findIndex(r => requirementIssue(r))
-    if (at >= 0) return { step: 8, field: `new-event-requirement-${draft.requirements[at].id}`, message: requirementIssue(draft.requirements[at]) ?? '', item: at + 1 }
+    if (at >= 0) return { screen: 'requirements', field: `new-event-requirement-${draft.requirements[at].id}`, message: requirementIssue(draft.requirements[at]) ?? '', item: at + 1 }
   }
   return null
 }
@@ -118,9 +120,9 @@ export function addLater(draft: { shiftsOn: boolean; shifts: readonly unknown[];
   return [...(draft.shiftsOn && !draft.shifts.length ? [copy.laterSlots] : []), ...(!draft.questions.length ? [copy.laterQuestions] : []), ...(!draft.requirements.length ? [copy.laterRequirements] : [])]
 }
 
-/** The first problem in each optional step, for the Review step to list with a way back to each. */
+/** The first problem in each optional screen, for Check and create to list with a way back to each. */
 export function extrasIssues(draft: Parameters<typeof extrasIssue>[0]): ExtrasIssue[] {
-  return ([6, 7, 8] as const).flatMap(step => extrasIssue(draft, step) ?? [])
+  return (['slots', 'questions', 'requirements'] as const).flatMap(screen => extrasIssue(draft, screen) ?? [])
 }
 
 /** The Review step's compact lines for what was entered in the optional steps (one string per item, in the order they will be saved). */

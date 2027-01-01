@@ -461,7 +461,6 @@ export const operationsText = {
     change: 'Change end date',
     title: 'Change end date',
     description: 'Meetings after this date are canceled (one notice). Moving it later adds meetings.',
-    // Same label as the create sheet (event-setup team-meeting copy).
     endsOn: 'Last meeting on or before',
     noChange: 'No change',
     onCalendar: 'Team Calendar is updated too.',

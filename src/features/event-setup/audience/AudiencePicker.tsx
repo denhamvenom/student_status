@@ -23,11 +23,24 @@ type Props = {
   travelTeam?: { selected: boolean; label: string; helper: string; onSelect: () => void }
   /** A Mentor's meeting is always optional: the Required question is replaced by this note. */
   optionalOnly?: string
+  /** Other words for the signup question (New event, where "Required" is about attendance only). */
+  words?: SignupWords
+}
+
+type SignupWords = {
+  /** The question above the choices, when it is not about an "event". */
+  legend?: string
+  requiredLegend: string
+  requiredYes: { label: string; helper: string }
+  requiredNo: { label: string; helper: string }
+  coachOnly: string
+  optionalOnly: string
 }
 
 /** Who an event is for, and whether that group is signed up automatically. */
-export function AudiencePicker({ value, onChange, students, canAutoAssign, issue, id: givenId, travelTeam, optionalOnly }: Props) {
+export function AudiencePicker({ value, onChange, students, canAutoAssign, issue, id: givenId, travelTeam, optionalOnly, words }: Props) {
   const copy = audienceCopy.audience
+  const signup: SignupWords = words ?? copy
   const autoId = useId()
   const id = givenId ?? autoId
   const locked = requiredLocked(value.kind, canAutoAssign)
@@ -38,7 +51,7 @@ export function AudiencePicker({ value, onChange, students, canAutoAssign, issue
 
   return <div className={styles.stack}>
     <fieldset className={styles.group}>
-      <legend>{copy.legend}</legend>
+      <legend>{words?.legend ?? copy.legend}</legend>
       <div className={styles.choices}>
         {travelTeam && <RadioChoice name={`${id}-kind`} value="travelTeam" checked={travelTeam.selected} label={travelTeam.label} helper={travelTeam.helper} onSelect={travelTeam.onSelect} />}
         {audienceKinds.map(kind => <RadioChoice key={kind} name={`${id}-kind`} value={kind} checked={group && value.kind === kind} label={copy.kinds[kind].label} helper={copy.kinds[kind].helper} onSelect={() => onChange(changeAudienceKind(value, kind, canAutoAssign))} />)}
@@ -60,12 +73,12 @@ export function AudiencePicker({ value, onChange, students, canAutoAssign, issue
 
     {/* A Travel Lead can't make a group required, so the question would only show a disabled Yes: say what happens instead. */}
     {group && requiredApplies(value.kind) && optionalOnly !== undefined && <p id={`${id}-required`} tabIndex={-1} className={styles.hint}>{optionalOnly}</p>}
-    {group && requiredApplies(value.kind) && optionalOnly === undefined && locked && !value.required && <p id={`${id}-required`} tabIndex={-1} className={styles.hint}>{copy.optionalOnly}</p>}
+    {group && requiredApplies(value.kind) && optionalOnly === undefined && locked && !value.required && <p id={`${id}-required`} tabIndex={-1} className={styles.hint}>{signup.optionalOnly}</p>}
     {group && requiredApplies(value.kind) && optionalOnly === undefined && (!locked || value.required) && <fieldset id={`${id}-required`} tabIndex={-1} className={styles.group} aria-invalid={invalid('required') || undefined} aria-describedby={locked ? `${id}-locked` : undefined}>
-      <legend>{copy.requiredLegend}</legend>
+      <legend>{signup.requiredLegend}</legend>
       <div className={`${styles.choices} ${styles.inline}`}>
-        <RadioChoice name={`${id}-required`} value="yes" checked={value.required} disabled={locked} label={copy.requiredYes.label} helper={locked ? <span id={`${id}-locked`}>{copy.coachOnly}</span> : copy.requiredYes.helper} onSelect={() => set({ required: true })} />
-        <RadioChoice name={`${id}-required`} value="no" checked={!value.required} label={copy.requiredNo.label} helper={copy.requiredNo.helper} onSelect={() => set({ required: false })} />
+        <RadioChoice name={`${id}-required`} value="yes" checked={value.required} disabled={locked} label={signup.requiredYes.label} helper={locked ? <span id={`${id}-locked`}>{signup.coachOnly}</span> : signup.requiredYes.helper} onSelect={() => set({ required: true })} />
+        <RadioChoice name={`${id}-required`} value="no" checked={!value.required} label={signup.requiredNo.label} helper={signup.requiredNo.helper} onSelect={() => set({ required: false })} />
       </div>
     </fieldset>}
 
