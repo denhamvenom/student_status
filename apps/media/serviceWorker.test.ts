@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isSourceType, sourceKind, type SourceType } from "../../convex/lib/mediaLibrary";
 import { MAX_POST_ITEMS } from "../../convex/lib/mediaPost";
 import { IMAGE_SOURCE_MAX_BYTES } from "../../convex/lib/mediaSpec";
@@ -317,6 +317,45 @@ describe("files shared from another app", () => {
     clock.now += 1;
     await worker.activate();
     expect(names()).toEqual(["new.jpg"]);
+  });
+
+  it("reads whose the inbox is and writes the files in one transaction, so a person named meanwhile is not missed", async () => {
+    const { inbox, worker } = setup();
+    await worker.post({ files: [photo("a.jpg")] });
+    expect(inbox.events.filter(event => event === "completed")).toHaveLength(1);
+  });
+
+  describe("when storage doesn’t answer", () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+    afterEach(() => { vi.useRealTimers(); });
+    const waits = (work: Promise<unknown>) => Promise.race([work.then(() => "ended"), new Promise(resolve => { setImmediate(() => resolve("waiting")); })]);
+
+    it("ends its activation after two seconds, so pages are answered", async () => {
+      const { inbox, worker } = setup();
+      inbox.becomes("hangs");
+      const activated = worker.activate();
+      await inbox.settle();
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(await waits(activated)).toBe("waiting");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await waits(activated)).toBe("ended");
+      inbox.letGo();
+      expect(inbox.open()).toBe(0);
+    });
+
+    it("opens the screen after ten seconds and says so, and keeps nothing if it answers later", async () => {
+      const { inbox, worker, names } = setup();
+      inbox.becomes("hangs");
+      const answer = worker.post({ files: [photo("a.jpg")] });
+      await inbox.settle();
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(await waits(answer)).toBe("waiting");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await answer).toMatchObject({ status: 303, to: "/compose/shared?share=failed" });
+      inbox.letGo();
+      await inbox.settle();
+      expect([inbox.open(), names()]).toEqual([0, []]);
+    });
   });
 
   it("opens the screen and says so when the share can’t be read", async () => {

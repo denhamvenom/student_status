@@ -1,3 +1,4 @@
+import { noConnection } from "../copy";
 import type { Words } from "./post";
 
 type PostType = Words["type"];
@@ -124,7 +125,7 @@ export const compose = {
     checking: "Checking…",
     offline: "No connection. It goes on when you’re back online.",
     /** For a photo on its way, which does not go on by itself. */
-    noSignal: "No connection. Check your signal.",
+    noSignal: noConnection,
     /** While files are only in this page: a phone that closes it loses them. */
     keepOpen: "Keep Venom Media open until your files are added.",
     said: (name: string, problem: string) => `${name}: ${problem}`,

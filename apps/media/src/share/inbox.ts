@@ -37,16 +37,26 @@ export const readInbox = (): Promise<Inbox> => onMine(async (files, { facts, own
   return { files, last: last && !old && last.owner === owner ? last : null };
 });
 
-/** Takes everything that is there now, which can be more or less than a screen shows, and leaves nothing. Each file is given once. */
-export const takeInbox = (): Promise<SharedFile[]> => onMine((held, { files, facts }) => {
-  for (const { id } of held) files.delete(id);
-  facts.delete(LEFT_OUT);
-  return held.map(({ file, as }) => ({ shared: file, as }));
+/** Takes the files the person was shown, in that order, and only those: one that came since stays. Each file is given once. With the last file goes what was said about the share. */
+export const takeInbox = (shown: readonly number[]): Promise<SharedFile[]> => onMine((held, { files, facts }) => {
+  const taken = shown.flatMap(id => held.find(file => file.id === id) ?? []);
+  for (const { id } of taken) files.delete(id);
+  if (taken.length === held.length) facts.delete(LEFT_OUT);
+  return taken.map(({ file, as }) => ({ shared: file, as }));
 });
 
-/** With the last file goes what was said about the share. */
-export const removeFromInbox = (id: number): Promise<void> => onMine((held, { files, facts }) => {
-  if (!held.some(file => file.id === id)) return;
+/** Also what came since the person was last shown anything. */
+export const emptyInbox = (): Promise<void> => onMine((held, { files, facts }) => {
+  for (const { id } of held) files.delete(id);
+  facts.delete(LEFT_OUT);
+});
+
+/** With the last file goes what was said about the share it came in. A later share, of which nothing could be kept, still has its say. */
+export const removeFromInbox = (id: number): Promise<void> => onMine(async (held, { files, facts }) => {
+  const removed = held.find(file => file.id === id);
+  if (!removed) return;
   files.delete(id);
-  if (held.length === 1) facts.delete(LEFT_OUT);
+  if (held.length > 1) return;
+  const last = await ask<LastShare | undefined>(facts.get(LEFT_OUT));
+  if (last?.arrivedAt === removed.arrivedAt) facts.delete(LEFT_OUT);
 });

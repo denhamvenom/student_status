@@ -93,9 +93,11 @@ const button = (name: string) => named(name)[0];
 const dialog = () => find(node => node.nodeName === "DIALOG")[0];
 const focused = () => browser.document.activeElement;
 const click = (node: Node_) => act(async () => { node.focus(); node.fire("click"); });
-/** Lets every answer that can come do so: reading a file and hashing it take a turn of the queue of their own. */
+/** The real clock, also while a test holds the time. */
+const clock = performance.now.bind(performance);
+/** Reading a file and making a hash happen on another thread, which takes as long as the computer is busy: so it waits for what it is asked, not for a number of turns. */
 async function until(matches: () => boolean) {
-  for (let turn = 0; turn < 2000 && !matches(); turn++) {
+  for (const end = clock() + 4000; clock() < end && !matches();) {
     await act(async () => { await new Promise<void>(resolve => { const channel = new MessageChannel(); channel.port1.onmessage = () => { channel.port1.close(); resolve(); }; channel.port2.postMessage(null); }); });
   }
   expect(matches()).toBe(true);
@@ -241,7 +243,8 @@ describe("focus, when the button that was pressed goes away", () => {
     expect(focused()).toBe(button(copy.add));
   });
 
-  it("is the Media heading when another screen hands over files", async () => {
+  it("is the Media heading when another screen hands over files, and the media comes into view once, without moving there", async () => {
+    const scrolled = vi.spyOn(Object.getPrototypeOf(container) as Node_, "scrollIntoView");
     const { store } = await server(true);
     const session = post(store);
     await show(session);
@@ -249,6 +252,9 @@ describe("focus, when the button that was pressed goes away", () => {
     expect(focused().nodeName).toBe("H2");
     expect(focused().textContent).toBe(copy.media);
     expect(focused().getAttribute("tabindex")).toBe("-1");
+    expect(scrolled.mock.calls).toEqual([[{ block: "start" }]]);
+    expect((scrolled.mock.contexts[0] as Node_).getAttribute("id")).toBe("np-media");
+    scrolled.mockRestore();
   });
 });
 

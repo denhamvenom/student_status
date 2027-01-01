@@ -152,6 +152,8 @@ export function fakeInboxDatabase() {
   return {
     events,
     names: () => [...databases.keys()],
+    /** Connections that are open. While there is one the database can't be deleted. */
+    open: () => [...connections.values()].reduce((sum, open) => sum + open.size, 0),
     /** "missing" is a browser with no IndexedDB, "blocked" one that throws, "full" one that can write nothing, and "hangs" one that does not answer until `letGo`. */
     becomes(next: Mode) { mode = next; },
     letGo() { mode = "works"; for (const answer of release) answer(); release = []; },
@@ -166,9 +168,12 @@ export function fakeInboxDatabase() {
 }
 export type FakeInbox = ReturnType<typeof fakeInboxDatabase>;
 
-/** A file that says it is this large. The bytes are not made. */
-export function sized(name: string, type: string, size: number): File {
-  const file = new File(["x"], name, { type });
+/** What an MP4 starts with. */
+const VIDEO_START = "\0\0\0\x18ftypisom";
+
+/** A file that says it is this large. The bytes are not made, but a video starts as one does. */
+export function sized(name: string, type: string, size: number, starts = type.startsWith("video/") ? VIDEO_START : "x"): File {
+  const file = new File([starts], name, { type });
   Object.defineProperty(file, "size", { value: size });
   return file;
 }
@@ -181,7 +186,7 @@ export function shareWorker(inbox: FakeInbox, now: () => number = Date.now) {
   const listeners = new Map<string, (event: Record<string, unknown>) => void>();
   const caches = { keys: async () => [], open: async () => ({}), delete: async () => true };
   const self = { location: { origin: ORIGIN }, addEventListener: (type: string, listener: (event: Record<string, unknown>) => void) => listeners.set(type, listener), skipWaiting() {}, clients: { claim: async () => undefined } };
-  const context = vm.createContext({ self, caches, fetch: () => Promise.reject(new Error("no network")), Request, Response, URL, Date: { now }, get indexedDB() { return inbox.indexedDB; } });
+  const context = vm.createContext({ self, caches, fetch: () => Promise.reject(new Error("no network")), Request, Response, URL, Date: { now }, setTimeout: (run: () => void, ms: number) => setTimeout(run, ms), clearTimeout: (timer: NodeJS.Timeout) => clearTimeout(timer), get indexedDB() { return inbox.indexedDB; } });
   vm.runInContext(readFileSync(WORKER, "utf8"), context);
   return {
     /** One of the worker's own constants. */

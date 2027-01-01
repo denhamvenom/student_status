@@ -11,6 +11,10 @@ export const LEFT_OUT = "leftOut";
 /** localStorage: set while the inbox still has to be cleared. It says nothing about who. */
 export const CLEAR_KEY = "venom-media:clear-shared-files";
 const HOUR_MS = 60 * 60 * 1000;
+const OPEN_WITHIN_MS = 10_000;
+
+/** Whether this page was opened by a share that came through. It reads the address only, so it can be asked before anyone is known. */
+export const openedByShare = ({ pathname, search } = window.location) => pathname === "/compose/shared" && !new URLSearchParams(search).has("share");
 
 /** `owner` is a hash, or null for a file nobody has been given yet. `signedOut`: no one was signed in when it was shared. */
 export type StoredFile = { id: number; arrivedAt: number; owner: string | null; signedOut: boolean; file: File };
@@ -29,20 +33,25 @@ export function ask<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
+/** A phone's storage can leave this without an answer, so it gives up after a while. What opens later than that is closed again. */
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     // Blocked storage throws here, and a browser without it has nothing to call. Both reject.
     const request = globalThis.indexedDB.open(INBOX_NAME, 1);
+    let late = false;
+    const timer = setTimeout(() => { late = true; reject(new Error("The shared files did not open.")); }, OPEN_WITHIN_MS);
     request.onupgradeneeded = () => {
       request.result.createObjectStore(FILES, { keyPath: "id", autoIncrement: true });
       request.result.createObjectStore(FACTS);
     };
     request.onsuccess = () => {
+      clearTimeout(timer);
       const database = request.result;
+      if (late) { database.close(); return; }
       database.onversionchange = () => database.close(); // the kill switch is deleting it
       resolve(database);
     };
-    request.onerror = () => reject(request.error ?? new Error("The shared files could not be opened."));
+    request.onerror = () => { clearTimeout(timer); reject(request.error ?? new Error("The shared files could not be opened.")); };
   });
 }
 

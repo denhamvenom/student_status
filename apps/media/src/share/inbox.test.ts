@@ -52,6 +52,8 @@ function phone() {
       session.guardSignOut(page);
       return {
         ...mine, session, page, uploads, owner,
+        /** Add, for a screen that shows everything there is. */
+        takeAll: () => mine.takeInbox(inbox.rows<StoredFile>("files").map(({ id }) => id)),
         signIn(userId: string) { uploads.sawSignIn(false, true); uploads.sawUser(userId); return owner.inboxOf(userId); },
         names: async () => (await mine.readInbox()).files.map(({ file }) => file.name),
         fire: (type: string, extra: object = {}) => { events.dispatchEvent(Object.assign(new Event(type), extra)); },
@@ -145,7 +147,7 @@ describe("whose the files are", () => {
     const app = await load();
     await app.signIn("ana");
     await share("a.jpg");
-    const reading = app.readInbox(), taking = app.takeInbox();
+    const reading = app.readInbox(), taking = app.takeAll();
     app.uploads.sawUser("ben");
     await expect(reading).rejects.toThrow();
     await expect(taking).rejects.toThrow();
@@ -165,7 +167,7 @@ describe("whose the files are", () => {
     await share("a.jpg");
     const app = await load();
     await Promise.all([app.signIn("ana"), app.signIn("ana")]);
-    const [one, two] = await Promise.all([app.takeInbox(), app.takeInbox()]);
+    const [one, two] = await Promise.all([app.takeAll(), app.takeAll()]);
     expect([one.length, two.length]).toEqual([1, 0]);
   });
 });
@@ -202,7 +204,7 @@ describe("how long the files stay", () => {
     await share("new.jpg");
     await app.readInbox();
     clock.now += HOUR / 2;
-    expect((await app.takeInbox()).map(({ shared }) => shared.name)).toEqual(["new.jpg"]);
+    expect((await app.takeAll()).map(({ shared }) => shared.name)).toEqual(["new.jpg"]);
     expect(names()).toEqual([]);
   });
 
@@ -228,25 +230,45 @@ describe("adding and removing", () => {
     const { inbox, names, app } = await opened();
     await app.readInbox();
     expect(names()).toEqual(["a.jpg", "b.jpg"]);
-    expect((await app.takeInbox()).map(({ shared, as }) => [shared.name, as])).toEqual([["a.jpg", "ana"], ["b.jpg", "ana"]]);
+    expect((await app.takeAll()).map(({ shared, as }) => [shared.name, as])).toEqual([["a.jpg", "ana"], ["b.jpg", "ana"]]);
     expect([names(), inbox.fact(LEFT_OUT)]).toEqual([[], undefined]);
   });
 
-  it("takes what is there now, and not what was read before", async () => {
-    const { app, share } = await opened();
-    const { files } = await app.readInbox();
-    await app.removeFromInbox(files[0].id);
+  it("takes only what was shown and is still there, in that order, and leaves what came since with what was said about it", async () => {
+    const { inbox, names, app, share } = await opened();
     await share("c.jpg");
-    expect((await app.takeInbox()).map(({ shared }) => shared.name)).toEqual(["b.jpg", "c.jpg"]);
+    const [a, b, c] = (await app.readInbox()).files.map(({ id }) => id);
+    await app.removeFromInbox(a);
+    await share("later.jpg");
+    expect((await app.takeInbox([c, a, b])).map(({ shared }) => shared.name)).toEqual(["c.jpg", "b.jpg"]);
+    expect([names(), inbox.fact(LEFT_OUT)]).toEqual([["later.jpg"], expect.anything()]);
+    expect(await app.takeInbox([c, a, b])).toEqual([]);
+    expect(names()).toEqual(["later.jpg"]);
+  });
+
+  it("removes everything at Remove all, also what came since", async () => {
+    const { inbox, names, app, share } = await opened();
+    await app.readInbox();
+    await share("later.jpg");
+    await app.emptyInbox();
+    expect([names(), inbox.fact(LEFT_OUT)]).toEqual([[], undefined]);
+  });
+
+  it("keeps what was said about a later share when the last file of an earlier one is removed", async () => {
+    const { inbox, clock, names, app, worker } = await opened();
+    clock.now += 5;
+    await worker.post({ files: [sized("c.heic", "image/heic", 5)] });
+    for (const { id } of (await app.readInbox()).files) await app.removeFromInbox(id);
+    expect([names(), inbox.fact(LEFT_OUT)]).toEqual([[], expect.objectContaining({ arrivedAt: clock.now })]);
   });
 
   it("loses nothing when the files can’t be taken", async () => {
     const { app, names, becomes } = await opened();
     becomes("blocked");
-    await expect(app.takeInbox()).rejects.toThrow();
+    await expect(app.takeAll()).rejects.toThrow();
     becomes("works");
     expect(names()).toEqual(["a.jpg", "b.jpg"]);
-    expect(await app.takeInbox()).toHaveLength(2);
+    expect(await app.takeAll()).toHaveLength(2);
   });
 
   it("removes one file, and with the last one what was said about the share", async () => {
@@ -257,6 +279,29 @@ describe("adding and removing", () => {
     expect([names(), inbox.fact(LEFT_OUT)]).toEqual([["b.jpg"], expect.anything()]);
     await app.removeFromInbox(two.id);
     expect([names(), inbox.fact(LEFT_OUT)]).toEqual([[], undefined]);
+  });
+
+  it("fails after ten seconds when storage doesn’t answer, closes what opens after that, and works on the next try", async () => {
+    const { inbox, share, load, becomes } = phone();
+    await share("a.jpg");
+    const app = await load();
+    await app.signIn("ana");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      becomes("hangs");
+      const reading = app.readInbox().then(() => "read", () => "failed");
+      await inbox.settle();
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(await Promise.race([reading, Promise.resolve("waiting")])).toBe("waiting");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await reading).toBe("failed");
+      inbox.letGo();
+      expect(inbox.open()).toBe(0);
+      expect(await app.names()).toEqual(["a.jpg"]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each(["missing", "blocked", "full"] as const)("fails by itself, and tries again later, when storage is %s", async trouble => {
@@ -362,7 +407,10 @@ describe("signing out", () => {
     await inbox.settle(); // then the phone ends the app
     expect([data.has(FLAG), data.has(CLEAR_KEY)]).toEqual([true, false]);
     await share("after.jpg");
+    // If the page ends between the two, the next load has to find one of them.
+    const removed = vi.spyOn(data, "delete").mockImplementation(key => { if (key === FLAG) expect(data.has(CLEAR_KEY)).toBe(true); return Map.prototype.delete.call(data, key); });
     const next = await load();
+    expect(removed).toHaveBeenCalledWith(FLAG);
     expect([data.has(FLAG), data.has(CLEAR_KEY)]).toEqual([false, true]);
     await next.signIn("ben");
     expect(await next.names()).toEqual([]);
@@ -399,7 +447,7 @@ describe("signing out", () => {
     leave(app, data);
     inbox.events.length = 0;
     await expect(app.readInbox()).rejects.toThrow();
-    await expect(app.takeInbox()).rejects.toThrow();
+    await expect(app.takeAll()).rejects.toThrow();
     app.owner.refuseInbox();
     await expect(app.owner.inboxOf("ben")).rejects.toThrow();
     await inbox.settle();
@@ -434,12 +482,20 @@ describe("signing out", () => {
   });
 });
 
-it("lets go of the database when the kill switch deletes it", async () => {
-  const { inbox, load } = phone();
+it.each(["the page", "the worker"])("lets go of the database when the kill switch deletes it while %s is using it", async who => {
+  const { inbox, load, share } = phone();
   const app = await load();
   await app.signIn("ana");
-  const reading = app.readInbox();
-  const deleted = new Promise(resolve => { const request = inbox.indexedDB.deleteDatabase("venom-media-share"); request.onsuccess = () => resolve("deleted"); request.onblocked = () => resolve("blocked"); });
-  await reading.catch(() => undefined);
-  expect(await deleted).toBe("deleted");
+  let open = 0;
+  const deleted = new Promise(resolve => {
+    inbox.onRead(() => {
+      inbox.onRead(() => {});
+      open = inbox.open();
+      const request = inbox.indexedDB.deleteDatabase("venom-media-share");
+      request.onsuccess = () => resolve("deleted");
+      request.onblocked = () => resolve("blocked");
+    });
+  });
+  await (who === "the page" ? app.readInbox() : share("a.jpg"));
+  expect([open, await deleted]).toEqual([1, "deleted"]);
 });

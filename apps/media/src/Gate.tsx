@@ -4,6 +4,7 @@ import { useLayoutEffect, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import { assertNever } from "./access";
 import { accessState } from "./accessRefusal";
+import { Connecting } from "./Connecting";
 import { LoadFailure } from "./LoadFailure";
 import { Loading } from "./Loading";
 import { NoAccess } from "./NoAccess";
@@ -36,7 +37,7 @@ function SignedIn() {
     else if (userId !== null) inboxOf(userId).catch(() => undefined); // asked again, and said, where they are shown
   }, [userId, refused]);
   switch (state.status) {
-    case "checking": return <Loading />;
+    case "checking": return <Connecting />;
     case "noAccess": return <NoAccess />;
     case "failed": return <LoadFailure error={answer} />;
     case "ready": return userId === seen ? <Shell member={state.member} /> : <Loading />;
@@ -47,7 +48,7 @@ function SignedIn() {
 export function Gate() {
   const { isLoading, isAuthenticated } = useConvexAuth();
   useLayoutEffect(() => { sawSignIn(isLoading, isAuthenticated); }, [isLoading, isAuthenticated]);
-  if (isLoading) return <Loading />;
+  if (isLoading) return <Connecting />;
   if (!isAuthenticated) return <SignIn />;
   return <SignedIn />;
 }

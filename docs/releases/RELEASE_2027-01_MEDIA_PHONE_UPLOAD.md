@@ -23,6 +23,8 @@ What people will see:
 - Without a connection, a video and a photo still in line go on by themselves when you're back. A photo that was being sent needs **Try again**.
 - Esc closes the Event, Template and Sponsor lists.
 - A very long file name in the Media library is cut after three lines.
+- While the app asks whether someone may upload, the button says **Checking…** and can't be pressed. If asking fails, the button is there anyway, because the server checks every upload.
+- Opened without a connection, the app showed only grey boxes for as long as that lasted, for everyone with a saved sign-in. After a few seconds it now says "No connection. Check your signal." Opened by a share, it also says that the shared files stay on the phone for up to an hour.
 - **Share from an Android phone**: with Venom Media installed, photos and videos can be shared to it from other apps. See "Share from Android" below.
 
 Code:
@@ -51,11 +53,11 @@ Code:
 ## Share from Android
 **What people see.**
 - In another app they choose Share, then Venom Media. The app opens on **Shared files**.
-- The screen says the files were "Shared from another app", when each share came, and shows a picture, the name and the size of each file. Each file has Remove, and there is a Remove all that asks first.
-- It says how many files arrived with the last share, how many were left out, why, and what to do.
-- **Add to a new post** puts them in New post, the same way as Add from phone and with the same checks. Nothing is uploaded before that.
+- The screen says the files were "Shared from another app". Each share has its time and its number of files, the newest first, and each file its picture, name and size. Each file has Remove. With two or more there is a Remove all that asks first.
+- When something of the last share was left out, it says how many, why, and what to do. When a share brought nothing at all, it says that.
+- **Add to a new post** puts the files on the screen in New post, the same way as Add from phone and with the same checks, and New post opens at its media. Nothing is uploaded before that. A file that came meanwhile stays under Shared files.
 - **Not now** leaves the files there. On every other screen one line says how many shared files there are, with a button to see them.
-- Files shared while nobody was signed in are given to the next person who signs in on that phone, and the screen says so.
+- Files shared while nobody was signed in are given to the next person who signs in on that phone, and the screen says so. Until then the sign-in page says "Sign in to see the files you shared. They stay on this phone for up to an hour."
 - Someone whose phone uploads are off sees the files and can remove them, but not add them.
 
 **Limits.**
@@ -108,8 +110,11 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 - **Share:** the app has to be installed from Chrome on Android, and opened once before the first share. Without that, or with the phone's storage blocked or full, Share doesn't work and the rest of the app does.
 - **Share:** an app that is already installed can take a day or more to show up as a place to share to, or to learn of a change to the kinds of files. Installing it again is faster.
 - **Share:** any website can open the Shared files screen with files of its own. That is why it says where files came from, and why nothing is uploaded before Add. Such files also count toward the 10.
-- **Share:** files that were added and not uploaded yet are only in the open page, as with Add from phone. A new share at that moment loses them, so share everything first, then add.
-- **Share:** if the server can't say whether someone may upload, Add stays hidden until it can.
+- **Share:** files that were added and not uploaded yet are only in the open page, as with Add from phone. A new share at that moment loses them. So with more than 10 files: add, wait until they've uploaded, then share the rest. The screen says this.
+- **Share:** a file that is shared while a sign-out still waits for the connection is offered to the next person who signs in on that phone within the hour, under "Nobody was signed in when these were shared". Going to the other app hides Venom Media, and that finishes the sign-out first. This is accepted: it is the same as sharing while nobody is signed in.
+- **Share:** when a sign-out was cut off and the app starts again later, what was shared in between is deleted without a word. This is accepted.
+- **Share:** when a share fails while nobody is signed in, the sign-in page doesn't say so.
+- **Share:** if the phone's storage doesn't answer, the app gives up after about 10 seconds and says that the share didn't come through, or offers Try again. An update of the app waits for it 2 seconds at most.
 
 ## What the owner should know
 - A photo goes into a post, not into the Media library, which only shows the team's Google Drive.
@@ -144,7 +149,7 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 | Real browser, re-check on `bd70983` | All points passed, also changing a Story to a Reel during a replacement. 0 High, 0 Medium, 3 Low. Loss of connection was simulated in the browser |
 | Trial runs of the tasks as a student, a mentor and a coach, on `bd70983` | Every task that exists on this branch was finished, with nothing High. The one shared trouble was the words "Add from phone", changed since |
 | Real browser check of the last changes (button words, offline sentence, Esc, long names) | On `68e1682`: button words (touch and mouse, 320 to 1440), sentences without a connection, Esc and long names all passed. On `ef67e70`: the "Keep Venom Media open" line and the upload bar passed (phone size, 320 px, 1440x900, light and dark, without a connection, reduced motion). Nothing High or Medium. Loss of connection was simulated |
-| Share: tests with the real service worker over a stand-in for the phone's storage | Limits, reasons, the hour, whose files they are, signing out, and Add. 31 faults were put into the code on purpose, and each made a test fail |
+| Share: tests with the real service worker over a stand-in for the phone's storage | Limits, reasons, the hour, whose files they are, signing out, storage that doesn't answer, and Add. 66 faults were put into the code on purpose, one at a time, and each made a test fail |
 | Share on a real Android phone: first share, a share while the app is open, signed out, signing out, HEIC, a large video, a full phone | ____ |
 | Share: real browser, 390 px and 320 px, light and dark | ____ |
 | Design score | Opus Reviewer, December 31, 2026, on `68e1682`: Modern 8, Avoids the AI-generic look 7, Judge-ready 7. Passed, each exactly at the minimum (8 / 7 / 7). Its one fault to fix at once, the sliding upload bar, is fixed in `ef67e70` |
@@ -180,9 +185,13 @@ For the owner to overrule.
 - Esc also closes the Sponsor list, as it does the Event and Template lists.
 - Share, in the order of the screen:
   - The title is "Shared files", not "New post", because nothing is in a post yet.
-  - Add takes everything that is there at that moment, also files that came after the screen was drawn. They are then in New post, where they can be removed.
+  - Add takes only the files that were on the screen, in the order shown. One that came since stays under Shared files, and the line under the top bar leads to it.
   - Remove on one file doesn't ask. The original is still on the phone. Remove all asks.
   - The line about shared files is under the top bar on every other screen. It moves the screen down once when it appears, and stays put from one screen to the next.
   - It says nothing when the phone's storage can't be read. The Shared files screen does.
-  - What is shared during a sign-out is deleted as well, so the shared files are cleared once more when the sign-out ends.
+  - It comes back with its count already there after the Shared files screen, so the screen doesn't move again.
+  - The newest share is at the top, with what was left out of it. That way it can't be read as part of an earlier one.
+  - New post opens at its media at once, without a moving scroll, so there is nothing to change for reduced motion.
+  - The words for a lost connection come after 4 seconds, as New post has done, or at once when the phone itself says it is offline.
+  - The shared files are deleted at the tap on Sign out, and once more when the sign-out ends. What is shared after that end is nobody's: see the limits.
   - The kill switch also deletes the shared files in browsers that can't list what they store.

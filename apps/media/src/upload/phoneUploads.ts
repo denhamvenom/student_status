@@ -171,7 +171,7 @@ export const shownName = (name: string, unnamed: "Video" | "Photo") => cleanAsse
 const PICTURE_KINDS: ReadonlySet<string> = new Set(["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1", "avif", "avis"]);
 
 /** An MP4 or a MOV starts with a `ftyp` box that is not a picture's. A file that only has a video's name is not sent anywhere. */
-async function startsLikeVideo(file: File): Promise<boolean> {
+export async function startsLikeVideo(file: File): Promise<boolean> {
   const head = String.fromCharCode(...new Uint8Array(await file.slice(4, 12).arrayBuffer()));
   return head.startsWith("ftyp") && !PICTURE_KINDS.has(head.slice(4));
 }

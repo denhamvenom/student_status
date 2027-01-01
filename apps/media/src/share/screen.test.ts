@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { uploadMessage } from "../../../../convex/lib/mediaUpload";
 import { takeHanded, type ComposeIncoming } from "../compose/incoming";
-import { failures } from "../copy";
+import { failures, noConnection } from "../copy";
 import { Component as Screen } from "../routes/ComposeShared";
 import { fileOf } from "../upload/phoneUploads";
 import { sawUser, stopAll } from "../upload/liveUploads";
@@ -17,11 +17,15 @@ import { fakeInboxDatabase, shareWorker, sized, type FakeInbox } from "./testing
 // the real worker and the real inbox.
 const browser = await vi.hoisted(async () => (await import("../testDom")).installDom());
 
-const app = vi.hoisted(() => ({ allowed: { allowed: true } as unknown, query: "", went: [] as { to: string; state: { compose: unknown } }[] }));
-vi.mock("convex/react", () => ({ useQueries: () => ({ allowed: app.allowed }) }));
+const app = vi.hoisted(() => ({ allowed: { allowed: true } as unknown, connected: true, query: "", went: [] as { to: string; state: { compose: unknown } }[], replaced: [] as string[], newPostLoads: true }));
+const convex = vi.hoisted(() => ({ connectionState: () => ({ isWebSocketConnected: app.connected }), subscribeToConnectionState: () => () => {} }));
+vi.mock("convex/react", () => ({ useQueries: () => ({ allowed: app.allowed }), useConvex: () => convex }));
+vi.mock("../routes", () => ({ loadRoute: async () => { if (!app.newPostLoads) throw new TypeError("Failed to fetch"); } }));
 vi.mock("react-router", async () => {
   const { createElement: make } = await import("react");
-  const navigate = (to: string, options: { state: { compose: unknown } }) => { app.went.push({ to, state: options.state }); };
+  const navigate = (to: string, options: { replace?: boolean; state: { compose: unknown } }) => {
+    if (options.replace) { app.replaced.push(to); app.query = ""; } else app.went.push({ to, state: options.state });
+  };
   return {
     useOutletContext: () => ({ name: "Alex Example", role: "editor" }),
     useNavigate: () => navigate,
@@ -40,11 +44,13 @@ const find = (match: (node: Node_) => boolean, from: Node_ = container): Node_[]
 const named = (words: string) => find(node => (node.nodeName === "BUTTON" || node.nodeName === "A") && (node.getAttribute("aria-label") ?? node.textContent) === words);
 const byTag = (tag: string) => find(node => node.nodeName === tag);
 const text = () => container.textContent;
+const said = () => find(node => node.getAttribute("role") === "status")[0].textContent;
 /** React draws and runs effects as `act` ends, so what those begin is given its time after it, and what that leads to once more. */
 const settle = async () => { for (let turn = 0; turn < 2; turn++) await act(async () => { await inbox.settle(); }); };
 const doing = async (run: () => void) => { await act(async () => { run(); }); await settle(); };
 const press = async (node: Node_) => { await doing(() => node.click()); };
 const show = async (screen: ComponentType = Screen, mode: typeof StrictMode | typeof Fragment = StrictMode) => { await doing(() => root.render(createElement(mode, null, createElement(screen)))); };
+const waitFor = async (matches: () => boolean) => { await vi.waitFor(async () => { await settle(); expect(matches()).toBe(true); }, { interval: 1 }); };
 const look = async () => { await doing(() => browser.document.fire("visibilitychange")); };
 const photo = (name: string, size = 1_500_000) => sized(name, "image/jpeg", size);
 const kept = () => inbox.rows<{ file: File }>("files").map(row => row.file.name);
@@ -63,6 +69,9 @@ beforeEach(async () => {
   app.allowed = { allowed: true };
   app.query = "";
   app.went = [];
+  app.replaced = [];
+  app.connected = app.newPostLoads = true;
+  vi.stubGlobal("navigator", { onLine: true });
   // Each test starts with someone new, so the inbox is made theirs again.
   sawUser(`person-${Math.random()}`);
   container = browser.document.body.appendChild(browser.document.createElement("div"));
@@ -77,19 +86,28 @@ afterEach(async () => {
 const signedIn = async () => { const { currentUser } = await import("../upload/liveUploads"); await inboxOf(currentUser()!); return currentUser()!; };
 
 describe("the shared files screen", () => {
-  it("says where they came from, groups them by share, and shows each with its name and size", async () => {
+  it("says where they came from, groups them by share with the newest first, and shows each with its name and size", async () => {
     await signedIn();
     await worker.post({ files: [photo("a.jpg"), sized("b.mp4", "video/mp4", 20_000_000)] });
     now += 60_000;
     await worker.post({ files: [photo("c.jpg")] });
     await show();
     expect(byTag("H2")[0].textContent).toBe(copy.heading);
-    expect(byTag("H3").map(heading => heading.textContent)).toEqual([copy.sharedAt("12:40 pm"), copy.sharedAt("12:41 pm")]);
+    expect(byTag("H3").map(heading => heading.textContent)).toEqual([copy.sharedAt("12:41 pm", 1), copy.sharedAt("12:40 pm", 2)]);
+    expect(copy.sharedAt("12:40 pm", 2)).toBe("Shared at 12:40 pm · 2 files");
     expect([text().includes("a.jpg1.5 MB"), text().includes("b.mp420.0 MB")]).toEqual([true, true]);
-    expect([byTag("IMG").length, byTag("VIDEO").length]).toEqual([2, 1]);
+    await waitFor(() => byTag("VIDEO").length === 1);
+    expect(byTag("IMG")).toHaveLength(2);
     expect(["a.jpg", "b.mp4", "c.jpg"].map(name => named(copy.removeNamed(name)).length)).toEqual([1, 1, 1]);
-    expect(text()).toContain(copy.arrived(1));
-    expect(text()).not.toContain(copy.signedOut);
+    expect([text().includes(copy.stays), text().includes(copy.missing), text().includes("your last share"), text().includes(copy.signedOut)]).toEqual([true, true, false, false]);
+  });
+
+  it("plays nothing that only says it is a video", async () => {
+    await signedIn();
+    await worker.post({ files: [sized("page.mp4", "video/mp4", 5000, "<html>"), sized("photo.mp4", "video/mp4", 5000, "\0\0\0\x18ftypheic"), sized("good.mp4", "video/mp4", 5000)] });
+    await show();
+    await waitFor(() => addresses.size > 0);
+    expect([byTag("VIDEO").length, addresses.size, text().includes("page.mp4")]).toEqual([1, 1, true]);
   });
 
   it("says when nobody was signed in", async () => {
@@ -102,7 +120,7 @@ describe("the shared files screen", () => {
     await signedIn();
     await worker.post({ files: [photo("a.jpg"), sized("b.heic", "image/heic", 5), sized("c.pdf", "application/pdf", 5), sized("d.pdf", "application/pdf", 5), photo("e.jpg", 30_000_000)] });
     await show();
-    expect(text()).toContain(`${copy.arrived(5)} ${copy.leftOut(4)}`);
+    expect(text()).toContain(`${copy.sharedAt("12:40 pm", 1)}${copy.leftOut(4)}`);
     expect(byTag("UL")[0].childNodes.map(item => item.textContent)).toEqual([copy.reasons.heic(1), copy.reasons.kind(2), copy.reasons.large(1)]);
     expect(text()).not.toContain("b.heic");
   });
@@ -111,11 +129,27 @@ describe("the shared files screen", () => {
     await signedIn();
     await worker.post({ files: [sized("b.heic", "image/heic", 5)] });
     await show();
-    expect(text()).toContain(copy.reasons.heic(1));
-    expect([named(copy.add), named(copy.removeAll)]).toEqual([[], []]);
+    expect(text()).toContain(`${copy.sharedAt("12:40 pm", 0)}${copy.allLeftOut}${copy.reasons.heic(1)}`);
+    expect([named(copy.add), named(copy.removeAll), text().includes(copy.stays)]).toEqual([[], [], false]);
   });
 
-  it("uploads and takes nothing before Add, then opens New post with what the inbox holds", async () => {
+  it("does not put what was left out of the last share with the files of an earlier one", async () => {
+    await signedIn();
+    await worker.post({ files: [photo("a.jpg")] });
+    now += 60_000;
+    await worker.post({ files: [sized("b.heic", "image/heic", 5)] });
+    await show();
+    expect(text()).toContain(`${copy.sharedAt("12:41 pm", 0)}${copy.allLeftOut}${copy.reasons.heic(1)}${copy.sharedAt("12:40 pm", 1)}a.jpg`);
+  });
+
+  it("says so when a share brought nothing at all", async () => {
+    await signedIn();
+    await worker.post({ files: [] });
+    await show();
+    expect([text().includes(copy.nothingCame), text().includes(copy.emptyTitle), text().includes(copy.missing)]).toEqual([true, false, false]);
+  });
+
+  it("uploads and takes nothing before Add, then opens New post with what was on the screen", async () => {
     const person = await signedIn();
     await worker.post({ files: [photo("a.jpg")] });
     await show();
@@ -124,8 +158,37 @@ describe("the shared files screen", () => {
     await doing(() => { const [add] = named(copy.add); add.click(); add.click(); });
     expect(app.went.map(({ to }) => to)).toEqual(["/compose"]);
     const handed = takeHanded((app.went[0].state.compose as ComposeIncoming).phone!);
-    expect(handed.map(one => [fileOf(one).name, "as" in one && one.as])).toEqual([["a.jpg", person], ["later.jpg", person]]);
-    expect([kept(), inbox.fact("leftOut")]).toEqual([[], undefined]);
+    expect(handed.map(one => [fileOf(one).name, "as" in one && one.as])).toEqual([["a.jpg", person]]);
+    expect([kept(), inbox.fact("leftOut")]).toEqual([["later.jpg"], expect.anything()]);
+  });
+
+  it("keeps the files and says what to do when New post can’t be loaded", async () => {
+    await signedIn();
+    await worker.post({ files: [photo("a.jpg")] });
+    await show();
+    app.newPostLoads = false;
+    await press(named(copy.add)[0]);
+    expect([app.went, text().includes(copy.addFailed), kept()]).toEqual([[], true, ["a.jpg"]]);
+    app.newPostLoads = true;
+    await press(named(copy.add)[0]);
+    expect([app.went.length, kept()]).toEqual([1, []]);
+  });
+
+  it("drops a file by itself when its hour ends while the screen is open", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await signedIn();
+      await worker.post({ files: [photo("old.jpg")] });
+      now += HOUR / 2;
+      await worker.post({ files: [photo("new.jpg")] });
+      await show();
+      now += HOUR / 2;
+      expect(text()).toContain("old.jpg");
+      await doing(() => { vi.advanceTimersByTime(20_000); });
+      expect([text().includes("old.jpg"), text().includes("new.jpg"), kept()]).toEqual([false, true, ["new.jpg"]]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens no post when the hour ended before Add", async () => {
@@ -157,15 +220,23 @@ describe("the shared files screen", () => {
     expect([kept(), text().includes(copy.removed("a.jpg"))]).toEqual([["b.jpg"], true]);
     expect(browser.document.activeElement).toBe(named(copy.removeNamed("b.jpg"))[0]);
     await press(named(copy.removeNamed("b.jpg"))[0]);
-    expect(text()).toContain(copy.emptyTitle);
+    expect([text().includes(copy.emptyTitle), said()]).toEqual([true, copy.removed("b.jpg")]);
     expect(browser.document.activeElement.getAttribute("class")).toBe("sh");
   });
 
-  it("asks before it removes all", async () => {
+  it("has no Remove all for one file", async () => {
+    await signedIn();
+    await worker.post({ files: [photo("a.jpg")] });
+    await show();
+    expect(named(copy.removeAll)).toEqual([]);
+  });
+
+  it("asks before it removes all, and tells it", async () => {
     await signedIn();
     await worker.post({ files: [photo("a.jpg"), photo("b.jpg")] });
     // Not under StrictMode: a dialog here says at once that it closed, and a browser does so later, which Dialog counts on.
     await show(Screen, Fragment);
+    const region = find(node => node.getAttribute("role") === "status")[0];
     await press(named(copy.removeAll)[0]);
     expect([byTag("DIALOG").length, kept().length]).toEqual([1, 2]);
     await press(named(copy.question.keep)[0]);
@@ -173,6 +244,8 @@ describe("the shared files screen", () => {
     await press(named(copy.removeAll)[0]);
     await press(find(node => node.nodeName === "BUTTON" && node.textContent === copy.removeAll, byTag("DIALOG")[0])[0]);
     expect([kept(), text().includes(copy.emptyTitle)]).toEqual([[], true]);
+    // The same element as before, or a screen reader says nothing.
+    expect([said(), find(node => node.getAttribute("role") === "status")[0] === region]).toEqual([copy.removedAll, true]);
   });
 
   it("lets go of every picture's address, and makes none again for a file that stays", async () => {
@@ -197,11 +270,17 @@ describe("the shared files screen", () => {
     expect([text().includes("a.jpg"), addresses.size]).toEqual([false, 0]);
   });
 
-  it("says that a share didn’t come through", async () => {
+  it("says that a share didn’t come through, once: the address doesn’t bring it back", async () => {
     await signedIn();
     app.query = "share=failed";
     await show();
+    expect([text().includes(copy.shareFailed), text().includes(copy.missing)]).toEqual([true, false]);
+    expect(app.replaced).toContain("/compose/shared");
+    await look();
     expect(text()).toContain(copy.shareFailed);
+    await act(async () => { root.render(null); });
+    await show();
+    expect(text()).not.toContain(copy.shareFailed);
   });
 
   it("says so when the files can’t be read, and reads them on Try again", async () => {
@@ -219,19 +298,30 @@ describe("the shared files screen", () => {
     expect([text().includes(copy.emptyTitle), text().includes(copy.emptyNote)]).toEqual([true, true]);
   });
 
-  it("offers Add only to someone who may upload, and keeps its place while that is asked", async () => {
+  it("offers Add to someone who may upload, says that it is checking while that is asked, and offers it when asking fails", async () => {
     await signedIn();
     await worker.post({ files: [photo("a.jpg")] });
     app.allowed = undefined;
     await show();
-    const unseen = () => named(copy.add)[0]?.getAttribute("class")?.includes("np-unseen");
-    expect(unseen()).toBe(true);
+    expect([named(copy.add), named(copy.checking)[0]?.getAttribute("aria-disabled"), text().includes(noConnection)]).toEqual([[], "true", false]);
+    await press(named(copy.checking)[0]);
+    expect([kept(), app.went]).toEqual([["a.jpg"], []]);
     app.allowed = new Error("Server Error");
     await show();
-    expect(unseen()).toBe(true);
+    expect([named(copy.add)[0]?.getAttribute("aria-disabled"), named(copy.checking)]).toEqual(["false", []]);
     app.allowed = { allowed: false };
     await show();
     expect([named(copy.add), text().includes(uploadMessage("phone_upload_off")), named(copy.removeNamed("a.jpg")).length]).toEqual([[], true, 1]);
+    expect(text().indexOf(uploadMessage("phone_upload_off"))).toBeLessThan(text().indexOf("a.jpg"));
+  });
+
+  it("says when it is the connection that keeps Add waiting", async () => {
+    await signedIn();
+    await worker.post({ files: [photo("a.jpg")] });
+    app.allowed = undefined;
+    vi.stubGlobal("navigator", { onLine: false });
+    await show();
+    expect(text()).toContain(noConnection);
   });
 });
 
@@ -248,6 +338,42 @@ describe("the line in the app frame", () => {
     now += HOUR;
     await look();
     expect(text()).toBe("");
+  });
+
+  it("has its count at once on the next screen, without the files that were taken on the one before", async () => {
+    await signedIn();
+    await worker.post({ files: [photo("a.jpg"), photo("b.jpg")] });
+    await show();
+    const first = async () => {
+      await act(async () => { root.render(null); });
+      await act(async () => { root.render(createElement(Notice)); await Promise.resolve(); });
+      const words = text(); // drawn once, before storage can have answered
+      await settle();
+      return words;
+    };
+    inbox.becomes("hangs");
+    expect(await first()).toBe(copy.notice(2) + copy.open);
+    inbox.letGo();
+    await show();
+    await worker.post({ files: [photo("later.jpg")] });
+    await press(named(copy.add)[0]);
+    inbox.becomes("hangs");
+    expect(await first()).toBe("");
+    inbox.letGo();
+    await settle();
+    expect(text()).toBe(copy.notice(1) + copy.open);
+  });
+
+  it("starts with nothing for the next person", async () => {
+    await signedIn();
+    await worker.post({ files: [photo("a.jpg")] });
+    await show(Notice);
+    expect(text()).not.toBe("");
+    await act(async () => { root.render(null); stopAll(null); });
+    inbox.becomes("hangs");
+    await show(Notice);
+    expect(text()).toBe("");
+    inbox.letGo();
   });
 
   it("says nothing when storage is blocked", async () => {

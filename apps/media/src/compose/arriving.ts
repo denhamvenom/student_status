@@ -19,8 +19,10 @@ export function takeIn(session: Pick<Session, "store">, add: () => number, say: 
   return first;
 }
 
-/** What another screen handed over. The button that was pressed stayed on that screen, so the focus goes to the media here. */
+/** What another screen handed over. The button that was pressed stayed on that screen, so the focus goes to the media here, and the media comes into view, at once: the screen has only just opened. */
 export function takeHandedOver(session: Pick<Session, "store" | "receive">, incoming: ComposeIncoming, say: Say): void {
   takeIn(session, () => session.receive(incoming), say);
-  document.querySelector('[id="np-media"]')?.querySelector<HTMLElement>("h2")?.focus();
+  const media = document.querySelector('[id="np-media"]');
+  media?.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+  media?.scrollIntoView({ block: "start" });
 }

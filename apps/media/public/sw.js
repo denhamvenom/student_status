@@ -48,9 +48,9 @@ self.addEventListener("activate", event => {
     await Promise.all(stale.map(key => caches.delete(key)));
     await self.clients.claim();
     try {
-      await inInbox(async (files, _facts, now) => { await dropExpired(files, now); });
+      await inInbox(async (files, _facts, now) => { await dropExpired(files, now); }, 2_000);
     } catch {
-      // No storage, no shared files. The app works without them.
+      // No storage, or none that answers: no shared files. The app works without them, and pages wait for this to end.
     }
   })());
 });
@@ -147,7 +147,7 @@ async function receiveShare(request) {
     const form = await request.formData();
     // Only the files. A shared title, text or link is never read.
     const shared = form.getAll("files").filter(entry => typeof entry !== "string");
-    await inInbox((files, facts, now) => keepShare(files, facts, shared, arrivedAt, now));
+    await inInbox((files, facts, now) => keepShare(files, facts, shared, arrivedAt, now), 10_000);
   } catch {
     address += "?share=failed";
   }
@@ -176,21 +176,28 @@ function answerOf(request) {
   });
 }
 
-function openInbox() {
+/** A phone's storage can leave this without an answer, so it gives up after `wait` ms. What opens later than that is closed again. */
+function openInbox(wait) {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(INBOX_NAME, 1);
+    let late = false;
+    const timer = setTimeout(() => { late = true; reject(new Error("The share inbox did not open.")); }, wait);
     request.onupgradeneeded = () => {
       request.result.createObjectStore("files", { keyPath: "id", autoIncrement: true });
       request.result.createObjectStore("facts");
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      clearTimeout(timer);
+      if (late) request.result.close();
+      else resolve(request.result);
+    };
+    request.onerror = () => { clearTimeout(timer); reject(request.error); };
   });
 }
 
 /** Does `work` in one transaction and resolves when it has completed. A full disk ends it, and then nothing of it has happened. */
-async function inInbox(work) {
-  const database = await openInbox();
+async function inInbox(work, wait) {
+  const database = await openInbox(wait);
   database.onversionchange = () => database.close();
   try {
     const transaction = database.transaction(["files", "facts"], "readwrite");

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPhoneUploads } from "../upload/phoneUploads";
 import { Component as NewPost } from "../routes/Compose";
 import { Component as Library } from "../routes/Media";
+import { noConnection } from "../copy";
 import { compose as copy } from "./copy";
 import type { Words } from "./post";
 import type { Session } from "./session";
@@ -67,8 +68,6 @@ let container: Node_;
 const find = (match: (node: Node_) => boolean, from: Node_ = container): Node_[] => [...(from.nodeType === 1 && match(from) ? [from] : []), ...from.childNodes.flatMap(child => find(match, child))];
 const button = (words: string) => find(node => node.nodeName === "BUTTON" && node.textContent === words)[0];
 const byClass = (name: string) => find(node => (node.getAttribute("class") ?? "").split(" ").includes(name));
-/** Hidden with its place kept: it can't be seen, focused or pressed. */
-const unseen = (node: Node_) => (node.getAttribute("class") ?? "").split(" ").includes("np-unseen");
 const show = async (screen: ComponentType) => { await act(async () => { root.render(createElement(screen)); }); };
 const answers = async (screen: ComponentType, allowed: unknown) => { server.allowed = allowed; await show(screen); };
 const failed = () => new Error("Server Error");
@@ -90,7 +89,7 @@ afterEach(async () => {
 });
 
 describe("when the server can’t say who may upload", () => {
-  it("leaves New post, its words and its files on the screen, and brings the button back with the answer", async () => {
+  it("leaves New post, its words, its files and the button on the screen", async () => {
     await show(NewPost);
     await act(async () => { server.caption!.update({ caption: "Kickoff day" }); });
     const input = button(copy.phone.add).nextSibling!;
@@ -101,27 +100,35 @@ describe("when the server can’t say who may upload", () => {
     expect(find(node => node.getAttribute("id") === "caption")[0]?.textContent).toBe("Kickoff day");
     expect(byClass("np-tile")).toHaveLength(1);
     expect(button(copy.add)).toBeDefined();
-    expect(unseen(button(copy.phone.add))).toBe(true);
-
-    await answers(NewPost, { allowed: true });
-    expect(unseen(button(copy.phone.add))).toBe(false);
+    expect(button(copy.phone.add).getAttribute("aria-disabled")).toBeNull();
   });
 
   it("opens New post all the same", async () => {
     server.allowed = failed();
     await show(NewPost);
     expect(byClass("np-form")).toHaveLength(1);
-    expect(unseen(button(copy.phone.add))).toBe(true);
+    expect(button(copy.phone.add)).toBeDefined();
     await answers(NewPost, { allowed: false });
     expect(button(copy.phone.add)).toBeUndefined();
   });
 
-  it("leaves the Media library on the screen, and brings the button back with the answer", async () => {
+  it("leaves the Media library and the button on the screen", async () => {
     server.allowed = failed();
     await show(Library);
     expect(byClass("mtile")).toHaveLength(1);
-    expect(unseen(button(copy.phone.newPost))).toBe(true);
-    await answers(Library, { allowed: true });
-    expect(unseen(button(copy.phone.newPost))).toBe(false);
+    expect(button(copy.phone.newPost)).toBeDefined();
+  });
+
+  it("says that it is checking while that is asked, opens no picker then, and says when it is the connection", async () => {
+    await answers(Library, undefined);
+    const waiting = button(copy.phone.checking);
+    const opened = vi.fn();
+    waiting.nextSibling!.click = opened;
+    await act(async () => { waiting.click(); });
+    expect([waiting.getAttribute("aria-disabled"), opened.mock.calls.length, container.textContent.includes(noConnection)]).toEqual(["true", 0, false]);
+    await show(() => null);
+    vi.stubGlobal("navigator", { onLine: false });
+    await show(Library);
+    expect(container.textContent).toContain(noConnection);
   });
 });

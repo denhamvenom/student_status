@@ -21,6 +21,7 @@ vi.mock("./SignIn", () => ({ SignIn: () => null }));
 vi.mock("./NoAccess", () => ({ NoAccess: () => null }));
 vi.mock("./LoadFailure", () => ({ LoadFailure: () => null }));
 vi.mock("./Loading", () => ({ Loading: () => null }));
+vi.mock("./Connecting", () => ({ Connecting: () => { server.events.push("connecting"); return null; } }));
 
 /** What `stopAll` was told: whether the saved hashes go too. */
 onStopAll(forgetHashes => { server.events.push(forgetHashes ? "stopped, hashes gone" : "stopped, hashes kept"); });
@@ -71,12 +72,13 @@ describe("who the uploads belong to", () => {
     expect(server.events).toEqual(["screens of ana", "screens of ana"]);
   });
 
-  it("stops nothing over a short loss of connection", () => {
+  it("stops nothing, and waits on the screen that can say so, over a short loss of connection", () => {
     server.auth = { isLoading: true, isAuthenticated: false };
     server.me = undefined;
     render();
     server.auth = { isLoading: false, isAuthenticated: true };
     render();
+    expect(server.events.splice(0)).toEqual(["connecting", "connecting"]);
     server.me = person("ana");
     render();
     expect(server.events).toEqual(["screens of ana"]);

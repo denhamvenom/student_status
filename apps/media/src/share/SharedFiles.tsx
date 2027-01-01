@@ -7,16 +7,18 @@ import type { Member } from "../accessRefusal";
 import { EmptyState } from "../components";
 import { openComposeFromPhone } from "../compose/incoming";
 import { usePhoneUploadsAllowed } from "../compose/PhoneButtons";
+import { NoConnection } from "../connection";
 import { failures, shell } from "../copy";
 import { Dialog } from "../Dialog";
 import { sizeInWords } from "../mediaLibrary";
 import { centralWords } from "../myPosts";
+import { loadRoute } from "../routes";
 import { RowsSkeleton } from "../Skeleton";
-import { shownName } from "../upload/phoneUploads";
+import { shownName, startsLikeVideo } from "../upload/phoneUploads";
 import { shared as copy } from "./copy";
-import { removeFromInbox, takeInbox, type InboxFile } from "./inbox";
+import { emptyInbox, removeFromInbox, takeInbox, type InboxFile } from "./inbox";
 import type { LastShare, Reason } from "./inboxStore";
-import { useInbox } from "./useInbox";
+import { forget, useInbox } from "./useInbox";
 
 // What another app shared to this phone, before any of it goes anywhere. Anyone can send a share, a website too, so the person sees what came and from
 // where, and nothing is uploaded before they press Add.
@@ -24,22 +26,24 @@ import { useInbox } from "./useInbox";
 const isVideo = ({ file }: InboxFile) => file.type.startsWith("video/");
 const nameOf = (shared: InboxFile) => shownName(shared.file.name, isVideo(shared) ? "Video" : "Photo");
 
-/** The address of a file in memory, for as long as it is shown. */
-function useAddress(file: File): string | null {
+/** The address of a file in memory, for as long as it is shown. Anyone can send a file that only says it is a video, so its start is looked at first, as at Add. */
+function useAddress(file: File, video: boolean): string | null {
   const [address, setAddress] = useState<string | null>(null);
   useEffect(() => {
-    const made = URL.createObjectURL(file);
-    setAddress(made);
-    return () => URL.revokeObjectURL(made);
-  }, [file]);
+    let made: string | null = null, gone = false;
+    const show = () => { if (!gone) setAddress(made = URL.createObjectURL(file)); };
+    if (video) startsLikeVideo(file).then(good => { if (good) show(); }, () => undefined); // it can't be read: the icon stays
+    else show();
+    return () => { gone = true; if (made !== null) URL.revokeObjectURL(made); };
+  }, [file, video]);
   return address;
 }
 
 /** The box keeps its size, so nothing moves when the picture is there. */
 function Thumb({ shared }: { shared: InboxFile }) {
-  const address = useAddress(shared.file);
-  const [broken, setBroken] = useState(false);
   const video = isVideo(shared);
+  const address = useAddress(shared.file, video);
+  const [broken, setBroken] = useState(false);
   const Icon = video ? Film : ImageIcon;
   return (
     <span className="sh-thumb" aria-hidden="true">
@@ -55,14 +59,14 @@ function Thumb({ shared }: { shared: InboxFile }) {
 const REASONS: readonly Reason[] = ["heic", "kind", "empty", "large", "many", "full"];
 const leftOutOf = (last: LastShare | null) => (last ? REASONS.reduce((sum, reason) => sum + last.leftOut[reason], 0) : 0);
 
-/** What came with the last share, and what was left out of it. Android may have dropped more without a word, so it never says that all of it came. */
+/** What was left out of the last share. Android may have dropped more without a word, so it never says that all of it came. */
 function LastShareWords({ last }: { last: LastShare }) {
   const leftOut = leftOutOf(last);
-  if (last.arrived === 0) return null;
+  if (last.arrived === 0) return <p>{copy.nothingCame}</p>;
   return (
     <div className="sh-last">
-      <p>{copy.arrived(last.arrived)}{leftOut > 0 ? ` ${copy.leftOut(leftOut)}` : ""}</p>
-      {leftOut > 0 ? <ul>{REASONS.filter(reason => last.leftOut[reason] > 0).map(reason => <li key={reason}>{copy.reasons[reason](last.leftOut[reason])}</li>)}</ul> : null}
+      <p>{leftOut === last.arrived ? copy.allLeftOut : copy.leftOut(leftOut)}</p>
+      <ul>{REASONS.filter(reason => last.leftOut[reason] > 0).map(reason => <li key={reason}>{copy.reasons[reason](last.leftOut[reason])}</li>)}</ul>
     </div>
   );
 }
@@ -83,18 +87,21 @@ function RemoveAllQuestion({ onRemove, onClose }: { onRemove: () => void; onClos
   );
 }
 
-/** One group for each share, in the order they came. */
+/** One group for each share, the newest first: what was just shared, and what is said about it, is at the top. */
 function groupsOf(files: readonly InboxFile[]): InboxFile[][] {
   const groups = new Map<number, InboxFile[]>();
   for (const file of files) groups.set(file.arrivedAt, [...(groups.get(file.arrivedAt) ?? []), file]);
-  return [...groups.values()];
+  return [...groups.values()].reverse();
 }
 
 export function SharedFiles() {
   const member = useOutletContext<Member>();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const shareFailed = params.get("share") === "failed";
+  const failedHere = params.get("share") === "failed";
+  const [shareFailed] = useState(failedHere);
+  // Said once: the address would say it again after a reload, or on Back.
+  useEffect(() => { if (failedHere) void navigate("/compose/shared", { replace: true }); }, [failedHere, navigate]);
   const { seen, read } = useInbox();
   const allowed = usePhoneUploadsAllowed();
   const [busy, setBusy] = useState<"no" | "adding" | "removing">("no");
@@ -126,8 +133,10 @@ export function SharedFiles() {
     }
   }
 
-  const add = () => act("adding", async () => {
-    const taken = await takeInbox();
+  const add = (shown: readonly number[]) => act("adding", async () => {
+    await loadRoute("compose"); // before anything is taken: without that screen the files would be nowhere
+    const taken = await takeInbox(shown);
+    forget(shown);
     // Nothing is left when the hour ended meanwhile, or another window was first.
     if (taken.length === 0) await read();
     else openComposeFromPhone(navigate, taken);
@@ -141,8 +150,9 @@ export function SharedFiles() {
   }, copy.removeFailed);
 
   const removeAll = () => act("removing", async () => {
-    await takeInbox();
+    await emptyInbox();
     refocus.current = "screen";
+    setSaid(copy.removedAll);
     await read();
   }, copy.removeFailed);
 
@@ -158,49 +168,62 @@ export function SharedFiles() {
 
   const { files, last } = seen;
   const nothing = files.length === 0;
-  if (nothing && !shareFailed && leftOutOf(last) === 0) {
-    return <div ref={screen} className="sh" tabIndex={-1}><EmptyState title={copy.emptyTitle} note={copy.emptyNote} action={{ label: shell.newPost, to: "/compose" }} /></div>;
-  }
+  const groups = groupsOf(files);
+  const order = groups.flat();
+  const words = !shareFailed && last && (last.arrived === 0 || leftOutOf(last) > 0) ? <LastShareWords last={last} /> : null;
+  const wordsAlone = words !== null && groups[0]?.[0].arrivedAt !== last?.arrivedAt;
+  const headingOf = (arrivedAt: number, count: number) => copy.sharedAt(centralWords(arrivedAt, arrivedAt).time, count);
   return (
     <div ref={screen} className="sh" tabIndex={-1}>
-      <div className="row sb">
-        <h2>{copy.heading}</h2>
-        {nothing ? null : <button type="button" className="btn quiet-danger" aria-disabled={busy !== "no"} onClick={() => { if (busy === "no") setAsking(true); }}>{copy.removeAll}</button>}
-      </div>
-      {shareFailed ? <p className="form-error" role="alert">{copy.shareFailed}</p> : last ? <LastShareWords last={last} /> : null}
-      {groupsOf(files).map(group => {
-        const { arrivedAt, signedOut } = group[0];
-        return (
-          <section key={arrivedAt} aria-labelledby={`sh-${arrivedAt}`}>
-            <h3 id={`sh-${arrivedAt}`} className="lbl">{copy.sharedAt(centralWords(arrivedAt, arrivedAt).time)}</h3>
-            {signedOut ? <p className="sh-check">{copy.signedOut}</p> : null}
-            <ul className="sh-files">
-              {group.map(file => {
-                const at = files.indexOf(file), name = nameOf(file);
-                return (
-                  <li key={file.id}>
-                    <Thumb shared={file} />
-                    <span className="sh-name"><span>{name}</span><small>{sizeInWords(file.file.size)}</small></span>
-                    <button type="button" className="btn" data-remove={file.id} aria-label={copy.removeNamed(name)} aria-disabled={busy !== "no"} onClick={() => { void remove(file, files[at + 1] ?? files[at - 1]); }}><Trash2 aria-hidden="true" strokeWidth={1.75} />{copy.remove}</button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        );
-      })}
-      <p className="sh-note">{copy.missing}{nothing ? "" : ` ${copy.stays}`}</p>
+      {/* On the page in every state, so what it says is heard. */}
       <p className="sr" role="status">{said}</p>
-      {allowed === false && !nothing ? <p className="np-note">{uploadMessage("phone_upload_off")}</p> : null}
-      <div className="sh-bar">
-        {problem ? <p className="form-error" role="alert">{problem}</p> : null}
-        <div className="sh-actions">
-          <Link className="btn" to={homePath(member.role)}>{nothing ? copy.close : copy.notNow}</Link>
-          {nothing || allowed === false ? null : (
-            <button type="button" className={allowed ? "btn primary" : "btn primary np-unseen"} aria-disabled={busy !== "no"} onClick={() => { void add(); }}>{busy === "adding" ? copy.adding : copy.add}</button>
-          )}
-        </div>
-      </div>
+      {nothing && !shareFailed && !words ? <EmptyState title={copy.emptyTitle} note={copy.emptyNote} action={{ label: shell.newPost, to: "/compose" }} /> : (
+        <>
+          <div className="row sb">
+            <h2>{copy.heading}</h2>
+            {files.length > 1 ? <button type="button" className="btn quiet-danger" aria-disabled={busy !== "no"} onClick={() => { if (busy === "no") setAsking(true); }}>{copy.removeAll}</button> : null}
+          </div>
+          {nothing ? null : <p className="sh-note">{copy.stays}</p>}
+          {allowed === false && !nothing ? <p className="np-note">{uploadMessage("phone_upload_off")}</p> : null}
+          {shareFailed ? <p className="form-error" role="alert">{copy.shareFailed}</p> : null}
+          {wordsAlone && last ? <section><h3 className="lbl">{headingOf(last.arrivedAt, 0)}</h3>{words}</section> : null}
+          {groups.map((group, place) => {
+            const { arrivedAt, signedOut } = group[0];
+            return (
+              <section key={arrivedAt} aria-labelledby={`sh-${arrivedAt}`}>
+                <h3 id={`sh-${arrivedAt}`} className="lbl">{headingOf(arrivedAt, group.length)}</h3>
+                {place === 0 && !wordsAlone ? words : null}
+                {signedOut ? <p className="sh-check">{copy.signedOut}</p> : null}
+                <ul className="sh-files">
+                  {group.map(file => {
+                    const at = order.indexOf(file), name = nameOf(file);
+                    return (
+                      <li key={file.id}>
+                        <Thumb shared={file} />
+                        <span className="sh-name"><span>{name}</span><small>{sizeInWords(file.file.size)}</small></span>
+                        <button type="button" className="btn" data-remove={file.id} aria-label={copy.removeNamed(name)} aria-disabled={busy !== "no"} onClick={() => { void remove(file, order[at + 1] ?? order[at - 1]); }}><Trash2 aria-hidden="true" strokeWidth={1.75} />{copy.remove}</button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            );
+          })}
+          {shareFailed || last?.arrived === 0 ? null : <p className="sh-note">{copy.missing}</p>}
+          <div className="sh-bar">
+            {problem ? <p className="form-error" role="alert">{problem}</p> : null}
+            {!nothing && allowed === undefined ? <NoConnection /> : null}
+            <div className="sh-actions">
+              <Link className="btn" to={homePath(member.role)}>{nothing ? copy.close : copy.notNow}</Link>
+              {nothing || allowed === false ? null : (
+                <button type="button" className="btn primary" aria-disabled={busy !== "no" || allowed === undefined} onClick={() => { if (allowed) void add(order.map(({ id }) => id)); }}>
+                  {allowed === undefined ? copy.checking : busy === "adding" ? copy.adding : copy.add}
+                </button>
+              )}
+            </div>
+          </div>
+        </>
+      )}
       {asking ? <RemoveAllQuestion onRemove={() => { void removeAll(); }} onClose={() => setAsking(false)} /> : null}
     </div>
   );

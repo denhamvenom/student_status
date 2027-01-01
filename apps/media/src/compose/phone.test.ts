@@ -59,9 +59,11 @@ const video = (name: string, fill = 7) => {
 const session1 = (n = 1): StartResult => ({ sessionId: `session-${n}`, assetId: `asset-${n}`, partSize: PART, partCount: 2, expiresAt: NOW + 1 });
 const sent = { ok: true, headers: new Headers({ etag: '"e"' }) };
 
-/** A step that reads a file or makes a hash takes more than a few turns of the queue. */
+/** The real clock, also while a test holds the time. */
+const clock = performance.now.bind(performance);
+/** Reading a file and making a hash happen on another thread, which takes as long as the computer is busy: so it waits for what it is asked, not for a number of turns. */
 async function until(matches: () => boolean) {
-  for (let turn = 0; turn < 5000 && !matches(); turn++) {
+  for (const end = clock() + 4000; clock() < end && !matches();) {
     await settled();
     await new Promise<void>(resolve => { const channel = new MessageChannel(); channel.port1.onmessage = () => { channel.port1.close(); resolve(); }; channel.port2.postMessage(null); });
   }
@@ -1201,15 +1203,15 @@ describe("on the screen", () => {
     expect(picker(html)).not.toContain("capture");
   });
 
-  it("has no Add from phone for someone who may not upload, and keeps its place unseen while that is asked", () => {
+  it("has no Add from phone for someone who may not upload, and one that can’t be pressed while that is asked", () => {
     permission.answer = { allowed: false };
     const refused = drawn(screen(phoneServer()));
     expect(refused).not.toContain(copy.phone.add);
     expect(picker(refused)).toBeNull();
     permission.answer = undefined;
-    expect(drawn(screen(phoneServer()))).toMatch(new RegExp(`class="btn np-unseen"[^>]*>(?:<svg.*?</svg>)?${copy.phone.add}`));
+    expect(drawn(screen(phoneServer()))).toMatch(new RegExp(`aria-disabled="true"[^>]*>(?:<svg.*?</svg>)?${copy.phone.checking}`));
     permission.answer = { allowed: true };
-    expect(drawn(screen(phoneServer()))).not.toContain("np-unseen");
+    expect(drawn(screen(phoneServer()))).not.toContain("aria-disabled=\"true\"");
   });
 
   it("gives what was chosen and empties the input, so the same file can be chosen again", () => {

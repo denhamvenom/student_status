@@ -7,6 +7,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { hasVisibleText } from "../../../../convex/lib/mediaFields";
 import type { PostType } from "../../../../convex/lib/mediaValidators";
 import { dialogs, sentPostTitle } from "../copy";
+import { watchOnline } from "../connection";
 import { Dialog } from "../Dialog";
 import { Feedback } from "../Feedback";
 import { useWide } from "../library/LibraryBrowser";
@@ -28,7 +29,7 @@ import { removePlace, templateWords, type CaptionTemplate, type PostContent, typ
 import { Preview } from "./Preview";
 import { SendBar } from "./SendBar";
 import { openSentPost } from "./sentPost";
-import { fileWork, postServer, watchOnline } from "./server";
+import { fileWork, postServer } from "./server";
 import { createSession, type Session } from "./session";
 import { TagsPart } from "./TagsPart";
 import { createVideoAddresses } from "./video";
