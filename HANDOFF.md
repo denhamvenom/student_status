@@ -41,7 +41,7 @@ January 1, 2027 | main (#198)
 - Next, in this order, each built and reviewed in its own local worktree, not pushed:
   - (a) Meetings started on a tablet appear in Venom Status (`wt-meeting-import`, `feat/meeting-import`, `c17cf43`).
   - (b) A simpler New event form (`wt-event-form`, `feat/simple-event-form`, `0a59aa2`).
-  - (c) Entries from Team Calendar become meetings in Venom Status (`wt-google-import`, `feat/google-import`, `39b5854`). One security re-check and a small wording fix are left. It ships switched off.
+  - (c) Entries from Team Calendar become meetings in Venom Status (`wt-google-import`, `feat/google-import`, `39b5854`). One security re-check and one small gap are left. It ships switched off.
 - Before each pull request: merge the newest main, then the full checks, `feeBulk` alone and `check:media`.
 - After those: copying new repeating meetings to Team Calendar, and adding a fee, forms or travel to an event that already exists. Neither is started.
 - Don't remove these three folders. Session notes, the plan and the open points are on the owner's computer in `C:\dev\denham-venom\.pandacode\team-meetings\HANDOFF.md`, not in this repository.

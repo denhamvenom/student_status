@@ -5,7 +5,7 @@
 ## Scope
 - A student, a linked Parent and the Coach (on the student record) see Subteam meetings: a line for each subteam, CAD and Leadership group the student is in, or was in when a meeting was held for it, with meetings attended, meetings held and a percentage. There is no goal and no combined number.
 - A Coach sees Subteam attendance (each group and its students) and Who meetings were for on the Attendance page.
-- A student was there after at least 30 minutes in a row. A subteam meeting that ran under 45 minutes counts for nobody. Only meetings opened since this release can count.
+- At a subteam meeting, a student counts as there after at least 30 minutes in a row. A subteam meeting that ran under 45 minutes counts for nobody. Only meetings opened since this release can count.
 - A meeting for certain subteams never counts toward required attendance and can't be marked Required. Whole-team meetings keep their own rules.
 - VenomTime asks who an unscheduled meeting is for: the whole team or certain subteams. Anyone can still clock in. A meeting from an event for certain subteams takes the event's subteams.
 - A Coach, or the Coach's assistant, can correct who an opened meeting was for. It changes no clock times. An assistant needs See and change on Attendance, and can also name subteams when it starts a one-time VenomTime event.
@@ -15,7 +15,7 @@
 Rules: [DECISIONS.md](../DECISIONS.md#subteam-attendance-and-who-a-meeting-is-for-december-28-and-30-2026). How it works: [ATTENDANCE_REPORT_IMPLEMENTATION.md](../ATTENDANCE_REPORT_IMPLEMENTATION.md#subteam-attendance). Words: [LANGUAGE_COACH_SCREENS.md](../LANGUAGE_COACH_SCREENS.md#subteam-attendance-and-who-meetings-were-for-december-30), [LANGUAGE.md](../LANGUAGE.md#venomtime-who-a-meeting-is-for-december-30).
 
 ## Receipt
-- Merge time: January 1, 2027, 18:18:26 UTC (12:18 PM Central). The merge also sits on [#201](https://github.com/denhamvenom/student_status/pull/201) (`00d83bd`, tests only: four test files with a fixed clock).
+- Merge time: January 1, 2027, 18:18:26 UTC (12:18 PM Central). Main already held [#201](https://github.com/denhamvenom/student_status/pull/201) (`00d83bd`, tests only: four test files with a fixed clock) when this merged.
 - Sites: Both sites published from the merge: VenomTime at 18:19 UTC and Venom Status at 18:21 UTC.
 - Deploy: production Convex `amicable-eel-413`, after the merge, about 18:20 UTC (12:20 PM Central). No VenomTime meeting was open, checked twice. Functions went from 862 to 866. Two indexes added (`timeclockSessions.by_seasonId_and_subteams` and `timeclockSubteamRosters.by_seasonId`), none deleted.
 - Checks after the deploy: no failed background work among the last 200 scheduled, and both sites answered 200. The first calendar check after the deploy (12:25 PM Central) ran without errors.
