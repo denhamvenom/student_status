@@ -17,7 +17,7 @@ export type PartUrl = { partNumber: number; url: string; contentLength: number; 
 
 // Method syntax (not property syntax), so the Convex-typed functions, whose ids are branded strings, fit.
 export type UploadApi = {
-  start(args: { name: string; mimeType: string; bytes: number; uploadedVia?: "share_target" | "picker" }): Promise<StartResult>;
+  start(args: { name: string; mimeType: string; bytes: number; uploadedVia?: "share_target" | "picker"; as?: string }): Promise<StartResult>;
   partUrls(args: { sessionId: string; partNumbers: number[] }): Promise<{ urls: PartUrl[]; savedParts: number[] }>;
   recordPart(args: { sessionId: string; partNumber: number; etag: string }): Promise<null>;
   complete(args: { sessionId: string }): Promise<{ assetId: string; state: "checking" }>;
@@ -41,6 +41,8 @@ export type UploadResult = { ok: true; assetId: string } | { ok: false; code: Up
 
 export type UploadOptions = {
   uploadedVia?: "share_target" | "picker";
+  /** The person it is for. The server refuses it when it arrives as somebody else's. */
+  as?: string;
   /** Continue an earlier upload of the same file. The file must match what was saved. */
   resume?: SavedUpload;
   /** Called as soon as the server has a session, so the caller can keep it for a resume. */
@@ -95,7 +97,7 @@ export async function uploadVideo(file: File, api: UploadApi, options: UploadOpt
       if (saved.name !== file.name || saved.size !== file.size || saved.firstPartHash !== await firstPartHash(file, saved.partSize)) return fail("wrong_file", words.wrongFile);
       session = { sessionId: saved.sessionId, assetId: saved.assetId, partSize: saved.partSize, partCount: saved.partCount };
     } else {
-      session = await api.start({ name: file.name, mimeType: file.type, bytes: file.size, uploadedVia: options.uploadedVia });
+      session = await api.start({ name: file.name, mimeType: file.type, bytes: file.size, uploadedVia: options.uploadedVia, as: options.as });
       saved = { sessionId: session.sessionId, assetId: session.assetId, partSize: session.partSize, partCount: session.partCount, name: file.name, size: file.size, firstPartHash: await firstPartHash(file, session.partSize) };
       options.onSaved?.(saved);
     }

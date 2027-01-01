@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { Suspense, lazy, useEffect, useMemo, type ComponentType } from "react";
 import { Link, NavLink, Navigate, Outlet, matchPath, useLocation } from "react-router";
 import { Moon, Plus, Sun } from "lucide-react";
 import type { Member } from "./accessRefusal";
@@ -11,6 +11,9 @@ import { useShownTitle } from "./pageTitle";
 import { ROUTES, newPostFor, preloadRoute } from "./routes";
 import { useSignOut } from "./session";
 import { useTheme } from "./theme";
+
+// Not in the first load. When its code can't be fetched the app goes on without the line.
+const SharedNotice = lazy(() => import("./share/Notice").then(({ Notice }) => Notice, (): ComponentType => () => null).then(Line => ({ default: Line })));
 
 const avatarTone = (name: string) => `av${name.length % 6}`;
 
@@ -99,6 +102,8 @@ export function Shell({ member }: { member: Member }) {
             </div>
             {newPost !== "hide" ? <Link className={newPost === "show" ? "btn primary new-post" : "btn new-post"} to="/compose" onPointerEnter={() => preloadRoute("compose")} onFocus={() => preloadRoute("compose")}><Plus aria-hidden="true" strokeWidth={2} />{shell.newPost}</Link> : null}
           </header>
+          {/* Outside the screens, so it stays where it is from one to the next. */}
+          {route.id === "composeShared" ? null : <Suspense fallback={null}><SharedNotice /></Suspense>}
           <main className="content" id="view" tabIndex={-1}>
             <Outlet context={member} />
           </main>

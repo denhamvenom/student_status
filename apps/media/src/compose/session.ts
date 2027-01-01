@@ -1,7 +1,7 @@
 import { createStore } from "zustand/vanilla";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import type { DriveChoice } from "../library/choosing";
-import { fileProblem, type PhoneUploads } from "../upload/phoneUploads";
+import { fileOf, fileProblem, type Chosen, type PhoneUploads } from "../upload/phoneUploads";
 import { compose as copy } from "./copy";
 import { takeHanded, type ComposeIncoming } from "./incoming";
 import { createFiles, fallbackOf, fitsType, inDraft, sameFile, type FileWork, type PostFile } from "./files";
@@ -165,15 +165,15 @@ export function createSession({ stored, saved, words, files: startFiles, server,
       for (const file of files.get()) if (file.upload && outsideDraft(file)) phone?.remove(file.upload.id);
     },
     /** Like `addDrive`, for photos and videos from this phone. */
-    addPhone(chosen: readonly File[]): number {
+    addPhone(chosen: readonly Chosen[]): number {
       const { type } = store.getState().words;
       const single = maxFiles(type) === 1;
       const room = maxFiles(type) - (single ? 0 : files.get().length);
-      const sorted = chosen.map(file => ({ file, kind: file.type.startsWith("video/") ? "video" as const : "image" as const }));
+      const sorted = chosen.map(file => ({ file, kind: fileOf(file).type.startsWith("video/") ? "video" as const : "image" as const }));
       const fitting = filesThatFit(sorted, type).slice(0, Math.max(room, 0));
       if (single && fitting.length > 0 && files.get().length > 0) {
         // The one there is stays when the new one would be refused at once.
-        const problem = fileProblem(fitting[0].file);
+        const problem = fileProblem(fileOf(fitting[0].file));
         if (problem) {
           const { code } = problem;
           onPhoneProblem?.(copy.phone.notReplaced[code === "type_not_allowed" || code === "too_large" || code === "file_too_large" ? code : "other"]);

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "./graphicEditor/LeaveQuestion";
 import "./session";
 import type { Page } from "./session";
+import { CLEAR_KEY } from "./share/inboxStore";
 
 // Signing out while the sign-in library is renewing the sign-in, in one window and in two. A renewal ends when the test says so.
 
@@ -729,6 +730,7 @@ it("still matches the lock and key names of the installed sign-in library", asyn
   for (const name of names.values()) shared.data.set(`${name}_media`, "kept");
   const app = await shared.open();
   await app.tapSignOut().serverAnswers();
-  expect([...shared.data.keys()]).toEqual([MARK]);
+  // There is no database here, so the shared files could not be cleared, and the next load still has to.
+  expect([...shared.data.keys()].sort()).toEqual([CLEAR_KEY, MARK]);
   expect(shared.locks.names).toContain(lock);
 });

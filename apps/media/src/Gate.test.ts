@@ -8,11 +8,15 @@ import { onStopAll, sawSignIn, sawUser } from "./upload/liveUploads";
 // Uploads are tied to the account that started them. A server render runs no effects, so here a layout effect runs as the screen renders: that is
 // before anything the screen renders under it, which is the order the browser gives too.
 
-const server = vi.hoisted(() => ({ auth: { isLoading: false, isAuthenticated: true }, me: undefined as unknown, events: [] as string[], effects: true }));
+const server = vi.hoisted(() => ({ auth: { isLoading: false, isAuthenticated: true }, me: undefined as unknown, events: [] as string[], inbox: [] as string[], effects: true }));
 
 vi.mock("react", async importOriginal => ({ ...await importOriginal<typeof import("react")>(), useLayoutEffect: (effect: () => void) => { if (server.effects) effect(); } }));
 vi.mock("convex/react", () => ({ useConvexAuth: () => server.auth, useQueries: () => ({ me: server.me }) }));
 vi.mock("./Shell", () => ({ Shell: ({ member }: { member: { name: string } }) => { server.events.push(`screens of ${member.name}`); return null; } }));
+vi.mock("./share/inboxOwner", async () => {
+  const { currentUser } = await import("./upload/liveUploads");
+  return { inboxOf: async (userId: string) => { server.inbox.push(`${userId}, seen ${currentUser()}`); throw new Error("storage is blocked"); }, refuseInbox: () => { server.inbox.push("refused"); } };
+});
 vi.mock("./SignIn", () => ({ SignIn: () => null }));
 vi.mock("./NoAccess", () => ({ NoAccess: () => null }));
 vi.mock("./LoadFailure", () => ({ LoadFailure: () => null }));
@@ -82,5 +86,34 @@ describe("who the uploads belong to", () => {
     for (let twice = 0; twice < 2; twice++) sawSignIn(false, true);
     for (let twice = 0; twice < 2; twice++) sawUser("ana");
     expect(server.events).toEqual([]);
+  });
+});
+
+describe("whose the shared files are", () => {
+  beforeEach(() => {
+    server.auth = { isLoading: false, isAuthenticated: true };
+    server.effects = true;
+    server.events.length = server.inbox.length = 0;
+  });
+
+  it("is said after the uploads know the person, and the screens open though storage is blocked", () => {
+    server.me = person("cleo");
+    render();
+    expect(server.inbox).toContain("cleo, seen cleo");
+    expect(server.events.at(-1)).toBe("screens of cleo");
+  });
+
+  it("is nobody’s once access is refused, and the person’s again when it is given back", () => {
+    server.me = new ConvexError("You do not have access to this. Ask a Coach.");
+    render();
+    expect(server.inbox).toEqual(["refused"]);
+    server.me = person("cleo");
+    render();
+    expect(server.inbox.at(-1)).toBe("cleo, seen cleo");
+  });
+
+  it("is not asked while access is being found out, or when that fails", () => {
+    for (const answer of [undefined, new Error("Server Error")]) { server.me = answer; render(); }
+    expect(server.inbox).toEqual([]);
   });
 });

@@ -51,6 +51,7 @@ export const pages = {
   calendar: { title: "Calendar", nav: "Calendar", tab: "Calendar" },
   mine: { title: "My posts", nav: "My posts", tab: "My posts" },
   compose: { title: "New post", nav: "New post", tab: "New post" },
+  composeShared: { title: "Shared files" },
   review: { title: "Review queue", nav: "Review queue", tab: "Review" },
   reviewPost: { title: "Review post", nav: "Review queue", tab: "Review" },
   media: { title: "Media library", nav: "Media", tab: "Media" },
@@ -65,7 +66,6 @@ export const sentPostTitle = "Post";
 export const empty = {
   calendar: "No posts",
   mine: "No posts yet",
-  composeShared: "No media",
   review: "Nothing to review",
   reviewPost: "Post not found",
   media: "No media",

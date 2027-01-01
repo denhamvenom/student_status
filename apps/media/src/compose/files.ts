@@ -5,7 +5,7 @@ import { pictureTargetFor } from "../../../../convex/lib/mediaPost";
 import type { PostType } from "../../../../convex/lib/mediaValidators";
 import type { PhotoTarget } from "../graphics/jobs";
 import type { DriveChoice } from "../library/choosing";
-import type { PhoneUploads, PhoneUploadState } from "../upload/phoneUploads";
+import type { Chosen, PhoneUploads, PhoneUploadState } from "../upload/phoneUploads";
 import { chicagoDateString } from "../../../../shared/chicago-time";
 import { compose as copy } from "./copy";
 import { assetFailure, linked, notReplacedWords, release, restored } from "./phoneFiles";
@@ -367,9 +367,9 @@ export function createFiles({ work, type: startType, files: startFiles, phone, o
     /** Ends all work of this screen. Answers still on their way are dropped. Uploads go on. */
     stop() { open = false; unsubscribe(); advance(); },
     /** Hands photos and videos from this phone to the upload store, each with its tile at once, in the order chosen. `replace` as in `addDrive`. */
-    addPhone(chosen: readonly File[], replace = false) {
+    addPhone(chosen: readonly Chosen[], replace = false) {
       if (!phone || chosen.length === 0) return;
-      const left = phone.add(chosen, "picker");
+      const left = phone.add(chosen);
       const added = phone.getSnapshot().uploads.slice(left - chosen.length).map(uploading);
       set(replace ? inPlace(added) : [...files, ...added]);
     },

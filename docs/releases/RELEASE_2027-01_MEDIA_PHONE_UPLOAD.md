@@ -23,10 +23,11 @@ What people will see:
 - Without a connection, a video and a photo still in line go on by themselves when you're back. A photo that was being sent needs **Try again**.
 - Esc closes the Event, Template and Sponsor lists.
 - A very long file name in the Media library is cut after three lines.
-- Share from an Android phone: ____
+- **Share from an Android phone**: with Venom Media installed, photos and videos can be shared to it from other apps. See "Share from Android" below.
 
 Code:
 - Screens: `apps/media/src/compose/` and `routes/Media.tsx`.
+- Share: `apps/media/src/share/`, `routes/ComposeShared.tsx`, `public/sw.js`, `public/manifest.webmanifest`, `killSwitchSw.js`, and the parts in `session.ts`, `Gate.tsx` and `Shell.tsx` that clear the shared files and say whose they are.
 - Uploads: `apps/media/src/upload/`. Photos are prepared by `apps/media/src/graphics/`.
 - Server: `convex/media/library.ts`, `uploads.ts`, `access.ts` and `convex/lib/mediaUpload.ts`, `mediaLibrary.ts`.
 
@@ -46,6 +47,30 @@ Code:
 - Signing out, a sign-in that ends, or another person signing in stops all uploads on that device.
 - Each new upload names the person it is for. The server refuses it when someone else is signed in by the time it arrives.
 - The server can tell that a file was uploaded, and what kind of account added it. No screen on this branch shows that; it comes with the review screen in M7.
+
+## Share from Android
+**What people see.**
+- In another app they choose Share, then Venom Media. The app opens on **Shared files**.
+- The screen says the files were "Shared from another app", when each share came, and shows a picture, the name and the size of each file. Each file has Remove, and there is a Remove all that asks first.
+- It says how many files arrived with the last share, how many were left out, why, and what to do.
+- **Add to a new post** puts them in New post, the same way as Add from phone and with the same checks. Nothing is uploaded before that.
+- **Not now** leaves the files there. On every other screen one line says how many shared files there are, with a button to see them.
+- Files shared while nobody was signed in are given to the next person who signs in on that phone, and the screen says so.
+- Someone whose phone uploads are off sees the files and can remove them, but not add them.
+
+**Limits.**
+- JPG, PNG, MP4 and MOV. A photo up to 25 MB, a video up to 300 MB.
+- 10 files and 600 MB for everything that is there, however many times something was shared.
+- One hour from each share. A later share does not give earlier files more time.
+- A HEIC photo can't be added. The screen says so and asks for a JPG copy.
+
+**What Android does to the open window.** Every share closes the open app window and opens a new one. So:
+- Text that wasn't saved yet and uploads under way are lost at that moment. The app can't ask first. A saved draft is still there.
+- Kinds of files the app doesn't list are dropped by Android without telling the app. The screen therefore never says that everything arrived.
+
+**Where the files are.** Only on that phone, in the browser's own storage, until they are added, removed or an hour old. The person is stored as a hash, not as an id. Signing out, losing access, or someone else signing in deletes them. A shared title, text or link is never read.
+
+**No Share on an iPhone.** Apple doesn't let web apps receive shared files. There, people use Add from phone.
 
 ## Release order
 **This release publishes only the Convex change.** The Media app has no public site before M11 (`apps/media` has no Cloudflare Worker yet). The two Cloudflare sites that exist, Venom Status and VenomTime, rebuild on every merge to main and are unchanged.
@@ -80,6 +105,12 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 - A graphic made from an uploaded photo would not be marked as an upload. No screen offers that today.
 - If the server stops between storing a photo and saving it, the stored file can stay behind, as for other pictures today.
 
+- **Share:** the app has to be installed from Chrome on Android, and opened once before the first share. Without that, or with the phone's storage blocked or full, Share doesn't work and the rest of the app does.
+- **Share:** an app that is already installed can take a day or more to show up as a place to share to, or to learn of a change to the kinds of files. Installing it again is faster.
+- **Share:** any website can open the Shared files screen with files of its own. That is why it says where files came from, and why nothing is uploaded before Add. Such files also count toward the 10.
+- **Share:** files that were added and not uploaded yet are only in the open page, as with Add from phone. A new share at that moment loses them, so share everything first, then add.
+- **Share:** if the server can't say whether someone may upload, Add stays hidden until it can.
+
 ## What the owner should know
 - A photo goes into a post, not into the Media library, which only shows the team's Google Drive.
 - A photo used in a post counts as two saved pictures toward a person's limits: the photo and its post shape.
@@ -113,6 +144,9 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 | Real browser, re-check on `bd70983` | All points passed, also changing a Story to a Reel during a replacement. 0 High, 0 Medium, 3 Low. Loss of connection was simulated in the browser |
 | Trial runs of the tasks as a student, a mentor and a coach, on `bd70983` | Every task that exists on this branch was finished, with nothing High. The one shared trouble was the words "Add from phone", changed since |
 | Real browser check of the last changes (button words, offline sentence, Esc, long names) | On `68e1682`: button words (touch and mouse, 320 to 1440), sentences without a connection, Esc and long names all passed. On `ef67e70`: the "Keep Venom Media open" line and the upload bar passed (phone size, 320 px, 1440x900, light and dark, without a connection, reduced motion). Nothing High or Medium. Loss of connection was simulated |
+| Share: tests with the real service worker over a stand-in for the phone's storage | Limits, reasons, the hour, whose files they are, signing out, and Add. 31 faults were put into the code on purpose, and each made a test fail |
+| Share on a real Android phone: first share, a share while the app is open, signed out, signing out, HEIC, a large video, a full phone | ____ |
+| Share: real browser, 390 px and 320 px, light and dark | ____ |
 | Design score | Opus Reviewer, December 31, 2026, on `68e1682`: Modern 8, Avoids the AI-generic look 7, Judge-ready 7. Passed, each exactly at the minimum (8 / 7 / 7). Its one fault to fix at once, the sliding upload bar, is fixed in `ef67e70` |
 | Real Android phone | ____ |
 | Real iPhone | ____ |
@@ -144,3 +178,11 @@ For the owner to overrule.
 - Files already chosen in the Media library go into the new post along with the uploaded ones.
 - With a mouse the button says "Add from computer" instead of "Add from phone", "Add" is now "Add from library", and the Media library's button says "New post from phone" (or computer). The design has "Add from phone" everywhere, and people stumbled over it.
 - Esc also closes the Sponsor list, as it does the Event and Template lists.
+- Share, in the order of the screen:
+  - The title is "Shared files", not "New post", because nothing is in a post yet.
+  - Add takes everything that is there at that moment, also files that came after the screen was drawn. They are then in New post, where they can be removed.
+  - Remove on one file doesn't ask. The original is still on the phone. Remove all asks.
+  - The line about shared files is under the top bar on every other screen. It moves the screen down once when it appears, and stays put from one screen to the next.
+  - It says nothing when the phone's storage can't be read. The Shared files screen does.
+  - What is shared during a sign-out is deleted as well, so the shared files are cleared once more when the sign-out ends.
+  - The kill switch also deletes the shared files in browsers that can't list what they store.

@@ -37,18 +37,18 @@ it("is one store for the client, asks before the page closes during an upload, a
   const store = phoneStore(convex, page);
   expect(phoneStore(convex, page)).toBe(store);
   expect(asks()).toBe(false);
-  store.add([video()], "picker");
+  store.add([video()]);
   expect(asks()).toBe(true);
   store.stop(store.getSnapshot().uploads[0].id);
   expect(asks()).toBe(false);
-  store.add([video()], "picker");
+  store.add([video()]);
   expect(asks()).toBe(true);
 
   void signOutOfPage(() => new Promise(() => {}), page);
   expect(store.getSnapshot().uploads).toEqual([]);
   expect(asks()).toBe(false);
   // Even with an upload under way, the question can't come back: the listener added first stops the event.
-  store.add([video()], "picker");
+  store.add([video()]);
   expect(store.getSnapshot().uploads[0].state.status).toBe("preparing");
   expect(asks()).toBe(false);
 });
@@ -60,7 +60,7 @@ it("names the person each upload is for, as the call is made", async () => {
   const server = { action: (_: unknown, args: { as?: string }) => { sent.push(args); arrived(); return new Promise(() => {}); }, mutation: () => new Promise(() => {}), query: () => new Promise(() => {}) };
   const store = phoneStore(server as unknown as ConvexReactClient, page);
   const photo = () => new File(["x"], "a.jpg", { type: "image/jpeg" });
-  const added = async (file: File) => { const call = nextCall(); store.add([file], "picker"); await call; };
+  const added = async (file: File) => { const call = nextCall(); store.add([file]); await call; };
 
   sawSignIn(false, true);
   sawUser("ana");

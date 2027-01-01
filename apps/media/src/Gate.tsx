@@ -7,6 +7,7 @@ import { accessState } from "./accessRefusal";
 import { LoadFailure } from "./LoadFailure";
 import { Loading } from "./Loading";
 import { NoAccess } from "./NoAccess";
+import { inboxOf, refuseInbox } from "./share/inboxOwner";
 import { Shell } from "./Shell";
 import { SignIn } from "./SignIn";
 import { sawSignIn, sawUser, stopAll } from "./upload/liveUploads";
@@ -29,6 +30,11 @@ function SignedIn() {
     sawUser(userId);
     setSeen(userId);
   }, [userId, seen, refused]);
+  // After the above has said who this is. The app never waits for the shared files; where they are shown, that waits for this.
+  useLayoutEffect(() => {
+    if (refused) refuseInbox();
+    else if (userId !== null) inboxOf(userId).catch(() => undefined); // asked again, and said, where they are shown
+  }, [userId, refused]);
   switch (state.status) {
     case "checking": return <Loading />;
     case "noAccess": return <NoAccess />;

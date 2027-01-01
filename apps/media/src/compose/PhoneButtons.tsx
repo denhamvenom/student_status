@@ -46,18 +46,22 @@ const useTouch = () => useSyncExternalStore(watchPointer, () => window.matchMedi
 // The same object always: a new one would ask again on every render.
 const ALLOWED: RequestForQueries = { allowed: { query: api.media.uploads.allowed, args: {} } };
 
+/** Whether the team lets this person upload, or undefined while that is not known. Not `useQuery`, which throws: this must not take a whole screen with it. A failure counts as not known yet. */
+export function usePhoneUploadsAllowed(): boolean | undefined {
+  const { allowed } = useQueries(ALLOWED) as { allowed?: { allowed: boolean } | Error };
+  return allowed instanceof Error ? undefined : allowed?.allowed;
+}
+
 type AddProps = { accept?: string; multiple: boolean; says?: "add" | "replace" | "newPost"; onFiles: (files: File[]) => void };
 
 /** "Add from phone", or "from computer" with a mouse, for those the team lets upload. While that is not known its place is kept, so nothing moves when it appears. */
 export function AddFromPhone({ accept = PHONE_TYPES, multiple, says = "add", onFiles }: AddProps) {
-  // Not `useQuery`, which throws: one button must not take the whole screen with it. A failure counts as not known yet.
-  const { allowed } = useQueries(ALLOWED) as { allowed?: { allowed: boolean } | Error };
-  const answer = allowed instanceof Error ? undefined : allowed;
+  const allowed = usePhoneUploadsAllowed();
   const touch = useTouch();
-  if (answer && !answer.allowed) return null;
+  if (allowed === false) return null;
   const Icon = touch ? Smartphone : Monitor;
   return (
-    <PickButton accept={accept} multiple={multiple} onFiles={onFiles} hidden={!answer}>
+    <PickButton accept={accept} multiple={multiple} onFiles={onFiles} hidden={!allowed}>
       <Icon aria-hidden="true" strokeWidth={1.75} />{(touch ? copy.phone : copy.phone.computer)[says]}
     </PickButton>
   );

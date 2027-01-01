@@ -55,7 +55,7 @@ async function open({ before = (_data: Map<string, string>) => {}, broken = fals
   });
   before(data);
   session.guardSignOut(page);
-  store.add([new File(["x"], "a.jpg", { type: "image/jpeg" }), new File(["x"], "b.jpg", { type: "image/jpeg" })], "picker");
+  store.add([new File(["x"], "a.jpg", { type: "image/jpeg" }), new File(["x"], "b.jpg", { type: "image/jpeg" })]);
 
   return {
     data, loads, store, signals, page, session, onStopAll,
@@ -157,22 +157,38 @@ describe("when the renewal lock comes free", () => {
   });
 });
 
-it("adds no picture, compose or upload-store code to the first screen", () => {
-  const root = fileURLToPath(new URL(".", import.meta.url));
+const SRC = fileURLToPath(new URL(".", import.meta.url));
+/** Every file of ours that runs when this one does, and the packages. `later` also follows what is only fetched when it is used. */
+function loadedWith(entry: string, later: boolean) {
   const local = new Set<string>(), outside = new Set<string>();
   const follow = (file: string) => {
-    const name = relative(root, file).replaceAll("\\", "/");
+    const name = relative(SRC, file).replaceAll("\\", "/");
     if (local.has(name)) return;
     local.add(name);
     // Every import that is there when the app runs: `import type` is not.
     for (const match of readFileSync(file, "utf8").matchAll(/^(?:import|export)\s+(?!type\s)(?:[^;]*?\sfrom\s+)?"([^"]+)"|\bimport\(\s*"([^"]+)"/gm)) {
-      const wanted = match[1] ?? match[2];
+      const wanted = match[1] ?? (later ? match[2] : undefined);
+      if (wanted === undefined || wanted.endsWith(".css")) continue;
       if (!wanted.startsWith(".")) { outside.add(wanted); continue; }
       const target = join(dirname(file), wanted);
-      follow([`${target}.ts`, `${target}.tsx`].find(path => { try { readFileSync(path); return true; } catch { return false; } }) ?? target);
+      const path = [`${target}.ts`, `${target}.tsx`].find(one => { try { readFileSync(one); return true; } catch { return false; } });
+      if (path) follow(path); // what is not there is made by Convex
     }
   };
-  follow(join(root, "session.ts"));
-  expect([...local].sort()).toEqual(["session.ts", "upload/liveUploads.ts"]);
-  expect([...outside].sort()).toEqual(["@convex-dev/auth/react", "react"]);
+  follow(join(SRC, entry));
+  return { local: [...local].sort(), outside: [...outside].sort() };
+}
+
+it("adds no picture, compose or upload-store code to the first screen", () => {
+  const { local, outside } = loadedWith("session.ts", true);
+  // The share inbox only as far as signing out needs it: emptying it.
+  expect(local).toEqual(["session.ts", "share/inboxStore.ts", "upload/liveUploads.ts"]);
+  expect(outside).toEqual(["@convex-dev/auth/react", "react"]);
+});
+
+it("loads of the share inbox only the clearing and whose it is with the app, and the rest when it is used", () => {
+  const first = loadedWith("main.tsx", false).local;
+  expect(first).toContain("Shell.tsx"); // so it can't pass by following nothing
+  expect(first.filter(name => name.startsWith("share/"))).toEqual(["share/inboxOwner.ts", "share/inboxStore.ts"]);
+  expect(first.filter(name => name.startsWith("compose/") || name.startsWith("upload/"))).toEqual(["upload/liveUploads.ts"]);
 });

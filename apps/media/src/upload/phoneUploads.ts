@@ -10,7 +10,7 @@ import { pictureWords } from "../compose/server";
 import { upload as words } from "../copy";
 import type { FinishedPicture, GraphicsErrorCode } from "../graphics";
 import { userFacingMessage } from "../userFacingMessage";
-import { HASHES_KEY, onStopAll } from "./liveUploads";
+import { currentUser, HASHES_KEY, onStopAll } from "./liveUploads";
 import { firstPartHash, readUploadError, uploadVideo, type SavedUpload, type UploadApi, type UploadCode, type UploadOptions } from "./multipart";
 
 // Photos and videos on their way from a phone into the library. It lives outside React, so uploads carry on when the screen that started them closes.
@@ -18,7 +18,12 @@ import { firstPartHash, readUploadError, uploadVideo, type SavedUpload, type Upl
 // the person a wait. After a reload the server says what is unfinished, and only the hash of a video's first part is kept on the device, to tell
 // that the same video was chosen again. Signing out stops every store (liveUploads.ts).
 
-export type UploadedVia = "share_target" | "picker";
+type UploadedVia = "share_target" | "picker";
+/** A file another app shared, and the person it was read for. */
+export type SharedFile = { shared: File; as: Id<"appUsers"> };
+/** A file on its way into the app. One that was picked here is for whoever is signed in. */
+export type Chosen = File | SharedFile;
+export const fileOf = (chosen: Chosen): File => ("shared" in chosen ? chosen.shared : chosen);
 export type PhoneUploadCode = UploadCode | GraphicsErrorCode | "too_many_pictures" | "daily_picture_limit";
 export type PhoneUploadProblem = { code: PhoneUploadCode; message: string };
 
@@ -65,7 +70,7 @@ const LOOK_BACK = 50;
 
 export type PhoneUploadsParts = {
   /** `api.media.library.uploadPhoto`. */
-  uploadPhoto(args: { name: string; uploadedVia: UploadedVia; image: ArrayBuffer }): Promise<{ assetId: Id<"mediaAssets"> }>;
+  uploadPhoto(args: { name: string; uploadedVia: UploadedVia; as?: Id<"appUsers">; image: ArrayBuffer }): Promise<{ assetId: Id<"mediaAssets"> }>;
   /** The five `api.media.uploads` functions. */
   videos: UploadApi;
   preparePhonePhoto(photo: Blob, signal: AbortSignal): Promise<FinishedPicture>;
@@ -86,7 +91,7 @@ export type PhoneUploads = {
   getSnapshot(): PhoneUploadsSnapshot;
   subscribe(listener: () => void): () => void;
   /** Takes the first 10 files and gives back how many were left out. A file that can't be used gets its own failed entry. */
-  add(files: ArrayLike<File> | Iterable<File>, uploadedVia: UploadedVia): number;
+  add(files: ArrayLike<Chosen> | Iterable<Chosen>): number;
   /** A failed upload that can be tried again, or a stopped one. A video the server still has carries on. */
   retry(id: string): void;
   /** While `canStop`, and after a failure that could be tried again, which `retry` then still can. A stopped video is stopped on the server too. */
@@ -118,8 +123,12 @@ const ENDED: ReadonlySet<PhoneUploadCode> = new Set<PhoneUploadCode>(["session_n
 /** What went to `uploadPhoto` in a call that got no answer, as the server would have saved it: the photo may be in the library all the same. */
 type Sent = { name: string; bytes: number; width: number; height: number };
 
+/** Who a file is for and how it came. Settled once, when it is added, so a try much later still says the same. */
+type From = { uploadedVia: UploadedVia; as?: Id<"appUsers"> };
+const pickedHere = (): From => ({ uploadedVia: "picker", as: (currentUser() as Id<"appUsers"> | null) ?? undefined });
+
 /** A file as one entry of the store. Its `run` is the attempt under way, and is how a late answer knows it is no longer wanted. */
-type Item = Omit<PhoneUpload, "assetId"> & { uploadedVia: UploadedVia; file: File | null; saved: SavedUpload | null; sent: Sent | null; run: AbortController | null };
+type Item = Omit<PhoneUpload, "assetId"> & { from: From; file: File | null; saved: SavedUpload | null; sent: Sent | null; run: AbortController | null };
 
 function pageStorage(): HashStorage | null {
   try { return globalThis.localStorage ?? null; } catch { return null; } // a browser that blocks storage throws on reading the property
@@ -156,7 +165,7 @@ export function fileProblem(file: File): PhoneUploadProblem | null {
 const failed = ({ code, message }: PhoneUploadProblem, retry = !HOPELESS.has(code)): PhoneUploadState => ({ status: "failed", code, message, canRetry: retry });
 
 /** A file's name as the screens show it, which is as the server saves it. The file keeps its own. */
-const shownName = (name: string, unnamed: "Video" | "Photo") => cleanAssetName(name.slice(0, MAX_SENT_NAME_LENGTH), unnamed);
+export const shownName = (name: string, unnamed: "Video" | "Photo") => cleanAssetName(name.slice(0, MAX_SENT_NAME_LENGTH), unnamed);
 
 /** The kinds of `ftyp` box that hold pictures (HEIC and AVIF). */
 const PICTURE_KINDS: ReadonlySet<string> = new Set(["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1", "avif", "avis"]);
@@ -275,7 +284,7 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
       const image = picture.bytes.slice().buffer;
       const sending: Sent = { name: shownName(file.name, "Photo"), bytes: image.byteLength, width: picture.width, height: picture.height };
       try {
-        const { assetId } = await parts.uploadPhoto({ name: file.name, uploadedVia: item.uploadedVia, image });
+        const { assetId } = await parts.uploadPhoto({ name: file.name, ...item.from, image });
         if (current()) added(item, assetId);
       } catch (error) {
         // A ConvexError is the server's answer: nothing was saved.
@@ -308,7 +317,7 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
     let finishing = false;
     const result = await uploadVideo(file, videos, {
       ...parts.video,
-      uploadedVia: item.uploadedVia,
+      ...item.from,
       resume,
       signal: controller.signal,
       onSaved: saved => {
@@ -409,14 +418,16 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    add(files, uploadedVia) {
+    add(files) {
       const chosen = Array.from(files);
       const taken = chosen.slice(0, MAX_POST_ITEMS);
       if (taken.length === 0) return 0;
-      items = [...items, ...taken.map((file): Item => {
+      items = [...items, ...taken.map((one): Item => {
+        const file = fileOf(one);
         const problem = fileProblem(file);
         return {
-          id: `phone-${++lastId}`, name: shownName(file.name, file.type.startsWith("video/") ? "Video" : "Photo"), kind: file.type.startsWith("video/") ? "video" : "photo", uploadedVia,
+          id: `phone-${++lastId}`, name: shownName(file.name, file.type.startsWith("video/") ? "Video" : "Photo"), kind: file.type.startsWith("video/") ? "video" : "photo",
+          from: "shared" in one ? { uploadedVia: "share_target", as: one.as } : pickedHere(),
           file: problem ? null : file, saved: null, sent: null, run: null, state: problem ? failed(problem, false) : { status: "waiting" },
         };
       })];
@@ -488,7 +499,7 @@ export function createPhoneUploads(parts: PhoneUploadsParts): PhoneUploads {
         return null;
       }
       items = [...items, {
-        id: `phone-${++lastId}`, name: row.name, kind: "video", uploadedVia: "picker", file, sent: null, run: null, state: { status: "waiting" },
+        id: `phone-${++lastId}`, name: row.name, kind: "video", from: pickedHere(), file, sent: null, run: null, state: { status: "waiting" },
         saved: { sessionId, assetId: row.assetId, partSize: row.partSize, partCount: row.partCount, name: file.name, size: file.size, firstPartHash: hash },
       }];
       publish();

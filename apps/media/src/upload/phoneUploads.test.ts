@@ -7,7 +7,7 @@ import { compose as copy } from "../compose/copy";
 import { upload as words } from "../copy";
 import type { FinishedPicture } from "../graphics";
 import { GraphicsError } from "../graphics/jobs";
-import { HASHES_KEY, stopAll } from "./liveUploads";
+import { HASHES_KEY, sawUser, stopAll } from "./liveUploads";
 import { firstPartHash, type PartUrl, type StartResult } from "./multipart";
 import { canRemove, canStop, createPhoneUploads, type OpenUpload, type OwnAsset, type PhoneUploads, type PhoneUploadsParts, type PhoneUploadState } from "./phoneUploads";
 
@@ -123,6 +123,52 @@ async function reloaded(rows: readonly OpenUpload[], hashes: Record<string, stri
 
 afterEach(() => { stopAll(); vi.unstubAllGlobals(); });
 
+describe("who a file is for and how it came", () => {
+  const ana = "ana" as Id<"appUsers">;
+
+  it("belongs to the file from the moment it is added, also on a later try", async () => {
+    sawUser("ben");
+    const { store, start, becomes, id } = setup();
+    store.add([{ shared: videoFile("shared.mp4"), as: ana }, videoFile("picked.mp4")]);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const call = await start.next();
+      expect(call.args).toMatchObject({ name: "shared.mp4", uploadedVia: "share_target", as: "ana" });
+      if (attempt === 0) {
+        call.reject(new Error("no signal"));
+        await becomes(0, "failed");
+        const picked = await start.next();
+        expect(picked.args).toMatchObject({ name: "picked.mp4", uploadedVia: "picker", as: "ben" });
+        picked.reject(new Error("no signal"));
+        await becomes(1, "failed");
+        store.retry(id(0));
+      }
+    }
+  });
+
+  it("says the same for a photo that is sent again", async () => {
+    sawUser("ben");
+    const { store, prepare, upload, becomes, id } = setup();
+    store.add([{ shared: jpegFile("a.jpg"), as: ana }]);
+    (await prepare.next()).resolve(PICTURE);
+    (await upload.next()).reject(new Error("no signal"));
+    await becomes(0, "failed");
+    store.retry(id(0));
+    (await prepare.next()).resolve(PICTURE);
+    expect((await upload.next()).args).toMatchObject({ uploadedVia: "share_target", as: "ana" });
+  });
+
+  it("sends nothing of a shared file once someone else is signed in", async () => {
+    sawUser("ana");
+    const { store, prepare, upload, start } = setup();
+    store.add([{ shared: jpegFile("a.jpg"), as: ana }, { shared: videoFile("b.mp4"), as: ana }]);
+    const first = await prepare.next();
+    sawUser("ben");
+    first.resolve(PICTURE);
+    await settled();
+    expect([upload.count, start.count, store.getSnapshot().uploads]).toEqual([0, 0, []]);
+  });
+});
+
 describe("choosing files", () => {
   it("gives a file that can't be used its own failed entry, and carries on with the others", async () => {
     const { store, prepare, start, states } = setup();
@@ -134,7 +180,7 @@ describe("choosing files", () => {
       videoFile("empty.mp4", 0),
       sized("just.jpg", "image/jpeg", 25_000_000),
       sized("just.mp4", "video/mp4", 300_000_000),
-    ], "picker");
+    ]);
     expect(left).toBe(0);
     expect(states()).toEqual(["failed", "failed", "failed", "failed", "failed", "preparing", "waiting"]);
     expect(store.getSnapshot().uploads.map(({ name, kind, state }) => [name, kind, state.status === "failed" && [state.code, state.message, state.canRetry]])).toEqual([
@@ -152,24 +198,24 @@ describe("choosing files", () => {
 
   it("takes the first ten and says how many were left out", () => {
     const { store } = setup();
-    expect(store.add(Array.from({ length: 13 }, (_, n) => jpegFile(`${n}.jpg`)), "share_target")).toBe(3);
+    expect(store.add(Array.from({ length: 13 }, (_, n) => jpegFile(`${n}.jpg`)))).toBe(3);
     expect(store.getSnapshot().uploads.map(entry => entry.name)).toEqual(Array.from({ length: 10 }, (_, n) => `${n}.jpg`));
     expect(new Set(store.getSnapshot().uploads.map(entry => entry.id)).size).toBe(10);
   });
 
   it("sends one file at a time, in the order chosen", async () => {
     const { store, prepare, upload, start, put, complete, states, becomes, session, sent } = setup();
-    store.add([jpegFile("a.jpg"), videoFile("b.mp4", PART), jpegFile("c.jpg")], "share_target");
+    store.add([jpegFile("a.jpg"), videoFile("b.mp4", PART), jpegFile("c.jpg")].map(shared => ({ shared, as: "ana" as Id<"appUsers"> })));
     const first = await prepare.next();
     expect(states()).toEqual(["preparing", "waiting", "waiting"]);
     first.resolve(PICTURE);
     const sending = await upload.next();
-    expect(sending.args).toEqual({ name: "a.jpg", uploadedVia: "share_target", image: Uint8Array.from([1, 2, 3]).buffer });
+    expect(sending.args).toEqual({ name: "a.jpg", uploadedVia: "share_target", as: "ana", image: Uint8Array.from([1, 2, 3]).buffer });
     expect(states()).toEqual(["sending", "waiting", "waiting"]);
     expect(start.count).toBe(0);
     sending.resolve({ assetId: assetId(1) });
     const video = await start.next();
-    expect(video.args).toMatchObject({ name: "b.mp4", uploadedVia: "share_target" });
+    expect(video.args).toMatchObject({ name: "b.mp4", uploadedVia: "share_target", as: "ana" });
     expect(prepare.count).toBe(1);
     video.resolve(session(2, PART));
     (await put.next()).resolve(sent);
@@ -184,7 +230,7 @@ describe("choosing files", () => {
   it("shows how far a video has got, and keeps only the hash of its first part while it goes", async () => {
     const { store, start, put, complete, state, becomes, hashes, session, sent, storage } = setup();
     const file = videoFile("b.mp4");
-    store.add([file], "picker");
+    store.add([file]);
     (await start.next()).resolve(session());
     const one = await put.next();
     expect(state()).toEqual({ status: "sending", parts: { sent: 0, total: 2 } });
@@ -209,7 +255,7 @@ describe("what went wrong", () => {
     ["a lost connection", new Error("Failed to fetch https://deployment.invalid"), "unknown", copy.pictureNotSaved, true],
   ])("says %s, and goes on to the next file", async (_name, error, code, message, retry) => {
     const { store, prepare, upload, state, becomes } = setup();
-    store.add([jpegFile("a.jpg"), jpegFile("b.jpg")], "picker");
+    store.add([jpegFile("a.jpg"), jpegFile("b.jpg")]);
     (await prepare.next()).resolve(PICTURE);
     (await upload.next()).reject(error);
     await becomes(1, "preparing");
@@ -223,7 +269,7 @@ describe("what went wrong", () => {
     ["failed", copy.picture.other, true],
   ] as const)("says why a photo could not be prepared: %s", async (code, message, retry) => {
     const { store, prepare, upload, state, becomes } = setup();
-    store.add([jpegFile("a.jpg")], "picker");
+    store.add([jpegFile("a.jpg")]);
     (await prepare.next()).reject(new GraphicsError(code));
     await becomes(0, "failed");
     expect(state()).toEqual({ status: "failed", code, message, canRetry: retry });
@@ -251,7 +297,7 @@ describe("a photo whose answer was lost", () => {
 
   it("is found in the library on retry: one asset, and nothing sent again", async () => {
     const all = setup();
-    all.store.add([jpegFile("Pit\n walk.jpg")], "picker");
+    all.store.add([jpegFile("Pit\n walk.jpg")]);
     await loseAnswer(all, 0, asset(1, "Pit walk.jpg")); // the server cleans the name
     all.store.retry(all.id());
     await all.becomes(0, "added");
@@ -269,7 +315,7 @@ describe("a photo whose answer was lost", () => {
   ])("is sent again when %s", async (_name, other) => {
     const all = setup();
     all.library.push(asset(9, "a.jpg", other));
-    all.store.add([jpegFile("a.jpg")], "picker");
+    all.store.add([jpegFile("a.jpg")]);
     await loseAnswer(all, 0);
     all.store.retry(all.id());
     (await all.prepare.next()).resolve(PICTURE);
@@ -281,7 +327,7 @@ describe("a photo whose answer was lost", () => {
 
   it("does not take the asset another entry has, though the picture is the same", async () => {
     const all = setup();
-    all.store.add([jpegFile("a.jpg"), jpegFile("a.jpg")], "picker");
+    all.store.add([jpegFile("a.jpg"), jpegFile("a.jpg")]);
     await loseAnswer(all, 0); // never saved
     (await all.prepare.next()).resolve(PICTURE);
     const second = await all.upload.next();
@@ -298,7 +344,7 @@ describe("a photo whose answer was lost", () => {
 
   it("gives two entries with the same picture one asset each", async () => {
     const all = setup();
-    all.store.add([jpegFile("a.jpg"), jpegFile("a.jpg")], "picker");
+    all.store.add([jpegFile("a.jpg"), jpegFile("a.jpg")]);
     await loseAnswer(all, 0, asset(1, "a.jpg"));
     await loseAnswer(all, 1, asset(2, "a.jpg"));
     all.store.retry(all.id(0));
@@ -310,7 +356,7 @@ describe("a photo whose answer was lost", () => {
 
   it("is not sent blindly when the library can't be read, and can be tried again", async () => {
     const all = setup();
-    all.store.add([jpegFile("a.jpg")], "picker");
+    all.store.add([jpegFile("a.jpg")]);
     await loseAnswer(all, 0, asset(1, "a.jpg"));
     all.myAssets.mockRejectedValueOnce(offline());
     all.store.retry(all.id());
@@ -325,7 +371,7 @@ describe("a photo whose answer was lost", () => {
   it("is still looked for when stopped during the look and tried again", async () => {
     const answer = held<undefined, { page: readonly OwnAsset[] }>();
     const all = setup({ myAssets: () => answer.call(undefined) });
-    all.store.add([jpegFile("a.jpg")], "picker");
+    all.store.add([jpegFile("a.jpg")]);
     await loseAnswer(all, 0);
     all.store.retry(all.id());
     const first = await answer.next();
@@ -342,7 +388,7 @@ describe("a photo whose answer was lost", () => {
   it.each([["the photo is there", [1]], ["it is not", []]])("brings nothing back after stopAll during the look, where %s", async (_name, found) => {
     const answer = held<undefined, { page: readonly OwnAsset[] }>();
     const all = setup({ myAssets: () => answer.call(undefined) });
-    all.store.add([jpegFile("a.jpg"), jpegFile("b.jpg")], "picker");
+    all.store.add([jpegFile("a.jpg"), jpegFile("b.jpg")]);
     await loseAnswer(all, 0);
     (await all.prepare.next()).reject(new GraphicsError("unreadable"));
     await all.becomes(1, "failed");
@@ -360,7 +406,7 @@ describe("a photo whose answer was lost", () => {
     ["nothing had been sent", async all => { (await all.prepare.next()).reject(new GraphicsError("assets_failed")); }],
   ])("is not what a failure is where %s: the retry sends without looking", async (_name, fail) => {
     const all = setup();
-    all.store.add([jpegFile("a.jpg")], "picker");
+    all.store.add([jpegFile("a.jpg")]);
     await fail(all);
     await all.becomes(0, "failed");
     all.store.retry(all.id());
@@ -374,7 +420,7 @@ describe("a photo whose answer was lost", () => {
 describe("stopping, trying again and removing", () => {
   it("never starts a waiting file that was stopped", async () => {
     const { store, prepare, upload, states, id, becomes } = setup();
-    store.add([jpegFile("a.jpg"), jpegFile("b.jpg"), jpegFile("c.jpg")], "picker");
+    store.add([jpegFile("a.jpg"), jpegFile("b.jpg"), jpegFile("c.jpg")]);
     store.stop(id(1));
     (await prepare.next()).resolve(PICTURE);
     (await upload.next()).resolve({ assetId: assetId(1) });
@@ -385,7 +431,7 @@ describe("stopping, trying again and removing", () => {
 
   it("stops a photo while it is prepared, sends nothing, and can be tried again", async () => {
     const { store, prepare, upload, states, id } = setup();
-    store.add([jpegFile("a.jpg")], "picker");
+    store.add([jpegFile("a.jpg")]);
     const first = await prepare.next();
     store.stop(id());
     expect(first.args.signal.aborted).toBe(true);
@@ -403,7 +449,7 @@ describe("stopping, trying again and removing", () => {
 
   it("does not offer to stop or remove a photo that is on its way, because it will be added", async () => {
     const { store, prepare, upload, states, id } = setup();
-    store.add([jpegFile("a.jpg")], "picker");
+    store.add([jpegFile("a.jpg")]);
     (await prepare.next()).resolve(PICTURE);
     const sending = await upload.next();
     expect([canStop(store.getSnapshot().uploads[0]), canRemove(store.getSnapshot().uploads[0])]).toEqual([false, false]);
@@ -419,7 +465,7 @@ describe("stopping, trying again and removing", () => {
 
   it("stops a video while it is sent: the server is told once, nothing completes, and the next file starts", async () => {
     const { store, start, put, complete, prepare, abort, states, id, storage, session, sent } = setup();
-    store.add([videoFile("a.mp4"), jpegFile("b.jpg")], "picker");
+    store.add([videoFile("a.mp4"), jpegFile("b.jpg")]);
     (await start.next()).resolve(session());
     const one = await put.next();
     store.stop(id());
@@ -435,7 +481,7 @@ describe("stopping, trying again and removing", () => {
 
   it("does not complete a video stopped during its last part", async () => {
     const { store, start, put, complete, abort, id, session, sent } = setup();
-    store.add([videoFile("a.mp4", PART)], "picker");
+    store.add([videoFile("a.mp4", PART)]);
     (await start.next()).resolve(session(1, PART));
     const only = await put.next();
     store.stop(id());
@@ -447,7 +493,7 @@ describe("stopping, trying again and removing", () => {
 
   it("starts again after a stop, not on the stopped upload, once that one has wound down", async () => {
     const { store, start, put, states, id, session } = setup();
-    store.add([videoFile("a.mp4")], "picker");
+    store.add([videoFile("a.mp4")]);
     (await start.next()).resolve(session(1));
     const one = await put.next();
     store.stop(id());
@@ -461,7 +507,7 @@ describe("stopping, trying again and removing", () => {
 
   it("carries a failed video on where it stopped when it is tried again", async () => {
     const { store, start, put, complete, partUrls, state, id, becomes, hashes, session, sent } = setup();
-    store.add([videoFile("a.mp4")], "picker");
+    store.add([videoFile("a.mp4")]);
     (await start.next()).resolve(session());
     (await put.next()).reject(new TypeError("offline"));
     await becomes(0, "failed");
@@ -479,7 +525,7 @@ describe("stopping, trying again and removing", () => {
 
   it("starts a video over when the server no longer has it", async () => {
     const { store, start, put, partUrls, state, id, becomes, storage, session } = setup();
-    store.add([videoFile("a.mp4")], "picker");
+    store.add([videoFile("a.mp4")]);
     (await start.next()).resolve(session(1));
     (await put.next()).reject(new TypeError("offline"));
     await becomes(0, "failed");
@@ -495,7 +541,7 @@ describe("stopping, trying again and removing", () => {
 
   it("stops a failed video on the server when it is removed", async () => {
     const { store, start, put, abort, states, id, becomes, storage, session } = setup();
-    store.add([videoFile("a.mp4")], "picker");
+    store.add([videoFile("a.mp4")]);
     (await start.next()).resolve(session());
     (await put.next()).reject(new TypeError("offline"));
     await becomes(0, "failed");
@@ -510,7 +556,7 @@ describe("what a screen needs to follow an upload", () => {
   it("names a video’s asset once the server takes it on, keeps it through a lost connection, and lets go when stopped", async () => {
     const { store, start, put, abort, id, becomes, session } = setup();
     const asset = () => store.getSnapshot().uploads[0].assetId;
-    store.add([videoFile("a.mp4")], "picker");
+    store.add([videoFile("a.mp4")]);
     expect(asset()).toBeNull();
     (await start.next()).resolve(session());
     const one = await put.next();
@@ -530,7 +576,7 @@ describe("what a screen needs to follow an upload", () => {
 
   it("does not stop a failure that trying again can’t help", async () => {
     const { store, id, states } = setup();
-    store.add([sized("long.mov", "video/quicktime", 400_000_000)], "picker");
+    store.add([sized("long.mov", "video/quicktime", 400_000_000)]);
     store.stop(id());
     expect(states()).toEqual(["failed"]);
   });
@@ -539,7 +585,7 @@ describe("what a screen needs to follow an upload", () => {
     const { store, start, put, open, abort, becomes, states, session } = setup();
     const file = videoFile("a.mp4");
     const { row } = await unfinishedRow(file);
-    store.add([file], "picker");
+    store.add([file]);
     (await start.next()).resolve(session());
     (await put.next()).reject(new TypeError("offline"));
     await becomes(0, "failed");
@@ -558,7 +604,7 @@ describe("what a screen needs to follow an upload", () => {
   it("drops a failed entry when its video is removed from that list", async () => {
     const { store, start, put, open, abort, becomes, states, session } = setup();
     const { row } = await unfinishedRow(videoFile("a.mp4"));
-    store.add([videoFile("a.mp4")], "picker");
+    store.add([videoFile("a.mp4")]);
     (await start.next()).resolve(session());
     (await put.next()).reject(new TypeError("offline"));
     await becomes(0, "failed");
@@ -604,7 +650,7 @@ describe("after a reload", () => {
     const { store, open, start, put, hashes, session } = setup();
     const done = store.refresh();
     const asked = await open.next();
-    store.add([videoFile("a.mp4")], "picker");
+    store.add([videoFile("a.mp4")]);
     (await start.next()).resolve(session());
     await put.next();
     asked.resolve([]);
@@ -668,7 +714,7 @@ describe("after a reload", () => {
 describe("when the last answer about a video is lost", () => {
   /** A video whose every piece is on the server, where the answer to `complete` never comes. */
   async function lost(all: ReturnType<typeof setup>) {
-    all.store.add([videoFile("a.mp4")], "picker");
+    all.store.add([videoFile("a.mp4")]);
     (await all.start.next()).resolve(all.session());
     (await all.put.next()).resolve(all.sent);
     (await all.put.next()).resolve(all.sent);
@@ -758,7 +804,7 @@ describe("a video that was stopped", () => {
   /** A video that is stopped after the server was asked what is unfinished, and before it answered. */
   async function stoppedAfterAsking() {
     const all = setup();
-    all.store.add([videoFile("a.mp4")], "picker");
+    all.store.add([videoFile("a.mp4")]);
     (await all.start.next()).resolve(all.session());
     const part = await all.put.next();
     const { row } = await unfinishedRow(videoFile("a.mp4"));
@@ -778,7 +824,7 @@ describe("a video that was stopped", () => {
 
   it("does not come back when it was stopped before the server had said it started", async () => {
     const all = setup();
-    all.store.add([videoFile("a.mp4")], "picker");
+    all.store.add([videoFile("a.mp4")]);
     const started = await all.start.next();
     const { row } = await unfinishedRow(videoFile("a.mp4"));
     const done = all.store.refresh();
@@ -857,7 +903,7 @@ describe("an answer to start that is lost", () => {
   // list on the next read, where it can be removed.
   it("opens a second upload when tried again", async () => {
     const { store, start, state, id, storage, becomes, session } = setup();
-    store.add([videoFile("a.mp4")], "picker");
+    store.add([videoFile("a.mp4")]);
     (await start.next()).reject(new Error("Connection lost while action was in flight"));
     await becomes(0, "failed");
     expect(state()).toEqual({ status: "failed", code: "unknown", message: words.failed, canRetry: true });
@@ -876,7 +922,7 @@ describe("what a video has to be", () => {
 
   it("never starts a file that only has a video's name, and carries on with the next", async () => {
     const { store, start, state } = setup();
-    store.add([disguised(), videoFile("b.mp4")], "picker");
+    store.add([disguised(), videoFile("b.mp4")]);
     expect((await start.next()).args.name).toBe("b.mp4");
     expect(start.count).toBe(1);
     expect(state()).toEqual({ status: "failed", code: "bad_header", message: uploadMessage("bad_header"), canRetry: false });
@@ -887,7 +933,7 @@ describe("what a video has to be", () => {
 
   it.each(["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1", "avif", "avis"])("never starts a picture that has a video's name (%s)", async kind => {
     const { store, start, state } = setup();
-    store.add([boxed(kind), videoFile("b.mp4")], "picker");
+    store.add([boxed(kind), videoFile("b.mp4")]);
     expect((await start.next()).args.name).toBe("b.mp4");
     expect(start.count).toBe(1);
     expect(state()).toMatchObject({ status: "failed", code: "bad_header", canRetry: false });
@@ -895,7 +941,7 @@ describe("what a video has to be", () => {
 
   it.each(["qt  ", "mp42", "isom", "M4V "])("starts a video of the kind %s", async kind => {
     const { store, start } = setup();
-    store.add([boxed(kind)], "picker");
+    store.add([boxed(kind)]);
     expect((await start.next()).args.name).toBe("clip.mp4");
   });
 
@@ -910,7 +956,7 @@ describe("what a video has to be", () => {
 
   it("starts nothing for a video stopped while its first bytes are read", async () => {
     const { store, start, id } = setup();
-    store.add([videoFile("a.mp4"), videoFile("b.mp4")], "picker");
+    store.add([videoFile("a.mp4"), videoFile("b.mp4")]);
     store.stop(id());
     expect((await start.next()).args.name).toBe("b.mp4");
     expect(start.count).toBe(1);
@@ -931,7 +977,7 @@ describe("names", () => {
   it("shows a name as the server saves it, and sends the file's own", async () => {
     const own = "clips/\u202Eone\ntwo.mp4";
     const { store, start } = setup();
-    store.add([videoFile(own), jpegFile("x".repeat(300))], "picker");
+    store.add([videoFile(own), jpegFile("x".repeat(300))]);
     const shown = cleanAssetName(own, "Video");
     expect(shown).not.toContain("\n");
     expect(shown).not.toContain("clips");
@@ -950,7 +996,7 @@ describe("stopAll, at sign-out", () => {
 
   it("during an encode: the late picture is not sent and the next file never starts", async () => {
     const all = setup();
-    all.store.add([jpegFile("a.jpg"), jpegFile("b.jpg")], "picker");
+    all.store.add([jpegFile("a.jpg"), jpegFile("b.jpg")]);
     const encode = await all.prepare.next();
     stopAll();
     expect(encode.args.signal.aborted).toBe(true);
@@ -967,7 +1013,7 @@ describe("stopAll, at sign-out", () => {
     ["a failure", (call: { resolve: (value: { assetId: Id<"mediaAssets"> }) => void; reject: (error: unknown) => void }) => call.reject(new Error("signed out"))],
   ])("during uploadPhoto: %s that comes later brings nothing back", async (_name, answer) => {
     const all = setup();
-    all.store.add([jpegFile("a.jpg"), jpegFile("b.jpg")], "picker");
+    all.store.add([jpegFile("a.jpg"), jpegFile("b.jpg")]);
     (await all.prepare.next()).resolve(PICTURE);
     const sending = await all.upload.next();
     stopAll();
@@ -979,7 +1025,7 @@ describe("stopAll, at sign-out", () => {
 
   it("during a PUT: the transfer is stopped, the late answer completes nothing and writes nothing", async () => {
     const all = setup();
-    all.store.add([videoFile("a.mp4", PART), jpegFile("b.jpg")], "picker");
+    all.store.add([videoFile("a.mp4", PART), jpegFile("b.jpg")]);
     (await all.start.next()).resolve(all.session(1, PART));
     const transfer = await all.put.next();
     expect(all.storage.values.size).toBe(1);
@@ -996,7 +1042,7 @@ describe("stopAll, at sign-out", () => {
 
   it("while a video is being started: the late session is not saved", async () => {
     const all = setup();
-    all.store.add([videoFile("a.mp4")], "picker");
+    all.store.add([videoFile("a.mp4")]);
     const starting = await all.start.next();
     stopAll();
     starting.resolve(all.session());
@@ -1007,7 +1053,7 @@ describe("stopAll, at sign-out", () => {
 
   it("while a video is being completed: the late answer is ignored", async () => {
     const all = setup();
-    all.store.add([videoFile("a.mp4", PART)], "picker");
+    all.store.add([videoFile("a.mp4", PART)]);
     (await all.start.next()).resolve(all.session(1, PART));
     (await all.put.next()).resolve(all.sent);
     const completing = await all.complete.next();
@@ -1034,11 +1080,11 @@ describe("stopAll, at sign-out", () => {
 
   it("twice, and then uploads work again", async () => {
     const all = setup();
-    all.store.add([jpegFile("a.jpg")], "picker");
+    all.store.add([jpegFile("a.jpg")]);
     await all.prepare.next();
     stopAll();
     stopAll();
-    all.store.add([jpegFile("b.jpg")], "picker");
+    all.store.add([jpegFile("b.jpg")]);
     (await all.prepare.next()).resolve(PICTURE);
     (await all.upload.next()).resolve({ assetId: assetId(2) });
     await settled();
@@ -1064,7 +1110,7 @@ describe("storage that fails", () => {
 
   it("does not stop an upload, a retry that carries on, or stopAll", async () => {
     const all = setup({ storage: broken });
-    all.store.add([videoFile("a.mp4", PART)], "picker");
+    all.store.add([videoFile("a.mp4", PART)]);
     (await all.start.next()).resolve(all.session(1, PART));
     (await all.put.next()).reject(new TypeError("offline"));
     await all.becomes(0, "failed");
@@ -1096,13 +1142,13 @@ it("gives the same snapshot until something changes", async () => {
   expect(store.getSnapshot()).toBe(empty);
   const listener = vi.fn();
   const stop = store.subscribe(listener);
-  expect(store.add([], "picker")).toBe(0);
+  expect(store.add([])).toBe(0);
   store.stop("nothing");
   store.retry("nothing");
   store.remove("nothing");
   expect(store.getSnapshot()).toBe(empty);
   expect(listener).not.toHaveBeenCalled();
-  store.add([jpegFile("a.jpg")], "picker");
+  store.add([jpegFile("a.jpg")]);
   const one = store.getSnapshot();
   expect(one).not.toBe(empty);
   await prepare.next();

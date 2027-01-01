@@ -1184,3 +1184,30 @@ a.cal-chip:hover { background: var(--hover); }
   .cal-dots small { color: var(--muted); font-size: 10px; }
   .cal-dot-event { width: 7px; height: 3px; border-radius: 1px; background: var(--gold); }
 }
+
+/* Files shared from another app: the line in the app frame, and the screen (src/share). */
+.sh-notice { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 48px; padding: 4px 32px; border-bottom: 1px solid var(--line); background: var(--surface); font-variant-numeric: tabular-nums; }
+.sh-notice .btn { flex: none; }
+.sh { display: flex; flex-direction: column; gap: 16px; max-width: 720px; }
+.sh:focus { outline: none; }
+.sh-last ul { margin: 8px 0 0; padding-left: 20px; }
+.sh-last li + li { margin-top: 4px; }
+.sh-check { margin-top: 4px; font-weight: 500; }
+.sh-files { list-style: none; margin: 8px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.sh-files li { display: flex; align-items: center; gap: 12px; min-height: 88px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.sh-files .btn { flex: none; }
+.sh-thumb { position: relative; display: grid; place-items: center; flex: none; width: 64px; height: 64px; overflow: hidden; border-radius: var(--r); background: var(--surface2); color: var(--muted); }
+.sh-thumb svg { width: 24px; height: 24px; }
+.sh-thumb img, .sh-thumb video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.sh-name { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.sh-name span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-weight: 500; overflow-wrap: anywhere; }
+.sh-name small, .sh-note { color: var(--muted); font-size: 13px; }
+.sh-name small { font-variant-numeric: tabular-nums; }
+.sh-bar { position: sticky; bottom: 0; z-index: 25; display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); background: var(--bg); }
+.sh-actions { display: flex; justify-content: flex-end; gap: 12px; }
+@media (max-width: 860px) {
+  .sh-notice { padding: 2px 16px; }
+  .content:has(.sh-bar) { padding-bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 150px); }
+  .sh-bar { position: fixed; left: 0; right: 0; bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px)); padding: 10px 16px; background: var(--surface); }
+  .sh-actions .primary { flex: 1; }
+}
