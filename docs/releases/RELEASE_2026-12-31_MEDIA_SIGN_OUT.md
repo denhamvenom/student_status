@@ -34,6 +34,7 @@ Code: `apps/media/src/session.ts`, `apps/media/src/main.tsx` and their tests.
 - On the virtual Android phone, a force-stop within about 1 second of the tap did it (6 of 6). An ordinary swipe, about 1.3 seconds after the tap, did not (3 of 3).
 - Three swipes are few. Before M6a merges, 10 fast swipes each are done on a real Android phone (Chrome and the installed app) and on the installed iPhone app. If the earlier person comes back even once, a stronger safeguard is added.
 - Security rates this Low.
+- Later on January 1, 2027, one test run on the virtual phone (connection off) swiped the app away and Chrome was ended about a second after the tap, the way Android can end it. The person was still signed in, although the run saved no proof that the page took the tap. The fix comes in its own pull request before students get the app.
 
 Other limits:
 - After a crash, a second window that was already open stays signed in until the app is next opened in that browser.
@@ -72,7 +73,7 @@ Other limits:
 | App tests on `bc17fc3` | 45 files, 840 passed |
 | GitHub `check` on `bc17fc3` | Passed |
 | GitHub `check` on main right after the merge | Failed for one reason only: a Venom Status spreadsheet test had the year 2026 written in (1 failed file, 398 passed) |
-| GitHub `check` on main after #199 fixed that test (`efe42d5`) | Passed |
+| GitHub `check` on main after #199 (`926fc24`) fixed that test | Passed (also on `efe42d5`, #200) |
 | Real browser, before the fix | The fault was reproduced |
 | Real browser, this version, desktop Chrome | Every case of the last round passed: three windows, a crash in the middle, a late or failing renewal, hidden and kept pages, normal use |
 | Virtual Android phone, connection off just before the tap: swipe Chrome away about 1.3 seconds after the tap | Signed out, 3 of 3 |
