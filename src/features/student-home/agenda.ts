@@ -1,6 +1,7 @@
 import type { Id } from '../../../convex/_generated/dataModel'
 import { resolveAudience, type AudienceEventFields } from '../../../convex/lib/eventAudienceRules'
 import { eventLocation } from '@/lib/event-place'
+import { noSignups } from '@/lib/tablet-meeting'
 import { uiCopy } from '@/lib/ui-copy'
 import { TEAM_TIME_ZONE } from '../../../shared/chicago-time'
 import { formatDateRange, formatMoney } from './format'
@@ -29,6 +30,8 @@ export type ListedEventRow = {
     feeCents: number
     cancelled?: boolean
     archived?: boolean
+    importedFrom?: 'tablet'
+    asksForSignups?: boolean
   }
   participation: string | null
 }
@@ -38,12 +41,14 @@ export type AgendaEvent = {
   name: string
   startsAt: number
   endsAt: number
-  /** Family-facing place: the destination, "DSHS STEM Center (on site)" or "Virtual (Discord)". */
+  /** Family-facing place: the destination, "DSHS STEM Center (on site)" or "Virtual (Discord)"; empty when none is known. */
   place: string
   feeCents: number
   required: boolean
   /** The Student's own signup; null when there is none or it is not known (Parent rows). */
   status: AgendaStatus | null
+  /** Started on VenomTime and asking for no sign-up: the row says nothing about Required or Optional signup. */
+  noSignups?: true
 }
 
 const isStatus = (value: string | null): value is AgendaStatus => value === 'confirmed' || value === 'pending' || value === 'waitlist'
@@ -57,7 +62,7 @@ export function toAgendaEvents(rows: readonly ListedEventRow[] | null | undefine
     if (!event || event.cancelled || event.archived) continue
     const audience = resolveAudience(event)
     if (audience.kind === 'mentorsOnly') continue
-    events.push({ eventId: event._id, name: event.name, startsAt: event.startsAt, endsAt: Math.max(event.startsAt, event.endsAt), place: eventLocation(event), feeCents: event.feeCents, required: audience.mandatory, status: isStatus(row.participation) ? row.participation : null })
+    events.push({ eventId: event._id, name: event.name, startsAt: event.startsAt, endsAt: Math.max(event.startsAt, event.endsAt), place: eventLocation(event), feeCents: event.feeCents, required: audience.mandatory, status: isStatus(row.participation) ? row.participation : null, ...(!isStatus(row.participation) && noSignups(event) ? { noSignups: true as const } : {}) })
   }
   return events.sort((a, b) => a.startsAt - b.startsAt || a.name.localeCompare(b.name))
 }

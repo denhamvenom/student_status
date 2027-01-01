@@ -41,7 +41,7 @@ function Event({ row }: { row: EventRow }) {
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className={rowTitle}>{row.title}</span>
         <span className={cn(small, '[overflow-wrap:anywhere]')}>{row.meta}</span>
-        <span className="mt-1 flex flex-wrap gap-1.5">{row.chips.map(chip => <Chip key={chip.key} chip={chip} />)}</span>
+        {row.chips.length > 0 && <span className="mt-1 flex flex-wrap gap-1.5">{row.chips.map(chip => <Chip key={chip.key} chip={chip} />)}</span>}
       </span>
       <RowChevron />
     </Link>

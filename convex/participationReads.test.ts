@@ -128,12 +128,12 @@ describe("student participation reads with a long meeting history", () => {
   it("team report rows skip the participation read when the season has too many events to count", async () => {
     const f = await fixture();
     await f.pastMeetings(250);
+    await f.t.run(async ctx => { for (let index = 0; index < 1001; index++) await f.insertEvent(ctx, `Current ${index}`, NOW + (index + 1) * HOUR); });
     const sample = await measure(f.coach, ctx => ctx.runQuery(teamReportRows, { paginationOpts: { cursor: null, numItems: 10 }, asOf: NOW }) as Promise<{ page: { eventsCount: number | null }[]; eventsCoverage: string }>);
     expect(sample.result.eventsCoverage).toBe("unknown");
     expect(sample.result.page.map(row => row.eventsCount)).toEqual([null]);
-    // Measured 55 (mostly the 51-event probe). Before, each row also read up to 101 of the student's participation rows that the
-    // count then ignored (156 here).
-    expect(sample.documentsRead).toBeLessThanOrEqual(60);
+    // The 1,001 events that show the count is unknown, and none of the student's 250 participation rows.
+    expect(sample.documentsRead).toBeLessThanOrEqual(1_001 + 20);
   });
 
   it("team report rows count the student's non-withdrawn sign-ups on the season's current events", async () => {
@@ -186,7 +186,7 @@ describe("Mentor student report sign-up reads do not grow with the roster", () =
     expect(after.documentsRead - before.documentsRead).toBe(20);
   }, 30_000);
 
-  it("above the lookup bound (40 x 51) reads one confirmed list per event and still lists every event", async () => {
+  it("above the lookup bound (40 x 51) reads each shown student's own sign-ups and still lists every event", async () => {
     const f = await fixture();
     const events = await wholeTeamEvents(f, 51);
     await addRoster(f, 39, "Programming", events);

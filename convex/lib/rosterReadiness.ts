@@ -4,6 +4,7 @@ import { financeRow } from "./financeRow";
 import { studentReadiness } from "./readModels";
 import { enrollmentPending } from "./eventEnrollmentState";
 import { firstStatus } from "../firstRegistration";
+import { ownParticipations } from "./studentParticipation";
 import { coverageFor, permissionAccepted } from "./permissionCoverage";
 
 /** The Team roster row for one student (moved unchanged from coachRoster.ts so the Readiness spreadsheet shows the same numbers as the app). */
@@ -28,20 +29,32 @@ async function accountStatus(ctx: QueryCtx, student: Doc<"students">) {
 }
 
 export type Upcoming = { events: Doc<"events">[]; truncated: boolean; signingOpen: boolean };
+/** Upcoming events looked at: a whole season of weekly meetings, so ten meetings can't hide a trip and its unsigned form. */
+const UPCOMING_EVENTS = 400;
 export async function upcomingEvents(ctx: QueryCtx, season: Doc<"seasons">, asOf: number): Promise<Upcoming> {
   const seasonId = season._id;
-  const page = await ctx.db.query("events").withIndex("by_seasonId_and_startsAt", q => q.eq("seasonId", seasonId).gte("startsAt", asOf)).take(11);
+  const page = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_startsAt", q => q.eq("seasonId", seasonId).eq("archived", false).gte("startsAt", asOf)).take(UPCOMING_EVENTS + 1);
   return { // Canceled and archived events are never a student's next event and never feed a reminder.
-  events: page.slice(0, 10).filter(event => !event.archived && !event.cancelled), truncated: page.length > 10, signingOpen: season.permissionSigningPaused === false };
+  events: page.slice(0, UPCOMING_EVENTS).filter(event => !event.cancelled), truncated: page.length > UPCOMING_EVENTS, signingOpen: season.permissionSigningPaused === false };
 }
 
 type ParticipantLookup = (eventId: Doc<"events">["_id"]) => Promise<Doc<"participants"> | null>;
-/** One participant read per event per student, shared by the next-event and permission lookups. */
+/** Events looked up one by one for a student before their own sign-up rows are read in one query instead. */
+const POINT_LOOKUPS = 10;
+/** A student's own sign-up rows read in that query: one per event of their season. */
+const OWN_SIGNUP_ROWS = 1000;
+/** One participant answer per event per student, shared by the next-event and permission lookups. */
 function participantLookup(ctx: QueryCtx, student: Doc<"students">): ParticipantLookup {
-  const cache = new Map<string, Promise<Doc<"participants"> | null>>();
+  const cache = new Map<Doc<"events">["_id"], Promise<Doc<"participants"> | null>>();
+  let own: ReturnType<typeof ownParticipations> | undefined;
+  const one = (eventId: Doc<"events">["_id"]) => ctx.db.query("participants").withIndex("by_eventId_and_studentId", q => q.eq("eventId", eventId).eq("studentId", student._id)).unique();
   return eventId => {
     let found = cache.get(eventId);
-    if (!found) { found = ctx.db.query("participants").withIndex("by_eventId_and_studentId", q => q.eq("eventId", eventId).eq("studentId", student._id)).unique(); cache.set(eventId, found); }
+    if (!found) {
+      // A student who is on none of many upcoming events costs one read of their rows, not one lookup per event.
+      found = cache.size < POINT_LOOKUPS ? one(eventId) : (own ??= ownParticipations(ctx, student._id, OWN_SIGNUP_ROWS)).then(rows => rows ? rows.get(eventId) ?? null : one(eventId));
+      cache.set(eventId, found);
+    }
     return found;
   };
 }

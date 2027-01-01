@@ -26,6 +26,10 @@ export function buildDayFromTitle(title: string, scheduledStart: number): "weekd
   return day === "Saturday" ? "saturday" : day === "Sunday" ? "sunday" : "weekday";
 }
 
+/** The Build day an opened meeting counts as: by its name, unless a later rename left it as it counted (buildOverride). */
+export const buildDayForSession = (session: Doc<"timeclockSessions">, title: string) =>
+  buildDayFromTitle(session.buildOverride === undefined ? title : session.buildOverride ? "Build" : "", session.scheduledStart);
+
 export function attendanceWeekday(at: number): AttendanceWeekday {
   const day = new Intl.DateTimeFormat("en-US",{timeZone:"America/Chicago",weekday:"long"}).format(at);
   return day === "Tuesday" || day === "Thursday" ? day : "other";
@@ -57,7 +61,7 @@ export async function invalidateAttendanceSession(ctx: MutationCtx, sessionId: I
   const reportGeneration=(previous?.reportGeneration??0)+1;
   const occurrence=await ctx.db.get(session.occurrenceId);if(!occurrence)throw new Error("Attendance source event is unavailable.");
   const outreach=outreachForSession(session,occurrence.title);
-  const buildDay=buildDayFromTitle(occurrence.title,session.scheduledStart);
+  const buildDay=buildDayForSession(session,occurrence.title);
   const fields={build:buildDay!==null,required:await requiredForSession(ctx,session,outreach),buildDay,outreach,occurrenceTitle:occurrence.title,sessionId,seasonId:session.seasonId,scheduledStart:session.scheduledStart,weekday:attendanceWeekday(session.scheduledStart),sessionState:session.state,needsReview:session.needsReview,sessionRevision:session.revision,reportGeneration,state:session.state === "open" ? "ready" as const : "rebuilding" as const,phase:"originals" as const,cursor:null,processed:0,updatedAt:Date.now(),lastError:undefined,qualifiedStudentIds:undefined};
   const id=previous?previous._id:await ctx.db.insert("timeclockSessionReportStates",fields);
   if(previous) await ctx.db.patch(id,fields);
@@ -90,7 +94,7 @@ export type SessionReportFacts = { required: boolean; buildDay: ReturnType<typeo
 export async function sessionReportFacts(ctx:QueryCtx|MutationCtx,session:Doc<"timeclockSessions">):Promise<SessionReportFacts> {
   const occurrence=await ctx.db.get(session.occurrenceId);if(!occurrence)throw new Error("Attendance source event is unavailable.");
   const outreach=outreachForSession(session,occurrence.title);
-  return {required:await requiredForSession(ctx,session,outreach),buildDay:buildDayFromTitle(occurrence.title,session.scheduledStart),outreach,occurrenceTitle:occurrence.title};
+  return {required:await requiredForSession(ctx,session,outreach),buildDay:buildDayForSession(session,occurrence.title),outreach,occurrenceTitle:occurrence.title};
 }
 
 /** `facts` must come from the same transaction as `session`: a title or season read earlier could already be out of date. Returns whether the student was there by the subteam rule, which only a subteam meeting uses. */

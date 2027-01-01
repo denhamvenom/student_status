@@ -456,9 +456,24 @@ Released December 30, 2026 ([receipt](releases/RELEASE_2026-12-30_APP_MEETINGS_O
 - **Forms after an undone cancellation.** When an announced cancellation is undone, Parents whose student's permission form it reset are told once to sign again.
 - **Older Google versions.** An edit saved in Venom Status wins over an older Google version. A later Google edit still applies.
 
+## Meetings started on VenomTime in Venom Status (December 30, 2026)
+
+Built, not released; going live needs the owner's OK. The owner asked for one meeting in all three places. (owner) and (lead) mark whose decision a rule is; the rest is how it was built.
+
+- **Also an event (owner).** A meeting started on the tablet, or by an assistant, is saved as a plain Team event for the same people: everyone, or the chosen subteams. Meetings started before the release get no event.
+- **Asks for nothing (lead).** Sign-up is closed from the start and no notice or reminder is sent. It isn't listed on Home among events to sign up for. A Coach can open sign-up by removing the deadline or setting a new one.
+- **Never on Team Calendar (lead).** It can't be added or connected there.
+- **The PIN shows the name (lead, December 31).** Starting a meeting that families will see takes the operator PIN. A tablet page opened before the update starts its meeting as before, without a PIN and without an event, because it never said who sees the name.
+- **Who sees the name (lead, December 31).** In attendance, Students and Parents see it by the rule for other events: a meeting for certain subteams is shown to those subteams' students, their Parents, and any student who was there. Without an event, who the meeting was for decides.
+- **Attendance is unchanged (lead).** It starts as Not required and counts exactly as before. Changing, moving or canceling the event never changes a clock time and never shortens, extends or ends a running meeting, a later end included. Only the tablet can extend it.
+- **Taking back a name (lead, December 31).** A new name reaches the meeting after it ended too, and a Coach can change the title, and nothing else, of such a meeting in Past events. A finished meeting keeps counting as it did. Renaming a running one can change what it counts as (Outreach or Build in the name), as with other events.
+- **The meeting always starts.** If the event can't be saved, the meeting starts without it. A name with a web address gets no event; attendance still shows it. Characters nobody sees are taken out of a name first.
+- **Who it was for.** Correcting the groups also changes the event, until someone edits the event, signs up, is invited, or adds a requirement, shift, question, volunteer job or fee. After that only the attendance record changes.
+- **Assistant keys (lead).** See and change on Attendance is enough; no Events access is needed. The question says who will see the meeting, and no PIN is asked. A key without at least See on Events reads a name given in Venom Status as "Team meeting".
+
 ## Subteam attendance and who a meeting is for (December 28 and 30, 2026)
 
-Why: to encourage students to be there with their own subteam. The owner gave the go-ahead to build on December 30, 2026; going live needs the owner's OK. (owner) and (lead) mark whose decision a rule is; the rest is how it was built. Lead defaults were told to the owner on December 30. How it works: [ATTENDANCE_REPORT_IMPLEMENTATION.md](ATTENDANCE_REPORT_IMPLEMENTATION.md#subteam-attendance).
+Why: to encourage students to be there with their own subteam. The owner gave the go-ahead to build on December 30, 2026; it went live on January 1, 2027 ([receipt](releases/RELEASE_2027-01-01_SUBTEAM_ATTENDANCE.md)). (owner) and (lead) mark whose decision a rule is; the rest is how it was built. Lead defaults were told to the owner on December 30. How it works: [ATTENDANCE_REPORT_IMPLEMENTATION.md](ATTENDANCE_REPORT_IMPLEMENTATION.md#subteam-attendance).
 
 - **Every subteam meeting counts (owner, December 28).** All meetings for a subteam count in its subteam percentage, impromptu ones too, except one that ran under 45 minutes (below). No goal or target is shown.
 - **30 minutes in a row (owner, December 31).** A student counts as there for a subteam meeting after 30 minutes in a row. Time counts from the meeting's start to when it actually ended: added time counts, an early end is respected, and time before the start doesn't count. The team's 80% rate and every whole-team number keep their own rule, one hour in a row inside the planned time.
@@ -467,7 +482,7 @@ Why: to encourage students to be there with their own subteam. The owner gave th
 - **Switching (owner, December 28).** A student who switches is measured only on meetings held while on each subteam.
 - **Not the team rate (lead, December 30).** A meeting for certain subteams counts only in the subteam percentage, never in the 80% team rate, so it can't be marked Required. Corrected to certain subteams, a Required meeting stops counting for the team; changed back to the whole team, it counts as it was marked before. A subteam event's meeting corrected to the whole team can be marked Required.
 - **One line per group (lead, December 30).** Each group a student is in (subteam, CAD, Leadership) has its own line. There is no blended number.
-- **Counting starts when this goes live (lead, December 30).** Who was on which subteam earlier was never stored, so meetings opened before can't count.
+- **Counting starts January 1, 2027, when this went live (lead, December 30).** Who was on which subteam earlier was never stored, so meetings opened before can't count.
 - **Who is this meeting for.** The tablet asks when a person starts an unscheduled meeting: the whole team, or one or more groups. Nothing is chosen at first. Anyone can still clock in. A meeting from an event for certain subteams takes the event's subteams.
 - **Corrections.** A Coach can change who an opened meeting was for, on the Attendance page or through an assistant key. It never changes a clock time, and it uses who was in each group when the meeting opened. A canceled meeting can't be changed. The Coach and the assistant are told before saving when required attendance changes. If another Coach changed who the meeting was for, or whether it is Required, while the page's dialog was open, nothing is saved and the Coach is told (December 31).
 - **Assistant keys (owner).** An assistant can do what its Coach can, except clocks: it never clocks anyone in or out and never opens, extends or ends a meeting. Starting a one-time VenomTime event, which it could already do, can name subteams.

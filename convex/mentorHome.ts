@@ -4,6 +4,7 @@ import { query } from "./_generated/server";
 import { activeSeason, viewer } from "./lib/access";
 import { firstMinuteAfter, nextChicagoMidnightAfter } from "./lib/nextChange";
 import { todayKey } from "./lib/seriesGenerate";
+import { asksForSignups } from "./lib/eventAudienceRules";
 import { forMentorSubteam, isMentorSeriesNow, joinCategory, MAX_SERIES_SIGNUPS, mentorMeetingCreatorId, plausibleAsOf, repeatLabel, requireMeetingMentor, selfSignupEligible, seriesOf, seriesScheduleLabel } from "./lib/mentorMeetings";
 import { meetingSummary, mentorMeetingSummary, type MentorMeetingSummary } from "./mentorMeetings";
 
@@ -164,7 +165,7 @@ export const mentorHome = query({
     if (upcoming.length > MAX_SCAN) truncated = true;
     const joinableEvents: Doc<"events">[] = [];
     for (const event of upcoming.slice(0, MAX_SCAN)) {
-      if (events.has(event._id) || !selfSignupEligible(user, event, now)) continue;
+      if (events.has(event._id) || !asksForSignups(event) || !selfSignupEligible(user, event, now)) continue;
       // The creator of a Mentor meeting is already going (listMeetingMentors); the creator of any other event (a Travel Lead's
       // Competition) can join it like anyone else.
       if ((await mentorMeetingCreatorId(ctx, event, seriesCache)) === user._id) continue;

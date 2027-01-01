@@ -51,9 +51,14 @@ export const studentProfile = query({
   },
 });
 
+/** Current events the app's list returns: a whole season of weekly meetings. */
+const APP_EVENT_LIST = 400;
+/** Current events an assistant's `events.list` returns: it has no paging, and a longer answer does not fit one result. */
+export const ASSISTANT_EVENT_LIST = 200;
+
 export const listEvents = query({
   args: {}, returns: listEventsReturns,
-  handler: async ctx => listEventsFor(ctx, await requireViewer(ctx)),
+  handler: async ctx => listEventsFor(ctx, await requireViewer(ctx), APP_EVENT_LIST),
 });
 
 /**
@@ -61,9 +66,9 @@ export const listEvents = query({
  * list reads the windowed `app.staffEventsPage` (efficiency plan P2-10b). `app.listEvents` stays: event pickers, Home's
  * older-backend fallback and the assistant connector use it.
  */
-export async function listEventsFor(ctx: QueryCtx, user: Doc<"appUsers">) {
+export async function listEventsFor(ctx: QueryCtx, user: Doc<"appUsers">, limit: number) {
     const season = await activeSeason(ctx);
-    const events = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false)).take(200).then(rows => rows.sort((a, b) => a.startsAt - b.startsAt));
+    const events = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false)).take(limit).then(rows => rows.sort((a, b) => a.startsAt - b.startsAt));
     if (isStaffListViewer(user)) return await staffListRows(ctx, user, events);
     // Students and Parents see only events for them: legacy events, events a student is on, or whose audience includes a student.
     // Participation is a point lookup per candidate event (by_eventId_and_studentId), so a long signup history can't hide events.
@@ -282,12 +287,15 @@ export function readinessColumns(event: ReadinessEventFields, options: { signing
 }
 
 /**
- * The Event readiness list reads at most READINESS_LIST_EVENTS events. Per event it reads at most READINESS_LIST_REQUIREMENTS
- * requirements and, only when nothing else lists the event, READINESS_LIST_CHARGES charges: 100 x (25 + 25) + 100 events = 5,100
- * documents, well under Convex's 32,000-document limit (the old 200 x (100 + 50) approached it at 30,200). An event with shifts
- * turned on also reads its shift rows until it finds an active one (at most 101): 100 x 101 more in the worst case, 15,200 in all.
+ * The Event readiness list looks at up to READINESS_SCAN_EVENTS current events and lists up to READINESS_LIST_EVENTS of them. Per
+ * event it reads at most READINESS_LIST_REQUIREMENTS requirements and, only when nothing else lists the event,
+ * READINESS_LIST_CHARGES charges: 400 x (25 + 25) + 400 events = 20,400 documents at the very most, under Convex's 32,000-document
+ * limit; a meeting with no requirements or charges costs only its own row. An event with shifts turned on also reads its shift rows
+ * until it finds an active one (at most 101): 100 x 101 more for the listed events, 30,500 in all.
  */
 const READINESS_LIST_EVENTS = 100;
+/** Current events looked at to fill the list, so meetings with nothing to complete don't take the places of later trips. */
+const READINESS_SCAN_EVENTS = 400;
 const READINESS_LIST_REQUIREMENTS = 25;
 const READINESS_LIST_CHARGES = 25;
 
@@ -322,23 +330,28 @@ export async function readinessEventsListFor(ctx: QueryCtx, user: Doc<"appUsers"
     if (!Number.isFinite(args.asOf)) throw new ConvexError("The time to compare events against isn't a valid time.");
     const season = await activeSeason(ctx);
     // Upcoming (and running) events soonest first, so a long season never pushes the next event off the list. Past events only fill what is left, newest first.
-    // One row past the limit tells whether any were left out.
-    const upcoming = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false).gte("endsAt", args.asOf)).take(READINESS_LIST_EVENTS + 1);
-    let more = upcoming.length > READINESS_LIST_EVENTS;
-    const events = upcoming.slice(0, READINESS_LIST_EVENTS);
+    // One row past the limit tells whether any were not looked at.
+    const upcoming = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false).gte("endsAt", args.asOf)).take(READINESS_SCAN_EVENTS + 1);
+    let more = upcoming.length > READINESS_SCAN_EVENTS;
+    const events = upcoming.slice(0, READINESS_SCAN_EVENTS);
     if (!more) {
-      const room = READINESS_LIST_EVENTS - events.length;
+      const room = READINESS_SCAN_EVENTS - events.length;
       const past = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_endsAt", q => q.eq("seasonId", season._id).eq("archived", false).lt("endsAt", args.asOf)).order("desc").take(room + 1);
       if (past.length > room) more = true;
       events.push(...past.slice(0, room));
     }
-    return { events: await readinessListed(ctx, events, args.asOf), more };
+    const { listed, leftOut } = await readinessListed(ctx, events, args.asOf);
+    return { events: listed, more: more || leftOut };
 }
 
-/** The listed events (those with something to complete), oldest start first. */
+/**
+ * The listed events (those with something to complete), oldest start first: the first READINESS_LIST_EVENTS of them in the order
+ * given. `leftOut` says another one was found after the list was full.
+ */
 async function readinessListed(ctx: QueryCtx, events: Doc<"events">[], asOf: number) {
     const signingOpen = !(await permissionSigningPaused(ctx));
     const listed = [];
+    let leftOut = false;
     for (const event of events) {
       if (event.cancelled) continue;
       const requirements = await ctx.db.query("requirements").withIndex("by_eventId", q => q.eq("eventId", event._id)).take(READINESS_LIST_REQUIREMENTS);
@@ -349,9 +362,10 @@ async function readinessListed(ctx: QueryCtx, events: Doc<"events">[], asOf: num
       // While signing is paused the form column is hidden, but the page still counts an unsigned form against readiness, so the list keeps the event too.
       const formsNotOpen = event.permissionRequired && !signingOpen;
       if (!columns.length && !event.transportEnabled && !formsNotOpen) continue;
+      if (listed.length === READINESS_LIST_EVENTS) { leftOut = true; break; }
       listed.push({ _id: event._id, name: event.name, type: event.type, startsAt: event.startsAt, endsAt: event.endsAt, requirements: [...columns.map(column => column.label), ...(formsNotOpen ? ["Permission form (not open yet)"] : []), ...(event.transportEnabled ? ["Transport"] : [])], isPast: event.endsAt < asOf, hasStudents: (await ctx.db.query("participants").withIndex("by_eventId_and_status", q => q.eq("eventId", event._id).eq("status", "confirmed")).first()) !== null });
     }
-    return listed.sort((a, b) => a.startsAt - b.startsAt);
+    return { listed: listed.sort((a, b) => a.startsAt - b.startsAt), leftOut };
 }
 
 const leftoverHidden = new Set(["Required payment", READINESS_PERMISSION, READINESS_SHIFTS, "FIRST registration and Consent & Release", "FIRST registration", "Room selection", "This event is canceled."]);
