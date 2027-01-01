@@ -2,7 +2,7 @@
 
 **Status: not merged, not deployed ([PR #195](https://github.com/denhamvenom/student_status/pull/195)).** Merging and deploying to production each need the owner's approval. Media sign-in is off in production until M11, so nobody will see this there yet. Branch `feat/media-m7-review`.
 
-Commits on the branch: `701e70a` (server), `186354d` (Review queue and Review post), `501b4cf` (review fixes), `08e2042` (calendar, bell and notification choices), `3f762ff` (review findings), `331f58e` (one gold button on My posts, wording, this note), then the fixes from the persona round. Final head: see pull request #195.
+Commits on the branch: `701e70a` (server), `186354d` (Review queue and Review post), `501b4cf` (review fixes), `08e2042` (calendar, bell and notification choices), `3f762ff` (review findings), `331f58e` (one gold button on My posts, wording, this note), then the fixes from the persona round and its re-check. Main was merged into the branch (`3aef832` and `efe42d5`). Final head: see pull request #195.
 
 | Item | Value |
 | --- | --- |
@@ -23,7 +23,7 @@ What people will see:
 ## Changed after the persona round
 Screens and words only; the server is as it was.
 - **Calendar:** says that only your own drafts, or only your own posts that need changes, show under those filters. When events show and posts don't, one short line replaces the large empty block. The Status arrow has more room, and longer choices are no longer cut off on phones.
-- **Review queue:** after the subteam filter changes, the preview shows only a post from the chosen list, or nothing. Undo pressed after a filter change no longer opens a post of another subteam. On a wide screen the bar with the chosen posts stays under the page header.
+- **Review queue:** after the subteam filter changes, the preview shows only a post from the chosen list, or nothing. Undo pressed after a filter change no longer opens a post of another subteam. On a wide screen the bar with the chosen posts stays under the page header, and the preview's title stays below the header at the end of the list.
 - **Words:** the message after Request changes names the post. A rejected post reads "Rejected" on Review post. "2 flagged" is now "2 with a warning". The reason box for your own post has its own hint. A returned post says "send it for review", as its button does.
 - **My posts on the phone:** the round + button stays while a post needs changes, without the gold.
 - **Bell:** a "rejected" notice opens the rejected post.
@@ -96,9 +96,9 @@ Calendar and bell:
 
 | Check | Result |
 | --- | --- |
-| App tests on the final head | `bunx vitest run apps/media src/lib/media-access`: 1,024 passed in 52 files |
-| Server and access tests on the final head | `bunx vitest run convex/media convex/lib/media convex/mediaMatrix.test.ts convex/mediaAccessPolicy.test.ts`: 1,957 passed in 22 files |
-| Lint, type checks and Media build on the final head | Passed: Media lint, `bun run typecheck`, and `bun run check:media` (933 tests in 51 files, then the build) |
+| App tests on the final head | `bun run check:media`: 1,000 passed in 53 files |
+| Server and access tests on the final head | `bunx vitest run convex/media convex/lib/media convex/mediaMatrix.test.ts convex/mediaAccessPolicy.test.ts src/lib/media-access`: 2,048 passed in 23 files |
+| Lint, type checks and Media build on the final head | Passed: `bun run typecheck`, and `bun run check:media` (Media lint, tests and build) |
 | GitHub `check` on the final head | See pull request #195 |
 | GitHub `check` on merged main | Not run: not merged |
 | Live run on development (real build) | No run of a production build is recorded here. The persona round used the development server |
@@ -110,7 +110,7 @@ Persona round findings:
 - **Medium, deferred to M9** (Coach): no place for approved posts with no date, and Undo ends on leaving the screen.
 - **Medium, not changed** (Student, first visit): adding media can take about 30 seconds while the screen says "Saved", and two Stories both read "Untitled Story".
 - **Low:** fixed the empty block on the calendar, the Status arrow, the month key, "Canceled" on a rejected post, the send-again sentence, "flagged" and the reason hint. The others are as they were.
-- The Mentor's re-check of these fixes is still to come.
+- **Re-check** by the Mentor on Jan 1, 2027 at `c504761`: all five points fixed (the High, the filter preview, the message, the approve bar, the calendar at 390 px). One new Medium, the preview title under the header at the end of the queue, fixed since. One new Low, left: the calendar's counts stay totals for all statuses while a status filter is on.
 
 - **Correctness (Opus),** two passes: no High. All Medium findings fixed.
 - **Security (Opus Reviewer),** two passes: no High. Every finding fixed or accepted (see "Accepted leak"). The last re-check passed.

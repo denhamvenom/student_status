@@ -276,6 +276,15 @@ it("keeps the bar with the chosen posts in view on a wide screen, clear of the r
   expect(css).toMatch(/html:has\(\.rq-bulk\) \{ scroll-padding-top: \d+px; \}/);
 });
 
+it("keeps the preview’s title below the page header at the end of the queue, with and without the update bar", () => {
+  // The preview stops where the page's bottom room starts. Taller than the rest of the screen, it is pushed up under the header.
+  const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+  const px = (rule: RegExp) => Number(rule.exec(css)?.[1]);
+  const top = px(/\.rq-pane \{ position: sticky; top: (\d+)px;/);
+  expect(px(/\.rq-pane \{[^}]*max-height: calc\(100vh - (\d+)px\)/)).toBeGreaterThanOrEqual(top + px(/\n\.content \{ padding: 32px 32px (\d+)px;/));
+  expect(px(/\nbody:has\(\.update-bar\) \.rq-pane \{ max-height: calc\(100vh - (\d+)px\); \}/)).toBeGreaterThanOrEqual(top + px(/\nbody:has\(\.update-bar\) \.content \{ padding-bottom: (\d+)px; \}/));
+});
+
 describe("Review post", () => {
   const two = () => {
     server.answers.set("media/review:queue", [row("p1"), row("p2")]);

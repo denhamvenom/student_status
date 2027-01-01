@@ -925,7 +925,9 @@ button.gt-tool:hover, .gt-tool[aria-pressed="true"] { color: var(--text); }
 .btn.rv-go { background: var(--purple); border-color: var(--purple); color: #fff; font-weight: 600; }
 .btn.rv-go:hover { background: var(--purple-hover); border-color: var(--purple-hover); }
 .rq .btn[aria-disabled="true"], .rv-page .btn[aria-disabled="true"], .btn.rv-go[aria-disabled="true"], .rq-pane .rv-kept .btn[aria-disabled="true"] { opacity: .6; cursor: default; }
-.rq-pane { position: sticky; top: 96px; display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: calc(100vh - 112px); overflow-y: auto; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
+/* No taller than what is left above the page's bottom room (100px, 180px with the update bar): a taller one is pushed under the header at the end of the list. */
+.rq-pane { position: sticky; top: 96px; display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: calc(100vh - 196px); overflow-y: auto; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
+body:has(.update-bar) .rq-pane { max-height: calc(100vh - 276px); }
 .rq-pane > * { flex: none; }
 .rv-title { overflow-wrap: anywhere; }
 .rv-acts { display: flex; flex-wrap: wrap; gap: 8px; }
