@@ -3,6 +3,9 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// Loaded here too so a slow first load is not counted against a test's time limit. A load after vi.resetModules() is still a fresh copy.
+import "./graphicEditor/LeaveQuestion";
+import "./session";
 import type { Page } from "./session";
 
 // Signing out while the sign-in library is renewing the sign-in, in one window and in two. A renewal ends when the test says so.

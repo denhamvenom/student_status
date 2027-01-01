@@ -5,6 +5,9 @@ import { settled, words } from "./compose/testing";
 import type { Work } from "./graphicEditor/model";
 import { createSession as createGraphic } from "./graphicEditor/session";
 import { SIGN_OUT_TIMEOUT_MS, type Page } from "./session";
+// The guards each test loads, loaded here too so a slow first load is not counted against a test's time limit.
+import "./compose/leaving";
+import "./graphicEditor/LeaveQuestion";
 
 // Signing out with something unsaved, on both screens that ask. The router, the guards and the sessions are the real ones.
 // A page that has signed out stays that way, so each test loads the guards again.
