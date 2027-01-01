@@ -1,9 +1,10 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
-import { assertNoOverlap, classifiedTime } from "./timeclock";
+import { assertNoOverlap, classifiedTime, wasAtSubteamMeeting } from "./timeclock";
 import { requiredFromSchedule, verifiedKickoffAt } from "./requiredMeetingDay";
 import { updateSessionAggregate, updateStudentAttendanceAggregate, type AttendanceWeekday } from "./reportAggregates";
+import { isSubteamMeeting } from "./subteamAttendance";
 import { updateStudentTotals } from "./attendanceTotals";
 
 export const outreachFromTitle = (title: string) => /outreach/i.test(title);
@@ -11,9 +12,9 @@ export const outreachForSession = (session: Doc<"timeclockSessions">, title: str
 
 /** The Required weekday rule lives in requiredMeetingDay.ts, shared with the app's Team Calendar defaults. */
 export { requiredFromSchedule };
-/** A Coach's requiredOverride wins; Outreach is never Required. A caller that already read the meeting's season can pass it; any other season is ignored. */
+/** Outreach and a meeting for certain subteams are never Required; then a Coach's requiredOverride wins. A caller that already read the meeting's season can pass it; any other season is ignored. */
 export async function requiredForSession(ctx: QueryCtx | MutationCtx, session: Doc<"timeclockSessions">, outreach: boolean, season?: Doc<"seasons">): Promise<boolean> {
-  if (outreach) return false;
+  if (outreach || isSubteamMeeting(session)) return false;
   if (session.requiredOverride !== undefined) return session.requiredOverride;
   const own = season?._id === session.seasonId ? season : await ctx.db.get(session.seasonId);
   return requiredFromSchedule(session.scheduledStart, outreach, verifiedKickoffAt(own ? own.year : null));
@@ -39,13 +40,15 @@ export function correctedIntervals(session: Doc<"timeclockSessions">, originals:
   assertNoOverlap(result);return result;
 }
 
-export async function attendanceEvidence(ctx: QueryCtx | MutationCtx, session: Doc<"timeclockSessions">, studentId: Id<"students">, asOf: number) {
+async function evidenceWithVisits(ctx: QueryCtx | MutationCtx, session: Doc<"timeclockSessions">, studentId: Id<"students">, asOf: number) {
   const originals=await ctx.db.query("timeclockIntervals").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",session._id).eq("studentId",studentId)).take(501);
   const corrections=await ctx.db.query("timeclockCorrections").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",session._id).eq("studentId",studentId)).take(501);
   if(originals.length>500 || corrections.length>500) throw new Error("Attendance history exceeds the supported review limit.");
-  const math=classifiedTime(correctedIntervals(session,originals,corrections,asOf),session.scheduledStart,session.scheduledEnd,session.effectiveEnd);
-  return {...math,updatedAt:Math.max(session.openedAt,session.closedAt??0,...originals.flatMap(i=>[i.inAt,i.outAt??0]),...corrections.map(c=>c.at))};
+  const visits=correctedIntervals(session,originals,corrections,asOf);
+  const math=classifiedTime(visits,session.scheduledStart,session.scheduledEnd,session.effectiveEnd);
+  return {visits,evidence:{...math,updatedAt:Math.max(session.openedAt,session.closedAt??0,...originals.flatMap(i=>[i.inAt,i.outAt??0]),...corrections.map(c=>c.at))}};
 }
+export const attendanceEvidence=async(ctx:QueryCtx|MutationCtx,session:Doc<"timeclockSessions">,studentId:Id<"students">,asOf:number)=>(await evidenceWithVisits(ctx,session,studentId,asOf)).evidence;
 
 /** Coalesce each transaction's session changes through the caller; never publish stale finalized totals. */
 export async function invalidateAttendanceSession(ctx: MutationCtx, sessionId: Id<"timeclockSessions">) {
@@ -55,7 +58,7 @@ export async function invalidateAttendanceSession(ctx: MutationCtx, sessionId: I
   const occurrence=await ctx.db.get(session.occurrenceId);if(!occurrence)throw new Error("Attendance source event is unavailable.");
   const outreach=outreachForSession(session,occurrence.title);
   const buildDay=buildDayFromTitle(occurrence.title,session.scheduledStart);
-  const fields={build:buildDay!==null,required:await requiredForSession(ctx,session,outreach),buildDay,outreach,occurrenceTitle:occurrence.title,sessionId,seasonId:session.seasonId,scheduledStart:session.scheduledStart,weekday:attendanceWeekday(session.scheduledStart),sessionState:session.state,needsReview:session.needsReview,sessionRevision:session.revision,reportGeneration,state:session.state === "open" ? "ready" as const : "rebuilding" as const,phase:"originals" as const,cursor:null,processed:0,updatedAt:Date.now(),lastError:undefined};
+  const fields={build:buildDay!==null,required:await requiredForSession(ctx,session,outreach),buildDay,outreach,occurrenceTitle:occurrence.title,sessionId,seasonId:session.seasonId,scheduledStart:session.scheduledStart,weekday:attendanceWeekday(session.scheduledStart),sessionState:session.state,needsReview:session.needsReview,sessionRevision:session.revision,reportGeneration,state:session.state === "open" ? "ready" as const : "rebuilding" as const,phase:"originals" as const,cursor:null,processed:0,updatedAt:Date.now(),lastError:undefined,qualifiedStudentIds:undefined};
   const id=previous?previous._id:await ctx.db.insert("timeclockSessionReportStates",fields);
   if(previous) await ctx.db.patch(id,fields);
   const next=await ctx.db.get(id);if(!next) throw new Error("Attendance report state unavailable.");
@@ -90,10 +93,10 @@ export async function sessionReportFacts(ctx:QueryCtx|MutationCtx,session:Doc<"t
   return {required:await requiredForSession(ctx,session,outreach),buildDay:buildDayFromTitle(occurrence.title,session.scheduledStart),outreach,occurrenceTitle:occurrence.title};
 }
 
-/** `facts` must come from the same transaction as `session`: a title or season read earlier could already be out of date. */
-export async function projectAttendanceMember(ctx:MutationCtx,session:Doc<"timeclockSessions">,facts:SessionReportFacts,studentId:Id<"students">,generation:number) {
+/** `facts` must come from the same transaction as `session`: a title or season read earlier could already be out of date. Returns whether the student was there by the subteam rule, which only a subteam meeting uses. */
+export async function projectAttendanceMember(ctx:MutationCtx,session:Doc<"timeclockSessions">,facts:SessionReportFacts,studentId:Id<"students">,generation:number):Promise<boolean> {
   if(session.state === "open")throw new Error("Open attendance is provisional.");
-  const evidence=await attendanceEvidence(ctx,session,studentId,Number.MAX_SAFE_INTEGER);
+  const {evidence,visits}=await evidenceWithVisits(ctx,session,studentId,Number.MAX_SAFE_INTEGER);
   const previous=await ctx.db.query("timeclockAttendanceSummaries").withIndex("by_sessionId_and_studentId",q=>q.eq("sessionId",session._id).eq("studentId",studentId)).unique();
   const fields={...facts,sessionId:session._id,studentId,seasonId:session.seasonId,scheduledStart:session.scheduledStart,weekday:attendanceWeekday(session.scheduledStart),...evidence,sessionRevision:session.revision,reportGeneration:generation,sessionState:session.state,needsReview:session.needsReview,version:1 as const};
   const id=previous?previous._id:await ctx.db.insert("timeclockAttendanceSummaries",fields);
@@ -101,6 +104,7 @@ export async function projectAttendanceMember(ctx:MutationCtx,session:Doc<"timec
   const next=await ctx.db.get(id);if(!next)throw new Error("Attendance projection unavailable.");
   await updateStudentAttendanceAggregate(ctx,previous,next);
   await updateStudentTotals(ctx,previous,next);
+  return wasAtSubteamMeeting(visits,session);
 }
 
 /** A new draft season with no sessions has complete empty coverage at activation. */

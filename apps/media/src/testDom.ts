@@ -1,7 +1,8 @@
-// The little of a browser that react-dom needs, so a test can run a screen with real clicks, effects and focus. No DOM library is installed. It has
-// no layout or styles: what something looks like is checked in the running app. Install it from `vi.hoisted`, before react-dom is loaded.
+// Screens are run by the real react-dom in tests, so clicks, effects and focus happen as in the app. No DOM library is installed, so the little
+// of a browser that react-dom needs stands here. It has no layout or styles: what something looks like is checked in the running app.
 
-export function installBrowser() {
+/** Puts the stand-in `window` and `document` on the global object. Call it from `vi.hoisted`, before react-dom is loaded. */
+export function installDom() {
   type Listener = (event: object) => void;
   class FakeNode {
     parentNode: FakeNode | null = null;
@@ -23,6 +24,8 @@ export function installBrowser() {
       this.ownerDocument = ownerDocument;
     }
     get tagName() { return this.nodeName; }
+    /** What react-dom reads to show a <select>'s value. */
+    get options() { return this.childNodes.filter(child => child.nodeName === "OPTION"); }
     get type() { return this.attributes.get("type") ?? ""; }
     set type(value: string) { this.attributes.set("type", value); }
     get firstChild(): FakeNode | null { return this.childNodes[0] ?? null; }

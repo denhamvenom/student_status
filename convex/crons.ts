@@ -33,4 +33,6 @@ crons.cron("delete old timeclock command receipts", "0 10 * * *", internal.timec
 crons.interval("update media drive index", { minutes: 10 }, internal.media.driveIndex.poll, {});
 // Daily at 09:15 UTC (3-4 AM Chicago): reads the whole team Drive folder again, whatever the changes said, and deletes the rows of files removed over 7 days ago. While Drive is not set up it only takes down what was indexed before, if anything.
 crons.cron("rebuild media drive index", "15 9 * * *", internal.media.driveIndex.nightly, {});
+// Venom Media (IMPLEMENTATION.md 5.2): once a day at 08:30 UTC (2-3 AM Chicago), asks Meta whether the team's Page and Instagram account can still be reached. Returns at once while Meta is not set up.
+crons.cron("check Meta accounts", "30 8 * * *", internal.media.metaAccounts.dailyCheck, {});
 export default crons;

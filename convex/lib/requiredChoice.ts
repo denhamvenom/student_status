@@ -5,8 +5,9 @@ import { isShortMeeting } from "../../shared/short-meetings";
 import type { AppUser } from "./access";
 import { quoted } from "./assistantOpKit";
 import { outreachForSession, outreachFromTitle, requiredForSession } from "./attendanceReports";
-import { resolveAudience, type AudienceEventFields } from "./eventAudienceRules";
+import { resolveAudience, type AudienceEventFields, type AudienceKind } from "./eventAudienceRules";
 import { requiredFromSchedule } from "./requiredMeetingDay";
+import { whoFor } from "./subteamAttendance";
 import { eventForOccurrence, eventOccurrences, startsNotRequired } from "./timeclockReads";
 
 /**
@@ -52,8 +53,8 @@ const OUTREACH = "is an Outreach meeting, and Outreach is never Required.";
 const WHOLE_TEAM_ONLY = "Required counts toward the whole team's 80% goal, so only a meeting for everyone can be Required.";
 
 /** Why a meeting for only some people can't be Required, as the end of a sentence that starts with its name. Null when it is for everyone. */
-export function audienceRefusal(event: AudienceEventFields): string | null {
-  switch (resolveAudience(event).kind) {
+export function audienceRefusal(forWhom: AudienceKind): string | null {
+  switch (forWhom) {
     case "everyone": return null;
     case "mentorsOnly": return `is for Mentors only. ${WHOLE_TEAM_ONLY}`;
     case "subteams": return `is for certain subteams. ${WHOLE_TEAM_ONLY}`;
@@ -64,15 +65,22 @@ export function audienceRefusal(event: AudienceEventFields): string | null {
 /** Why a meeting (or a series) that isn't opened yet can't be Required, worded as audienceRefusal is; null when it can. */
 export function requiredRefusal(event: ChoiceFields, title: string): string | null {
   if (event.isOutreach ?? (event.type === "Outreach" || upcomingOutreach(event, title))) return OUTREACH;
-  return audienceRefusal(event);
+  return audienceRefusal(resolveAudience(event).kind);
 }
 
-/** Why a meeting VenomTime opened can't be marked Required, worded as audienceRefusal is; null when it can. `outreach`: what its session counts as. */
-export function heldRefusal(event: ChoiceFields | null, outreach: boolean): string | null {
+/**
+ * Why a meeting VenomTime opened can't be marked Required, worded as audienceRefusal is; null when it can. Who it was for
+ * decides (whoFor), not who its event is for: a Coach may have corrected it. `outreach`: what its session counts as.
+ */
+export function heldRefusal(event: ChoiceFields | null, session: Doc<"timeclockSessions">, outreach: boolean): string | null {
   // An event of type Outreach is refused before it opens, so opening it doesn't allow it. A Coach's isOutreach: false does.
   if (outreach || event?.type === "Outreach" && event.isOutreach === undefined) return OUTREACH;
-  return event && audienceRefusal(event);
+  return audienceRefusal(whoFor(session, event).forWhom);
 }
+
+/** What a refusal may call a meeting. `hidden`: the asking key can't see its event, so it isn't told who the event is for either. */
+export type Shown = { name: string | null; hidden: boolean };
+export const refusalSentence = ({ name, hidden }: Shown, refusal: string) => `${quoted(name)} ${hidden ? "can't be Required. A Coach can see why in Venom Status." : refusal}`;
 
 /**
  * The Required choice for a new event or series, saved for a Coach only. From a Travel Lead or Mentor it is left out, and with no
@@ -100,7 +108,7 @@ export type MeetingFacts = {
   state: MeetingState;
   sessions: { sessionId: Id<"timeclockSessions">; required: boolean }[];
   title: string; startsAt: number;
-  /** Its VenomTime row, or null when it has none (for lib/assistantTimeclockOps shownTitle). */
+  /** Its VenomTime row, or null when it has none (for lib/assistantTimeclockOps shownAs). */
   occurrenceId: Id<"timeclockOccurrences"> | null;
   choice: boolean | null; outreach: boolean;
   /** What counts right now: the session once held, else the upcoming rule. Always false for canceled and notHeld. */
@@ -126,7 +134,7 @@ export async function meetingFacts(ctx: QueryCtx, event: Doc<"events">, season: 
     const outreach = held.some(({ session, title }) => outreachForSession(session, title));
     return {
       event, state: "held", sessions, title: held[0].title, startsAt: held[0].session.scheduledStart, occurrenceId: held[0].session.occurrenceId, choice: held[0].session.requiredOverride ?? null, outreach,
-      required: sessions.some(session => session.required), refusal: heldRefusal(event, outreach),
+      required: sessions.some(session => session.required), refusal: held.map(({ session }) => heldRefusal(event, session, outreach)).find(refusal => refusal !== null) ?? null,
       short: held.some(({ session }) => isShortMeeting(session.scheduledStart, session.scheduledEnd)),
     };
   }

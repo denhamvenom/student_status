@@ -307,6 +307,7 @@ describe("assistant operations: every change", { timeout: SLOW_FIXTURE_MS }, () 
       "events.createSeries", "events.changeSeries", "events.cancelSeries", "events.changeSeriesEnd", // assistantSeriesOps.test.ts
       "timeclock.createEvent", // assistantTimeclockOps.test.ts, and the changed-records check below
       "attendance.setRequired", // assistantTimeclockOps.test.ts
+      "attendance.setMeetingGroups", // assistantTimeclockOps.test.ts
       "attendance.setRequiredChoice", // assistantRequiredChoice.test.ts
     ];
     const covered = new Set([...CASES.map(c => c.operation), ...coveredInTheirOwnFiles, "announcements.create", "announcements.update", "fundraisers.removeTeamAmount"]);

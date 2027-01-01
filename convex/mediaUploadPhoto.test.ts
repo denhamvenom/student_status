@@ -328,8 +328,14 @@ describe("the uploader's kind", () => {
     const asMentor = f.t.withIdentity({ subject: `${account.authUserId}|${sessionId}` });
     const { assetId } = await asMentor.action(makeFunctionReference<"action">("media/library:uploadPhoto"), args()) as Photo;
     expect(await asMentor.query(makeFunctionReference<"query">("media/library:asset"), { assetId })).toMatchObject({ phoneUpload: { uploaderKind: "parent" } });
-    const { postId } = await f.mutation<{ postId: Id<"posts"> }>("parent", "media/posts:create", { content: { ...post, items: [{ assetId, variantIds: [] }] } });
-    for (const reader of ["coach", "reviewer"] as const) expect(await f.query(reader, "media/posts:get", { postId })).toMatchObject({ items: [{ asset: { phoneUpload: { uploaderKind: "parent" } } }] });
+    const { variantId } = await f.action<{ variantId: Id<"mediaVariants"> }>("parent", "media/library:uploadVariant", { assetId, target: "ig_feed", image: Uint8Array.from(canvasJpeg(1080, 1350)).buffer });
+    const draft = await f.mutation<{ postId: Id<"posts">; revision: number }>("parent", "media/posts:create", { content: { ...post, items: [{ assetId, variantIds: [variantId] }] } });
+    await f.mutation("parent", "media/posts:submit", { postId: draft.postId, expectedRevision: draft.revision });
+    // Reviewers and Admins read the copy that was sent. The post as it stands is its author's alone.
+    for (const reader of ["coach", "reviewer", "admin"] as const) {
+      expect(await f.query(reader, "media/review:get", { postId: draft.postId, now: Date.now() })).toMatchObject({ items: [{ file: { source: "upload", uploaderRole: "parent" } }] });
+      expect(await f.query(reader, "media/posts:get", { postId: draft.postId })).toBeNull();
+    }
   });
 });
 

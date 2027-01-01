@@ -203,7 +203,7 @@ export const phoneUploadView = v.union(v.object({ uploaderKind: v.union(v.litera
 export type PhoneUploadView = Infer<typeof phoneUploadView>;
 
 /** The kind is the STORED account role: a Parent with staff access is a Parent here, whatever role they chose for their session. */
-async function viewPhoneUpload(ctx: QueryCtx, asset: Doc<"mediaAssets">): Promise<PhoneUploadView> {
+export async function viewPhoneUpload(ctx: QueryCtx, asset: Doc<"mediaAssets">): Promise<PhoneUploadView> {
   if (asset.source !== "upload") return null;
   const uploader = await ctx.db.get(asset.createdBy);
   return uploader && { uploaderKind: uploader.role };

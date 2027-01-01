@@ -26,7 +26,7 @@ import { createVideoAddresses } from "./video";
 // What a person presses in New post about their uploads, run by the real react-dom in the stand-in browser of testDom.ts, so that dialogs, effects and
 // focus happen as in the app. The upload store and the post are the real ones; the server stands in.
 
-const browser = await vi.hoisted(async () => (await import("../testDom")).installBrowser());
+const browser = await vi.hoisted(async () => (await import("../testDom")).installDom());
 const router = vi.hoisted(() => ({ proceed: (() => undefined) as () => void, blocked: false }));
 
 vi.mock("convex/react", async importOriginal => ({ ...await importOriginal<typeof import("convex/react")>(), useQueries: () => ({ allowed: { allowed: true } }) }));

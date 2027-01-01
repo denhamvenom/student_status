@@ -158,6 +158,7 @@ h3 { font-size: 1rem; line-height: 1.3; }
 .tc-dialog h2 { margin-bottom: 10px; }
 .tc-dialog .tc-label + .tc-label { margin-top: 14px; }
 .tc-dialog p + .tc-label { margin-top: 14px; }
+.tc-dialog .tc-note { margin: 8px 0 0; font-weight: 700; }
 .tc-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
 .tc-dialog-actions .tc-button { min-width: 112px; }
 
@@ -223,3 +224,20 @@ h3 { font-size: 1rem; line-height: 1.3; }
 
 /* Early clock-out confirmation: large, unmistakable choices for a shared kiosk. */
 .tc-dialog-actions-large .tc-button { flex: 1 1 220px; min-height: 64px; font-size: 1.0625rem; }
+
+/* Who an unscheduled meeting is for: large choices for a shared tablet. */
+.tc-step { margin-bottom: 4px; color: var(--text-muted); font-size: .8125rem; font-weight: 700; }
+.tc-question { margin: 0 0 8px; font-size: 1.125rem; }
+.tc-for { margin-bottom: 4px; font-size: 1rem; }
+.tc-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; }
+.tc-choices-main { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+.tc-dialog .tc-choices-main { margin-top: 14px; }
+.tc-choices-label { margin: 14px 0 8px; }
+.tc-button.tc-choice { min-width: 0; min-height: 56px; font-size: 1rem; }
+.tc-choices-main .tc-button.tc-choice { min-height: 72px; font-size: 1.0625rem; }
+.tc-button.tc-choice[aria-pressed='true'] { background: var(--venom-purple); color: #fff; }
+.tc-button.tc-choice[aria-pressed='true']::before { content: '\2713'; content: '\2713' / ''; }
+@media (max-width: 420px) {
+  .tc-choices, .tc-choices-main { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .tc-button.tc-choice, .tc-choices-main .tc-button.tc-choice { padding-right: 6px; padding-left: 6px; font-size: .875rem; }
+}

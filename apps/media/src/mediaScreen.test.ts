@@ -8,8 +8,8 @@ import { mediaLibrary as copy } from "./copy";
 import type { LibraryFile, LibraryFolder, LibraryStatus } from "./mediaLibrary";
 import { Component as Media } from "./routes/Media";
 
-// The screen is run by the real react-dom, so clicks, effects and focus happen as in the app, in the stand-in browser of testDom.ts.
-const browser = await vi.hoisted(async () => (await import("./testDom")).installBrowser());
+// The screen is run by the real react-dom (testDom.ts).
+const browser = await vi.hoisted(async () => (await import("./testDom")).installDom());
 
 type Page = { results: LibraryFile[]; status: "LoadingFirstPage" | "CanLoadMore" | "LoadingMore" | "Exhausted" };
 type Args = { text?: string; folderId?: string };

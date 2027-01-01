@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { pausableTimeout } from "./toastTimer";
+import { fixedTimeout, pausableTimeout } from "./toastTimer";
 
 describe("pausableTimeout", () => {
   beforeEach(() => { vi.useFakeTimers(); });
@@ -79,6 +79,29 @@ describe("pausableTimeout", () => {
     held.cancel();
     held.hold("focus", false);
     vi.advanceTimersByTime(10_000);
+    expect(done).not.toHaveBeenCalled();
+  });
+});
+
+describe("fixedTimeout", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("finishes on time even while held, so an Undo button never outlives its time", () => {
+    const done = vi.fn();
+    const timer = fixedTimeout(10_000, done);
+    timer.hold("pointer", true);
+    timer.hold("focus", true);
+    vi.advanceTimersByTime(9999);
+    expect(done).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it("never finishes once cancelled", () => {
+    const done = vi.fn();
+    fixedTimeout(1000, done).cancel();
+    vi.advanceTimersByTime(5000);
     expect(done).not.toHaveBeenCalled();
   });
 });

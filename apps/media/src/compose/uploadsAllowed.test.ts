@@ -11,7 +11,7 @@ import type { Words } from "./post";
 import type { Session } from "./session";
 
 // New post and the Media library as their routes draw them, each inside its own screen boundary, when the server can't say who may upload.
-const browser = await vi.hoisted(async () => (await import("../testDom")).installBrowser());
+const browser = await vi.hoisted(async () => (await import("../testDom")).installDom());
 
 /** The answer to `uploads.allowed`: undefined while it is asked, an Error when it failed. */
 const server = vi.hoisted(() => ({ allowed: { allowed: true } as unknown, caption: null as null | Session }));

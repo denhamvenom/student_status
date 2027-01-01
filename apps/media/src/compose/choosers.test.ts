@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChooserRow, EventList } from "./Choosers";
 
 // The rows that open a list in place, run by the real react-dom in the stand-in browser of testDom.ts.
-const browser = await vi.hoisted(async () => (await import("../testDom")).installBrowser());
+const browser = await vi.hoisted(async () => (await import("../testDom")).installDom());
 
 // More events than a screenful, so the list has its search box.
 vi.mock("convex/react", async importOriginal => ({

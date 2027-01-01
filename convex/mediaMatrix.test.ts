@@ -27,7 +27,7 @@ const RANK = { signedOut: 0, none: 1, editor: 2, studentEditor: 2, reviewer: 3, 
 type Persona = keyof typeof RANK;
 type MinPersona = Exclude<Persona, "studentEditor">;
 const PERSONAS = Object.keys(RANK) as Persona[];
-type Ids = { target: Id<"appUsers">; student: Id<"students">; session: Id<"uploadSessions">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates">; photo: Id<"mediaAssets">; limited: Id<"appUsers">; video: Id<"mediaAssets">; draft: Id<"posts">; sent: Id<"posts">; graphic: Id<"graphicTemplates">; archivedGraphic: Id<"graphicTemplates"> };
+type Ids = { review: Id<"postReviews">; notice: Id<"mediaNotifications">; target: Id<"appUsers">; student: Id<"students">; session: Id<"uploadSessions">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates">; photo: Id<"mediaAssets">; limited: Id<"appUsers">; video: Id<"mediaAssets">; draft: Id<"posts">; sent: Id<"posts">; graphic: Id<"graphicTemplates">; archivedGraphic: Id<"graphicTemplates"> };
 type Entry = { min: MinPersona; args: (ids: Ids) => Record<string, unknown> };
 
 /** The access refusals a caller can get: viewer() sign-in checks, requireRole and requireMediaRole. Anything else (such as a bad-arguments error) is not a refusal. */
@@ -97,11 +97,28 @@ const MATRIX: Record<string, Entry> = {
   "media/posts:deleteDraft": { min: "editor", args: ids => ({ postId: ids.draft, expectedRevision: 1 }) },
   "media/posts:listMine": { min: "editor", args: () => page },
   "media/posts:get": { min: "editor", args: ids => ({ postId: ids.draft }) },
+  // Review, calendar and bell (M7). `sent` waits for review with its kept copy; what is refused beyond the role is in convex/media/{review,calendar,notifications}.test.ts.
+  "media/posts:videoPreview": { min: "editor", args: ids => ({ postId: ids.draft, assetId: ids.video }) },
+  "media/review:queue": { min: "reviewer", args: () => ({ ...page, now: 0 }) },
+  "media/review:get": { min: "reviewer", args: ids => ({ postId: ids.sent, now: 0 }) },
+  "media/review:approve": { min: "reviewer", args: ids => ({ posts: [{ postId: ids.sent, expectedRevision: 2 }] }) },
+  "media/review:requestChanges": { min: "reviewer", args: ids => ({ postId: ids.sent, expectedRevision: 2, note: "Matrix check" }) },
+  "media/review:reject": { min: "reviewer", args: ids => ({ postId: ids.sent, expectedRevision: 2 }) },
+  "media/review:undo": { min: "reviewer", args: ids => ({ reviewIds: [ids.review] }) },
+  "media/calendar:range": { min: "editor", args: () => ({ from: 0, to: 1000 }) },
+  "media/notifications:mine": { min: "editor", args: () => page },
+  "media/notifications:unreadCount": { min: "editor", args: () => ({}) },
+  "media/notifications:markRead": { min: "editor", args: ids => ({ ids: [ids.notice] }) },
+  "media/notifications:preferences": { min: "editor", args: () => ({}) },
+  "media/notifications:setPreference": { min: "editor", args: () => ({ preference: "review", on: false }) },
   "media/graphicTemplates:list": { min: "editor", args: () => ({}) },
   "media/graphicTemplates:get": { min: "editor", args: ids => ({ templateId: ids.graphic }) },
   "media/graphicTemplates:save": { min: "reviewer", args: () => ({ name: "Matrix check", aspect: "1:1", layers: [layer] }) },
   "media/graphicTemplates:archive": { min: "reviewer", args: ids => ({ templateId: ids.graphic, expectedRevision: 1 }) },
   "media/graphicTemplates:restore": { min: "reviewer", args: ids => ({ templateId: ids.archivedGraphic, expectedRevision: 2 }) },
+  // Meta accounts (M8). Meta is not set up in this file, so neither calls out; the rest is in convex/media/metaAccounts.test.ts.
+  "media/metaAccounts:status": { min: "editor", args: () => ({}) },
+  "media/metaAccounts:recheck": { min: "admin", args: () => ({}) },
 };
 
 // The upload and library functions call R2 and Google once the role check passes, so the whole file runs against the in-memory fakes and with
@@ -181,6 +198,9 @@ async function seed() {
     authorId: editor.userId, type: "reel", title: "Matrix post", status, caption: "Go Venom", items: [{ assetId: video, variantIds: [] }], tags: [], platforms: ["instagram"], revision, createdAt: Date.now(), updatedAt: Date.now(),
   }));
   const draft = await post("draft", 1), sent = await post("pending", 2);
+  const snapshot = { type: "reel" as const, event: null, instagramText: "Go Venom", facebookText: null, items: [{ assetId: video, variantIds: [] }], tags: [], platforms: ["instagram" as const], plannedAt: null };
+  const review = await t.run(ctx => ctx.db.insert("postReviews", { postId: sent, revision: 2, decision: "submitted", snapshot, by: editor.userId, at: Date.now() }));
+  const notice = await t.run(ctx => ctx.db.insert("mediaNotifications", { userId: editor.userId, kind: "approved", postId: sent, revision: 2, createdAt: Date.now() }));
   const graphicTemplate = (name: string, archived: boolean, revision: number) => t.run(async ctx => {
     const templateId = await ctx.db.insert("graphicTemplates", { name, nameKey: name.toLowerCase(), aspect: "4:5", archived, revision, updatedBy: coach.userId, updatedAt: Date.now() });
     const currentVersionId = await ctx.db.insert("graphicTemplateVersions", { templateId, version: 1, layers: [layer], createdBy: coach.userId, createdAt: Date.now() });
@@ -188,7 +208,7 @@ async function seed() {
     return templateId;
   });
   const graphic = await graphicTemplate("Matrix graphic", false, 1), archivedGraphic = await graphicTemplate("Matrix archived graphic", true, 2);
-  return { t, clients, ids: { video, draft, sent, graphic, archivedGraphic, target: target.userId, student: pupilRecord, session: started.sessionId, org, template, archivedOrg, archivedTemplate, photo, limited: editor.userId } };
+  return { t, clients, ids: { review, notice, video, draft, sent, graphic, archivedGraphic, target: target.userId, student: pupilRecord, session: started.sessionId, org, template, archivedOrg, archivedTemplate, photo, limited: editor.userId } };
 }
 type Client = Record<"query" | "mutation" | "action", (ref: never, args: never) => Promise<unknown>>;
 const asClient = (client: unknown) => client as Client;
@@ -223,7 +243,7 @@ describe("Media authorization matrix", () => {
 
   it.each(refused)("$key refuses $persona", async ({ key, kind, persona, entry }) => {
     const { t, clients, ids } = await seed();
-    const stored = () => t.run(async ctx => ({ grants: await ctx.db.query("mediaAccess").take(50), limits: await ctx.db.query("mediaPictureLimits").take(50), posts: await ctx.db.query("posts").take(50), graphics: await ctx.db.query("graphicTemplates").take(50), audits: await ctx.db.query("audit").take(50) }));
+    const stored = () => t.run(async ctx => ({ grants: await ctx.db.query("mediaAccess").take(50), limits: await ctx.db.query("mediaPictureLimits").take(50), posts: await ctx.db.query("posts").take(50), reviews: await ctx.db.query("postReviews").take(50), decisions: await ctx.db.query("postDecisions").take(50), notices: await ctx.db.query("mediaNotifications").take(50), prefs: await ctx.db.query("mediaNotificationPrefs").take(50), graphics: await ctx.db.query("graphicTemplates").take(50), audits: await ctx.db.query("audit").take(50) }));
     const before = await stored();
     const call = () => asClient(clients[persona])[kind](makeFunctionReference<typeof kind>(key) as never, entry.args(ids) as never);
     // It must be an access refusal. A bad-arguments failure or any other error is not one.

@@ -445,6 +445,9 @@ describe("notices", () => {
 describe("where notices link, and what they say", () => {
   // Every Parent notice opens Parent Home at the volunteer section; the creator's notice opens the list's page, or the event for an event job.
   it.each([["a Volunteer list", "list"], ["an event job", "eventJob"]] as const)("%s", async (_name, shape) => {
+    // A fixed clock: late at night before the spring time change, the third day's spot is under 48 hours away.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-12T18:00:00Z"));
     const f = await fixture();
     let jobId: Id<"volunteerJobs">, slotIds: Id<"volunteerSlots">[], staffUrl: string, eventId: Id<"events"> | null = null;
     if (shape === "list") {
@@ -951,13 +954,15 @@ describe("the hourly run", () => {
 
 describe("a list can't run past the season", () => {
   it("uses the next May 31 when the season has no end date", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-12T18:00:00Z"));
     const f = await fixture();
     await f.t.run(async ctx => { await ctx.db.patch(f.ids.season, { endsAt: undefined }); });
     const today = todayKeyAt(Date.now());
     const year = Number(today.slice(0, 4)), may31 = `${Number(today.slice(5, 7)) >= 6 ? year + 1 : year}-05-31`;
     const post = (endDate: string) => f.who.coach.mutation(api.volunteerStaff.createList, { title: "Snacks", startDate: addDays(today, 1), endDate, repeat: "weekly", familiesPerSlot: 1 });
     await expect(post(addDays(may31, 1))).rejects.toThrow(`after this season ends on May 31, ${may31.slice(0, 4)}`);
-    await expect(post("2031-12-31")).rejects.toThrow("after this season ends");
+    await expect(post(addDays(may31, 200))).rejects.toThrow("after this season ends");
     expect((await post(may31)).slotCount).toBeGreaterThan(0);
   });
 

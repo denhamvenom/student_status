@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createTest } from "../testUtils";
 import { makeFunctionReference } from "convex/server";
 import { api, internal } from "./_generated/api";
@@ -401,6 +401,10 @@ describe("a Coach removing a student with a fee from a required event (owner dec
 
 describe("repeating meetings", () => {
   it("changes this and later meetings and the series list, never earlier meetings, with one notice per student", async () => {
+    // A fixed clock: the repeating meetings below are dated January 2030 and must still be ahead.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T18:00:00Z"));
+    onTestFinished(() => { vi.useRealTimers(); });
     const f = await fixture();
     const { seriesId, meetings: [earlier, chosen, later] } = await series(f, { mandatory: true });
     // Ben is already on the chosen meeting only, so the series change signs him up for the later one and tells him about it.

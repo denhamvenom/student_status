@@ -9,7 +9,7 @@ import { answerValue, questionKind } from "./lib/eventSignupExtras";
 import { sheetFileKind, sheetFolder } from "./lib/sheetKinds";
 import {
   directoryCategoryValidator, driveIndexErrorCodeValidator, graphicAspectValidator, graphicLayerValidator, mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaVariantTargetValidator, mediaMimeTypeValidator, mediaRoleValidator,
-  postDecisionValidator, postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, uploadSessionStateValidator,
+  mediaNoticeKindValidator, metaCodeValidator, socialStatusValidator, postDecisionValidator, postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, uploadSessionStateValidator,
 } from "./lib/mediaValidators";
 import { assistantApprovalValidator, assistantJobFields, assistantRequestStatusValidator, assistantScopesValidator, assistantStoredModeValidator } from "./lib/assistantKeyValidators";
 
@@ -395,7 +395,7 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     .index("by_meetingId_and_studentId", ["meetingId", "studentId"]).index("by_studentId", ["studentId"]),
   attendanceReportBackfills: defineTable({ seasonId: v.id("seasons"), state: v.union(v.literal("running"), v.literal("failed"), v.literal("complete")), cursor: v.union(v.string(), v.null()), processed: v.number(), updatedAt: v.number(), lastError: v.optional(v.string()) }).index("by_seasonId", ["seasonId"]),
   timeclockAttendanceSummaries: defineTable({ required: v.optional(v.boolean()), buildDay: v.optional(v.union(v.literal("weekday"), v.literal("saturday"), v.literal("sunday"), v.null())), outreach: v.optional(v.boolean()), occurrenceTitle: v.optional(v.string()), sessionId: v.id("timeclockSessions"), studentId: v.id("students"), seasonId: v.id("seasons"), scheduledStart: v.number(), weekday: v.union(v.literal("Tuesday"), v.literal("Thursday"), v.literal("other")), totalMs: v.number(), earlyMs: v.number(), scheduledMs: v.number(), extendedMs: v.number(), longestScheduledMs: v.number(), qualifies: v.boolean(), sessionRevision: v.number(), reportGeneration: v.number(), sessionState: v.union(v.literal("closed"), v.literal("cancelled")), needsReview: v.boolean(), updatedAt: v.number(), version: v.literal(1) }).index("by_sessionId_and_studentId", ["sessionId", "studentId"]).index("by_studentId_and_scheduledStart", ["studentId", "scheduledStart"]).index("by_seasonId", ["seasonId"]),
-  timeclockSessionReportStates: defineTable({ build: v.optional(v.boolean()), required: v.optional(v.boolean()), buildDay: v.optional(v.union(v.literal("weekday"), v.literal("saturday"), v.literal("sunday"), v.null())), outreach: v.optional(v.boolean()), occurrenceTitle: v.optional(v.string()), sessionId: v.id("timeclockSessions"), seasonId: v.id("seasons"), scheduledStart: v.number(), weekday: v.union(v.literal("Tuesday"), v.literal("Thursday"), v.literal("other")), sessionState: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled")), needsReview: v.boolean(), sessionRevision: v.number(), reportGeneration: v.number(), state: v.union(v.literal("rebuilding"), v.literal("ready"), v.literal("failed")), phase: v.union(v.literal("originals"), v.literal("corrections"), v.literal("verify")), cursor: v.union(v.string(), v.null()), processed: v.number(), updatedAt: v.number(), lastError: v.optional(v.string()) }).index("by_sessionId", ["sessionId"]).index("by_seasonId_and_buildDay", ["seasonId", "buildDay"]).index("by_seasonId_and_outreach", ["seasonId", "outreach"]).index("by_seasonId_and_required", ["seasonId", "required"]).index("by_seasonId_and_build", ["seasonId", "build"]).index("by_seasonId_and_build_and_scheduledStart", ["seasonId", "build", "scheduledStart"]).index("by_seasonId_and_outreach_and_required_and_scheduledStart", ["seasonId", "outreach", "required", "scheduledStart"]).index("by_seasonId_and_state", ["seasonId", "state"]).index("by_seasonId_and_updatedAt", ["seasonId", "updatedAt"]),
+  timeclockSessionReportStates: defineTable({ qualifiedStudentIds: v.optional(v.array(v.id("students"))), build: v.optional(v.boolean()), required: v.optional(v.boolean()), buildDay: v.optional(v.union(v.literal("weekday"), v.literal("saturday"), v.literal("sunday"), v.null())), outreach: v.optional(v.boolean()), occurrenceTitle: v.optional(v.string()), sessionId: v.id("timeclockSessions"), seasonId: v.id("seasons"), scheduledStart: v.number(), weekday: v.union(v.literal("Tuesday"), v.literal("Thursday"), v.literal("other")), sessionState: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled")), needsReview: v.boolean(), sessionRevision: v.number(), reportGeneration: v.number(), state: v.union(v.literal("rebuilding"), v.literal("ready"), v.literal("failed")), phase: v.union(v.literal("originals"), v.literal("corrections"), v.literal("verify")), cursor: v.union(v.string(), v.null()), processed: v.number(), updatedAt: v.number(), lastError: v.optional(v.string()) }).index("by_sessionId", ["sessionId"]).index("by_seasonId_and_buildDay", ["seasonId", "buildDay"]).index("by_seasonId_and_outreach", ["seasonId", "outreach"]).index("by_seasonId_and_required", ["seasonId", "required"]).index("by_seasonId_and_build", ["seasonId", "build"]).index("by_seasonId_and_build_and_scheduledStart", ["seasonId", "build", "scheduledStart"]).index("by_seasonId_and_outreach_and_required_and_scheduledStart", ["seasonId", "outreach", "required", "scheduledStart"]).index("by_seasonId_and_state", ["seasonId", "state"]).index("by_seasonId_and_updatedAt", ["seasonId", "updatedAt"]),
   timeclockAttendanceReportMembers: defineTable({ sessionId: v.id("timeclockSessions"), studentId: v.id("students"), reportGeneration: v.number(), projectedGeneration: v.optional(v.number()) }).index("by_sessionId_and_studentId", ["sessionId", "studentId"]).index("by_sessionId_and_reportGeneration", ["sessionId", "reportGeneration"]),
   // Per-student clocked time at held sessions (closed, reviewed, more than zero), in total and by Chicago week (Monday key, oldest first): the Attendance
   // spreadsheet's hours. One entry per week of the season with clocked time. Kept by projectAttendanceMember; see convex/lib/attendanceTotals.ts.
@@ -426,8 +426,12 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     .index("by_source_and_sourceKey", ["source", "sourceKey"]).index("by_seasonId_and_scheduledStart", ["seasonId", "scheduledStart"]).index("by_seasonId_and_scheduledEnd", ["seasonId", "scheduledEnd"]).index("by_seasonId_and_allDayStartDate", ["seasonId", "allDayStartDate"])
     // Full Calendar refresh reconciles only the active season's open (not cancelled) calendar rows.
     .index("by_source_and_seasonId_and_cancelled", ["source", "seasonId", "cancelled"]),
-  timeclockSessions: defineTable({ occurrenceId: v.id("timeclockOccurrences"), seasonId: v.id("seasons"), state: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled")), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), extensionMs: v.number(), revision: v.number(), openedAt: v.number(), openedBy: v.id("appUsers"), closedAt: v.optional(v.number()), closeReason: v.optional(v.string()), needsReview: v.boolean(), outreachOverride: v.optional(v.boolean()), requiredOverride: v.optional(v.boolean()) })
-    .index("by_occurrenceId", ["occurrenceId"]).index("by_seasonId_and_state", ["seasonId", "state"]).index("by_seasonId_and_scheduledStart", ["seasonId", "scheduledStart"]),
+  timeclockSessions: defineTable({ occurrenceId: v.id("timeclockOccurrences"), seasonId: v.id("seasons"), state: v.union(v.literal("open"), v.literal("closed"), v.literal("cancelled")), scheduledStart: v.number(), scheduledEnd: v.number(), effectiveEnd: v.number(), extensionMs: v.number(), revision: v.number(), openedAt: v.number(), openedBy: v.id("appUsers"), closedAt: v.optional(v.number()), closeReason: v.optional(v.string()), needsReview: v.boolean(), outreachOverride: v.optional(v.boolean()), requiredOverride: v.optional(v.boolean()), subteams: v.optional(v.array(v.string())), subteamRosterId: v.optional(v.id("timeclockSubteamRosters")) })
+    .index("by_occurrenceId", ["occurrenceId"]).index("by_seasonId_and_state", ["seasonId", "state"]).index("by_seasonId_and_scheduledStart", ["seasonId", "scheduledStart"])
+    // `subteams`: the groups the meeting was for (AUDIENCE_GROUPS); missing means the whole team.
+    .index("by_seasonId_and_subteams", ["seasonId", "subteams"]),
+  // Who was in each group when meetings opened (lib/subteamAttendance.ts). A new row only when somebody's groups changed since the last.
+  timeclockSubteamRosters: defineTable({ seasonId: v.id("seasons"), members: v.array(v.object({ studentId: v.id("students"), groups: v.array(v.string()) })) }).index("by_seasonId", ["seasonId"]),
   timeclockHistoryImports: defineTable({ occurrenceId: v.id("timeclockOccurrences"), sessionId: v.id("timeclockSessions"), seasonId: v.id("seasons"), actorId: v.id("appUsers"), sourceSha256: v.string(), payloadJson: v.string(), reason: v.string(), importedAt: v.number(), rowCount: v.number() }).index("by_occurrenceId", ["occurrenceId"]).index("by_sourceSha256", ["sourceSha256"]),
   timeclockScheduleRevisions: defineTable({ occurrenceId: v.id("timeclockOccurrences"), sessionId: v.optional(v.id("timeclockSessions")), revision: v.number(), observedAt: v.number(), previousStart: v.optional(v.number()), previousEnd: v.optional(v.number()), newStart: v.optional(v.number()), newEnd: v.optional(v.number()), cause: v.union(v.literal("calendar"), v.literal("cancellation"), v.literal("manual")) }).index("by_occurrenceId_and_revision", ["occurrenceId", "revision"]),
   timeclockIntervals: defineTable({ sessionId: v.id("timeclockSessions"), studentId: v.id("students"), inAt: v.number(), outAt: v.optional(v.number()), openedBy: v.id("appUsers"), closedBy: v.optional(v.id("appUsers")), closeReason: v.optional(v.string()), openCommandKey: v.string(), scheduleRevision: v.number() })
@@ -664,18 +668,45 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     captionTemplateId: v.optional(v.id("captionTemplates")), revision: v.number(), reviewedRevision: v.optional(v.number()),
     approvedBy: v.optional(v.id("appUsers")), scheduledBy: v.optional(v.id("appUsers")), scheduledAt: v.optional(v.number()), scheduledJobId: v.optional(v.id("_scheduled_functions")),
     authorTeamLabel: v.optional(v.string()), submittedAt: v.optional(v.number()), createdAt: v.number(), updatedAt: v.number(),
-  }).index("by_authorId_and_status", ["authorId", "status"]).index("by_authorId_and_updatedAt", ["authorId", "updatedAt"]).index("by_status_and_scheduledAt", ["status", "scheduledAt"]),
+  }).index("by_authorId_and_status", ["authorId", "status"]).index("by_authorId_and_updatedAt", ["authorId", "updatedAt"]).index("by_status_and_scheduledAt", ["status", "scheduledAt"])
+    // The review queue, longest waiting first, and the calendar, where a post sits at scheduledAt, else at plannedAt (M7).
+    .index("by_status_and_submittedAt", ["status", "submittedAt"]).index("by_status_and_authorTeamLabel_and_submittedAt", ["status", "authorTeamLabel", "submittedAt"])
+    .index("by_status_and_scheduledAt_and_plannedAt", ["status", "scheduledAt", "plannedAt"]).index("by_authorId_and_status_and_scheduledAt_and_plannedAt", ["authorId", "status", "scheduledAt", "plannedAt"]),
   /** Append-only. Each send adds a `submitted` row with the content as it read then; it is never changed. */
   postReviews: defineTable({
     postId: v.id("posts"), revision: v.number(), decision: postDecisionValidator, snapshot: postSnapshotValidator,
     by: v.id("appUsers"), selfApprovalReason: v.optional(v.string()), at: v.number(), note: v.optional(v.string()),
-  }).index("by_postId_and_at", ["postId", "at"]),
+  }).index("by_postId_and_at", ["postId", "at"]).index("by_postId_and_decision_and_at", ["postId", "decision", "at"]),
+  /**
+   * The decisions that stand, for the history (M7): a decision adds a row and Undo deletes it. `postReviews` is append-only, so what was taken back
+   * is told apart here, and an older note is never pushed out of the history by it.
+   */
+  postDecisions: defineTable({ postId: v.id("posts"), decision: v.union(v.literal("approved"), v.literal("changes"), v.literal("rejected")), reviewId: v.id("postReviews"), at: v.number() })
+    .index("by_postId_and_decision_and_at", ["postId", "decision", "at"]).index("by_reviewId", ["reviewId"]),
+  /**
+   * The Venom Media bell (M7), written only by `media/notifications.ts`. No title or sentence is stored: both are worked out when read, for that reader.
+   * `revision` is the post's at the time and `reviewId` the decision the notice is about: what lets Undo take it back. `runKey` is the publish run a
+   * finished notice is about: what makes it once-only. A post's "sent" rows are deleted when it is decided.
+   * An "account" notice (M8) is about no post: it names the `platform` instead, and has no `postId` or `revision`.
+   */
+  mediaNotifications: defineTable({ userId: v.id("appUsers"), kind: mediaNoticeKindValidator, postId: v.optional(v.id("posts")), revision: v.optional(v.number()), platform: v.optional(postPlatformValidator), reviewId: v.optional(v.id("postReviews")), runKey: v.optional(v.string()), createdAt: v.number(), readAt: v.optional(v.number()) })
+    .index("by_userId_and_createdAt", ["userId", "createdAt"]).index("by_userId_and_readAt_and_createdAt", ["userId", "readAt", "createdAt"]).index("by_postId_and_userId_and_kind", ["postId", "userId", "kind"])
+    .index("by_postId_and_kind", ["postId", "kind"]).index("by_postId_and_userId_and_runKey", ["postId", "userId", "runKey"]),
+  /** Which bell notices a person wants. No row means all of them. */
+  mediaNotificationPrefs: defineTable({ userId: v.id("appUsers"), review: v.boolean(), decisions: v.boolean(), failed: v.boolean() })
+    .index("by_userId", ["userId"]),
   /** Graphic templates that Reviewers saved. The starter ones ship in the app. nameKey is unique among live templates. The layers are in the version rows. */
   graphicTemplates: defineTable({ name: v.string(), nameKey: v.string(), aspect: graphicAspectValidator, currentVersionId: v.optional(v.id("graphicTemplateVersions")), archived: v.boolean(), revision: v.number(), updatedBy: v.id("appUsers"), updatedAt: v.number() })
     .index("by_archived_and_nameKey", ["archived", "nameKey"]),
   /** Never changed: each save of a template adds one. At most 30 layers (lib/graphicLayers.ts). */
   graphicTemplateVersions: defineTable({ templateId: v.id("graphicTemplates"), version: v.number(), layers: v.array(graphicLayerValidator), createdBy: v.id("appUsers"), createdAt: v.number() })
     .index("by_templateId_and_version", ["templateId", "version"]),
+  /**
+   * What the last check of each Meta account found (M8). A status cache only: no token, URL or Meta message. A row whose `externalId` is not the
+   * one set for this deployment counts as not checked. `lastCheckedAt` is when that check started, so an older one cannot overwrite a newer one.
+   */
+  socialAccounts: defineTable({ platform: postPlatformValidator, externalId: v.string(), displayName: v.string(), handle: v.optional(v.string()), status: socialStatusValidator, lastCheckedAt: v.number(), lastErrorCode: v.optional(metaCodeValidator) })
+    .index("by_platform", ["platform"]),
   /** Events an organization is linked to, for tag suggestions in Compose (M6). Nothing writes it yet. */
   directoryEventLinks: defineTable({ orgId: v.id("directoryOrgs"), eventId: v.id("events") }).index("by_eventId", ["eventId"]).index("by_orgId", ["orgId"]),
 });
