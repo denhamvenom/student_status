@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
 import { act, createElement, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { getFunctionName, type FunctionReference } from "convex/server";
@@ -229,6 +230,59 @@ describe("the review queue", () => {
     await later(60 * 60_000);
     expect(times()).toHaveLength(2);
   });
+});
+
+/** Opens the dialog of Request changes, writes the note and sends it. */
+async function requestChanges() {
+  await click(button("Request changes"));
+  const [field] = all(host, node => node.nodeName === "TEXTAREA");
+  const props = Object.entries(field).find(([key]) => key.startsWith("__reactProps"))![1] as { onChange: (event: object) => void };
+  await act(async () => { props.onChange({ target: { value: "Name the sponsor." } }); });
+  const [form] = all(host, node => node.nodeName === "FORM");
+  await act(async () => { form.fire("submit"); });
+  await settle();
+}
+
+describe("the words after Request changes", () => {
+  beforeEach(() => { server.mutation("media/review:requestChanges").mockResolvedValue({ reviewId: "review-p1" }); });
+
+  it("name the post on the Review queue", async () => {
+    extra.wide.pane = true;
+    server.answers.set("media/review:queue", [row("p1"), row("p2")]);
+    server.answers.set("media/review:get p1", detail("p1"));
+    server.answers.set("media/review:get p2", detail("p2"));
+    await mount(createElement(Review));
+    await requestChanges();
+    expect(shows()).toContain("Requested changes on “Title p1”");
+  });
+
+  it("name the post on the next screen, carried over from Review post", async () => {
+    server.answers.set("media/review:queue", [row("p1"), row("p2")]);
+    server.answers.set("media/review:get p1", detail("p1"));
+    await mount(createElement(ReviewPost));
+    await requestChanges();
+    expect(server.navigate).toHaveBeenCalledWith("/review/p2", { replace: true });
+
+    await act(async () => { root.render(createElement(Review)); });
+    await later(5);
+    expect(shows()).toContain("Requested changes on “Title p1”");
+  });
+});
+
+it("keeps the bar with the chosen posts in view on a wide screen, clear of the row that has the keyboard", () => {
+  // There is no layout here, so the rules are read; how it looks is checked in a browser.
+  const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+  expect(css).toMatch(/@media \(min-width: 861px\) \{\s*\.rq-bulk \{ position: sticky; top: \d+px; z-index: \d+;/);
+  expect(css).toMatch(/html:has\(\.rq-bulk\) \{ scroll-padding-top: \d+px; \}/);
+});
+
+it("keeps the preview’s title below the page header at the end of the queue, with and without the update bar", () => {
+  // The preview stops where the page's bottom room starts. Taller than the rest of the screen, it is pushed up under the header.
+  const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+  const px = (rule: RegExp) => Number(rule.exec(css)?.[1]);
+  const top = px(/\.rq-pane \{ position: sticky; top: (\d+)px;/);
+  expect(px(/\.rq-pane \{[^}]*max-height: calc\(100vh - (\d+)px\)/)).toBeGreaterThanOrEqual(top + px(/\n\.content \{ padding: 32px 32px (\d+)px;/));
+  expect(px(/\nbody:has\(\.update-bar\) \.rq-pane \{ max-height: calc\(100vh - (\d+)px\); \}/)).toBeGreaterThanOrEqual(top + px(/\nbody:has\(\.update-bar\) \.content \{ padding-bottom: (\d+)px; \}/));
 });
 
 describe("Review post", () => {

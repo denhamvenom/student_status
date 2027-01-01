@@ -21,6 +21,7 @@ import { addDays, firstOccurrence, isLocalDate, MAX_OCCURRENCES_PER_QUERY, occur
 import { assignSubteamMember, isSubteamMandatory } from "./lib/subteamEnrollment";
 import { onsiteLocation, teamTransportEnabled } from "./lib/transportation";
 import { assignWholeTeamMember } from "./lib/wholeTeam";
+import { newRequiredChoice, seriesChoice, withChoiceFrom } from "./lib/requiredChoice";
 import { remarkAssistantJob } from "./lib/assistantAudit";
 
 /**
@@ -102,6 +103,23 @@ function requireSeriesEditor(user: AppUser, series: Doc<"eventSeries">) {
   const blocker = seriesEditBlocker(user, series);
   if (blocker) throw new ConvexError(blocker);
 }
+const REQUIRED_COACH_ONLY = "A Coach marked these meetings Required, so only a Coach can add more of them. Ask a Coach to make this change.";
+/** Of the meetings on these dates, the ones the series' choice would make Required (`name`: the series' name once they are added). */
+export const requiredAmong = (series: Doc<"eventSeries">, name: string, keys: string[]) =>
+  keys.filter(key => seriesChoice({ ...series, name }, key, { ...series.template, name }) === true);
+
+/** Dates from `fromKey` on that "this and following" adds: on the new rule, not on the current one, and with no meeting yet. */
+export function futureMeetingsToAdd(rule: SeriesRule, after: SeriesRule, rows: Doc<"events">[], fromKey: string): string[] {
+  const known = new Set(rows.map(row => row.seriesOccurrenceKey));
+  // To the rule's own end: 104 weekly meetings run two years. A rule without an end repeats its pattern well within 400 days.
+  const to = after.endsOnDate !== undefined ? addDays(after.endsOnDate, 1)
+    : after.maxOccurrences !== undefined ? addDays(after.anchorDate, 7 * after.intervalWeeks * after.maxOccurrences + 7) : addDays(fromKey, 400);
+  return ruleKeys(after, fromKey, to).filter(key => !known.has(key) && !isOccurrence(rule, key));
+}
+/** The series grows by its own rule for everyone, but only a Coach may give it more meetings that would be Required. */
+function requiredAddBlocker(user: AppUser, series: Doc<"eventSeries">, name: string, keys: string[]): string | null {
+  return user.role !== "coach" && requiredAmong(series, name, keys).length ? REQUIRED_COACH_ONLY : null;
+}
 const COACH_CHANGED_MEETING = "A Coach changed a meeting in this series. Ask a Coach to make this change.";
 /**
  * seriesEditBlocker checks only the template. A Coach can change one meeting of a Mentor series (capacity, withdrawal,
@@ -180,7 +198,13 @@ async function firstRow(ctx: MutationCtx, seriesId: Id<"eventSeries">) {
 
 const createResult = v.object({ seriesId: v.id("eventSeries"), firstEventId: v.union(v.id("events"), v.null()) });
 
-export type CreateSeriesArgs = TemplateArgs & { name: string; rule: RuleArgs; addToCalendar?: boolean };
+export type CreateSeriesArgs = TemplateArgs & { name: string; rule: RuleArgs; addToCalendar?: boolean; countsRequired?: boolean };
+
+/** The new series' Required choice, for every meeting in it. */
+function newSeriesChoice(user: AppUser, countsRequired: boolean | undefined, template: Doc<"eventSeries">["template"], name: string) {
+  const required = newRequiredChoice(user, countsRequired, template, name);
+  return required === undefined ? {} : { requiredChoices: withChoiceFrom(undefined, "", required) };
+}
 
 /** The checks made before looking at who is asking. */
 async function requireSeriesCreatable(ctx: MutationCtx, args: CreateSeriesArgs) {
@@ -200,13 +224,14 @@ async function insertSeries(ctx: MutationCtx, user: AppUser, args: CreateSeriesA
   if (args.rule.startDate < todayKey(now)) throw new ConvexError("Start the series today or later.");
   if (args.addToCalendar && !writeEnabled()) throw new ConvexError("Calendar updates are turned off in this copy of Venom Status. Create the series without Team Calendar.");
   await requireNoCalendarDuplicate(ctx, season._id, rule);
-  const { name: rawName, rule: _rule, addToCalendar, ...template } = args;
+  const { name: rawName, rule: _rule, addToCalendar, countsRequired, ...template } = args;
   const name = rawName.trim();
   const built = await buildTemplate(ctx, user, season, name, template);
   if (isPlainMentor(user)) requireMentorMeetingFields(built.template); // the stored (mapped) template must still be Mentor-safe
+  const choice = newSeriesChoice(user, countsRequired, built.template, name);
   const seriesId = await ctx.db.insert("eventSeries", {
     seasonId: season._id, createdBy: user._id, createdAt: now, name, status: "active", origin: "created", template: built.template, ...seriesFieldsFromRule(rule), templateRevision: 1,
-    mentorInviteIds: built.mentorInviteIds, subteamMentorInviteIds: built.subteamMentorInviteIds, audienceStudentIds: built.audienceStudentIds, generatedThrough: 0,
+    mentorInviteIds: built.mentorInviteIds, subteamMentorInviteIds: built.subteamMentorInviteIds, audienceStudentIds: built.audienceStudentIds, generatedThrough: 0, ...choice,
     ...(addToCalendar ? { calendarSyncState: "pending" as const } : {}),
   });
   const series = (await ctx.db.get(seriesId))!;
@@ -223,7 +248,7 @@ async function insertSeries(ctx: MutationCtx, user: AppUser, args: CreateSeriesA
     await queueMentorMeetingOpenDigest(ctx, { eventId: first._id }); // M4, once for the series (its first meeting)
   }
   if (addToCalendar) await ctx.scheduler.runAfter(0, internal.eventSeriesCalendar.createMaster, { seriesId });
-  await audit(ctx, user, "eventSeries", seriesId, "create", null, { name, rule, addToCalendar: addToCalendar ?? false });
+  await audit(ctx, user, "eventSeries", seriesId, "create", null, { name, rule, addToCalendar: addToCalendar ?? false, ...choice });
   return { seriesId, firstEventId: first?._id ?? null };
 }
 
@@ -234,7 +259,7 @@ export async function createSeriesFor(ctx: MutationCtx, actor: AppUser, args: Cr
 }
 
 export const create = mutation({
-  args: { name: v.string(), ...templateArgs, rule: ruleArgs, addToCalendar: v.optional(v.boolean()) }, returns: createResult,
+  args: { name: v.string(), ...templateArgs, rule: ruleArgs, addToCalendar: v.optional(v.boolean()), countsRequired: v.optional(v.boolean()) }, returns: createResult,
   handler: async (ctx, args) => {
     await requireSeriesCreatable(ctx, args);
     return await insertSeries(ctx, await seriesUser(ctx), args);
@@ -435,6 +460,8 @@ export function editedMeeting(row: Doc<"events">, after: SeriesRule, name: strin
 export async function editFutureFor(ctx: MutationCtx, actor: AppUser, args: EditFutureArgs): Promise<{ seriesId: Id<"eventSeries"> }> {
   const { user, series, rule, rows } = await requireFutureSplit(ctx, actor, args.seriesId, args.fromKey);
   const { split, after, name, destination } = plannedFutureEdit(series, rule, args);
+  const blocker = requiredAddBlocker(user, series, name, futureMeetingsToAdd(rule, after, rows, args.fromKey));
+  if (blocker) throw new ConvexError(blocker);
   const now = Date.now();
   const { _id: _oldId, _creationTime: _ct, calendarMasterId: oldMasterId, calendarEtag: _etag, calendarRecurrence: _rec, calendarSyncState: _state, calendarError: _err, calendarRevision: _rev, calendarProviderUpdatedAt: _upd, untilDate: _u, count: _c, ...copy } = series;
   // The new series is generated as the editor (who just passed requireSeriesEditor), not the original creator.
@@ -515,7 +542,7 @@ function oneYearAfter(date: string): string {
 }
 
 /** "May 31, 2027" for a YYYY-MM-DD date (no time zone shift). */
-function longDate(key: string): string {
+export function longDate(key: string): string {
   return new Date(`${key}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
@@ -525,12 +552,8 @@ function longDate(key: string): string {
  * records in the audit log in the same transaction as the split; the successor's first meeting can be later when the split
  * changed the weekdays, so it (and the successor's earliest row) only serve as a fallback. Bounded scans.
  */
-async function successorStart(ctx: QueryCtx, series: Doc<"eventSeries">): Promise<string | null> {
-  const successors: Doc<"eventSeries">[] = [];
-  for (const status of SERIES_STATUSES) {
-    const rows = await ctx.db.query("eventSeries").withIndex("by_seasonId_and_status", q => q.eq("seasonId", series.seasonId).eq("status", status)).take(200);
-    successors.push(...rows.filter(row => row.predecessorSeriesId === series._id));
-  }
+async function successorStart(ctx: QueryCtx, series: Doc<"eventSeries">, all?: Doc<"eventSeries">[]): Promise<string | null> {
+  const successors = (all ?? await seasonSeries(ctx, series.seasonId)).filter(row => row.predecessorSeriesId === series._id);
   if (!successors.length) return null;
   const ids = new Set<string>(successors.map(row => row._id));
   const dates: string[] = successors.map(row => row.startDate);
@@ -538,15 +561,50 @@ async function successorStart(ctx: QueryCtx, series: Doc<"eventSeries">): Promis
     const first = await ctx.db.query("events").withIndex("by_seriesId_and_seriesOccurrenceKey", q => q.eq("seriesId", successor._id)).first();
     if (first?.seriesOccurrenceKey) dates.push(first.seriesOccurrenceKey);
   }
-  const entries = await ctx.db.query("audit").withIndex("by_entity_and_entityId", q => q.eq("entity", "eventSeries").eq("entityId", series._id)).take(500);
-  for (const entry of entries) {
-    if (entry.action !== "editFuture" || !entry.afterJson) continue;
-    try {
-      const after = JSON.parse(entry.afterJson) as { newSeriesId?: unknown; fromKey?: unknown };
-      if (typeof after.newSeriesId === "string" && ids.has(after.newSeriesId) && typeof after.fromKey === "string" && isLocalDate(after.fromKey)) dates.push(after.fromKey);
-    } catch { /* an unreadable entry adds nothing; the successor dates still apply */ }
-  }
+  dates.push(...(await splitsOff(ctx, series._id)).filter(split => ids.has(split.newSeriesId)).map(split => split.fromKey));
   return dates.reduce((earliest, date) => date < earliest ? date : earliest);
+}
+
+/** The splits editFuture recorded for this series: the date, and the series that got the meetings from then on. */
+async function splitsOff(ctx: QueryCtx, seriesId: Id<"eventSeries">): Promise<{ newSeriesId: string; fromKey: string }[]> {
+  const entries = await ctx.db.query("audit").withIndex("by_entity_and_entityId", q => q.eq("entity", "eventSeries").eq("entityId", seriesId)).take(500);
+  return entries.flatMap(entry => {
+    if (entry.action !== "editFuture" || !entry.afterJson) return [];
+    try {
+      const { newSeriesId, fromKey } = JSON.parse(entry.afterJson) as { newSeriesId?: unknown; fromKey?: unknown };
+      return typeof newSeriesId === "string" && typeof fromKey === "string" && isLocalDate(fromKey) ? [{ newSeriesId, fromKey }] : [];
+    } catch { return []; /* an unreadable entry adds nothing; the series' own dates still apply */ }
+  });
+}
+
+async function seasonSeries(ctx: QueryCtx, seasonId: Id<"seasons">): Promise<Doc<"eventSeries">[]> {
+  return (await Promise.all(SERIES_STATUSES.map(status => ctx.db.query("eventSeries").withIndex("by_seasonId_and_status", q => q.eq("seasonId", seasonId).eq("status", status)).take(200)))).flat();
+}
+
+/**
+ * Where "this and following" split this series: `before` is the date this part begins, `after` the date it ends before. Null
+ * when it wasn't split there, or when no meeting that isn't canceled is left on that side.
+ */
+export async function seriesSplits(ctx: QueryCtx, series: Doc<"eventSeries">): Promise<{ before: string | null; after: string | null }> {
+  const all = await seasonSeries(ctx, series.seasonId);
+  const hasMeetings = async (seriesId: Id<"eventSeries">) => {
+    for await (const row of ctx.db.query("events").withIndex("by_seriesId_and_seriesOccurrenceKey", q => q.eq("seriesId", seriesId))) if (!row.cancelled) return true;
+    return false;
+  };
+  const { predecessorSeriesId } = series;
+  let earlier = all.find(row => row._id === predecessorSeriesId);
+  while (earlier && !await hasMeetings(earlier._id)) { const next = earlier.predecessorSeriesId; earlier = all.find(row => row._id === next); }
+  const later = all.filter(row => row.predecessorSeriesId === series._id);
+  let laterMeetings = false;
+  // The list grows while it is read: a later part may have been split again.
+  for (const part of later) {
+    if (await hasMeetings(part._id)) { laterMeetings = true; break; }
+    later.push(...all.filter(row => row.predecessorSeriesId === part._id));
+  }
+  return {
+    before: earlier && predecessorSeriesId ? (await splitsOff(ctx, predecessorSeriesId)).find(split => split.newSeriesId === series._id)?.fromKey ?? series.startDate : null,
+    after: laterMeetings ? await successorStart(ctx, series, all) : null,
+  };
 }
 
 /** Latest allowed end: one year after the start, and the day before a successor series starts. */
@@ -645,6 +703,8 @@ export async function requireEndDateChange(ctx: QueryCtx | MutationCtx, user: Ap
   const plan = endDatePlan(series, endDate, today, await successorStart(ctx, series));
   if (plan.problem !== null) throw new ConvexError(plan.problem);
   if (series.calendarMasterId && !writeEnabled()) throw new ConvexError("Calendar updates are turned off in this copy of Venom Status, so this Team Calendar series can't be changed here.");
+  const blocker = plan.shortening || plan.unchanged ? null : requiredAddBlocker(user, series, series.name, await meetingsToAdd(ctx, series, plan.rule, endDate, now));
+  if (blocker) throw new ConvexError(blocker);
   const rows = plan.shortening ? await rowsFrom(ctx, series._id, addDays(endDate, 1)) : [];
   await requireMentorOwnsRows(ctx, user, rows);
   if (await sessionsExistOn(ctx, rows)) throw new ConvexError("Attendance has already been taken for a meeting after that date. Choose a later end date.");
@@ -713,7 +773,7 @@ export const endDateDetails = query({
       } else if (plan.problem === null && !plan.unchanged) added = await meetingsToAdd(ctx, series, plan.rule, args.endDate, now);
       const windowEnd = windowEndKey(now);
       preview = {
-        endDate: args.endDate, problem: plan.problem, lastMeetingDate: plan.lastMeetingDate ?? null, cancelCount: removed.length, cancelDates: removed.slice(0, 3), addCount: added.length,
+        endDate: args.endDate, problem: plan.problem ?? requiredAddBlocker(user, series, series.name, added), lastMeetingDate: plan.lastMeetingDate ?? null, cancelCount: removed.length, cancelDates: removed.slice(0, 3), addCount: added.length,
         shortening: plan.shortening ?? false, unchanged: plan.unchanged ?? false,
         // Some added meetings fall after the 8-week window: they appear on the schedule as their dates get closer.
         laterAddedAutomatically: added.some(key => key >= windowEnd),
@@ -795,7 +855,7 @@ export const googleSeriesCandidates = action({
 });
 
 export const insertAdopted = internalMutation({
-  args: { calendarMasterId: v.string(), etag: v.optional(v.string()), recurrence: v.array(v.string()), name: v.string(), date: v.string(), time: v.string(), durationMinutes: v.number(), weekdays: v.array(v.number()), intervalWeeks: v.number(), untilDate: v.optional(v.string()), count: v.optional(v.number()), template: v.object(templateArgs) },
+  args: { calendarMasterId: v.string(), etag: v.optional(v.string()), recurrence: v.array(v.string()), name: v.string(), date: v.string(), time: v.string(), durationMinutes: v.number(), weekdays: v.array(v.number()), intervalWeeks: v.number(), untilDate: v.optional(v.string()), count: v.optional(v.number()), template: v.object(templateArgs), countsRequired: v.optional(v.boolean()) },
   returns: v.id("eventSeries"),
   handler: async (ctx, args) => {
     const user = await viewer(ctx);
@@ -806,14 +866,15 @@ export const insertAdopted = internalMutation({
     const name = args.name.trim().slice(0, MAX_NAME) || "Team meeting";
     const built = await buildTemplate(ctx, user, season, name, args.template);
     const now = Date.now();
+    const choice = newSeriesChoice(user, args.countsRequired, built.template, name);
     const seriesId = await ctx.db.insert("eventSeries", {
       seasonId: season._id, createdBy: user._id, createdAt: now, name, status: "active", origin: "adopted", template: built.template,
       startDate: args.date, weekdays: args.weekdays, intervalWeeks: args.intervalWeeks, localStartTime: args.time, durationMinutes: args.durationMinutes, untilDate: args.untilDate, count: args.count, timeZone: TEAM_TIME_ZONE,
       templateRevision: 1, mentorInviteIds: built.mentorInviteIds, subteamMentorInviteIds: built.subteamMentorInviteIds, audienceStudentIds: built.audienceStudentIds, generatedThrough: 0,
-      calendarMasterId: args.calendarMasterId, calendarEtag: args.etag, calendarRecurrence: args.recurrence, calendarSyncState: "synced",
+      calendarMasterId: args.calendarMasterId, calendarEtag: args.etag, calendarRecurrence: args.recurrence, calendarSyncState: "synced", ...choice,
     });
     await ctx.db.insert("eventSeriesCalendarClaims", { calendarMasterId: args.calendarMasterId, seriesId });
-    await audit(ctx, user, "eventSeries", seriesId, "adoptGoogleSeries", null, { calendarMasterId: args.calendarMasterId });
+    await audit(ctx, user, "eventSeries", seriesId, "adoptGoogleSeries", null, { calendarMasterId: args.calendarMasterId, ...choice });
     return seriesId;
   },
 });
@@ -824,7 +885,7 @@ export const insertAdopted = internalMutation({
  * connected as a one-off event is converted in place. Sends no notifications.
  */
 export const adoptGoogleSeries = action({
-  args: { calendarMasterId: v.string(), name: v.optional(v.string()), ...templateArgs, destination: v.optional(v.string()) },
+  args: { calendarMasterId: v.string(), name: v.optional(v.string()), ...templateArgs, destination: v.optional(v.string()), countsRequired: v.optional(v.boolean()) },
   returns: v.id("eventSeries"),
   handler: async (ctx, args): Promise<Id<"eventSeries">> => {
     await ctx.runQuery(internal.eventSeries.authorizeCoach, {});
@@ -838,11 +899,11 @@ export const adoptGoogleSeries = action({
     if (!read.ok) throw new ConvexError(read.reason);
     const parsed = parseGoogleRecurrence(read.recurrence, { date: read.date, time: read.time }, read.durationMinutes);
     if (!parsed.ok) throw new ConvexError(parsed.reason);
-    const { calendarMasterId, name, destination, ...template } = args;
+    const { calendarMasterId, name, destination, countsRequired, ...template } = args;
     const seriesId: Id<"eventSeries"> = await ctx.runMutation(internal.eventSeries.insertAdopted, {
       calendarMasterId, etag: read.etag, recurrence: read.recurrence, name: name ?? read.title, date: read.date, time: read.time, durationMinutes: read.durationMinutes,
       weekdays: parsed.rule.weekdays, intervalWeeks: parsed.rule.intervalWeeks, untilDate: parsed.rule.endsOnDate, count: parsed.rule.maxOccurrences,
-      template: { ...template, destination: destination ?? read.location },
+      template: { ...template, destination: destination ?? read.location }, countsRequired,
     });
     await syncInstancesNow(ctx, seriesId, auth, false);
     return seriesId;

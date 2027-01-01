@@ -1,14 +1,16 @@
-import { useId, useRef, useState } from 'react'
-import { useMutation } from 'convex/react'
+import { useId, useMemo, useRef, useState } from 'react'
+import { useMutation, useQueries } from 'convex/react'
 import { toast } from 'sonner'
 import { api } from '../../../convex/_generated/api'
-import type { Id } from '../../../convex/_generated/dataModel'
 import { userFacingError } from '@/lib/error-message'
 import { Button } from '../../components/ui/button'
 import { Checkbox } from '../../components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog'
 import { operationsCopy, operationsText } from '../../lib/operations-copy'
-import { changeFor, listedMeetings, MAX_AT_ONCE, meetingDay, selectable, undoArgs, type ListedMeeting, type Meeting } from './required-meetings'
+import { shortMeetingWarning } from '../../../shared/short-meetings'
+import type { UnfinishedJob } from './required-choice'
+import { UnfinishedChange } from './UnfinishedChange'
+import { changeFor, isShort, listedMeetings, MAX_AT_ONCE, meetingDay, selectable, undoArgs, type ListedMeeting, type Meeting } from './required-meetings'
 import styles from './Operations.module.css'
 
 const copy = operationsCopy.requiredMeetings
@@ -16,6 +18,10 @@ const text = operationsText.requiredMeetings
 
 /** The Coach's list for marking meetings Required or Not required, including ones already held. */
 export function RequiredMeetings({ sessions, status, onShowMore }: { sessions: readonly Meeting[]; status: 'LoadingFirstPage' | 'CanLoadMore' | 'LoadingMore' | 'Exhausted'; onShowMore: () => void }) {
+  // The site publishes before the backend, so a missing query is a value (useQueries) and the section stays as it was.
+  const queries = useMemo(() => ({ unfinished: { query: api.requiredMeetings.unfinishedChanges, args: {} } }), [])
+  const answer = useQueries(queries).unfinished as UnfinishedJob[] | undefined | Error
+  const unfinished = Array.isArray(answer) ? answer : []
   const setRequired = useMutation(api.attendanceOperations.setRequired)
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   // Frozen when the dialog opens, so what is saved is what was read.
@@ -31,7 +37,8 @@ export function RequiredMeetings({ sessions, status, onShowMore }: { sessions: r
   const saving = useRef(false)
   const id = useId()
 
-  const meetings = listedMeetings(sessions)
+  // A change that stopped is shown even when no meeting has been opened yet.
+  const meetings = listedMeetings(sessions) ?? (unfinished.length ? [] : null)
   if (!meetings) return null
   const buttons = [false, true].map(required => ({ required, ...changeFor(meetings, chosen, required) }))
 
@@ -41,9 +48,8 @@ export function RequiredMeetings({ sessions, status, onShowMore }: { sessions: r
     setChosen(next)
   }
 
-  async function undo(changed: Id<'timeclockSessions'>[], required: boolean) {
-    const args = undoArgs(changed, required)
-    if (!args) return
+  async function undo(args: NonNullable<ReturnType<typeof undoArgs>>) {
+    const { sessionIds: changed } = args, required = !args.required
     setBusy(true); setUndoError('')
     try {
       await setRequired(args)
@@ -68,7 +74,8 @@ export function RequiredMeetings({ sessions, status, onShowMore }: { sessions: r
       returnFocus.current = heading.current
       setOpen(false)
       setChosen(new Set())
-      if (changedSessionIds.length) toast.success(text.saved(required, changedSessionIds.length), { duration: 8_000, action: { label: copy.undo, onClick: () => void undo(changedSessionIds, required) } })
+      const back = undoArgs(changedSessionIds, required, review.meetings.filter(meeting => meeting.oneWay).map(meeting => meeting.sessionId))
+      if (changedSessionIds.length) toast.success(text.saved(required, changedSessionIds.length), { duration: 8_000, ...(back ? { action: { label: copy.undo, onClick: () => void undo(back) } } : {}) })
       else toast.success(copy.nothingChanged)
     } catch (cause) {
       setSaveError(userFacingError(cause, text.saveFailed(required)))
@@ -78,6 +85,7 @@ export function RequiredMeetings({ sessions, status, onShowMore }: { sessions: r
   return <section className="card" aria-labelledby={`${id}-heading`}>
     <h2 id={`${id}-heading`} ref={heading} tabIndex={-1}>{copy.heading}</h2>
     <p>{copy.intro}</p>
+    {unfinished.map(job => <UnfinishedChange key={job.jobId} job={job} onRetried={() => heading.current?.focus()} />)}
     {!meetings.length ? <p>{copy.noMeetings}</p> : <ul className={styles.meetingList} aria-label={copy.listName}>{meetings.map(meeting => {
       const day = meetingDay(meeting.scheduledStart)
       const mark = meeting.outreach ? copy.outreach : meeting.required ? copy.required : copy.notRequired
@@ -97,8 +105,8 @@ export function RequiredMeetings({ sessions, status, onShowMore }: { sessions: r
     <Dialog open={open} disablePointerDismissal onOpenChange={next => { if (!next && !busy) setOpen(false) }}>
       <DialogContent showCloseButton={false} finalFocus={() => returnFocus.current} className="max-h-[calc(100dvh-2rem)] overflow-y-auto">{review && <>
         <DialogTitle>{text.confirmTitle(review.required, review.meetings.length)}</DialogTitle>
-        <ul className="m-0 grid list-disc gap-1 pl-5">{review.meetings.map(meeting => <li key={meeting.sessionId} className="wrap-anywhere">{meeting.title}, {meetingDay(meeting.scheduledStart)}</li>)}</ul>
-        <DialogDescription render={<div />}>{text.effects(review.required, review.meetings.length).map(line => <p key={line}>{line}</p>)}</DialogDescription>
+        <ul className="m-0 grid list-disc gap-1 pl-5">{review.meetings.map(meeting => <li key={meeting.sessionId} className="wrap-anywhere">{meeting.title}, {meetingDay(meeting.scheduledStart)}{!review.required && meeting.oneWay ? text.notBack : review.required && isShort(meeting) ? text.short : ''}</li>)}</ul>
+        <DialogDescription render={<div />}>{[...text.effects(review.required, review.meetings.length), ...(review.required ? [shortMeetingWarning(review.meetings.filter(isShort).length, review.meetings.length)].filter(Boolean) : text.oneWay(review.meetings.filter(meeting => meeting.oneWay).length, review.meetings.length))].map(line => <p key={line}>{line}</p>)}</DialogDescription>
         {saveError && <p role="alert" className="open-text wrap-anywhere">{saveError}</p>}
         <div className="flex flex-wrap gap-2">
           {/* aria-disabled, not disabled: a disabled button drops focus out of the dialog. */}

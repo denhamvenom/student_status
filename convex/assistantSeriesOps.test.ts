@@ -119,7 +119,7 @@ const CASES: Case[] = [
     name: "create, ending on a date", operation: "events.createSeries",
     args: f => newSeries({ weekdays: ["Wednesday", "Monday"], endDate: "2027-02-03", audience: "students", studentIds: [f.ids.ava], required: true }),
     summary: /^Can I create the repeating meeting “Code night” every Monday and Wednesday at 6:00\sPM, starting Jan 11, 2027\? 8 meetings, through Feb 3, 2027\.$/,
-    note: ["Required: Ava Synthetic is signed up automatically.", TOLD_ONCE_NEW],
+    note: ["Required signup: Ava Synthetic is signed up automatically.", TOLD_ONCE_NEW],
     lines: ["Type: Team", "Place: On site (DSHS STEM Center)", "Length: 90 minutes", "Students may withdraw: yes", "Ends: Feb 3, 2027",
       ...["2027-01-11", "2027-01-13", "2027-01-18", "2027-01-20", "2027-01-25", "2027-01-27", "2027-02-01", "2027-02-03"].map(key => `Meeting: ${dayText(key)}`)],
     effect: async f => {
@@ -133,7 +133,7 @@ const CASES: Case[] = [
     name: "create, a number of meetings", operation: "events.createSeries",
     args: f => newSeries({ weekdays: ["Tuesday"], everyWeeks: 2, startDate: "2027-01-12", meetingCount: 3, location: "virtual", audience: "students", studentIds: [f.ids.ben], needsApproval: true, capacity: 4 }),
     summary: /^Can I create the repeating meeting “Code night” every 2 weeks on Tuesday at 6:00\sPM, starting Jan 12, 2027\? 3 meetings, through Feb 9, 2027\.$/,
-    note: ["Optional: Ben Synthetic can sign up. A Coach or Travel Lead approves each signup.", TOLD_ONCE_NEW],
+    note: ["Optional signup: Ben Synthetic can sign up. A Coach or Travel Lead approves each signup.", TOLD_ONCE_NEW],
     lines: ["Type: Team", "Place: Virtual (Discord)", "Length: 90 minutes", "Capacity: 4", "Students may withdraw: yes", "Ends: after 3 meetings", ...["2027-01-12", "2027-01-26", "2027-02-09"].map(key => `Meeting: ${dayText(key)}`)],
     effect: async f => {
       const { created, keys } = await createdSeries(f);
@@ -146,7 +146,7 @@ const CASES: Case[] = [
     name: "create, no end date", operation: "events.createSeries",
     args: () => newSeries({ type: "Outreach", location: "elsewhere", destination: "Synthetic Library", audience: "subteams", subteams: ["Build"] }),
     summary: /^Can I create the repeating meeting “Code night” every Monday at 6:00\sPM, starting Jan 11, 2027\? It has no end date\.$/,
-    note: ["Optional: students in Build can sign up.", TOLD_ONCE_NEW],
+    note: ["Optional signup: students in Build can sign up.", TOLD_ONCE_NEW],
     lines: ["Type: Outreach", "Place: “Synthetic Library”", "Length: 90 minutes", "Students may withdraw: yes", "Ends: no end date", ...MONDAYS.map(key => `Meeting: ${dayText(key)}`), "More meetings are added after these."],
     effect: async f => {
       const { created } = await createdSeries(f);

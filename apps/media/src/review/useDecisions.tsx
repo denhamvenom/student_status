@@ -103,7 +103,7 @@ export function useDecisions({ offline, onDecided, onUndone }: { offline: boolea
       let reviewId: Id<"postReviews">;
       let text: string;
       switch (kind) {
-        case "changes": ({ reviewId } = await changesMutation({ ...post, note: written! })); text = copy.changesSent; break;
+        case "changes": ({ reviewId } = await changesMutation({ ...post, note: written! })); text = copy.changesSent(target.title); break;
         case "reject": ({ reviewId } = await rejectMutation({ ...post, ...(written === undefined ? {} : { note: written }) })); text = copy.rejected(target.title); break;
         case "own": {
           const [result] = await approveMutation({ posts: [post], selfApprovalReason: written });
@@ -155,7 +155,7 @@ function DecisionDialog({ flow, offline, onClose, onSubmit }: { flow: Extract<Fl
           <div className="field">
             <label htmlFor="rv-words">{label}</label>
             <textarea
-              id="rv-words" className="inp rv-words" data-autofocus maxLength={MAX_NOTE} placeholder={copy.notePlaceholder} value={words}
+              id="rv-words" className="inp rv-words" data-autofocus maxLength={MAX_NOTE} placeholder={kind === "own" ? copy.ownReasonHint : copy.notePlaceholder} value={words}
               aria-invalid={send.status === "failed" || undefined} aria-describedby={send.status === "failed" ? "rv-words-error" : undefined}
               onChange={event => { setWords(event.target.value); setDirty(event.target.value.trim() !== ""); }}
             />

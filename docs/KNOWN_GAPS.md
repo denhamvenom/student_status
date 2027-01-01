@@ -27,6 +27,7 @@ Accepted gaps, consult only when asked. Owner decision (October 28, 2026): do no
 | A Student's or Parent's held count for Other and Outreach meetings can include a meeting that is not in their list, because it was for another audience. A very short page of the meeting list can also show that a hidden meeting exists, but not its name or exact time. | Attendance (released December 30, 2026) | Accepted limit (lead). | Count held meetings by the family's audience. | December 28, 2026 | Open |
 | A meeting started by hand on the tablet is not joined with the same meeting saved in Venom Status, so both are listed. | VenomTime (released December 30, 2026) | A tablet event has no link to a saved event. | Let the tablet pick the saved meeting. | December 28, 2026 | Open |
 | A meeting saved in Venom Status without Team Calendar, while Google already lists the same meeting, shows twice on VenomTime; on the regular day only Google's starts as Required. | VenomTime (released December 30, 2026) | Nothing links them. | Connect the event to its Team Calendar entry. | December 28, 2026 | Open |
+| The warning about a meeting planned for 1 hour or less shows only when it is marked Required. Making a Required meeting shorter, or adding short meetings to a Required series, shows no warning. | Attendance (released January 1, 2027) | The warning covers the choice itself. | Show it when the time of a Required meeting changes. | December 31, 2026 | Open |
 
 ## Status annotations (2026-12-17)
 

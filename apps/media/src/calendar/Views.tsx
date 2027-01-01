@@ -138,6 +138,9 @@ export function WeekGrid({ days, posts, events, role, today, now }: Shown) {
 export function MonthGrid({ days, posts, events, role, today, now, selected, onSelect }: Shown & { selected: Day; onSelect: (day: Day) => void }) {
   const month = monthStart(selected);
   const chosenPosts = posts.get(selected) ?? [], chosenEvents = events.get(selected) ?? [];
+  // The key names only the marks that are on the grid.
+  const marked = [...new Set(days.flatMap(day => (posts.get(day) ?? []).map(entry => entry.status)))];
+  const hasEvents = days.some(day => events.has(day));
   return (
     <>
       <div className="cal-month">
@@ -174,6 +177,12 @@ export function MonthGrid({ days, posts, events, role, today, now, selected, onS
           })}
         </ul>
       </div>
+      {hasEvents || marked.length > 0 ? (
+        <ul className="cal-key" aria-label={copy.keyLabel}>
+          {hasEvents ? <li><i className="cal-dot-event" aria-hidden="true" />{copy.keyEvent}</li> : null}
+          {marked.map(status => <li key={status}><StatusMark status={status} /></li>)}
+        </ul>
+      ) : null}
       <section className="cal-selected" aria-label={copy.selectedDay} aria-live="polite">
         <h3>{headingFor(selected, today, now)}</h3>
         {chosenEvents.length > 0 ? <EventBars events={chosenEvents} now={now} timed /> : null}

@@ -4,12 +4,12 @@ import { calendarChip, costLabel, displayBadges, requiredMeaning } from './event
 
 describe('event badges no longer show legacy audience names', () => {
   it.each([
-    { name: 'legacy open signup', event: { signupMode: 'open' }, badges: ['Everyone', 'Optional'] },
-    { name: 'legacy approval signup', event: { signupMode: 'approval' }, badges: ['Everyone', 'Optional'] },
-    { name: 'legacy Whole Team', event: { signupMode: 'assigned', assignmentScope: 'wholeTeam' }, badges: ['Everyone', 'Required'] },
-    { name: 'legacy Travel Team', event: { signupMode: 'assigned', assignmentScope: 'travelTeam' }, badges: ['Travel Team', 'Required'] },
-    { name: 'legacy virtual open signup', event: { signupMode: 'open', locationType: 'virtual' }, badges: ['Everyone', 'Optional', 'Virtual (Discord)'] },
-    { name: 'new Everyone, required', event: { signupMode: 'assigned', audienceKind: 'everyone', mandatory: true }, badges: ['Everyone', 'Required'] },
+    { name: 'legacy open signup', event: { signupMode: 'open' }, badges: ['Everyone', 'Optional signup'] },
+    { name: 'legacy approval signup', event: { signupMode: 'approval' }, badges: ['Everyone', 'Optional signup'] },
+    { name: 'legacy Whole Team', event: { signupMode: 'assigned', assignmentScope: 'wholeTeam' }, badges: ['Everyone', 'Required signup'] },
+    { name: 'legacy Travel Team', event: { signupMode: 'assigned', assignmentScope: 'travelTeam' }, badges: ['Travel Team', 'Required signup'] },
+    { name: 'legacy virtual open signup', event: { signupMode: 'open', locationType: 'virtual' }, badges: ['Everyone', 'Optional signup', 'Virtual (Discord)'] },
+    { name: 'new Everyone, required', event: { signupMode: 'assigned', audienceKind: 'everyone', mandatory: true }, badges: ['Everyone', 'Required signup'] },
   ])('$name', ({ event, badges }) => {
     expect(displayBadges(event)).toEqual(badges)
   })

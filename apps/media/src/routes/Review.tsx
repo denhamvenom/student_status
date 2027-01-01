@@ -67,12 +67,15 @@ function Row({ row, now, pane, to, current, picked, full, busy, onOpen, onPick, 
   );
 }
 
-type PaneProps = { postId: Id<"posts">; loadedAt: number; now: number; to: string; next: Id<"posts"> | null; decisions: Decisions; onBack: () => void };
+type PaneProps = { postId: Id<"posts">; team: string | null; loadedAt: number; now: number; to: string; next: Id<"posts"> | null; decisions: Decisions; onBack: () => void };
 
 /** The preview beside the list on a wide screen, with the screen's gold Approve. */
-function Pane({ postId, loadedAt, now, to, next, decisions, onBack }: PaneProps) {
+function Pane({ postId, team, loadedAt, now, to, next, decisions, onBack }: PaneProps) {
   const detail = useQuery(api.media.review.get, { postId, now: loadedAt });
-  if (detail === undefined) return <RowsSkeleton />;
+  // Undo can name a post of a subteam the list no longer shows. It is closed unseen, and the list's first post opens.
+  const outside = team !== null && !!detail && detail.authorTeamLabel !== team;
+  useEffect(() => { if (outside) onBack(); });
+  if (detail === undefined || outside) return <RowsSkeleton />;
   if (detail === null) return <EmptyState title={empty.reviewPost}><button type="button" className="btn" onClick={onBack}>{backToReview}</button></EmptyState>;
   const target = targetOf(detail);
   return (
@@ -112,8 +115,14 @@ function QueueScreen() {
   const wantsFocus = useRef<Id<"posts"> | "list" | null>(null);
 
   // On a wide screen the first post opens by itself. It then stays open, also when someone else decides on it, so its new status is seen.
+  // A filter change closes it. That is read from the address, which the router applies after the click: a post closed at the click
+  // would be opened again from the old list.
+  const [openedUnder, setOpenedUnder] = useState(team);
   const first = rows.at(0);
-  if (pane && openId === null && first) setOpenId(first.id);
+  if (openedUnder !== team) {
+    setOpenedUnder(team);
+    setOpenId(null);
+  } else if (pane && openId === null && first) setOpenId(first.id);
 
   const ids = rows.map(row => row.id);
   const picked = chosen(selection.picked, rows);
@@ -183,7 +192,6 @@ function QueueScreen() {
 
   const chooseTeam = (option: string | null) => {
     setSelection(NOTHING);
-    setOpenId(null);
     setRefused([]);
     setParams(option ? { team: option } : {}, { replace: true });
   };
@@ -243,7 +251,7 @@ function QueueScreen() {
             {/* A new pane for each post, so a second press of Enter never lands on the next post's Approve. */}
             <ScreenBoundary key={openId} message={copy.previewLoadFailed}>
               <Pane
-                postId={openId} loadedAt={loadedAt} now={now} to={`/review/${openId}${suffix}`} next={nextTo(openId)} decisions={decisions}
+                postId={openId} team={team} loadedAt={loadedAt} now={now} to={`/review/${openId}${suffix}`} next={nextTo(openId)} decisions={decisions}
                 onBack={() => setOpenId(null)}
               />
             </ScreenBoundary>
