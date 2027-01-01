@@ -30,7 +30,7 @@ January 1, 2027 | main (#205)
 
 ## Venom Media
 
-- M1-M4 merged and deployed December 15 (`apps/media`; [M4 receipt](docs/releases/RELEASE_2026-12-15_MEDIA_M4_DIRECTORY_TEMPLATES.md)). M5, the Drive library, merged and deployed December 23 ([M5 receipt](docs/releases/RELEASE_2026-12-22_MEDIA_M5_DRIVE_LIBRARY.md)). M5a, the Drive index and Media library ([M5a receipt](docs/releases/RELEASE_2026-12-23_MEDIA_M5A_DRIVE_INDEX.md)), and M6, New post and graphic templates ([M6 receipt](docs/releases/RELEASE_2026-12-24_MEDIA_M6_COMPOSE_GRAPHICS.md)), merged and deployed December 24. A Media sign-out fix merged January 1, 2027, with no Convex deploy ([sign-out fix receipt](docs/releases/RELEASE_2026-12-31_MEDIA_SIGN_OUT.md)). Media sign-in stays off in production. Plan, design and its own current HANDOFF are in the `venom-media` repo.
+- M1 to M6 are merged and deployed (`apps/media`; December 15 to 24; receipts in `docs/releases/`). The [sign-out fix](docs/releases/RELEASE_2026-12-31_MEDIA_SIGN_OUT.md) merged January 1, 2027, with no Convex deploy. [M7](docs/releases/RELEASE_2026-12-31_MEDIA_M7_REVIEW_CALENDAR.md) (Review queue and Calendar) and [M8](docs/releases/RELEASE_2026-12-31_MEDIA_M8_META_ACCOUNTS.md) (Meta settings and account health) merged and deployed January 1. M6a, phone upload, is in draft [PR #194](https://github.com/denhamvenom/student_status/pull/194) and waits for tests on real phones. Media sign-in stays off in production. Plan, design and its own current HANDOFF are in the `venom-media` repo.
 
 ## In progress
 

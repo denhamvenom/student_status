@@ -1,6 +1,6 @@
 # Release 2026-12-31: Venom Media M8 Meta settings and account health
 
-**Status: not merged, not deployed.** Branch `feat/media-m8-meta`. It builds on M7 ([PR #195](https://github.com/denhamvenom/student_status/pull/195)), which must merge first. Pull request [#196](https://github.com/denhamvenom/student_status/pull/196).
+**Status: merged and deployed on January 1, 2027 ([PR #196](https://github.com/denhamvenom/student_status/pull/196), merge commit `c5e86b6`).** The owner approved the merge and production deploy. Meta is not set up in production, and Media sign-in is off there until M11. Branch `feat/media-m8-meta`. It builds on M7 ([PR #195](https://github.com/denhamvenom/student_status/pull/195)), which merged first.
 
 | Item | Value |
 | --- | --- |
@@ -57,7 +57,19 @@ Run before the last merge of M7:
 - `bunx eslint convex` and `bun run typecheck`: passed.
 - The two tests for the code 100 outage cases failed without the fix.
 
-GitHub check: see pull request #196.
+After main (`06ae9f7`) was merged into the branch, on the joined M8 branch: 26 server test files, 2,120 tests, and the Convex type check passed. GitHub `check` on the final head `f90e566`: passed (7 minutes 31 seconds). GitHub `check` on merged main: not checked.
 
 ## Deploy receipt
-______ (blank)
+All times are January 1, 2027, in UTC (Central is UTC minus 6 hours).
+- **PR and merge time:** #196, merged at 21:38:06.
+- **Merge commit:** `c5e86b60ee303b2d2481e783d9cca0700ac20817`. Its content is exactly the tree GitHub had checked.
+- **Final head:** `f90e5662f1759c692a03e5cfbb471a1ec6ec2375`.
+- **Before the deploy (main and production):** main was `55d2bfb` (M7, just merged and deployed). Production had 881 functions. `wt-release` was clean, on main and equal to `origin/main`; `bun install --frozen-lockfile` made no changes; Convex 1.48.0.
+- **Deployment and deploy time:** production `amicable-eel-413`, 21:39:02 to 21:39:51, exit 0.
+- **Dry run result:** target `amicable-eel-413`; 1 new index, none deleted; no component change; schema validation complete; the usual blank Node line.
+- **Functions before and after:** 881 to 887: 6 added (2 public, `metaAccounts.recheck` and `metaAccounts.status`; 4 internal), none removed.
+- **Indexes added and removed:** `socialAccounts.by_platform` added; none removed.
+- **Settings and jobs:** 25 setting names before and after, none starting with `MEDIA` or `META`. The five optional settings are not set in production, so the accounts show "Not set up". One new daily job for the account check (08:30 UTC); its first production run is January 2, 2027, and had not been seen when this was written.
+- **Production log checked until:** 21:43: no failures after the deploys.
+- **Sites and sign-in checked:** the site builds of `c5e86b6` succeeded (VenomTime 21:38:59, Venom Status 21:40:10). students.team8044.org and timeclock.team8044.org answered 200. Sign-in was not checked.
+- **Not checked:** a signed-in look at either live site, the Convex dashboard, and the daily job's first run. `apps/media` has no public site before M11.
