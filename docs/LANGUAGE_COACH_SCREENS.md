@@ -209,9 +209,9 @@ A meeting started on VenomTime is also a plain Team event. Until someone adds th
 | Past events, on such a meeting's card (Coach only, current season) | Rename. Opens: Rename meeting; Name; Cancel; Save name (Saving… while it saves). After saving: Name changed. If it can't be saved: The name was not saved. Please try again. (or the server's reason) | edit, title, update |
 | In that dialog, above the box | Students and parents see this name in Attendance. A new name shows there too. Clock times and what counts stay the same. (subteam meeting: Students in {groups}, anyone else who clocked in, and their parents see this name in Attendance. Any other audience: Students and parents who can see this meeting see this name in Attendance. Both end the same way.) If the event changed after the dialog opened: Someone else changed this meeting. Choose Cancel, then Rename, and try again. Not "in Events": families can't open past events. | visible, published |
 
-## New event (December 31, not yet released)
+## New event (December 31)
 
-The one form behind **+ New event** (Coach, Travel Lead, Mentor); it replaces the old long form and the + Team meeting sheet. Strings live in `src/features/event-setup/new-event/copy.ts`; the pickers, time slots, questions and help steps keep their own words. **Required** means required attendance only. Signing up is **signup** and **sign up**. A field’s problem is shown once, beside the field; the line above the buttons is only for a problem with no field on the screen.
+Released January 1, 2027 (#205). The one form behind **+ New event** (Coach, Travel Lead, Mentor); it replaces the old long form and the + Team meeting sheet. Strings live in `src/features/event-setup/new-event/copy.ts`; the pickers, time slots, questions and help steps keep their own words. **Required** means required attendance only. Signing up is **signup** and **sign up**. A field’s problem is shown once, beside the field; the line above the buttons is only for a problem with no field on the screen.
 
 | Place | Words | Avoid |
 |---|---|---|

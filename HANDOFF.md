@@ -1,10 +1,11 @@
 # Handoff
 
-January 1, 2027 | main (#204)
+January 1, 2027 | main (#205)
 
 ## Student Status
 
-- Latest: January 1, 2027, tablet meetings in Venom Status (#204, main `06ae9f7`; production Convex deployed the same day): a meeting started on VenomTime is also an event, and a Coach can rename it later. [Receipt](docs/releases/RELEASE_2027-01-01_TABLET_MEETINGS.md), [decisions](docs/DECISIONS.md#meetings-started-on-venomtime-in-venom-status-december-30-2026).
+- Latest: January 1, 2027, one New event form (#205, main `3c11b37`; screens only, no Convex deploy): **+ New event** replaces the long form and the + Team meeting sheet. [Receipt](docs/releases/RELEASE_2027-01-01_NEW_EVENT_FORM.md), [decisions](docs/DECISIONS.md#one-new-event-form-december-31-2026).
+- January 1, 2027, tablet meetings in Venom Status (#204, main `06ae9f7`; production Convex deployed the same day): a meeting started on VenomTime is also an event, and a Coach can rename it later. [Receipt](docs/releases/RELEASE_2027-01-01_TABLET_MEETINGS.md), [decisions](docs/DECISIONS.md#meetings-started-on-venomtime-in-venom-status-december-30-2026).
 - January 1, subteam attendance (#198, main `30030eb`; production Convex deployed the same day): students, linked Parents and the Coach see meetings attended for each subteam, CAD and Leadership, and a Coach, or the Coach's assistant, can correct who a meeting was for. [Receipt](docs/releases/RELEASE_2027-01-01_SUBTEAM_ATTENDANCE.md), [decisions](docs/DECISIONS.md#subteam-attendance-and-who-a-meeting-is-for-december-28-and-30-2026).
 - January 1, choosing which meetings are Required (#197, main `f8da46f`; production Convex deployed the same day): a Coach, or the Coach's assistant, can choose Required or Not required for one meeting, this and later ones or a whole series, before or after they are held. [Receipt](docs/releases/RELEASE_2027-01-01_REQUIRED_CHOICES.md), [decisions](docs/DECISIONS.md#choosing-required-for-one-meeting-or-a-series-december-30-2026).
 - December 30, meetings made in Venom Status on VenomTime (#191, main `46315f0`; production Convex deployed the same day): a timed meeting of up to 18 hours is on VenomTime as soon as it is saved, on Team Calendar or not. [Receipt](docs/releases/RELEASE_2026-12-30_APP_MEETINGS_ON_VENOMTIME.md), [decisions](docs/DECISIONS.md#meetings-made-in-venom-status-on-venomtime-december-28-2026).
@@ -39,10 +40,8 @@ January 1, 2027 | main (#204)
 
 ### Team meetings, steps still to come
 
-- Live: Required choices (#197), subteam attendance (#198) and meetings started on a tablet (#204). The owner gave the go-ahead to build all steps on December 30, 2026; each one goes live by itself with the owner's OK.
-- Next, in this order, each built and reviewed in its own local worktree, not pushed:
-  - (a) A simpler New event form (`wt-event-form`, `feat/simple-event-form`, `acd8faa`).
-  - (b) Entries from Team Calendar become meetings in Venom Status (`wt-google-import`, `feat/google-import`, `b4ba27a`). Both open points are closed. Still to do: merge main and run the full checks. It ships switched off.
+- Live: Required choices (#197), subteam attendance (#198), meetings started on a tablet (#204) and the simpler New event form (#205). The owner gave the go-ahead to build all steps on December 30, 2026; each one goes live by itself with the owner's OK.
+- Next, built and reviewed in its own local worktree, not pushed: entries from Team Calendar become meetings in Venom Status (`wt-google-import`, `feat/google-import`, `b4ba27a`). Both open points are closed. It is being joined with main; then run the full checks. It ships switched off.
 - Before each pull request: merge the newest main, then the full checks, `feeBulk` alone and `check:media`.
 - After those: copying new repeating meetings to Team Calendar, and adding a fee, forms or travel to an event that already exists. Neither is started.
 - Don't remove `wt-event-form`, `wt-google-import` or `wt-meeting-import`. Session notes, the plan and the open points are on the owner's computer in `C:\dev\denham-venom\.pandacode\team-meetings\HANDOFF.md`, not in this repository.

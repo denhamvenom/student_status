@@ -21,7 +21,7 @@ Owner decisions about who does what and what the lead may do without asking. The
 
 ## Delivery rules
 
-- **Multi-question flows are step-by-step wizards (November 6, 2026, owner).** A flow that asks several questions is a wizard; reuse `src/components/StepWizard.tsx`, the event sign-up wizard (`src/features/event-signup/SignupWizard.tsx`) and the New Event steps (`src/features/event-setup/NewEventSteps.tsx`). Why: parents are non-technical and students are phone-first. The one approved exception is the `+ Team meeting` sheet (November 9, 2026), see [Mentor Home and Mentor meetings](#mentor-home-and-mentor-meetings). Date taken from the owner's recorded preference; the repo text gives no date.
+- **Multi-question flows are step-by-step wizards (November 6, 2026, owner).** A flow that asks several questions is a wizard; reuse `src/components/StepWizard.tsx`, the event sign-up wizard (`src/features/event-signup/SignupWizard.tsx`) and the New Event steps (`src/features/event-setup/NewEventSteps.tsx`). Why: parents are non-technical and students are phone-first. The one earlier exception, the `+ Team meeting` sheet (November 9, 2026), ended when [One New event form](#one-new-event-form-december-31-2026) replaced it (released January 1, 2027). Date taken from the owner's recorded preference; the repo text gives no date.
 
 ## Review policy
 
@@ -148,7 +148,7 @@ November 2026 sprint decisions (released November 4, 2026; behavior in [EVENT_AU
 - **Virtual events never need permission forms.** Virtual events also have no overnight, rooming or travel (server-enforced).
 - **Mandatory group events are Coach-only.** Only a Coach can create or edit a required Everyone (Whole Team) or required Subteams event or series; Travel Leads can create optional events and required events for specific students.
 - **Location wording stays "Virtual (Discord)".**
-- **Season end is May 31.** A repeating Team meeting in New event (before December 31, 2026, the `+ Team meeting` fast path) ends on the next May 31 unless changed (`seasonEndDate`).
+- **Season end is May 31.** A repeating Team meeting in New event (before January 1, 2027, the `+ Team meeting` fast path) ends on the next May 31 unless changed (`seasonEndDate`).
 - **Family event projection.** Students and Parents receive events only through the minimized family projection (`familyEvent` in `convex/lib/eventProjection.ts`); fields not meant for families are never returned to them.
 - **Travel Lead canonical rule.** Travel Lead authority means `role === "coach"` or (`role === "mentor"` and `travelLead`), evaluated on the session-resolved viewer (a Parent acts as a Travel Lead only in a session where that granted staff role is selected). A `travelLead` flag on any other account grants nothing. New code uses this rule; older loose checks are listed for tightening in HANDOFF.md.
   - (Stale as of 2026-12-17: the last sentence is out of date. The older loose checks were fixed on 2026-11-08 by PR #83 (`08eb5e7`, one strict rule in `convex/lib/staffRule.ts`, see [KNOWN_GAPS.md](KNOWN_GAPS.md)) and HANDOFF.md holds no such list.)
@@ -512,7 +512,7 @@ Why: to encourage students to be there with their own subteam. The owner gave th
 
 ## One New event form (December 31, 2026)
 
-Owner decisions (mockup C), not yet released. Words: [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md#new-event-december-31-not-yet-released).
+Owner decisions (mockup C), released January 1, 2027 (#205, [receipt](releases/RELEASE_2027-01-01_NEW_EVENT_FORM.md)). Words: [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md#new-event-december-31).
 
 - **One button, + New event.** It starts on Team meeting or activity and asks little for a meeting: name, day and times, one time or repeating, and Attendance. More screens appear only when the event needs them. The + Team meeting sheet is removed.
 - **Attendance is asked for Team meetings only, and only a Coach answers it.** It starts on Not required; a meeting for everyone on the regular meeting day starts on Required, and the line under the two answers says why it starts there. A Coach's other event types save Not required, and Check and create says so. A meeting for some people can't be Required; one for certain subteams counts toward subteam attendance instead, and the form says that.
