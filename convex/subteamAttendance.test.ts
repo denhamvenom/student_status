@@ -267,6 +267,28 @@ describe("30 minutes in a row", () => {
     expect(await f.coach.query(api.subteamAttendance.overview, {})).toMatchObject({ state: "ready", groups: [{ group: "Build", held: short ? 0 : 1 }, {}, {}, {}, {}, {}, {}] });
   });
 
+  // Nobody can clock in before staff open the meeting, so a late opening shortens it; an early one doesn't make it longer.
+  it.each([
+    ["60 minutes, opened 35 minutes late", 60, 35, "0/0 null"],
+    ["60 minutes, opened 10 minutes late", 60, 10, "1/1 100"],
+    ["40 minutes, opened 10 minutes early", 40, -10, "0/0 null"],
+  ])("a planned meeting of %s", async (_name, minutes, openedAfter, expected) => {
+    const f = await fixture(), { annId } = f.ids, at = Date.now() + 30 * MIN;
+    await f.coach.mutation(api.admin.createEvent, { name: "Planned", type: "Team", startsAt: at, endsAt: at + minutes * MIN, destination: "Lab", travel: "None", overnight: false, roomingEnabled: false, feeCents: 0, signupMode: "open", allowWithdrawal: true, permissionRequired: false, firstRequired: false, requirements: [], audienceKind: "subteams", audienceSubteams: ["Build"] });
+    const occurrence = (await f.t.run(ctx => ctx.db.query("timeclockOccurrences").first()))!;
+    vi.setSystemTime(at + openedAfter * MIN);
+    const id = (await f.mentor.mutation(api.timeclock.openOccurrence, { occurrenceId: occurrence._id, key: key() })).sessionId!;
+    await clockIn(f, id, [annId]);
+    await finish(f, id);
+    const short = expected === "0/0 null", shown = async () => [await build(f), (await f.coach.query(api.subteamAttendance.meetings, PAGE)).page[0].short];
+    expect(await shown()).toEqual([expected, short]);
+    // A time a Coach adds from before the opening doesn't make the meeting longer.
+    const visit = (await f.t.run(ctx => ctx.db.query("timeclockIntervals").first()))!;
+    expect(await f.coach.mutation(api.timeclock.correctInterval, { sessionId: id, studentId: annId, kind: "replace", originalIntervalId: visit._id, inAt: at, outAt: at + minutes * MIN, reason: "Synthetic", key: key() })).toMatchObject({ ok: true });
+    await settle(f);
+    expect(await shown()).toEqual([expected, short]);
+  });
+
   it("a corrected clock time moves a student in and out; time before the start or after an early end never counts", async () => {
     const f = await fixture(), { annId } = f.ids;
     const { id, at } = await tablet(f, [], { minutes: 120, endAt: 50 * MIN });

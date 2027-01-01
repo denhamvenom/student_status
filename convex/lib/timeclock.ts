@@ -47,8 +47,8 @@ export function classifiedTime(intervals: EffectiveInterval[], scheduledStart: n
 type SessionTimes = { scheduledStart: number; effectiveEnd: number; closedAt?: number };
 /** When a meeting actually ended, or is due to: added time counts, and End event ends it early without changing `effectiveEnd`. */
 const actualEnd = (session: SessionTimes) => Math.min(session.closedAt ?? session.effectiveEnd, session.effectiveEnd);
-/** Whether a meeting ran, or as planned now will run, too short to count toward subteam attendance. */
-export const tooShortForSubteams = (session: SessionTimes) => actualEnd(session) - session.scheduledStart < SUBTEAM_COUNTS_FROM_MS;
+/** Whether a meeting ran, or as planned now will run, too short to count toward subteam attendance. Nobody can clock in before it is opened, so a late opening shortens it. */
+export const tooShortForSubteams = (session: SessionTimes & { openedAt: number }) => actualEnd(session) - Math.max(session.scheduledStart, session.openedAt) < SUBTEAM_COUNTS_FROM_MS;
 /** Whether these visits count as being at a subteam meeting. The whole team's rule is `qualifies`, above. */
 export const wasAtSubteamMeeting = (intervals: EffectiveInterval[], session: SessionTimes) =>
   intervals.some(({ inAt, outAt }) => Math.min(outAt, actualEnd(session)) - Math.max(inAt, session.scheduledStart) >= SUBTEAM_THERE_MS);

@@ -24,7 +24,7 @@ export const audienceCopy = {
     requiredLegend: 'Is signup required?',
     requiredYes: { label: 'Yes', helper: 'Signed up automatically' },
     requiredNo: { label: 'No', helper: 'Students choose' },
-    coachOnly: 'Only the Coach can make group events required',
+    coachOnly: 'Only the Coach can make signup required for group events',
     /** Instead of the Required question when only the Coach may make this group required (Travel Lead). */
     optionalOnly: 'Optional — students choose to sign up.',
     needSubteam: 'Choose at least one subteam.',

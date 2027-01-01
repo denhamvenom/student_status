@@ -439,7 +439,7 @@ export const operationsText = {
     effects: (required: boolean, count: number) => {
       const it = count === 1 ? 'it' : 'them'
       return required
-        ? [`Every student who wasn't there, or was there less than 1 hour, is marked down as missing ${it}.`, `Students there at least 1 hour get credit for ${it}.`, "Clock times and hours don't change."]
+        ? [`Students there for 1 hour in a row during the planned time get credit for ${it}.`, `Everyone else is marked down as missing ${it}.`, "Clock times and hours don't change."]
         : [`Students who missed ${it} are no longer marked down.`, `Students who came no longer get required attendance credit for ${it}. ${count === 1 ? 'It moves' : 'They move'} to Other meetings.`, "Clock times and hours don't change."]
     },
     /** Before marking Not required: how many of the `all` meetings couldn't be marked Required again. Also on the event page. */
