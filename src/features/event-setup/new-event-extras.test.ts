@@ -37,7 +37,7 @@ describe('new event optional steps', () => {
 
   it('flags a time slot left outside the event after the event dates change', () => {
     const slot = { shiftId: 'a', label: '', startsAt: event.startsAt - hour, endsAt: event.startsAt + hour, capacity: null }
-    expect(extrasIssue({ ...none, shifts: [slot] })?.step).toBe(6)
+    expect(extrasIssue({ ...none, shifts: [slot] })?.screen).toBe('slots')
     expect(extrasIssue({ ...none, shiftsOn: false, shifts: [slot] })).toBeNull()
   })
 
@@ -55,16 +55,16 @@ describe('new event optional steps', () => {
     const good = question({ id: 'g' }), bad = question({ id: 'b', prompt: '' })
     const requirement = { id: 'r', label: '', instructions: '', url: '', dueAt: '' }
     const draft = { ...none, questions: [good, bad], requirements: [requirement] }
-    const skipped = withoutInvalid(draft, 7)
+    const skipped = withoutInvalid(draft, 'questions')
     expect(skipped.questions).toEqual([good])
     expect(skipped.requirements).toEqual([requirement])
     expect(skipped.removed).toBe(1)
-    expect(extrasIssue({ ...draft, questions: skipped.questions }, 7)).toBeNull()
+    expect(extrasIssue({ ...draft, questions: skipped.questions }, 'questions')).toBeNull()
   })
 
   it('lists each step with a problem and which item it is for the Review step', () => {
     const issues = extrasIssues({ ...none, questions: [question({ id: 'a' }), question({ id: 'b', prompt: '' })], requirements: [{ id: 'r', label: '', instructions: '', url: '', dueAt: '' }] })
-    expect(issues.map(i => [i.step, i.item])).toEqual([[7, 2], [8, 1]])
+    expect(issues.map(i => [i.screen, i.item])).toEqual([['questions', 2], ['requirements', 1]])
   })
 })
 
@@ -89,15 +89,15 @@ describe('reviewDetails', () => {
 
 describe('backend caps in the wizard', () => {
   const req = (i: number) => ({ id: `r${i}`, label: `Item ${i}`, instructions: '', url: '', dueAt: '' })
-  it('flags more than 100 requirements on step 8 and in the review list', () => {
+  it('flags more than 100 requirements on their screen and in the review list', () => {
     const draft = { ...none, requirements: Array.from({ length: MAX_REQUIREMENTS + 1 }, (_, i) => req(i)) }
     expect(extrasIssue({ ...draft, requirements: draft.requirements.slice(0, MAX_REQUIREMENTS) })).toBeNull()
-    expect(extrasIssue(draft, 8)?.step).toBe(8)
-    expect(extrasIssues(draft).map(i => i.step)).toEqual([8])
+    expect(extrasIssue(draft, 'requirements')?.screen).toBe('requirements')
+    expect(extrasIssues(draft).map(i => i.screen)).toEqual(['requirements'])
   })
   it('flags more than 25 questions', () => {
     const questions = Array.from({ length: 26 }, (_, i) => question({ id: `q${i}` }))
-    expect(extrasIssue({ ...none, questions }, 7)?.step).toBe(7)
+    expect(extrasIssue({ ...none, questions }, 'questions')?.screen).toBe('questions')
   })
 })
 

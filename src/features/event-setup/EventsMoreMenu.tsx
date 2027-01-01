@@ -5,7 +5,7 @@ import { AdoptGoogleSeries, adoptSeriesCopy } from './AdoptGoogleSeries'
 
 export const eventsMoreCopy = { trigger: '⋯ More', label: 'More event actions' } as const
 
-/** Coach only: less common Events actions, so the page leads with + New event and + Team meeting. */
+/** Coach only: less common Events actions, so the page leads with + New event. */
 export function EventsMoreMenu() {
   const [importOpen, setImportOpen] = useState(false)
   return <>
