@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -28,7 +29,7 @@ import { createVideoAddresses } from "./video";
 const browser = await vi.hoisted(async () => (await import("../testDom")).installBrowser());
 const router = vi.hoisted(() => ({ proceed: (() => undefined) as () => void, blocked: false }));
 
-vi.mock("convex/react", async importOriginal => ({ ...await importOriginal<typeof import("convex/react")>(), useQuery: () => ({ allowed: true }) }));
+vi.mock("convex/react", async importOriginal => ({ ...await importOriginal<typeof import("convex/react")>(), useQueries: () => ({ allowed: { allowed: true } }) }));
 vi.mock("react-router", () => ({
   useNavigate: () => () => {},
   useSearchParams: () => [new URLSearchParams()],
@@ -323,7 +324,7 @@ describe("a lost connection during an upload", () => {
       expect(announced()).toEqual([NO_CONNECTION]);
       await act(async () => { session.setOnline(true); });
       expect(state()).not.toBe(NO_CONNECTION);
-      expect(announced()).toEqual([copy.block.adding]);
+      expect(announced()).toEqual([status === "finishing" ? copy.block.adding : copy.phone.keepOpen]);
     }
   });
 
@@ -376,7 +377,158 @@ describe("a lost connection during an upload", () => {
     await show(session);
     await act(async () => { session.addPhone([jpeg("x.jpg")]); session.setOnline(false); });
     expect(state()).toBe(copy.file.preparing);
+    expect(announced()).toEqual([copy.phone.keepOpen]);
+  });
+});
+
+describe("the bar under a tile’s picture", () => {
+  type State = NonNullable<PostFile["upload"]>["state"];
+  const drawn = () => find(node => node.getAttribute("class") === "np-progress");
+  async function fromPhone(file: File) {
+    const { store } = await server(true);
+    const session = post(store);
+    await show(session);
+    await act(async () => { session.addPhone([file]); });
+    const [entry] = session.store.getState().files;
+    return (state: State, more: Partial<PostFile> = {}) => act(async () => {
+      session.store.setState({ files: [{ ...entry, upload: { id: entry.upload!.id, state }, ...more }] });
+    });
+  }
+
+  it("is as wide as the percent of a video, and the same bar as it grows", async () => {
+    const at = await fromPhone(video());
+    const widths: unknown[] = [];
+    const bars = new Set<Node_>();
+    for (const sent of [0, 2, 5]) {
+      await at({ status: "sending", parts: { sent, total: 5 } });
+      expect(drawn()).toHaveLength(1);
+      bars.add(drawn()[0]);
+      widths.push(drawn()[0].style.width);
+      expect(drawn()[0].parentNode!.getAttribute("class")).toBe("np-tile-pic");
+      expect(find(node => node.getAttribute("role") === "progressbar")[0].getAttribute("aria-valuenow")).toBe(String(sent * 20));
+    }
+    expect(widths).toEqual(["0%", "40%", "100%"]);
+    // One element all along, so that the change of width can move.
+    expect(bars.size).toBe(1);
+  });
+
+  it.each([
+    ["in line", video, { status: "waiting" }, {}],
+    ["being prepared", video, { status: "preparing" }, {}],
+    ["a photo being sent", () => jpeg("x.jpg"), { status: "sending", parts: null }, {}],
+    ["being checked", video, { status: "finishing" }, {}],
+    ["failed", video, { status: "failed", code: "unknown", message: "No", canRetry: true }, { failure: { message: "No", again: true } }],
+  ] as [string, () => File, State, Partial<PostFile>][])("is not there while a file is %s", async (_, file, state, more) => {
+    const at = await fromPhone(file());
+    await at(state, more);
+    expect(drawn()).toHaveLength(0);
+  });
+
+  it("is not there for a copy from the team Drive", async () => {
+    const { store } = await server(true);
+    const session = post(store);
+    await show(session);
+    await act(async () => { session.addDrive([{ driveFileId: "d", name: "d.mp4", kind: "video" }]); });
+    expect(tiles()).toHaveLength(1);
+    expect(drawn()).toHaveLength(0);
+  });
+
+  it("moves for a moment and never on and on", () => {
+    const css = readFileSync(new URL("../index.css", import.meta.url), "utf8");
+    const rules = css.split("\n").filter(line => /\.np-(tile|progress|busy)/.test(line));
+    expect(rules.filter(line => /animation|infinite/.test(line))).toEqual([]);
+    expect(css).not.toContain("np-busy");
+    const seconds = Number(/\.np-progress \{[^}]*transition: width (\.\d+)s ease-out;/.exec(css)?.[1]);
+    expect(seconds).toBeGreaterThanOrEqual(0.12);
+    expect(seconds).toBeLessThanOrEqual(0.2);
+    expect(css).toContain("@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important;");
+  });
+});
+
+describe("keeping the app open while files are in line", () => {
+  const KEEP = "Keep Venom Media open until your files are added.";
+  const lines = () => find(node => node.nodeName === "P" && node.getAttribute("class") === "np-quiet" && node.textContent === KEEP);
+  type State = NonNullable<PostFile["upload"]>["state"];
+  const sending = (sent: number): State => ({ status: "sending", parts: { sent, total: 4 } });
+  /** A Post of one video or photo from the phone, its upload said to be in each of the states in turn. */
+  async function fromPhone(file: File) {
+    const { store } = await server(true);
+    const session = post(store);
+    await show(session);
+    await act(async () => { session.addPhone([file]); });
+    const [entry] = session.store.getState().files;
+    const at = (state: State, more: Partial<PostFile> = {}) => act(async () => {
+      session.store.setState({ files: [{ ...entry, upload: { id: entry.upload!.id, state }, ...more }] });
+    });
+    return { session, entry, at };
+  }
+
+  it.each([
+    ["in line", { status: "waiting" }],
+    ["being prepared", { status: "preparing" }],
+    ["being sent", sending(1)],
+    ["being sent, a photo", { status: "sending", parts: null }],
+  ] as [string, State][])("says so, on the screen and aloud, while a file is %s", async (_, state) => {
+    const { at } = await fromPhone(state.status === "sending" && state.parts === null ? jpeg("x.jpg") : video());
+    await at(state);
+    expect(lines()).toHaveLength(1);
+    expect(announced()).toEqual([KEEP]);
+  });
+
+  it.each([
+    ["being checked", { status: "finishing" }, {}],
+    ["added", { status: "added", assetId: id("a1") }, {}],
+    ["failed", { status: "failed", code: "unknown", message: "No", canRetry: true }, { failure: { message: "No", again: true } }],
+    ["stopped", { status: "stopped" }, { failure: { message: "Stopped", again: true } }],
+  ] as [string, State, Partial<PostFile>][])("does not, once the file is %s", async (_, state, more) => {
+    const { at } = await fromPhone(video());
+    await at({ status: "waiting" });
+    await at(state, more);
+    expect(lines()).toHaveLength(0);
+    expect(announced()).not.toContain(KEEP);
+  });
+
+  it("does not for a file that only the server is still checking", async () => {
+    const { session, entry } = await fromPhone(video());
+    await act(async () => { session.store.setState({ files: [{ ...entry, upload: null, assetId: id("a1"), asset: asset("a.mp4", { id: id("a1"), source: "upload", state: "checking" }) }] }); });
+    expect(lines()).toHaveLength(0);
     expect(announced()).toEqual([copy.block.adding]);
+  });
+
+  it("does not for a copy from the team Drive", async () => {
+    const { store } = await server(true);
+    const session = post(store);
+    await show(session);
+    await act(async () => { session.addDrive([{ driveFileId: "d", name: "d.mp4", kind: "video" }]); });
+    expect(lines()).toHaveLength(0);
+    expect(announced()).toEqual([copy.block.adding]);
+  });
+
+  it("is said once, not again for each percent, and comes after the buttons", async () => {
+    const { at } = await fromPhone(video());
+    await at(sending(1));
+    const [line] = lines();
+    const spoken = find(node => node.getAttribute("role") === "status" && node.textContent === KEEP)[0];
+    const words = spoken.firstChild;
+    await at(sending(3));
+    // The same text node: a screen reader is told again only when it changes.
+    expect(spoken.firstChild).toBe(words);
+    expect(lines()).toEqual([line]);
+    const part = container.firstChild!.childNodes;
+    expect(part.indexOf(line)).toBeGreaterThan(part.findIndex(node => node.getAttribute("class") === "row"));
+    expect(part[part.length - 1]).toBe(line);
+  });
+
+  it("stays while another file is still in line", async () => {
+    const { store } = await server(true);
+    const session = post(store);
+    await show(session);
+    await act(async () => { session.addPhone([video(), jpeg("x.jpg")]); });
+    await act(async () => {
+      session.store.setState({ files: session.store.getState().files.map((file, place) => ({ ...file, upload: { id: file.upload!.id, state: { status: place === 0 ? "finishing" as const : "waiting" as const } } })) });
+    });
+    expect(lines()).toHaveLength(1);
+    expect(announced()).toEqual([KEEP]);
   });
 });
 

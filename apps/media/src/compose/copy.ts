@@ -125,6 +125,8 @@ export const compose = {
     offline: "No connection. It goes on when you’re back online.",
     /** For a photo on its way, which does not go on by itself. */
     noSignal: "No connection. Check your signal.",
+    /** While files are only in this page: a phone that closes it loses them. */
+    keepOpen: "Keep Venom Media open until your files are added.",
     said: (name: string, problem: string) => `${name}: ${problem}`,
     photoStopped: "This photo’s upload was stopped. Try again.",
     cutOff: "This video didn’t finish uploading. Choose the same video to finish it.",

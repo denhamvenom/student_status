@@ -110,6 +110,9 @@ export function offlineWords(files: readonly PostFile[]): string | null {
   return waiting.some(file => file.kind === "image" && file.upload?.state.status === "sending") ? copy.phone.noSignal : copy.phone.offline;
 }
 
+/** In line, being prepared or being sent: the page still has to do something, so closing it loses the file. What is only being checked goes on by itself. */
+export const needsThisPage = ({ upload, failure }: PostFile) => !failure && (upload?.state.status === "waiting" || upload?.state.status === "preparing" || upload?.state.status === "sending");
+
 /** How far a video is, in whole percent. Null for everything that can't say. */
 export function percentOf({ upload, failure }: PostFile): number | null {
   if (failure || upload?.state.status !== "sending" || !upload.state.parts) return null;

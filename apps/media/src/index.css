@@ -572,8 +572,7 @@ body:has(.selbar) .fab { display: none; }
 .np-tile-pic { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 5; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface2); }
 .np-tile-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .np-tile-icon { width: 32px; height: 32px; color: var(--muted); }
-.np-busy::after { content: ""; position: absolute; left: 0; bottom: 0; width: 40%; height: 3px; background: var(--accent); animation: np-busy 1.4s ease-in-out infinite; }
-@keyframes np-busy { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+.np-progress { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); transition: width .18s ease-out; }
 .np-tile-failed .np-tile-pic { border-color: var(--c-failed); }
 /* The controls sit under the picture, not on it: nothing covers the photo. */
 .np-tile-tools { display: flex; justify-content: space-between; min-height: 40px; }

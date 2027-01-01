@@ -32,7 +32,7 @@ type PhoneUnfinishedProps = Parameters<typeof import("./PhoneUnfinished").PhoneU
 
 /** What `api.media.uploads.allowed` answers on the screen: undefined while it is asked. */
 const permission = vi.hoisted(() => ({ answer: undefined as { allowed: boolean } | undefined }));
-vi.mock("convex/react", async importOriginal => ({ ...await importOriginal<typeof import("convex/react")>(), useQuery: () => permission.answer }));
+vi.mock("convex/react", async importOriginal => ({ ...await importOriginal<typeof import("convex/react")>(), useQueries: () => ({ allowed: permission.answer }) }));
 /** The list of unfinished videos as the screen was given it, so that its buttons can be pressed. It is drawn as it is. */
 const list = vi.hoisted(() => ({ given: null as null | PhoneUnfinishedProps }));
 vi.mock("./PhoneUnfinished", async importOriginal => {

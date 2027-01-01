@@ -18,7 +18,7 @@ import { compose as copy } from "./copy";
 import { takeIn } from "./arriving";
 import { coverOf, coverTimes, dayCountOf, stageOf, stillAdding, wasCropped, type PostFile } from "./files";
 import { AddFromPhone, PHONE_TYPES, PHONE_VIDEO_TYPES, PickButton } from "./PhoneButtons";
-import { offlineWords, percentOf, progressWords } from "./phoneFiles";
+import { needsThisPage, offlineWords, percentOf, progressWords } from "./phoneFiles";
 import { removeTile } from "./removing";
 import { PhoneUnfinished, type UploadProblems } from "./PhoneUnfinished";
 import { maxFiles, plannedOf, type Words } from "./post";
@@ -193,7 +193,11 @@ function Strip({ files, type, session, problems, onRemove, onRetry, onResume }: 
           const problem = file.cutOff?.sessionId ? problems[file.cutOff.sessionId] : undefined;
           return (
             <li key={file.key} data-key={file.key} className={`np-tile${stage.at === "failed" ? " np-tile-failed" : ""}${drag?.key === file.key ? " np-dragging" : ""}${mark(at)}`}>
-              <div className={stage.at === "ready" || stage.at === "failed" ? "np-tile-pic" : "np-tile-pic np-busy"}><TilePicture file={file} type={type} /></div>
+              <div className="np-tile-pic">
+                <TilePicture file={file} type={type} />
+                {/* Only where how far it is can be told. Everywhere else the words under the tile say what is happening. */}
+                {percent === null ? null : <span className="np-progress" aria-hidden="true" style={{ width: `${percent}%` }} />}
+              </div>
               <div className="np-tile-tools">
                 {many ? (
                   <button
@@ -232,7 +236,7 @@ function Strip({ files, type, session, problems, onRemove, onRetry, onResume }: 
       </ul>
       <p className="sr" role="status">{said}</p>
       {/* The progress of all files in one line, so each step is not read out by itself. */}
-      <p className="sr" role="status">{!busy ? added : (online ? null : offlineWords(files)) ?? copy.block.adding}</p>
+      <p className="sr" role="status">{!busy ? added : (online ? null : offlineWords(files)) ?? (files.some(needsThisPage) ? copy.phone.keepOpen : copy.block.adding)}</p>
     </>
   );
 }
@@ -382,6 +386,8 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
         />
       ) : null}
       {reel?.kind === "video" && reel.assetId && stageOf(reel, type).at === "ready" ? <CoverPicker key={reel.key} file={reel} videos={videos} onPick={at => session.setCover(reel.key, at)} /> : null}
+      {/* Below everything that is pressed, so nothing moves when it comes and goes. The status line above says it aloud. */}
+      {files.some(needsThisPage) ? <p className="np-quiet">{copy.phone.keepOpen}</p> : null}
       {adding ? <AddDialog type={type} room={room} onAdd={add} onClose={() => setAdding(false)} /> : null}
       {asking ? <RemoveQuestion onRemove={asking.remove} onClose={() => setAsking(null)} /> : null}
     </section>
