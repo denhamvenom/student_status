@@ -8,6 +8,7 @@ import { applySeriesSignups, isMentorCapable, mentorActor, mentorMeetingLimitErr
 import { TEAM_TIME_ZONE, zonedWallTimeToUtc } from "../../shared/chicago-time";
 import { addDays, occurrenceIndex, occurrencesBetween, type SeriesOccurrence, type SeriesRule } from "./seriesRecurrence";
 import { formatUtcBasic } from "./rrule";
+import { seriesChoice } from "./requiredChoice";
 import { eventSessions } from "./timeclockReads";
 
 /**
@@ -184,7 +185,8 @@ export async function createOccurrence(ctx: MutationCtx, series: Series, key: st
   const { transportEnabled: _transportEnabled, ...template } = series.template;
   const name = override.name ?? series.name;
   const destination = override.destination ?? template.destination;
-  const eventFields: NewEventFields = { ...template, name, destination, startsAt: override.startsAt, endsAt: override.endsAt, seriesId: series._id, seriesOccurrenceKey: key, ...(name !== series.name || destination !== template.destination ? { seriesDetached: true } : {}) };
+  const countsRequired = seriesChoice(series, key, { ...template, name });
+  const eventFields: NewEventFields = { ...template, ...(countsRequired !== undefined ? { countsRequired } : {}), name, destination, startsAt: override.startsAt, endsAt: override.endsAt, seriesId: series._id, seriesOccurrenceKey: key, ...(name !== series.name || destination !== template.destination ? { seriesDetached: true } : {}) };
   // Mandatory specific-students occurrences put the listed students on directly; Whole Team and subteam ones enroll by job.
   const eventId = await createEventCore(ctx, actor, season, { eventFields, requirements: [], shifts: [], questions: [], assigned, audienceStudentIds: template.audienceKind === "students" ? series.audienceStudentIds ?? [] : [], mentorInvites: await activeMentorInvites(ctx, series) }, { suppressNotifications: true, silentEnrollment: true });
   // Mentors signed up for every meeting (or the next N not yet reached) go on the new meeting, skipped dates excepted.

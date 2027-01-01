@@ -130,6 +130,7 @@ import { eventCountLine } from './features/volunteer/staff/openSpots'
 import { EventCalendarOperations } from './features/operations/EventCalendarOperations'
 import { CalendarSyncAlert } from './features/operations/CalendarSyncAlert'
 import { EventBadges, EventPageHeader } from './features/operations/EventPageHeader'
+import { EventAttendance } from './features/operations/RequiredChoice'
 import { costLabel, requiredMeaning } from './features/operations/event-page'
 import { EventListSections, EventTitleLink, MentorMeetingTag, viewEventLabel } from './features/events-list/EventListSections'
 import { useEventListRows } from './features/events-list/useEventListRows'
@@ -223,6 +224,7 @@ function EventPage({eventId,viewer,studentId}:{eventId:string;viewer:Viewer;stud
         <div className="detail"><span>{liveCopy.events.type}</span><strong>{eventTypeLabel(e.type)}</strong></div>
         {travelRow}
         <div className="detail"><span>{liveCopy.events.fee}</span><strong>{costLabel(e.feeCents)}</strong></div>
+        {adult&&<EventAttendance key={`attendance:${eventId}`} eventId={eid(eventId)} eventName={e.name} when={eventSchedule(e)} isCoach={isCoach}/>}
         {adult&&media}
       </>}
       {detail.participation==='pending'&&<p className="muted">{liveCopy.events.feePending}</p>}

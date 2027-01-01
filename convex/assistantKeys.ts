@@ -126,10 +126,14 @@ function requireListSizes(spec: AssistantArgsSpec, raw: unknown) {
 /** Writes that can add or change dozens of meetings and sign up many students at once cost more than one token. */
 const BASE_COST: Partial<Record<AssistantOperationName, number>> = { "events.createSeries": 2, "events.changeSeries": 2, "events.changeSeriesEnd": 2 };
 
+const SERIES_CHOICE_COST = 5;
+
 /** Rate-limit tokens for a request: the operation's base cost (1 unless listed), plus one per ITEMS_PER_TOKEN items in its longest list. */
 function requestCost(operation: string, args: unknown) {
   const base = isAssistantOperationName(operation) ? BASE_COST[operation] ?? 1 : 1;
   if (!args || typeof args !== "object") return base;
+  // One meeting is one change; later meetings or a whole series can be up to 200.
+  if (operation === "attendance.setRequiredChoice" && (args as { scope?: unknown }).scope !== "this") return SERIES_CHOICE_COST;
   const longest = Math.max(0, ...Object.values(args).map(value => Array.isArray(value) ? value.length : 0));
   return base + Math.floor(longest / ITEMS_PER_TOKEN);
 }
