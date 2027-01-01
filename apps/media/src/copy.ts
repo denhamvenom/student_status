@@ -140,15 +140,97 @@ export const postStatus = {
 
 export const myPosts = {
   listLabel: "Your posts",
+  toDo: "To do",
+  submitted: "Submitted",
+  fixThis: "Fix this",
   edited: (when: string) => `Edited ${when}`,
   showMore: "Show more posts",
   sent: "Sent for review",
   loadFailed: "My posts could not load. Try again. If it keeps happening, contact a Coach.",
 } as const;
 
-/** The one plain line under an empty screen that has somewhere to start, or that is not built yet. */
-export const emptyNote = {
-  calendar: "Scheduled posts show here. Start with New post.",
+// ---- Calendar (M7, src/calendar) ----
+
+export const calendar = {
+  loadFailed: "Calendar could not load. Try again. If it keeps happening, contact a Coach.",
+  offline: "You’re offline. Reconnect to see the latest.",
+  viewLabel: "Calendar view",
+  views: { week: "Week", month: "Month", list: "List" },
+  statusLabel: "Status",
+  allStatuses: "All statuses",
+  showAllStatuses: "Show all statuses",
+  previous: { week: "Previous week", month: "Previous month", list: "Previous month" },
+  next: { week: "Next week", month: "Next month", list: "Next month" },
+  today: "Today",
+  todayHeading: (date: string) => `Today · ${date}`,
+  eventsRow: "Events",
+  nextEvent: (name: string) => `Next: ${name}`,
+  inDays: "in",
+  days: (count: number) => (count === 1 ? "day" : "days"),
+  summaryLabel: "Posts shown",
+  posts: (count: number) => (count === 1 ? "1 post" : `${count} posts`),
+  inReview: (count: number) => `${count} in review`,
+  needChanges: (count: number) => (count === 1 ? "1 needs changes" : `${count} need changes`),
+  failed: (count: number) => `${count} failed`,
+  truncated: {
+    week: "Some posts or events in this week aren’t shown. If one is missing, contact a Coach.",
+    month: "Some posts or events aren’t shown. Choose Week to see more.",
+    list: "Some posts or events aren’t shown. Choose Week to see more.",
+  },
+  more: (count: number) => `+${count} more`,
+  moreShort: (count: number) => `+${count}`,
+  dayName: (date: string, posts: number, events: number) => `${date}, ${posts === 1 ? "1 post" : `${posts} posts`}${events === 0 ? "" : events === 1 ? ", 1 event" : `, ${events} events`}`,
+  selectedDay: "Selected day",
+  noPosts: "No posts",
+  ownOnly: { draft: "Only your own drafts show here.", changes: "Only your own posts that need changes show here." },
+  keyLabel: "What the marks mean",
+  keyEvent: "Event",
+  you: "You",
+  timeAxis: "Posts by time",
+} as const;
+
+// ---- The bell and the notification choices (M7, src/bell) ----
+
+export const bell = {
+  title: "Notifications",
+  /** The bell's name for a screen reader. `more` means there may be more unread than `count` says. */
+  name: (count: number, more: boolean) => (count === 0 ? "Notifications" : more ? `Notifications, at least ${count} unread` : `Notifications, ${count} unread`),
+  unread: "New",
+  markAll: "Mark all as read",
+  showMore: "Show more notifications",
+  none: "No notifications",
+  loadFailed: "Notifications could not load. Try again. If it keeps happening, contact a Coach.",
+  markFailed: "Notifications weren’t marked as read. Try again. If it keeps happening, contact a Coach.",
+  offline: "You’re offline. Reconnect to see new notifications.",
+  someone: "Someone",
+  sent: (name: string, title: string) => `${name} sent “${title}” for review`,
+  approved: (name: string, title: string) => `${name} approved your post “${title}”`,
+  changes: (name: string, title: string) => `${name} asked for changes to “${title}”`,
+  rejected: (name: string, title: string) => `${name} rejected your post “${title}”`,
+  published: (title: string) => `“${title}” was published`,
+  partial: (title: string) => `“${title}” was only partly published`,
+  failed: (title: string) => `“${title}” didn’t publish`,
+  /** About no post: `platform` is "Facebook" or "Instagram". */
+  account: (platform: string) => `The team’s ${platform} account stopped working`,
+} as const;
+
+export const notificationChoices = {
+  heading: "Notifications",
+  note: "These show in the app only.",
+  review: "Posts to review",
+  decisions: "Decisions on my posts",
+  failed: "Posts that failed",
+  loadFailed: "Notification choices could not load. Try again. If it keeps happening, contact a Coach.",
+  saveFailed: "That didn’t save. Try again. If it keeps happening, contact a Coach.",
+} as const;
+
+/** What a Reviewer decided, shown to the author of a post that came back or was rejected. */
+export const feedback = {
+  changes: (name: string) => `${name} asked for changes`,
+  rejected: (name: string) => `${name} rejected this post`,
+  /** The stored status is "cancelled"; its author is told it was rejected, when that is known. */
+  status: "Rejected",
+  note: (words: string) => `“${words}”`,
 } as const;
 
 export const settings = {
@@ -159,6 +241,37 @@ export const settings = {
 } as const;
 
 const figure = (value: number) => value.toLocaleString("en-US");
+
+/**
+ * Settings, everyone: the team's Facebook Page and Instagram account (convex/media/metaAccounts.ts). The server gives an Editor the state only. What
+ * to do about a problem is for Admins; `help` is keyed by the server's reason, or by the state where there is none.
+ */
+export const accounts = {
+  heading: "Team accounts",
+  loadFailed: "Team accounts could not load. Try again. If it keeps happening, contact a Coach.",
+  platforms: { facebook: "Facebook", instagram: "Instagram" },
+  states: { working: "Connected", attention: "Needs attention", not_set_up: "Not set up", not_checked: "Not checked yet", check_failed: "Last check didn’t go through" },
+  checked: (ago: string) => `Checked ${ago}`,
+  lastTried: (ago: string) => `Last tried ${ago}`,
+  /** For everyone but an Admin, when an account needs attention. */
+  tellCoach: "Tell a Coach.",
+  help: {
+    auth: "The key that connects this account stopped working. A Coach needs to replace it outside the app, then press Check now.",
+    permission: "This account isn’t letting the app in. A Coach needs to fix that outside the app, then press Check now.",
+    rate_limited: "Meta is busy with the team’s account. Press Check now in an hour.",
+    noAnswer: "Meta couldn’t be reached or had a problem. Press Check now in a few minutes.",
+    other: "Press Check now in a few minutes. If it keeps happening, contact a Coach.",
+    not_set_up: "A Coach needs to set this up outside the app.",
+    not_checked: "Press Check now.",
+  },
+  publishingOff: "Publishing is turned off here.",
+  check: "Check now",
+  checking: "Checking…",
+  offline: "You’re offline. Reconnect to check the accounts.",
+  done: "Check finished. The results are above.",
+  /** The connection dropped, or something else that is not the server saying no: the check may still have run. */
+  unconfirmed: "The result of that check couldn’t be confirmed. Look at the time above. If it hasn’t changed, try again.",
+} as const;
 
 /** Settings, Admin only: how many pictures each person may save (convex/media/library.ts, `pictureLimits`). */
 export const pictureLimits = {
@@ -186,6 +299,124 @@ export const pictureLimits = {
 } as const;
 
 export const backToReview = "Back to Review queue";
+
+// ---- Review queue and Review post (M7, src/review). Flags and refusals are keyed by what the server answers. ----
+
+export const review = {
+  loadFailed: "Review queue could not load. Try again. If it keeps happening, contact a Coach.",
+  postLoadFailed: "Review post could not load. Try again. If it keeps happening, contact a Coach.",
+  previewLoadFailed: "This preview could not load. Try again. If it keeps happening, contact a Coach.",
+  offline: "You’re offline. Reconnect to review posts.",
+  listLabel: "Posts to review",
+  subteamGroup: "Subteam",
+  all: "All",
+  showMore: "Show more posts",
+  showAll: "Show all posts",
+  you: "You",
+  noDate: "No date",
+  preview: "Preview",
+  openFull: "Open full review",
+  select: (title: string) => `Select “${title}”`,
+  selectedCount: (count: number) => `${count} selected`,
+  selectAll: "Select all",
+  clearSelection: "Clear selection",
+  approveCount: (count: number) => (count === 1 ? "Approve 1 post" : `Approve ${count} posts`),
+  atMost: (count: number) => `You can approve up to ${count} at once.`,
+  leftOut: (flagged: number, own: number, over: number) => `Not selected: ${[flagged ? `${flagged} with a warning` : "", own ? `${own} of yours` : "", over ? `${over} over the limit` : ""].filter(Boolean).join(" · ")}`,
+  approve: "Approve",
+  requestChanges: "Request changes",
+  reject: "Reject",
+  approveNamed: (title: string) => `Approve “${title}”`,
+  changesNamed: (title: string) => `Request changes on “${title}”`,
+  rejectNamed: (title: string) => `Reject “${title}”`,
+  withKey: (action: string, key: string) => `${action} · ${key}`,
+  approved: (title: string) => `Approved “${title}”`,
+  approvedCount: (count: number) => (count === 1 ? "Approved 1 post" : `Approved ${count} posts`),
+  changesSent: (title: string) => `Requested changes on “${title}”`,
+  rejected: (title: string) => `Rejected “${title}”`,
+  notApprovedHeading: "Not approved",
+  notApproved: (why: string) => `Not approved. ${why}`,
+  refusedLine: (title: string, why: string) => `“${title}”: ${why}`,
+  dismiss: "Close",
+  refusals: {
+    not_found: "We can’t find that post. Choose another one.",
+    not_pending: "It isn’t in review anymore. Someone else may have reviewed it.",
+    changed: "It changed since you opened it. Open it again, then decide.",
+    own_post: "It’s your own post. Ask another Reviewer to review it.",
+    reason_required: "Your own post needs a reason. Open it and approve it on its own.",
+    media_unusable: "Its photo or video isn’t ready to post. Request changes instead.",
+  },
+  sendFailed: "That didn’t go through. Check the post’s status, then try again.",
+  cantUndo: (why: string) => `Can’t undo. ${why}`,
+  cantUndoSome: (count: number, why: string) => `Can’t undo ${count === 1 ? "1 post" : `${count} posts`}. ${why}`,
+  undoRefusals: {
+    not_found: "That post can’t be found. Go back to Review queue.",
+    too_late: "The 10 seconds to undo have passed. Open the post to check its status.",
+    changed: "The post changed after that. Open it to check its status.",
+  },
+  undoFailed: "Undo didn’t go through. Check the post’s status.",
+  noteTo: (name: string) => `Note to ${name}`,
+  notePlaceholder: "Add a note…",
+  sendTo: (name: string) => `Send to ${name}`,
+  noteMissing: "Write what should change, then send it.",
+  rejectTitle: (title: string) => `Reject “${title}”?`,
+  noteOptional: "Note (optional)",
+  /** One line in the Reject dialog, about the person who sent the post. */
+  rejectWarning: (name: string) => `${name} can’t edit or send this post again. To ask for a fix, use Request changes.`,
+  ownTitle: "Approve your own post",
+  ownReason: "Reason",
+  ownReasonHint: "Why are you approving it yourself?",
+  ownReasonMissing: "Add a reason, then approve.",
+  ownPost: "This is your post. Another Reviewer has to review it.",
+  ownPostOrApprove: "This is your post. Ask another Reviewer to review it, or approve it yourself and give a reason.",
+  approveOwn: "Approve your own post",
+  onlyCoach: "Only a Coach can approve their own post. Ask another Reviewer to review it.",
+  sending: "Sending…",
+  shortcuts: "Keyboard shortcuts",
+  shortcutsSwitch: "Single-key shortcuts",
+  shortcutRows: [["J", "Next post"], ["K", "Previous post"], ["A", "Approve"], ["R", "Request changes"], ["Z", "Undo"], ["?", "Keyboard shortcuts"]],
+  sentBy: (name: string, when: string) => `This is what ${name} sent on ${when}.`,
+  sentByYou: (when: string) => `This is what you sent on ${when}.`,
+  platforms: { instagram: "Instagram", facebook: "Facebook" },
+  types: { post: "Post", reel: "Reel", story: "Story" },
+  typeLabel: "Type",
+  platformsLabel: "Platforms",
+  plannedLabel: "Planned time",
+  eventLabel: "Event",
+  subteamLabel: "Subteam",
+  tagsLabel: "Tags",
+  inPhoto: (name: string) => `${name} (in photo)`,
+  noCaption: "No caption",
+  storyNoCaption: "A Story has no caption",
+  filesLabel: "Photos and videos",
+  photo: "Photo",
+  video: "Video",
+  phoneUpload: (who: string) => (who ? `Phone upload · ${who}` : "Phone upload"),
+  uploaders: { coach: "Coach", mentor: "Mentor", student: "Student", parent: "Parent" },
+  playVideo: "Play video",
+  playNamed: (name: string) => `Play video: ${name}`,
+  videoOff: "The video can’t be shown right now.",
+  photoOff: "The photo can’t be shown right now. Reload the page.",
+  missingFile: "This file is gone. Request changes so the sender picks another one.",
+  notReady: "Not ready to post",
+  notInDrive: "Can’t be found in the Team Shared Drive right now",
+  previousFile: "Previous photo or video",
+  nextFile: "Next photo or video",
+  filePlace: (at: number, of: number) => `${at} of ${of}`,
+  flagsLabel: "Check before you approve",
+  flags: {
+    planned_passed: "Check the planned time. It has passed.",
+    day_words_wrong: "Check the day words, such as “tomorrow”. They no longer match the date.",
+    graphic_day_wrong: "Check the day count on the graphic. It no longer matches the date.",
+    media_unusable: "Check the photo or video. It isn’t ready to post.",
+    drive_not_found: "A file can’t be found in the Team Shared Drive right now. This post keeps its own copy, so you can still approve it.",
+    not_all_checked: "Open this post to check its pictures. This list couldn’t check all of them.",
+  },
+  historyLabel: "Earlier decisions",
+  decisions: { submitted: "Sent", approved: "Approved", changes: "Changes requested", rejected: "Rejected", undone: "Decision undone" },
+  decidedBy: (what: string, name: string, when: string) => `${what} by ${name} · ${when}`,
+  reasonGiven: (reason: string) => `Reason: ${reason}`,
+} as const;
 
 // Phone video upload (convex/media/uploads.ts). The server sends its own plain message with every refusal; these are the ones only the browser knows.
 export const upload = {

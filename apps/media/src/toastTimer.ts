@@ -43,3 +43,9 @@ export function pausableTimeout(ms: number, onDone: () => void): PausableTimeout
     },
   };
 }
+
+/** A countdown that nothing holds, for a button that stops working at a set time. */
+export function fixedTimeout(ms: number, onDone: () => void): PausableTimeout {
+  const handle = setTimeout(onDone, ms);
+  return { hold: () => undefined, cancel: () => clearTimeout(handle) };
+}

@@ -1,30 +1,34 @@
 import { RateLimiter } from "@convex-dev/rate-limiter";
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
-import { components } from "../_generated/api";
+import { canonicalSubteam } from "../../src/lib/subteams";
+import { components, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { env, mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
-import { authorTeamLabel, canUseAsset, requireMediaRole } from "../lib/mediaAccess";
+import { action, env, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { authorTeamLabel, canUseAsset, requireMediaRole, shownName } from "../lib/mediaAccess";
 import { hasVisibleText } from "../lib/mediaFields";
 import { fieldValues, type FieldValues } from "../lib/mediaFill";
 import { MAX_DRAFT_TEXT, MAX_POST_ITEMS, MAX_POST_TAGS, postTitle, sendCheck } from "../lib/mediaPost";
 import { postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator } from "../lib/mediaValidators";
+import { libraryError } from "../lib/mediaLibrary";
 import { HOUR_MS } from "../lib/mediaUpload";
 import { libraryTopId } from "./drive";
-import { canSeeEvent, eventForPost, isAllDay } from "./events";
+import { r2FromEnv } from "../lib/r2Env";
+import { canSeeEvent, eventForPost, isAllDay, latestSend, maySeePostEvents, titleWithoutEvent } from "./events";
 import { assetView, ownOrDrive, viewAsset } from "./library";
+import { notifyReviewers } from "./notifications";
 
 // Posts (IMPLEMENTATION.md 3.5, 4, 7). A post is changed, sent and deleted only by its author, whatever anyone else's role: a Reviewer who wants
 // something different asks for it. Someone else's post, photo or saved picture gets the same answer as one that does not exist.
 // A draft may be unfinished. Sending checks everything (lib/mediaPost.ts, the same code the screen uses) and adds a `postReviews` row with the words,
-// pictures and names as they were at that moment; nothing changes that row again. The approval and schedule fields are a Reviewer's (M7): here
-// they are only ever cleared. Every write starts from the revision the screen showed, so of two saves at once one is refused.
+// pictures and names as they were at that moment; nothing changes that row again. The approval and schedule fields are a Reviewer's (`review.ts`):
+// here they are only ever cleared. Every write starts from the revision the screen showed, so of two saves at once one is refused.
 
 const notFoundMessage = "We can’t find that post. Go back to My posts and open it again.";
 const staleMessage = "This post changed since you opened it. Close it and open it again, then redo your change.";
 const loadMessage = "My posts could not load. Reload the page and try again.";
 const MAX_OPEN_DRAFTS = 100;
-const MAX_IN_REVIEW = 100;
+const MAX_IN_REVIEW = 30;
 /** A person's hour. A canceled post and the frozen rows of every send stay for good, so these limit how fast they can grow. */
 const limiter = new RateLimiter(components.rateLimiter, {
   mediaPosts: { kind: "fixed window", rate: 60, period: HOUR_MS },
@@ -134,17 +138,16 @@ async function ownPost(ctx: MutationCtx, user: Doc<"appUsers">, args: { postId: 
   return post;
 }
 
-const latestSend = async (ctx: QueryCtx, postId: Id<"posts">) =>
-  (await ctx.db.query("postReviews").withIndex("by_postId_and_at", q => q.eq("postId", postId)).order("desc").take(20)).find(row => row.decision === "submitted") ?? null;
 /** Whole values compared field by field, in whatever order their keys were stored. */
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, inner: unknown) => (inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1))) : inner));
 
-/** The subteam of a Student author, from the roster record their access was given for. Nothing else of the record is read into the post. */
+/** The subteam of a Student author under its current name, from the roster record their access was given for. Nothing else of the record is read into the post. */
 async function teamLabel(ctx: QueryCtx, user: Doc<"appUsers">): Promise<string | undefined> {
   if (user.role !== "student") return undefined;
   const access = await ctx.db.query("mediaAccess").withIndex("by_userId", q => q.eq("userId", user._id)).unique();
-  return authorTeamLabel(user, access?.studentId ? await ctx.db.get(access.studentId) : null);
+  const label = authorTeamLabel(user, access?.studentId ? await ctx.db.get(access.studentId) : null);
+  return label === undefined ? undefined : canonicalSubteam(label);
 }
 
 // ---------- Writing ----------
@@ -226,6 +229,7 @@ async function send(ctx: MutationCtx, user: Doc<"appUsers">, post: Doc<"posts">,
     reviewedRevision: undefined, approvedBy: undefined, scheduledBy: undefined, scheduledAt: undefined, scheduledJobId: undefined,
   });
   await ctx.db.insert("postReviews", { postId: post._id, revision, decision: "submitted", snapshot, by: user._id, at: now });
+  await notifyReviewers(ctx, [post._id]);
   return { revision };
 }
 
@@ -245,34 +249,48 @@ export const deleteDraft = mutation({
 
 // ---------- Reading ----------
 
-const pictureView = v.object({ url: v.string(), width: v.number(), height: v.number() });
+export const pictureView = v.object({ url: v.string(), width: v.number(), height: v.number() });
 type PictureView = Infer<typeof pictureView>;
 
-async function savedPicture(ctx: QueryCtx, item: Doc<"posts">["items"][number]): Promise<PictureView | null> {
-  const picture = item.variantIds.length > 0 ? await ctx.db.get(item.variantIds[0]) : null;
+/** `variantOf` and `fileOf` let a caller that reads many posts look each record up once. */
+export async function savedPicture(ctx: QueryCtx, item: Doc<"posts">["items"][number], variantOf = (id: Id<"mediaVariants">) => ctx.db.get(id)): Promise<PictureView | null> {
+  const picture = item.variantIds.length > 0 ? await variantOf(item.variantIds[0]) : null;
   const url = picture?.storageId ? await ctx.storage.getUrl(picture.storageId) : null;
   return picture && url ? { url, width: picture.width, height: picture.height } : null;
 }
 /** The library's small preview of a Drive file, while the file is still in the library. */
-async function drivePreview(ctx: QueryCtx, asset: Doc<"mediaAssets"> | null): Promise<PictureView | null> {
+export async function drivePreview(ctx: QueryCtx, asset: Doc<"mediaAssets"> | null, fileOf = (driveFileId: string) => ctx.db.query("driveFiles").withIndex("by_driveFileId", q => q.eq("driveFileId", driveFileId)).first()): Promise<PictureView | null> {
   const driveFileId = asset?.source === "drive" ? asset.driveFileId : undefined;
   if (!driveFileId || libraryTopId(env) === null) return null;
-  const file = await ctx.db.query("driveFiles").withIndex("by_driveFileId", q => q.eq("driveFileId", driveFileId)).first();
+  const file = await fileOf(driveFileId);
   if (!file || file.removed || !file.thumbStorageId || !file.thumbWidth || !file.thumbHeight) return null;
   const url = await ctx.storage.getUrl(file.thumbStorageId);
   return url ? { url, width: file.thumbWidth, height: file.thumbHeight } : null;
 }
 
 const postSummary = { id: v.id("posts"), type: postTypeValidator, title: v.string(), status: postStatusValidator, platforms: v.array(postPlatformValidator), plannedAt: v.union(v.number(), v.null()), submittedAt: v.union(v.number(), v.null()), updatedAt: v.number(), revision: v.number() };
-/** The stored title may be made of the event's name, date or place, so for someone who may not see the event it is worked out again without them. */
+/** For someone who may not see the event, the title leaves its words out. */
 const summaryOf = (post: Doc<"posts">, eventHidden: boolean) => ({
-  id: post._id, type: post.type, title: eventHidden ? postTitle({ ...contentOf(post), values: {} }) : post.title, status: post.status, platforms: post.platforms, plannedAt: post.plannedAt ?? null, submittedAt: post.submittedAt ?? null, updatedAt: post.updatedAt, revision: post.revision,
+  id: post._id, type: post.type, title: eventHidden ? titleWithoutEvent(post) : post.title, status: post.status, platforms: post.platforms, plannedAt: post.plannedAt ?? null, submittedAt: post.submittedAt ?? null, updatedAt: post.updatedAt, revision: post.revision,
 });
+
+/** What a Reviewer said, for the author of a post that came back or was rejected. The field is there only then. */
+const feedbackView = v.object({ decision: v.union(v.literal("changes"), v.literal("rejected")), note: v.union(v.string(), v.null()), at: v.number(), byName: v.string() });
+
+async function feedbackFor(ctx: QueryCtx, post: Doc<"posts">): Promise<{ feedback?: Infer<typeof feedbackView> }> {
+  // A canceled post was rejected only if that is the last thing that happened to it: the author may also have canceled it.
+  const row = post.status === "changes"
+    ? await ctx.db.query("postReviews").withIndex("by_postId_and_decision_and_at", q => q.eq("postId", post._id).eq("decision", "changes")).order("desc").first()
+    : post.status === "cancelled" ? await ctx.db.query("postReviews").withIndex("by_postId_and_at", q => q.eq("postId", post._id)).order("desc").first() : null;
+  const decision = post.status === "changes" ? "changes" as const : "rejected" as const;
+  if (row?.decision !== decision) return {};
+  return { feedback: { decision, note: row.note ?? null, at: row.at, byName: shownName(await ctx.db.get(row.by)) } };
+}
 
 /** The caller's own posts, last changed first. The picture is the library's small preview of the first photo or video, else the photo as it will be posted. */
 export const listMine = query({
   args: { paginationOpts: paginationOptsValidator },
-  returns: paginationResultValidator(v.object({ ...postSummary, eventName: v.union(v.string(), v.null()), itemCount: v.number(), picture: v.union(pictureView, v.null()) })),
+  returns: paginationResultValidator(v.object({ ...postSummary, eventName: v.union(v.string(), v.null()), itemCount: v.number(), picture: v.union(pictureView, v.null()), feedback: v.optional(feedbackView) })),
   handler: async (ctx, args) => {
     const { user } = await requireMediaRole(ctx, "editor");
     const { numItems } = args.paginationOpts;
@@ -285,7 +303,7 @@ export const listMine = query({
         const event = post.eventId ? await ctx.db.get(post.eventId) : null;
         const eventHidden = event !== null && !canSeeEvent(user, event);
         return {
-          ...summaryOf(post, eventHidden), itemCount: post.items.length, eventName: event && !eventHidden ? event.name : null,
+          ...summaryOf(post, eventHidden), itemCount: post.items.length, eventName: event && !eventHidden ? event.name : null, ...await feedbackFor(ctx, post),
           picture: first ? await drivePreview(ctx, await ctx.db.get(first.assetId)) ?? await savedPicture(ctx, first) : null,
         };
       })),
@@ -295,7 +313,7 @@ export const listMine = query({
 
 const orgView = { orgId: v.id("directoryOrgs"), name: v.string(), available: v.boolean() };
 const postDetail = v.object({
-  ...postSummary, mine: v.boolean(), authorTeamLabel: v.union(v.string(), v.null()), caption: v.string(), facebookCaption: v.union(v.string(), v.null()), captionTemplateId: v.union(v.id("captionTemplates"), v.null()),
+  ...postSummary, mine: v.boolean(), feedback: v.optional(feedbackView), authorTeamLabel: v.union(v.string(), v.null()), caption: v.string(), facebookCaption: v.union(v.string(), v.null()), captionTemplateId: v.union(v.id("captionTemplates"), v.null()),
   /** `available` is false when the author has to choose again before the post can be saved or sent. An event the reader may not see is null. */
   event: v.union(v.object({ eventId: v.id("events"), name: v.string(), startsAt: v.number(), destination: v.string(), locationType: v.union(v.literal("inPerson"), v.literal("virtual")), allDay: v.boolean(), available: v.boolean() }), v.null()),
   sponsor: v.union(v.object(orgView), v.null()),
@@ -304,21 +322,24 @@ const postDetail = v.object({
   items: v.array(v.object({ assetId: v.id("mediaAssets"), variantIds: v.array(v.id("mediaVariants")), coverMs: v.union(v.number(), v.null()), asset: v.union(assetView, v.null()), picture: v.union(pictureView, v.null()) })),
 });
 
-/** One post: the author's own, or any post for a Reviewer and up. Null for everyone else, as for a post that does not exist. */
+/**
+ * One post as it stands, for its author only. Null for everyone else, as for a post that does not exist: a Reviewer reads the copy that was sent
+ * (`review.get`), never what the author has changed since.
+ */
 export const get = query({
   args: { postId: v.id("posts") },
   returns: v.union(postDetail, v.null()),
   handler: async (ctx, args): Promise<Infer<typeof postDetail> | null> => {
     const { user, role } = await requireMediaRole(ctx, "editor");
     const post = await ctx.db.get(args.postId);
-    if (!post || (post.authorId !== user._id && role === "editor")) return null;
+    if (!post || post.authorId !== user._id) return null;
     const event = post.eventId ? await ctx.db.get(post.eventId) : null;
     const eventHidden = event !== null && !canSeeEvent(user, event);
     const sponsor = post.sponsorOrgId ? await ctx.db.get(post.sponsorOrgId) : null;
     const tags = await Promise.all(post.tags.map(async tag => ({ tag, org: await ctx.db.get(tag.orgId) })));
     return {
       ...summaryOf(post, eventHidden),
-      mine: post.authorId === user._id, authorTeamLabel: post.authorTeamLabel ?? null, caption: post.caption, facebookCaption: post.facebookCaption ?? null, captionTemplateId: post.captionTemplateId ?? null,
+      mine: true, ...await feedbackFor(ctx, post), authorTeamLabel: post.authorTeamLabel ?? null, caption: post.caption, facebookCaption: post.facebookCaption ?? null, captionTemplateId: post.captionTemplateId ?? null,
       event: event && !eventHidden ? { eventId: event._id, ...eventDetails(event), available: await eventForPost(ctx, user, event._id) !== null } : null,
       sponsor: sponsor ? { orgId: sponsor._id, name: sponsor.name, available: !sponsor.archived && sponsor.category === "sponsors" } : null,
       tags: tags.flatMap(({ tag, org }) => (org ? [{ orgId: org._id, name: org.name, available: !org.archived, inPhoto: tag.inPhoto ?? false }] : [])),
@@ -330,5 +351,51 @@ export const get = query({
         };
       })),
     };
+  },
+});
+
+// ---------- Playing a video ----------
+
+/** As `library.videoPreview`: under 15 minutes, with room for a clock that is a little off. */
+const PREVIEW_SECONDS = 14 * 60;
+const noVideoMessage = "We can’t find that video in this post. Close the post and open it again.";
+
+/**
+ * An address that plays a ready video of a post for a short time, also for a Reviewer who did not upload it. It is made for this answer only: not
+ * stored, logged or audited.
+ */
+export const videoPreview = action({
+  args: { postId: v.id("posts"), assetId: v.id("mediaAssets") },
+  returns: v.object({ url: v.string(), expiresAt: v.number() }),
+  handler: async (ctx, args): Promise<{ url: string; expiresAt: number }> => {
+    const r2Key: string = await ctx.runQuery(internal.media.posts.previewKey, args);
+    try {
+      const { url, expiresAt } = await r2FromEnv().presignGet(r2Key, PREVIEW_SECONDS);
+      return { url, expiresAt };
+    } catch {
+      throw libraryError("video_preview_off"); // video storage is not set up here; nothing of the failure is passed on
+    }
+  },
+});
+
+/**
+ * The object behind a ready video of a post, for `videoPreview` only. For its author, and for a Reviewer and up who may see its events while the copy
+ * last sent is of the post as it stands, whatever its status: so the video of a post just sent back still plays, and nothing changed since does.
+ */
+export const previewKey = internalQuery({
+  args: { postId: v.id("posts"), assetId: v.id("mediaAssets") },
+  returns: v.string(),
+  handler: async (ctx, args) => {
+    const { user, role } = await requireMediaRole(ctx, "editor");
+    const post = await ctx.db.get(args.postId);
+    if (!post) throw new ConvexError(noVideoMessage);
+    const kept = await latestSend(ctx, post._id);
+    const current = kept?.revision === post.revision;
+    if (post.authorId !== user._id && !(role !== "editor" && current && await maySeePostEvents(ctx, user, post))) throw new ConvexError(noVideoMessage);
+    const items = [...post.items, ...(current ? kept.snapshot.items : [])];
+    const asset = items.some(item => item.assetId === args.assetId) ? await ctx.db.get(args.assetId) : null;
+    if (!asset || asset.kind !== "video" || !canUseAsset(user._id, role, asset)) throw new ConvexError(noVideoMessage);
+    if (asset.state !== "ready" || !asset.r2Key) throw libraryError("video_not_ready");
+    return asset.r2Key;
   },
 });

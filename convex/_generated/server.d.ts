@@ -43,12 +43,17 @@ type Env = {
   readonly MEDIA_DRIVE_SCOPE: string | undefined;
   readonly MEDIA_DRIVE_TEAM_CLOUD_URL: string | undefined;
   readonly MEDIA_DRIVE_TEST_FOLDER_ID: string | undefined;
+  readonly MEDIA_FB_PAGE_ID: string | undefined;
+  readonly MEDIA_IG_USER_ID: string | undefined;
+  readonly MEDIA_PUBLISH_CLOUD_URL: string | undefined;
   readonly MEDIA_R2_ACCESS_KEY_ID: string | undefined;
   readonly MEDIA_R2_ACCOUNT_ID: string | undefined;
   readonly MEDIA_R2_BUCKET: string | undefined;
   readonly MEDIA_R2_CLOUD_URL: string | undefined;
   readonly MEDIA_R2_SECRET_ACCESS_KEY: string | undefined;
   readonly MEDIA_SITE_URL: string | undefined;
+  readonly META_APP_SECRET: string | undefined;
+  readonly META_SYSTEM_USER_TOKEN: string | undefined;
   readonly PARENT_INVITE_APP_ORIGIN: string | undefined;
   readonly PARENT_INVITE_EMAIL_ENABLED: string | undefined;
   readonly PARENT_INVITE_EMAIL_FROM: string | undefined;
