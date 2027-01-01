@@ -14,6 +14,7 @@ import { stillAdding, type Asset, type PostFile } from "./files";
 import { LeaveGuard } from "./LeaveGuard";
 import { createLeaving } from "./leaving";
 import { MediaPart } from "./MediaPart";
+import { AddFromPhone } from "./PhoneButtons";
 import type { Words } from "./post";
 import { Preview } from "./Preview";
 import { SendBar } from "./SendBar";
@@ -100,7 +101,11 @@ async function until(matches: () => boolean) {
 }
 const show = async (session: Session) => { await act(async () => { root.render(createElement(Part, { session })); }); };
 
+/** A finger, as the styles ask it. */
+const TOUCH = "(pointer: coarse)";
+
 beforeEach(() => {
+  browser.media(TOUCH, true);
   said.length = 0;
   router.blocked = false;
   container = browser.document.body.appendChild(browser.document.createElement("div"));
@@ -226,13 +231,13 @@ describe("focus, when the button that was pressed goes away", () => {
     expect(focused()).toBe(button(copy.phone.add));
   });
 
-  it("is Add, once it is back, after a file is removed from a full Post", async () => {
+  it("is Add from library, once it is back, after a file is removed from a full Post", async () => {
     const { store } = await server(true);
     await show(post(store, photos(10)));
     const remove = find(node => node.nodeName === "BUTTON" && node.textContent === copy.file.remove, tiles()[3])[0];
     await click(remove);
     expect(tiles()).toHaveLength(9);
-    expect(focused()).toBe(button(copy.addTitle));
+    expect(focused()).toBe(button(copy.add));
   });
 
   it("is the Media heading when another screen hands over files", async () => {
@@ -322,6 +327,49 @@ describe("a lost connection during an upload", () => {
     }
   });
 
+  const NO_SIGNAL = "No connection. Check your signal.";
+  const tileWords = () => tiles().map(tile => find(node => node.getAttribute("class") === "np-tile-state", tile)[0].textContent);
+  /** A Post of a photo and a video from the phone, each where its upload is said to be. */
+  async function offline(photo: "waiting" | "sending" | null, clip: "waiting" | "sending" | null) {
+    const { store } = await server(true);
+    const session = post(store);
+    await show(session);
+    await act(async () => { session.addPhone([...(photo ? [jpeg("x.jpg")] : []), ...(clip ? [video()] : [])]); });
+    const states = [photo, clip].filter(status => status !== null);
+    await act(async () => {
+      session.store.setState({ files: session.store.getState().files.map((file, place) => {
+        const status = states[place]!;
+        const parts = file.kind === "video" ? { sent: 1, total: 4 } : null;
+        return { ...file, upload: { id: file.upload!.id, state: status === "sending" ? { status, parts } : { status } } };
+      }) });
+      session.setOnline(false);
+    });
+  }
+
+  it("promises nothing for a photo that is being sent, which needs Try again", async () => {
+    await offline("sending", null);
+    expect(tileWords()).toEqual([NO_SIGNAL]);
+    expect(announced()).toEqual([NO_SIGNAL]);
+  });
+
+  it("says that a photo in line goes on", async () => {
+    await offline("waiting", null);
+    expect(tileWords()).toEqual([NO_CONNECTION]);
+    expect(announced()).toEqual([NO_CONNECTION]);
+  });
+
+  it("says that a video being sent goes on", async () => {
+    await offline(null, "sending");
+    expect(tileWords()).toEqual([NO_CONNECTION]);
+    expect(announced()).toEqual([NO_CONNECTION]);
+  });
+
+  it("says aloud no more than is true for all of them, and each tile its own", async () => {
+    await offline("sending", "waiting");
+    expect(tileWords()).toEqual([NO_SIGNAL, NO_CONNECTION]);
+    expect(announced()).toEqual([NO_SIGNAL]);
+  });
+
   it("is not said while the photo is only being prepared on the phone", async () => {
     const { store } = await server(true);
     const session = post(store);
@@ -329,6 +377,42 @@ describe("a lost connection during an upload", () => {
     await act(async () => { session.addPhone([jpeg("x.jpg")]); session.setOnline(false); });
     expect(state()).toBe(copy.file.preparing);
     expect(announced()).toEqual([copy.block.adding]);
+  });
+});
+
+describe("the words of the buttons, by what is pressed with", () => {
+  const icon = (name: string) => find(node => node.nodeName === "svg", button(name))[0].getAttribute("class")!;
+
+  it("says phone for a finger and computer for a mouse, and follows a change", async () => {
+    const { store } = await server(true);
+    await show(post(store));
+    expect(button("Add from library")).toBeDefined();
+    expect(button("Add from phone")).toBeDefined();
+    expect(button("Add from computer")).toBeUndefined();
+    expect(icon("Add from phone")).toContain("lucide-smartphone");
+    await act(async () => { browser.media(TOUCH, false); });
+    expect(button("Add from phone")).toBeUndefined();
+    expect(icon("Add from computer")).toContain("lucide-monitor");
+    await choose("Add from computer", [jpeg("x.jpg")]);
+    expect(tiles()).toHaveLength(1);
+    await act(async () => { browser.media(TOUCH, true); });
+    expect(button("Add from phone")).toBeDefined();
+  });
+
+  it("is so for Replace too", async () => {
+    browser.media(TOUCH, false);
+    const { store } = await server(true);
+    await show(post(store, [readyPhoto("s")], { type: "story" }));
+    expect(button("Replace from library")).toBeDefined();
+    expect(button("Replace from computer")).toBeDefined();
+    await act(async () => { browser.media(TOUCH, true); });
+    expect(button("Replace from phone")).toBeDefined();
+  });
+
+  it.each([[true, "New post from phone"], [false, "New post from computer"]])("is so for the Media library’s button (a finger: %s)", async (finger, words) => {
+    browser.media(TOUCH, finger);
+    await act(async () => { root.render(createElement(AddFromPhone, { multiple: true, says: "newPost", onFiles: () => {} })); });
+    expect(find(node => node.nodeName === "BUTTON").map(node => node.textContent)).toEqual([words]);
   });
 });
 

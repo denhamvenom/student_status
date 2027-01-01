@@ -2,7 +2,7 @@
 
 Changes to these paths take a Tier 3 review: an Opus correctness review plus an Opus Reviewer security review, plus the Sonnet wording/UX pass when screens change (see CLAUDE.md "Delivery, design and review"). Read [SECURITY.md](SECURITY.md) first. Env var values are never listed here, only names.
 
-Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files excluded). Later merges on main were docs only (PR #122, #124). The three Venom Media M6 rows (sections 2 and 6) were added on 2026-12-24 from main at 2ee4f23. Re-check a row before relying on a line number. Convex code reads env only through the typed `env` import from `./_generated/server`; `convex/convex.config.ts` declares every name.
+Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files excluded). Later merges on main were docs only (PR #122, #124). The three Venom Media M6 rows (sections 2 and 6) were added on 2026-12-24 from main at 2ee4f23. The three M6a rows (section 6) were added on 2026-12-31 from branch `feat/media-m6a-phone-upload`, and the Venom Media line numbers that moved were corrected. Re-check a row before relying on a line number. Convex code reads env only through the typed `env` import from `./_generated/server`; `convex/convex.config.ts` declares every name.
 
 ## 1 Sign-in and auth (19)
 | Path | What it does | Evidence |
@@ -44,7 +44,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/lib/publicErrors.ts` | Error text returned to clients (leak surface) | - |
 | `apps/media/src/access.ts`, `apps/media/src/accessRefusal.ts`, `apps/media/src/NoAccess.tsx` | Media client-side role routing (UI only, backend enforces) | - |
 | `convex/media/posts.ts`, `events.ts`, `graphicTemplates.ts`, `convex/lib/mediaPost.ts`, `mediaFill.ts`, `graphicLayers.ts` | Media posts and graphic templates: only the author changes a post, Reviewers may read others'; Students never get Mentors-only events; only Reviewers and up save templates; a post keeps a Student author's subteam | `ownPost` posts.ts:129, read rule :314, `teamLabel` :144; `canSeeEvent` events.ts:17; `save` graphicTemplates.ts:91; `sendCheck` mediaPost.ts:105 |
-| `apps/media/src/compose/`, `apps/media/src/graphicEditor/` | Media New post and graphic editor screens: send post content, ask for video preview addresses, upload finished graphics (backend enforces) | compose/Editor.tsx:91, graphicEditor/server.ts:32 |
+| `apps/media/src/compose/`, `apps/media/src/graphicEditor/` | Media New post and graphic editor screens: send post content, ask for video preview addresses, upload finished graphics (backend enforces) | compose/Editor.tsx:99, graphicEditor/server.ts:32 |
 
 ## 3 Secrets and env, names only (20)
 | Path | What it does | Evidence |
@@ -66,7 +66,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | (declared, never read) | `PRODUCTION_BOOTSTRAP_ENABLED`, `PRODUCTION_BOOTSTRAP_CLOUD_URL` are declared but no code in `convex/` reads them | convex.config.ts:11-12; grep: 0 reads |
 | (library-read, not in repo code) | `@convex-dev/auth` and the Google provider read `JWT_PRIVATE_KEY`, `JWKS`, `AUTH_GOOGLE_*` from the deployment; only `JWT_PRIVATE_KEY` is named in the repo | scripts/setup-dev-auth.mjs:12 |
 | `tools/assistant-mcp/src/client.ts`, `tools/assistant-mcp/src/index.ts` | `VENOM_STATUS_URL`, `VENOM_STATUS_ASSISTANT_KEY` (secret, `vsk_` + 64 hex) | client.ts:17-18; `readConfig(process.env)` index.ts:12 |
-| `src/main.tsx`, `src/App.tsx`, `apps/timeclock/src/main.tsx`, `apps/media/src/main.tsx` | `VITE_CONVEX_URL` is the only `VITE_` var (no secret-looking name exists). Other `import.meta.env` reads are DEV/PROD only | src/main.tsx:21,23-26; src/App.tsx:127,129; AppShell.tsx:113; DeveloperSignIn.tsx:10; SignIn.tsx:14-15; StudentShell.tsx:71; StudentHomePreview.tsx:16; VolunteerStaffPreview.tsx:18; pwa/register.ts:9; timeclock main.tsx:46,363,365; media main.tsx:14, devSignInGuard.ts:8, DeveloperSignIn.tsx:10, SignIn.tsx:8, pwa/register.ts:27 |
+| `src/main.tsx`, `src/App.tsx`, `apps/timeclock/src/main.tsx`, `apps/media/src/main.tsx` | `VITE_CONVEX_URL` is the only `VITE_` var (no secret-looking name exists). Other `import.meta.env` reads are DEV/PROD only | src/main.tsx:21,23-26; src/App.tsx:127,129; AppShell.tsx:113; DeveloperSignIn.tsx:10; SignIn.tsx:14-15; StudentShell.tsx:71; StudentHomePreview.tsx:16; VolunteerStaffPreview.tsx:18; pwa/register.ts:9; timeclock main.tsx:46,363,365; media main.tsx:22, devSignInGuard.ts:8, DeveloperSignIn.tsx:10, SignIn.tsx:8, pwa/register.ts:27 |
 | `apps/media/vite.config.ts` | Build-time `VITE_CONVEX_URL`, `MEDIA_R2_HOST` (CSP header pin), `MEDIA_KILL_SWITCH` | :26, :30 |
 | `.gitignore`, `.env.example`, `apps/media/.env.example`, `apps/timeclock/.env.example` | Secret ignore rules; templates list only `VITE_CONVEX_URL`, `CONVEX_DEPLOYMENT`, `MEDIA_R*` | - |
 
@@ -98,7 +98,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/media/directory.ts` | Media contact directory (`list`, `search`, `upsert`, `archive`, `verify`) | :59-287 |
 | `src/lib/field-trip-pdf.ts`, `src/ConsentProfileV2Form.tsx`, `src/CoachStudentRecord.tsx`, `src/lib/adult-invite-csv.ts`, `shared/adult-invite-rows.ts` | Client PII rendering, consent PDF, CSV import | - |
 
-## 6 Uploads and file storage (8)
+## 6 Uploads and file storage (11)
 | Path | What it does | Evidence |
 |---|---|---|
 | `convex/permissionsV2Pdf.ts` | Stores/reads consent PDFs in Convex storage with SHA-256 | `ctx.storage.store` :24, `.get` :50,65,77 |
@@ -108,7 +108,10 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/adultBulkInvites.ts` | CSV upload batch records (purged daily) | crons.ts:12 |
 | `convex/lib/r2.ts`, `r2Env.ts`, `mediaUpload.ts`, `videoCheck.ts`, `videoObjectCheck.ts`, `convex/media/uploads.ts`, `uploadCheck.ts`, `apps/media/src/upload/multipart.ts` | Private R2 video upload; env `MEDIA_R2_ACCOUNT_ID`, `MEDIA_R2_BUCKET`, `MEDIA_R2_ACCESS_KEY_ID`, `MEDIA_R2_SECRET_ACCESS_KEY` (secret), `MEDIA_R2_CLOUD_URL` | convex.config.ts `MEDIA_R2_*` |
 | `convex/media/drive.ts`, `driveIndex.ts`, `library.ts`, `libraryNode.ts`, `uploads.ts`, `uploadCheck.ts`, `convex/lib/mediaSpec.ts`, `mediaLibrary.ts`, `driveThumbnail.ts` | Team Drive copies and the index of the Drive folder with its previews (read-only service account, folder scope) and picture checks; env `MEDIA_DRIVE_ID`, `MEDIA_DRIVE_SA_EMAIL`, `MEDIA_DRIVE_SA_KEY` (secret), `MEDIA_DRIVE_TEST_FOLDER_ID`, `MEDIA_DRIVE_SCOPE`, `MEDIA_DRIVE_TEAM_CLOUD_URL` | `loadDriveConfig`, `openFile` and `openEntry` scope check; `library.snapshot`, `uploadVariant`; `driveIndex.run` |
-| `convex/media/library.ts` (finished graphics, video preview), `apps/media/src/graphics/` | Finished graphics come in as bytes under the saved-picture limits, after the browser takes metadata out; strict JPEG check; short-lived signed video preview address | `uploadGraphic` library.ts:148, `requireGraphic` :708, `videoPreview` :209; `stripMetadata` graphics/strip.ts:9, called engine.ts:96 |
+| `convex/media/library.ts` (finished graphics, video preview), `apps/media/src/graphics/` | Finished graphics come in as bytes under the saved-picture limits, after the browser takes metadata out; strict JPEG check; short-lived signed video preview address | `uploadGraphic` library.ts:154, `requireGraphic` :756, `videoPreview` :252; `stripMetadata` graphics/strip.ts:9, called engine.ts:114 |
+| `apps/media/src/upload/liveUploads.ts`, `phoneUploads.ts`, `phoneStore.ts`, `multipart.ts` | Photos and videos from a person's device: one store per page; a new upload names the person it is for; signing out, or another person signing in, stops every upload and forgets the saved video hashes; a video is sent as it is | `stopAll` liveUploads.ts:41, `sawUser` :25; `forWhom` phoneStore.ts:15; `sendPhoto` phoneUploads.ts:254, `onStopAll` :392 |
+| `apps/media/src/compose/incoming.ts`, `phoneFiles.ts`, `arriving.ts`, `PhoneButtons.tsx`, `PhoneUnfinished.tsx` | Choosing files on the device, handing them to New post (only a name goes on the history entry; signing out drops the files), following each upload, and removing an unfinished video | `openComposeFromPhone` incoming.ts:23, `onStopAll` :21; `takeChosen` PhoneButtons.tsx:13 |
+| `apps/media/src/graphics/engine.ts`, `photo.ts`, `jobs.ts` (with `strip.ts`) | Removes photo data: a phone photo is drawn again and encoded anew on the device, then metadata is stripped, and a picture the server would refuse never leaves | `phoneJpeg` engine.ts:44, `encode` :102; `phoneFrame` photo.ts:35; job `phone` jobs.ts:17; sent at phoneUploads.ts:272-278 |
 
 ## 7 External publishing and outbound (7)
 | Path | What it does | Evidence |

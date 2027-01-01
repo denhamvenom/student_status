@@ -98,7 +98,17 @@ export function restored(file: PostFile, { uploads }: PhoneUploadsSnapshot): Pos
 }
 
 /** An upload that can't move without a connection. A photo is prepared on the phone itself. */
-export const waitsForConnection = ({ upload, failure }: PostFile) => !failure && (upload?.state.status === "waiting" || upload?.state.status === "sending" || upload?.state.status === "finishing");
+const waitsForConnection = ({ upload, failure }: PostFile) => !failure && (upload?.state.status === "waiting" || upload?.state.status === "sending" || upload?.state.status === "finishing");
+
+/**
+ * What is said without a connection about the files that wait for it, or null when none does. A photo on its way is one call, which fails and needs
+ * Try again, so nothing is promised while one of them is such a photo. A video, and a photo still in line, go on by themselves.
+ */
+export function offlineWords(files: readonly PostFile[]): string | null {
+  const waiting = files.filter(waitsForConnection);
+  if (waiting.length === 0) return null;
+  return waiting.some(file => file.kind === "image" && file.upload?.state.status === "sending") ? copy.phone.noSignal : copy.phone.offline;
+}
 
 /** How far a video is, in whole percent. Null for everything that can't say. */
 export function percentOf({ upload, failure }: PostFile): number | null {
@@ -109,7 +119,8 @@ export function percentOf({ upload, failure }: PostFile): number | null {
 /** Where a file from this phone is, as its tile says it. */
 export function progressWords(file: PostFile, online: boolean): string | null {
   if (file.failure) return null;
-  if (!online && waitsForConnection(file)) return copy.phone.offline;
+  const offline = online ? null : offlineWords([file]);
+  if (offline) return offline;
   if (!file.upload) return file.cutOff?.completing || (file.asset?.source === "upload" && file.asset.state === "checking") ? copy.phone.checking : null;
   const { state } = file.upload;
   switch (state.status) {

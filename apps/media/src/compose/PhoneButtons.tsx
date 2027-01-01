@@ -1,10 +1,10 @@
-import { useRef, type ReactNode, type Ref } from "react";
+import { useRef, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { useQuery } from "convex/react";
-import { Smartphone } from "lucide-react";
+import { Monitor, Smartphone } from "lucide-react";
 import { api } from "../../../../convex/_generated/api";
 import { compose as copy } from "./copy";
 
-// The buttons that open the phone's own picker. No `capture`, so the person chooses from what is on the phone as well as taking something new.
+// The buttons that open the device's own picker. No `capture`, so the person chooses from what is on the phone as well as taking something new.
 
 export const PHONE_TYPES = "image/jpeg,image/png,video/mp4,video/quicktime";
 export const PHONE_VIDEO_TYPES = "video/mp4,video/quicktime";
@@ -33,13 +33,27 @@ export function PickButton({ accept, multiple, onFiles, children, className = "b
   );
 }
 
-/** "Add from phone", for those the team lets upload. While that is not known its place is kept, so nothing moves when it appears. */
-export function AddFromPhone({ accept = PHONE_TYPES, multiple, replace = false, onFiles }: { accept?: string; multiple: boolean; replace?: boolean; onFiles: (files: File[]) => void }) {
+// A finger or a mouse, asked as the styles ask it.
+const TOUCH = "(pointer: coarse)";
+function watchPointer(onChange: () => void) {
+  const query = window.matchMedia(TOUCH);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+/** With no window to ask, as when a test draws the words alone, it is the phone. */
+const useTouch = () => useSyncExternalStore(watchPointer, () => window.matchMedia(TOUCH).matches, () => true);
+
+type AddProps = { accept?: string; multiple: boolean; says?: "add" | "replace" | "newPost"; onFiles: (files: File[]) => void };
+
+/** "Add from phone", or "from computer" with a mouse, for those the team lets upload. While that is not known its place is kept, so nothing moves when it appears. */
+export function AddFromPhone({ accept = PHONE_TYPES, multiple, says = "add", onFiles }: AddProps) {
   const answer = useQuery(api.media.uploads.allowed, {});
+  const touch = useTouch();
   if (answer && !answer.allowed) return null;
+  const Icon = touch ? Smartphone : Monitor;
   return (
     <PickButton accept={accept} multiple={multiple} onFiles={onFiles} hidden={!answer}>
-      <Smartphone aria-hidden="true" strokeWidth={1.75} />{replace ? copy.phone.replace : copy.phone.add}
+      <Icon aria-hidden="true" strokeWidth={1.75} />{(touch ? copy.phone : copy.phone.computer)[says]}
     </PickButton>
   );
 }

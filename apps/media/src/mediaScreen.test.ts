@@ -21,8 +21,10 @@ const mocks = vi.hoisted(() => ({
   refresh: vi.fn(), loadMore: vi.fn(), folders: vi.fn(), navigate: vi.fn(),
   /** What the screen does with photos chosen on the phone. */
   fromPhone: (() => undefined) as (files: File[]) => void,
+  /** Which words its button is asked to use. */
+  says: "" as string | undefined,
 }));
-vi.mock("./compose/PhoneButtons", () => ({ AddFromPhone: ({ onFiles }: { onFiles: (files: File[]) => void }) => { mocks.fromPhone = onFiles; return null; } }));
+vi.mock("./compose/PhoneButtons", () => ({ AddFromPhone: ({ says, onFiles }: { says?: string; onFiles: (files: File[]) => void }) => { mocks.says = says; mocks.fromPhone = onFiles; return null; } }));
 vi.mock("convex/react", () => {
   const convex = { query: () => mocks.folders() as Promise<unknown> };
   return {
@@ -93,6 +95,11 @@ afterEach(async () => {
 });
 
 describe("Add from phone", () => {
+  it("says that it makes a new post", async () => {
+    await show();
+    expect(mocks.says).toBe("newPost");
+  });
+
   it("takes what is already chosen in the library along to New post", async () => {
     await show();
     await click(pick("a.jpg"));

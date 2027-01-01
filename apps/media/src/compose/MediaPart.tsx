@@ -18,7 +18,7 @@ import { compose as copy } from "./copy";
 import { takeIn } from "./arriving";
 import { coverOf, coverTimes, dayCountOf, stageOf, stillAdding, wasCropped, type PostFile } from "./files";
 import { AddFromPhone, PHONE_TYPES, PHONE_VIDEO_TYPES, PickButton } from "./PhoneButtons";
-import { percentOf, progressWords, waitsForConnection } from "./phoneFiles";
+import { offlineWords, percentOf, progressWords } from "./phoneFiles";
 import { removeTile } from "./removing";
 import { PhoneUnfinished, type UploadProblems } from "./PhoneUnfinished";
 import { maxFiles, plannedOf, type Words } from "./post";
@@ -232,7 +232,7 @@ function Strip({ files, type, session, problems, onRemove, onRetry, onResume }: 
       </ul>
       <p className="sr" role="status">{said}</p>
       {/* The progress of all files in one line, so each step is not read out by itself. */}
-      <p className="sr" role="status">{!busy ? added : !online && files.some(waitsForConnection) ? copy.phone.offline : copy.block.adding}</p>
+      <p className="sr" role="status">{!busy ? added : (online ? null : offlineWords(files)) ?? copy.block.adding}</p>
     </>
   );
 }
@@ -370,8 +370,8 @@ export function MediaPart({ files, type, session, videos, say }: Props) {
         />
       ) : null}
       <div className="row">
-        {room > 0 ? <button ref={addButton} type="button" className="btn" data-fix aria-label={single && files.length > 0 ? undefined : copy.addTitle} onClick={() => setAdding(true)}><Plus aria-hidden="true" strokeWidth={1.75} />{single && files.length > 0 ? copy.replace : copy.add}</button> : null}
-        {room > 0 && session.phone ? <AddFromPhone accept={type === "reel" ? PHONE_VIDEO_TYPES : PHONE_TYPES} multiple={!single} replace={single && files.length > 0} onFiles={addFromPhone} /> : null}
+        {room > 0 ? <button ref={addButton} type="button" className="btn" data-fix onClick={() => setAdding(true)}><Plus aria-hidden="true" strokeWidth={1.75} />{single && files.length > 0 ? copy.replace : copy.add}</button> : null}
+        {room > 0 && session.phone ? <AddFromPhone accept={type === "reel" ? PHONE_VIDEO_TYPES : PHONE_TYPES} multiple={!single} says={single && files.length > 0 ? "replace" : "add"} onFiles={addFromPhone} /> : null}
         {type !== "reel" && room > 0 ? <button type="button" className="btn" onClick={() => { void makeGraphic(); }}>{copy.makeGraphic}</button> : null}
       </div>
       {session.phone ? (

@@ -56,8 +56,8 @@ export function installBrowser() {
     removeAttribute(name: string) { this.attributes.delete(name); }
     addEventListener(type: string, listener: Listener) { this.listeners.set(type, (this.listeners.get(type) ?? new Set()).add(listener)); }
     removeEventListener(type: string, listener: Listener) { this.listeners.get(type)?.delete(listener); }
-    fire(type: string) {
-      const event = { type, target: this, bubbles: true, timeStamp: Date.now(), preventDefault: () => {}, stopPropagation: () => {} };
+    fire(type: string, more: object = {}) {
+      const event = { type, target: this, bubbles: true, timeStamp: Date.now(), preventDefault: () => {}, stopPropagation: () => {}, ...more };
       for (let node: FakeNode | null = this as FakeNode; node; node = node.parentNode) for (const listener of [...(node.listeners.get(type) ?? [])]) listener(event);
     }
     scrollIntoView() {}
@@ -111,13 +111,28 @@ export function installBrowser() {
     createComment(text: string) { const node = new FakeNode(8, "#comment", this); node.nodeValue = text; return node; }
   }
   const document = new FakeDocument();
+  // No query matches until a test says so.
+  const matching = new Set<string>();
+  const watchers = new Map<string, Set<() => void>>();
+  const matchMedia = (query: string) => ({
+    get matches() { return matching.has(query); },
+    addEventListener: (_type: string, run: () => void) => { watchers.set(query, (watchers.get(query) ?? new Set()).add(run)); },
+    removeEventListener: (_type: string, run: () => void) => { watchers.get(query)?.delete(run); },
+  });
+  /** Says whether a media query matches from now on, and tells who listens. */
+  const media = (query: string, matches: boolean) => {
+    if (matches) matching.add(query); else matching.delete(query);
+    for (const run of [...(watchers.get(query) ?? [])]) run();
+  };
   const window = {
     document, HTMLIFrameElement: class {}, addEventListener: () => {}, removeEventListener: () => {},
-    matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+    matchMedia,
+    // Asked by react-dom when a key is pressed in a text box.
+    getSelection: () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }),
     setTimeout: (run: () => void, ms: number) => setTimeout(run, ms), clearTimeout: (id: number) => clearTimeout(id),
     setInterval: (run: () => void, ms: number) => setInterval(run, ms), clearInterval: (id: number) => clearInterval(id),
   };
   document.defaultView = window;
   Object.assign(globalThis, { window, document, IS_REACT_ACT_ENVIRONMENT: true });
-  return { document };
+  return { document, media };
 }

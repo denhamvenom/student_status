@@ -51,7 +51,7 @@ function TopLine({ status, admin, chosen }: { status: LibraryStatus | undefined;
         <div className="row">
           {offered ? <button type="button" className="btn" aria-disabled={busy} aria-describedby={busy ? "lib-busy" : undefined} onClick={() => { void checkNow(); }}>{copy.checkNow}</button> : null}
           <a className="btn" href={DRIVE_URL} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden="true" strokeWidth={1.75} />{copy.openDrive}<span className="sr">{copy.newTab}</span></a>
-          <AddFromPhone multiple onFiles={files => openComposeFromPhone(navigate, files, chosen)} />
+          <AddFromPhone multiple says="newPost" onFiles={files => openComposeFromPhone(navigate, files, chosen)} />
         </div>
       </div>
       {offered ? <p id="lib-busy" className="lib-reason" role="status">{busy ? copy.updating : ""}</p> : null}

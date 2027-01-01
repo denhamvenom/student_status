@@ -55,8 +55,8 @@ export const compose = {
   noMatches: "No matches",
 
   media: "Media",
-  add: "Add",
-  replace: "Replace",
+  add: "Add from library",
+  replace: "Replace from library",
   addTitle: "Add media",
   /** Why Add waits in the library. */
   addWaits: { post: "Choose a photo or video", reel: "Choose one video", story: "Choose a photo or video" } satisfies Record<PostType, string>,
@@ -116,10 +116,15 @@ export const compose = {
     add: "Add from phone",
     inLine: "In line",
     replace: "Replace from phone",
+    newPost: "New post from phone",
+    /** The same buttons with a mouse, where the files are the computer’s. */
+    computer: { add: "Add from computer", replace: "Replace from computer", newPost: "New post from computer" },
     uploading: "Uploading…",
     uploadingPercent: (percent: number) => `Uploading ${percent}%`,
     checking: "Checking…",
     offline: "No connection. It goes on when you’re back online.",
+    /** For a photo on its way, which does not go on by itself. */
+    noSignal: "No connection. Check your signal.",
     said: (name: string, problem: string) => `${name}: ${problem}`,
     photoStopped: "This photo’s upload was stopped. Try again.",
     cutOff: "This video didn’t finish uploading. Choose the same video to finish it.",

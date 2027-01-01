@@ -75,7 +75,7 @@ function Tile({ file, choosing: { accept, max, chosen, onChange, onBlocked } }: 
           {on ? <span className="mcheck" aria-hidden="true"><Check strokeWidth={3} /></span> : null}
         </span>
         <span className="mtile-b">
-          <strong>{file.name}</strong>
+          <strong title={file.name}>{file.name}</strong>
           <span><span className="mtile-size">{sizeInWords(file.bytes)}</span>{file.folder ? ` · ${file.folder}` : ""}</span>
           {blocked ? <span className="mtile-why">{blockedWords(blocked, max)}</span> : null}
         </span>
