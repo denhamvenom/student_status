@@ -34,6 +34,7 @@ Code: `apps/media/src/session.ts`, `apps/media/src/main.tsx` and their tests.
 - On the virtual Android phone, a force-stop within about 1 second of the tap did it (6 of 6). An ordinary swipe, about 1.3 seconds after the tap, did not (3 of 3).
 - Three swipes are few. Before M6a merges, 10 fast swipes each are done on a real Android phone (Chrome and the installed app) and on the installed iPhone app. If the earlier person comes back even once, a stronger safeguard is added.
 - Security rates this Low.
+- The stronger safeguard for this limit is described in [RELEASE_2027-01_MEDIA_SIGN_OUT_RECORD.md](RELEASE_2027-01_MEDIA_SIGN_OUT_RECORD.md).
 
 Other limits:
 - After a crash, a second window that was already open stays signed in until the app is next opened in that browser.

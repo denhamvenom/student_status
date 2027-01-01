@@ -12,6 +12,8 @@
 // Tabs are reloaded only when this device held saved pages (caches) from the old worker. That stops a loop: the page registers
 // /sw.js again on load, and the second activation finds none and leaves the tab alone. The share inbox does not count: every page
 // makes it again on load, so reloading for it would never end.
+// One database stays on purpose: "venom-sign-out-record" (src/signOutRecord.ts). The sign-in itself is not deleted here, so without the record
+// an interrupted sign-out would come undone. It holds the ID of an ended session, no files, and a page that can't read it opens all the same.
 //
 // To end the kill switch for good, ship a build that no longer registers a worker (remove the call in src/main.tsx), then ship
 // the normal worker again later if wanted.

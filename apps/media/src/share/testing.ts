@@ -28,6 +28,8 @@ export function fakeInboxDatabase() {
   let mode: Mode = "works";
   /** Every deletion and write that was asked for, and when a transaction completed, in order. */
   const events: string[] = [];
+  /** Every writing transaction that was asked for, with how safely it is to be written. */
+  const writing: string[] = [];
   let release: (() => void)[] = [];
   let hearsRead = () => {};
 
@@ -98,7 +100,8 @@ export function fakeInboxDatabase() {
         const database: Record<string, unknown> = {
           createObjectStore: (key: string, options?: { keyPath: string }) => { databases.get(name)!.set(key, { keyPath: options?.keyPath ?? null, next: 1, rows: new Map() }); },
           close: () => { connections.get(name)?.delete(database); },
-          transaction: (keys: string[]) => {
+          transaction: (keys: string[], access?: IDBTransactionMode, options?: IDBTransactionOptions) => {
+            if (access === "readwrite") writing.push(`${name} ${options?.durability ?? "default"}`);
             // A draft is read when its turn comes, so it sees what the one before it wrote.
             const before = queues.get(name) ?? Promise.resolve();
             const waiting: [string, string, unknown[], Record<string, unknown>][] = [];
@@ -151,6 +154,9 @@ export function fakeInboxDatabase() {
 
   return {
     events,
+    writing,
+    /** What one store of one database holds under a key. */
+    held: (name: string, store: string, key: string) => databases.get(name)?.get(store)?.rows.get(key),
     names: () => [...databases.keys()],
     /** Connections that are open. While there is one the database can't be deleted. */
     open: () => [...connections.values()].reduce((sum, open) => sum + open.size, 0),

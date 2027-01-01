@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { clearInbox, clearOwed } from "./share/inboxStore";
+import { openRecord, recordSignOut } from "./signOutRecord";
 import { stopAll as stopUploads } from "./upload/liveUploads";
 
 /** Tab-only storage for the development sign-in key. Defined here, not in the development panel, so signing out clears it from production code too. */
@@ -15,6 +16,8 @@ const SIGNED_OUT_MARK = "venom-media:signed-out";
 const SIGNING_OUT_FLAG = "venom-media:signing-out";
 /** The server sign-out goes over the live connection. If that connection is stuck, the library's signOut never settles, so waiting has a limit. */
 export const SIGN_OUT_TIMEOUT_MS = 8000;
+/** How long the start waits to hear which sign-in was last signed out. Storage that hangs must not keep the app closed. */
+export const RECORD_WAIT_MS = 1000;
 
 type KeyStorage = Pick<Storage, "length" | "key" | "removeItem">;
 
@@ -129,6 +132,14 @@ function storedRefresh(page: Page): string {
   }
 }
 
+/**
+ * The session this browser is signed in to, or null. A refresh token is "<its own ID>|<session ID>": a renewal changes the first part and keeps the second,
+ * and every sign-in gets a new session. Keys of more than one server, which only development has, count together.
+ */
+function storedSession(page: Page): string | null {
+  return [...storedRefresh(page).matchAll(/\|([^|,]+)/g)].map(match => match[1]).join() || null;
+}
+
 /** Writes the mark once for each sign-out, at the first moment the page may not get another: a second write would sign out whoever signed in since. */
 function markSignedOut(page: Page) {
   if (state !== "signingOut") return;
@@ -181,6 +192,8 @@ function loadStartPage(page: Page) {
  */
 export async function signOutOfPage(signOut: () => Promise<unknown>, page: Page = window): Promise<void> {
   if (state !== "none") return;
+  const session = storedSession(page);
+  if (session !== null) recordSignOut(session); // first of all: the app may have less than a second left
   become("signingOut");
   setSigningOutFlag(page, true);
   clearShared(page);
@@ -197,6 +210,40 @@ export async function signOutOfPage(signOut: () => Promise<unknown>, page: Page 
       clearAfterRenewal(page);
       loadStartPage(page);
     },
+  });
+}
+
+/**
+ * Calls `start`, which guards signing out and renders the app. If the last sign-out here was of the sign-in that is still stored, the app ended before
+ * localStorage was saved: then the flag is put back first, for guardSignOut to finish it. Waits at most RECORD_WAIT_MS, and only if someone is signed in.
+ */
+export function startAfterRecord(start: () => void, page: Page = window): void {
+  // With the flag there, guardSignOut has all it needs.
+  let waiting = storedSession(page) !== null && readItem(page, SIGNING_OUT_FLAG) === null;
+  if (!waiting) {
+    start();
+    openRecord(); // for a sign-out later on
+    return;
+  }
+  const begin = () => {
+    waiting = false;
+    clearTimeout(timer);
+    start();
+  };
+  const timer = setTimeout(begin, RECORD_WAIT_MS);
+  openRecord(recorded => {
+    // Compared with what is stored now: someone may have signed in since, here or in another window.
+    const signedOut = recorded === storedSession(page);
+    if (waiting) {
+      if (signedOut) setSigningOutFlag(page, true);
+      begin();
+    } else if (signedOut && state === "none") {
+      // Too late to do it before the app opened, so a new page does it.
+      setSigningOutFlag(page, true);
+      become("following");
+      stopUploads(page);
+      loadStartPage(page);
+    }
   });
 }
 
