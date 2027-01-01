@@ -512,7 +512,7 @@ Why: to encourage students to be there with their own subteam. The owner gave th
 
 ## One New event form (December 31, 2026)
 
-Owner decisions (mockup C), not yet released. Words: [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md#new-event-december-31-not-yet-released).
+Owner decisions (mockup C), released January 1, 2027 (#205, [receipt](releases/RELEASE_2027-01-01_NEW_EVENT_FORM.md)). Words: [LANGUAGE_COACH_SCREENS.md](LANGUAGE_COACH_SCREENS.md#new-event-december-31).
 
 - **One button, + New event.** It starts on Team meeting or activity and asks little for a meeting: name, day and times, one time or repeating, and Attendance. More screens appear only when the event needs them. The + Team meeting sheet is removed.
 - **Attendance is asked for Team meetings only, and only a Coach answers it.** It starts on Not required; a meeting for everyone on the regular meeting day starts on Required, and the line under the two answers says why it starts there. A Coach's other event types save Not required, and Check and create says so. A meeting for some people can't be Required; one for certain subteams counts toward subteam attendance instead, and the form says that.
