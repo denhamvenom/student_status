@@ -4,11 +4,12 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { ownStudent, requireRole, studentAccess, viewer, type AppUser } from "./lib/access";
 import { resolveAudience } from "./lib/eventAudienceRules";
 import { eventVisibleFor, familySeesMeeting, onEventFor, parentLinkedStudentsOrNull } from "./lib/eventVisibility";
-import { buildDayFromTitle, correctedIntervals, outreachForSession, outreachFromTitle, requiredForSession, requiredFromSchedule } from "./lib/attendanceReports";
+import { buildDayFromTitle, correctedIntervals, outreachForSession, requiredForSession } from "./lib/attendanceReports";
 import { kickoffBoundaryForCompetitionYear } from "./lib/seasonCalendar";
 import { chicagoMonthBounds, chicagoMonthBoundsAt, classifiedTime, MAX_CLOCK_INS_PER_STUDENT, MAX_CORRECTIONS_PER_STUDENT, MAX_SESSIONS_PER_MONTH } from "./lib/timeclock";
 import { teamReportAttendanceGate } from "./lib/teamReportAttendance";
-import { eventForOccurrence, startsNotRequired } from "./lib/timeclockReads";
+import { upcomingOutreach, upcomingRequired } from "./lib/requiredChoice";
+import { eventForOccurrence } from "./lib/timeclockReads";
 import { eventKind, eventStatus, intervalMinutes, validMonth, type ReportInterval } from "./lib/attendanceReportView";
 
 /** One month never holds more calendar events than this (MAX_SESSIONS_PER_MONTH for Timeclock sessions); more is refused rather than cut short. */
@@ -118,9 +119,9 @@ export async function attendanceMonthFor(ctx: QueryCtx, user: AppUser, args: { s
       // Held in another month, before its Calendar entry moved into this one: it is listed where it was held.
       if (await ctx.db.query("timeclockSessions").withIndex("by_occurrenceId", q => q.eq("occurrenceId", occurrence._id)).first()) continue;
       // As timeclock.openOccurrence would open it.
-      const outreach = event.isOutreach ?? outreachFromTitle(occurrence.title);
+      const outreach = upcomingOutreach(event, occurrence.title);
       const build = buildDayFromTitle(occurrence.title, occurrence.scheduledStart) !== null;
-      const required = !startsNotRequired(occurrence, event) && requiredFromSchedule(occurrence.scheduledStart, outreach, kickoffAt);
+      const required = upcomingRequired(event, occurrence, occurrence.scheduledStart, kickoffAt);
       const result = eventStatus({ sessionState: null, needsReview: false, required, scheduledStart: occurrence.scheduledStart, scheduledEnd: occurrence.scheduledEnd, intervals: [] });
       events.push({ key: occurrence._id, title: occurrence.title, scheduledStart: occurrence.scheduledStart, scheduledEnd: occurrence.scheduledEnd, kind: eventKind({ required, outreach, build }), required, build, outreach, sessionState: null, ...result, intervals: [], minutes: 0, adjustedByCoach: false, countsAsAttended: false });
     }

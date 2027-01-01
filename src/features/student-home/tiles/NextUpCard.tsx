@@ -19,11 +19,14 @@ export function RequiredBadge({ required }: { required: boolean }) {
 function WeekRow({ event }: { event: AgendaEvent }) {
   return <li>
     <Link to={`/events/${event.eventId}`} aria-label={`${event.name}: ${agendaLine(event)}, ${requiredBadge(event.required).label}`} className={cn('flex min-h-11 items-center gap-2.5 rounded-lg px-3 py-2 text-vs-text! no-underline! hover:bg-vs-inset-raised', focusRing)}>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[14px] font-semibold text-vs-text">{event.name}</span>
-        <span className="truncate text-[12px] text-vs-muted">{formatWhen(event.startsAt, event.endsAt)} · {event.place}</span>
+      {/* On a narrow phone the badge goes under the text instead of squeezing it. */}
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1">
+        <span className="flex min-w-[min(100%,11rem)] flex-1 flex-col">
+          <span className="truncate text-[14px] font-semibold text-vs-text">{event.name}</span>
+          <span className="truncate text-[12px] text-vs-muted">{formatWhen(event.startsAt, event.endsAt)} · {event.place}</span>
+        </span>
+        <RequiredBadge required={event.required} />
       </span>
-      <RequiredBadge required={event.required} />
       <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-vs-muted" />
     </Link>
   </li>

@@ -220,7 +220,7 @@ export function openSignupRows(signups: OpenSignup[], now: number) {
 }
 
 /**
- * The row's detail line: "Tue Nov 3, 6–8 PM · Optional · Free · Virtual (Discord)". Open signups are never required.
+ * The row's detail line: "Tue Nov 3, 6–8 PM · Optional signup · Free · Virtual (Discord)". Open signups are never required.
  * The place comes from app.listEvents; it is left out while that is loading or the event is not there.
  */
 export function openSignupDetails(signup: Pick<OpenSignup, 'startsAt' | 'endsAt' | 'feeCents'>, place: string | null | undefined) {
