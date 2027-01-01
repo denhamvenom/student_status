@@ -205,7 +205,7 @@ function Review({ meeting, mode, choice, busy, onEdit }: { meeting: MentorMeetin
   return <div className="flex flex-col gap-2">
     <dl className="m-0">
       {fact(copy.review.when, eventSchedule(meeting))}
-      {fact(copy.review.where, meetingPlace(meeting))}
+      {meetingPlace(meeting) && fact(copy.review.where, meetingPlace(meeting))}
       {type && fact(copy.review.type, type)}
       {lines.map(line => fact(line.label, <span className="font-semibold">{line.value}</span>, line.edit && <button type="button" disabled={busy} aria-label={copy.review.editLabel(line.label)} onClick={() => onEdit(line.edit!)} className={dashboardButtonVariants({ tone: 'soft', size: 'md' })}>{copy.review.edit}</button>))}
     </dl>

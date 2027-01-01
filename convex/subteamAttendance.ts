@@ -3,6 +3,7 @@ import { paginationOptsValidator, paginationResultValidator } from "convex/serve
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { activeSeason, audit, ownStudent, requireRole, studentAccess, viewer, type AppUser } from "./lib/access";
+import { eventFollowingGroups, followMeetingGroups } from "./lib/createEventCore";
 import { invalidateAttendanceSession, outreachForSession, requiredForSession } from "./lib/attendanceReports";
 import { AUDIENCE_GROUPS } from "./lib/eventAudienceRules";
 import { chosenGroups, countsFor, currentGroups, heldSubteamMeetings, meetingFor, studentGroups } from "./lib/subteamAttendance";
@@ -75,6 +76,10 @@ export const meetings = query({
     required: v.boolean(), requiredIfWholeTeam: v.boolean(),
     /** Ran (or, still open, is planned to run) too short to count toward subteam attendance. */
     short: v.boolean(),
+    /** The meeting has an event of this season in Venom Status, whether or not a correction moves who sees it. */
+    hasEvent: v.optional(v.literal(true)),
+    /** Changing who it was for also changes its event in Venom Status (eventFollowingGroups). Left out when it does not. */
+    eventFollows: v.optional(v.literal(true)),
   })),
   handler: async (ctx, args) => {
     requireRole(await viewer(ctx), "coach");
@@ -83,10 +88,13 @@ export const meetings = query({
     return { ...result, page: await Promise.all(result.page.map(async session => {
       const occurrence = await ctx.db.get(session.occurrenceId);
       const required = (subteams: string[] | undefined) => requiredWith(ctx, session, occurrence, subteams, season);
+      const event = occurrence?.eventId ? await ctx.db.get(occurrence.eventId) : null;
       return {
         sessionId: session._id, title: occurrence?.title ?? "Unavailable event", state: session.state, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd, needsReview: session.needsReview,
         ...await meetingFor(ctx, session, occurrence), canChooseSubteams: session.state !== "cancelled" && session.subteamRosterId !== undefined,
         required: await required(session.subteams), requiredIfWholeTeam: await required([]), short: tooShortForSubteams(session),
+        ...(event?.seasonId === season._id ? { hasEvent: true as const } : {}),
+        ...(await eventFollowingGroups(ctx, occurrence) ? { eventFollows: true as const } : {}),
       };
     })) };
   },
@@ -96,7 +104,8 @@ const CHANGED_MEANWHILE = "changed after you opened this. Nothing was changed. C
 
 /**
  * Corrects who an opened meeting was for, as this actor (the signed-in viewer, or an assistant key's Coach); no subteams means the
- * whole team. Clock times, the Required mark and the record of who was in each group when it opened stay as they are. The expected
+ * whole team. Clock times, the Required mark and the record of who was in each group when it opened stay as they are.
+ * The event of a meeting started on VenomTime follows, while nobody has changed it (followMeetingGroups). The expected
  * values are what the person was shown: if either is different now, nothing is changed, so nobody undoes another Coach's change.
  */
 export async function setMeetingSubteamsFor(ctx: MutationCtx, actor: AppUser, args: { sessionId: Id<"timeclockSessions">; subteams: string[]; expectedSubteams?: string[]; expectedRequired?: boolean }): Promise<{ changed: boolean; subteams: string[] }> {
@@ -118,6 +127,7 @@ export async function setMeetingSubteamsFor(ctx: MutationCtx, actor: AppUser, ar
   // Works out again who attended, and whether the meeting is Required.
   await invalidateAttendanceSession(ctx, session._id);
   await audit(ctx, actor, "timeclockSession", session._id, "setMeetingSubteams", { subteams: before, required }, { subteams, required: await requiredWith(ctx, session, occurrence, subteams, season) });
+  await followMeetingGroups(ctx, actor, occurrence, subteams);
   return { changed: true, subteams };
 }
 

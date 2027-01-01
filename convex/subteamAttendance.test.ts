@@ -278,6 +278,11 @@ describe("30 minutes in a row", () => {
     const occurrence = (await f.t.run(ctx => ctx.db.query("timeclockOccurrences").first()))!;
     vi.setSystemTime(at + openedAfter * MIN);
     const id = (await f.mentor.mutation(api.timeclock.openOccurrence, { occurrenceId: occurrence._id, key: key() })).sessionId!;
+    // The tablet gets both times, so its End event note counts from the same moment.
+    const profileId = "synthetic-profile-0001";
+    const { revision } = await f.mentor.query(api.timeclock.consoleStatus, { profileId });
+    expect(await f.mentor.mutation(api.timeclock.selectConsole, { profileId, selectedSessionId: id, expectedRevision: revision })).toMatchObject({ ok: true });
+    expect((await f.mentor.query(api.timeclock.consoleStatus, { profileId })).session).toMatchObject({ scheduledStart: at, openedAt: at + openedAfter * MIN });
     await clockIn(f, id, [annId]);
     await finish(f, id);
     const short = expected === "0/0 null", shown = async () => [await build(f), (await f.coach.query(api.subteamAttendance.meetings, PAGE)).page[0].short];

@@ -63,6 +63,8 @@ export const calendarChipCopy = {
   unavailable: 'Team Calendar updates are turned off in this copy of Venom Status, so this event was not sent. Nothing is wrong with the event.',
   retry: 'Try again',
   retrying: 'Trying again…',
+  /** Instead of the connect choice when eventCalendar.status says canConnect is false. */
+  startedOnTablet: "This meeting was started on VenomTime, so it isn't added to Team Calendar.",
 } as const
 
 /** Id of the event page's Team Calendar section (EventCalendarOperations); Home's Team Calendar alert links to it as a hash. */

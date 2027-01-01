@@ -1,6 +1,7 @@
 import { v, type Infer } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import schema from "../schema";
+import { asksForSignups } from "./eventAudienceRules";
 import { eventCreatorValidator } from "./eventCreator";
 
 /**
@@ -37,6 +38,10 @@ export const familyEventValidator = v.object({
   enrollmentState: v.union(v.literal("running"), v.literal("failed"), v.literal("complete"), v.literal("cancelled")),
   seriesId: v.optional(v.id("eventSeries")),
   seriesDetached: v.optional(v.boolean()),
+  /** "tablet": started on VenomTime, so its place may be empty. */
+  importedFrom: eventFields.importedFrom,
+  /** Sent only as false: a tablet meeting that asks for no sign-ups (eventAudienceRules.asksForSignups). */
+  asksForSignups: v.optional(v.literal(false)),
 });
 
 export type FamilyEvent = Infer<typeof familyEventValidator>;
@@ -55,6 +60,8 @@ export function familyEvent(event: Doc<"events">): FamilyEvent {
     cancelled: event.cancelled ?? false, archived: event.archived, enrollmentState: event.enrollmentState ?? "complete",
     ...(event.seriesId !== undefined ? { seriesId: event.seriesId } : {}),
     ...(event.seriesDetached !== undefined ? { seriesDetached: event.seriesDetached } : {}),
+    ...(event.importedFrom !== undefined ? { importedFrom: event.importedFrom } : {}),
+    ...(asksForSignups(event) ? {} : { asksForSignups: false as const }),
   };
 }
 
@@ -62,7 +69,7 @@ export function familyEvent(event: Doc<"events">): FamilyEvent {
 export const mentorEventValidator = v.object({
   _id: v.id("events"), name: v.string(), type: eventFields.type, startsAt: v.number(), endsAt: v.number(), destination: v.string(),
   onsite: v.optional(v.boolean()), locationType: v.union(v.literal("inPerson"), v.literal("virtual")), cancelled: v.boolean(),
-  mediaSupportRequested: v.boolean(), enrollmentState: v.union(v.literal("running"), v.literal("failed"), v.literal("complete"), v.literal("cancelled")),
+  mediaSupportRequested: v.boolean(), enrollmentState: v.union(v.literal("running"), v.literal("failed"), v.literal("complete"), v.literal("cancelled")), importedFrom: eventFields.importedFrom,
 });
 
 /** Coach and Travel Lead get the stored event; Mentors and families get their projections. */

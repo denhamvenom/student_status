@@ -6,6 +6,7 @@ import type { StudentHomeSummary } from "../src/features/student-home/contract";
 import type { ParentHomeSummary } from "../src/features/parent-home/contract";
 import { chicagoDateString, chicagoMidnight } from "../shared/chicago-time";
 import { activeSeason, ownStudent, studentAccess, viewer, isCoachOrTravelLead } from "./lib/access";
+import { asksForSignups } from "./lib/eventAudienceRules";
 import { enrollmentPending } from "./lib/eventEnrollmentState";
 import { activeApprovedWithdrawal, withdrawalHistory } from "./lib/withdrawalState";
 import { asOfFromChicagoDay, EVENT_WINDOW_LIMIT, eventWindowEnd, parentListRows, plausibleWindowStart, seasonEventRange, studentEventViews, studentListRows, type FamilyEventRow, type StudentEventView } from "./lib/eventVisibility";
@@ -262,7 +263,7 @@ async function buildSummary(ctx: QueryCtx, student: Doc<"students">, asOfDay: st
 
     const openSignups: StudentHomeSummary["openSignups"] = [];
     for (const event of forStudent) {
-      if (event.signupMode === "assigned" || enrollmentPending(event)) continue;
+      if (event.signupMode === "assigned" || enrollmentPending(event) || !asksForSignups(event)) continue;
       const participant = participations.get(event._id);
       if (participant && participant.status !== "withdrawn") continue;
       if (participant) {

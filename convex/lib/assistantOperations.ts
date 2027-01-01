@@ -7,7 +7,7 @@ import { activeSeason, requireRole } from "./access";
 import { financeRow } from "./financeRow";
 import { directoryRowFor, rosterDetailFor, rosterDirectoryFor } from "../coachRoster";
 import { firstState, verifyFirstForActor } from "../firstRegistration";
-import { eventReadinessFor, listEventsFor, readinessEventsListFor } from "../app";
+import { eventReadinessFor, ASSISTANT_EVENT_LIST, listEventsFor, readinessEventsListFor } from "../app";
 import { eventWorkspaceForActor, updateEventSettingsForActor, type EventSettingsChange } from "../eventOperations";
 import { attendanceMonthFor } from "../attendanceReport";
 import { permissionWorkspaceFor } from "../permissions";
@@ -197,8 +197,9 @@ const READ_OPERATIONS: Pick<Registry, Exclude<ReadName, "fundraisers.list" | "fu
   "events.list": {
     run: async ({ ctx, actor }) => {
       requireRole(actor, "coach");
-      const rows = await listEventsFor(ctx, actor);
-      return { items: rows.map(row => {
+      // The one read past the limit only says that there are more.
+      const rows = await listEventsFor(ctx, actor, ASSISTANT_EVENT_LIST + 1);
+      return { more: rows.length > ASSISTANT_EVENT_LIST, items: rows.slice(0, ASSISTANT_EVENT_LIST).map(row => {
         const creator = "createdBy" in row ? row.createdBy : null;
         return { ...eventSummary(row.event as Doc<"events">), createdBy: creator ? { name: usableParentName(creator.name) ?? creator.roleLabel, role: creator.roleLabel } : null };
       }) };
