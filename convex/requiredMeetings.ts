@@ -9,7 +9,7 @@ import { activeSeason, audit, isCoachOrTravelLead, maybeViewer, requireRole, vie
 import { assistantJobFields, remarkAssistantJob } from "./lib/assistantAudit";
 import { quoted } from "./lib/assistantOpKit";
 import { publicErrorMessage, savedPublicError } from "./lib/publicErrors";
-import { choiceForKey, isOneWay, meetingFacts, needsSaving, requiredRefusal, takeFromUnfinishedJobs, unfinishedRequiredJobs, withChoiceFrom, wouldChange, type MeetingFacts } from "./lib/requiredChoice";
+import { choiceForKey, isOneWay, meetingFacts, needsSaving, refusalSentence, requiredRefusal, takeFromUnfinishedJobs, unfinishedRequiredJobs, withChoiceFrom, wouldChange, type MeetingFacts, type Shown } from "./lib/requiredChoice";
 import { verifiedKickoffAt } from "./lib/requiredMeetingDay";
 import { MAX_SERIES_ROWS_SCAN } from "./lib/seriesGenerate";
 import { requireTimeclockSeasonWritable, timeclockTransitionLocked } from "./lib/timeclockTransition";
@@ -57,22 +57,20 @@ async function factsFor(ctx: QueryCtx, rows: Doc<"events">[], season: Doc<"seaso
 /** Why the series as a whole can't be Required, as the end of a sentence; null when it can. */
 const seriesRefusal = (series: Doc<"eventSeries">, fromKey: string) => requiredRefusal({ ...series.template, countsRequired: choiceForKey(series.requiredChoices, fromKey) }, series.name);
 
-const refusalSentence = (name: string | null, refusal: string) => `${quoted(name)} ${refusal}`;
-
 /** Why this one meeting can't be Required, as a sentence. */
-function meetingRefusal(facts: MeetingFacts, name: string | null): string | null {
-  if (facts.state === "canceled") return refusalSentence(name, "was canceled, so it never counts.");
-  if (facts.state === "notHeld") return refusalSentence(name, "ended without being opened in VenomTime, so it doesn't count.");
-  return facts.refusal && !facts.required ? refusalSentence(name, facts.refusal) : null;
+function meetingRefusal(facts: MeetingFacts, shown: Shown): string | null {
+  if (facts.state === "canceled") return `${quoted(shown.name)} was canceled, so it never counts.`;
+  if (facts.state === "notHeld") return `${quoted(shown.name)} ended without being opened in VenomTime, so it doesn't count.`;
+  return facts.refusal && !facts.required ? refusalSentence(shown, facts.refusal) : null;
 }
 
 export type RequiredPlan = { season: Doc<"seasons">; event: Doc<"events">; series: Doc<"eventSeries"> | null; fromKey: string; meetings: MeetingFacts[] };
 
 /**
  * What setting this choice would touch, after every check that can refuse it. Used by the change itself and by the assistant's
- * preview. `shownName`: what a refusal may call the event, for a key that may not see its name.
+ * preview. `shownAs`: what a refusal may say of the event, for a key that may not see it.
  */
-export async function requiredPlan(ctx: QueryCtx, actor: AppUser, args: { eventId: Id<"events">; required: boolean; scope: RequiredScope }, shownName: (event: Doc<"events">) => Promise<string | null> = async event => event.name): Promise<RequiredPlan> {
+export async function requiredPlan(ctx: QueryCtx, actor: AppUser, args: { eventId: Id<"events">; required: boolean; scope: RequiredScope }, shownAs: (event: Doc<"events">) => Promise<Shown> = async event => ({ name: event.name, hidden: false })): Promise<RequiredPlan> {
   if (actor.role !== "coach") throw new ConvexError(COACH_ONLY);
   const season = await activeSeason(ctx);
   await requireTimeclockSeasonWritable(ctx, season._id);
@@ -85,16 +83,16 @@ export async function requiredPlan(ctx: QueryCtx, actor: AppUser, args: { eventI
   const meetings = await factsFor(ctx, rows, season);
   const fromKey = args.scope === "thisAndLater" ? event.seriesOccurrenceKey ?? "" : "";
   if (args.required) {
-    const refusal = args.scope === "this" ? meetingRefusal(meetings[0], await shownName(event)) : null;
+    const refusal = args.scope === "this" ? meetingRefusal(meetings[0], await shownAs(event)) : null;
     if (refusal) throw new ConvexError(`${refusal} Nothing was changed.`);
     const whole = series && args.scope !== "this" ? seriesRefusal(series, fromKey) : null;
-    if (whole) throw new ConvexError(`${refusalSentence(await shownName(event), whole)} Nothing was changed.`);
+    if (whole) throw new ConvexError(`${refusalSentence(await shownAs(event), whole)} Nothing was changed.`);
   }
   return { season, event, series, fromKey, meetings };
 }
 
-/** `setForEvent` as this actor (the signed-in viewer, or an assistant key's Coach). `plan`: requiredPlan's, when the caller has it from this transaction. `shownTitle`: as setRequiredFor's. */
-export async function setRequiredChoiceFor(ctx: MutationCtx, actor: AppUser, args: { eventId: Id<"events">; required: boolean; scope: RequiredScope }, plan?: RequiredPlan, shownTitle?: Parameters<typeof setRequiredFor>[3]): Promise<{ meetings: number; jobId: Id<"requiredChoiceJobs"> | null }> {
+/** `setForEvent` as this actor (the signed-in viewer, or an assistant key's Coach). `plan`: requiredPlan's, when the caller has it from this transaction. `shownAs`: as setRequiredFor's. */
+export async function setRequiredChoiceFor(ctx: MutationCtx, actor: AppUser, args: { eventId: Id<"events">; required: boolean; scope: RequiredScope }, plan?: RequiredPlan, shownAs?: Parameters<typeof setRequiredFor>[3]): Promise<{ meetings: number; jobId: Id<"requiredChoiceJobs"> | null }> {
   requireRole(actor, "coach");
   const { season, series, fromKey, meetings } = plan ?? await requiredPlan(ctx, actor, args);
   const { required, scope } = args;
@@ -102,7 +100,7 @@ export async function setRequiredChoiceFor(ctx: MutationCtx, actor: AppUser, arg
   const changes = meetings.filter(row => wouldChange(row, required)).length;
   if (scope === "this" || !series) {
     const [facts] = meetings;
-    if (facts.state === "held") await setRequiredFor(ctx, actor, { sessionIds: facts.sessions.map(session => session.sessionId), required }, shownTitle);
+    if (facts.state === "held") await setRequiredFor(ctx, actor, { sessionIds: facts.sessions.map(session => session.sessionId), required }, shownAs);
     // Required on an event that can't be: it isn't saved, because that alone could end the Required it counts as now.
     else if (needsSaving(facts, required)) await saveChoice(ctx, actor, facts, required);
     return { meetings: changes, jobId: null };
@@ -282,12 +280,12 @@ export async function requiredDetailsFor(ctx: QueryCtx, actor: AppUser, eventId:
   const [facts] = await factsFor(ctx, [event], season);
   const all = rows && await factsFor(ctx, rows, season);
   const key = event.seriesOccurrenceKey ?? "";
-  const refusal = (fromKey: string) => { const found = series && seriesRefusal(series, fromKey); return found ? refusalSentence(series.name, found) : null; };
+  const refusal = (fromKey: string) => { const found = series && seriesRefusal(series, fromKey); return found ? refusalSentence({ name: series.name, hidden: false }, found) : null; };
   const splits = series ? await seriesSplits(ctx, series) : { before: null, after: null };
   const blocker = actor.role !== "coach" ? COACH_ONLY : await timeclockTransitionLocked(ctx, season._id) ? "The season is being updated, so this can't change right now. Try again after the season change is finished." : null;
   return {
     choice: facts.choice, required: facts.required, state: facts.state, decidedBy: decidedBy(facts), canChange: blocker === null, blocker,
-    thisMeeting: countsOf([facts], meetingRefusal(facts, facts.title)),
+    thisMeeting: countsOf([facts], meetingRefusal(facts, { name: facts.title, hidden: false })),
     thisAndLater: all && countsOf(all.filter(row => (row.event.seriesOccurrenceKey ?? "") >= key), refusal(key)), series: all && countsOf(all, refusal("")), seriesBlocker: series && !rows ? TOO_MANY : null,
     later: series && series.status !== "ended" && series.status !== "cancelled" ? { choice: series.requiredChoices?.at(-1)?.required ?? null, short: isShortMeeting(0, series.durationMinutes * 60_000) } : null,
     splitBefore: splits.before, splitAfter: splits.after,

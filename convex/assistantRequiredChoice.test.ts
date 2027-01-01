@@ -109,7 +109,7 @@ it.each<[string, string]>([["attendance.setRequired", "a held meeting"], [SET, "
   const args = operation === SET ? { eventId: first._id, required: false, scope: "this" } : { sessionIds: [sessionId], required: false };
   const warning = "This can't be changed back: the meeting is Outreach or only for some people, so it can't be Required again.";
   expect((await f.run(token, operation, args, true)).body.previewNote?.join(" ")).not.toContain(warning);
-  await f.t.run(ctx => ctx.db.patch(first._id, { audienceKind: "subteams", audienceSubteams: ["Build"] }));
+  await f.t.run(ctx => ctx.db.patch(first._id, { audienceKind: "students" }));
   const { previewNote, previewLines } = (await f.run(token, operation, args, true)).body;
   expect(previewNote?.join(" ")).toContain(warning);
   expect(previewLines?.[0]).toMatch(/Required → Not required, can't be changed back$/);
@@ -159,7 +159,7 @@ it("a key without Events isn't told about other meetings of the series, and a re
     void _id; void _creationTime; void rowId; void created;
     await ctx.db.insert("timeclockSessions", { ...session, occurrenceId: await ctx.db.insert("timeclockOccurrences", row), outreachOverride: true });
   });
-  await expect(f.t.run(async ctx => setRequiredChoiceFor(ctx, (await ctx.db.get(f.ids.user))!, { eventId: first._id, required: true, scope: "this" }, undefined, async () => "Team meeting"))).rejects.toThrow("“Team meeting” is an Outreach meeting");
+  await expect(f.t.run(async ctx => setRequiredChoiceFor(ctx, (await ctx.db.get(f.ids.user))!, { eventId: first._id, required: true, scope: "this" }, undefined, async () => ({ name: "Team meeting", hidden: true })))).rejects.toThrow("“Team meeting” is an Outreach meeting");
 });
 
 it("a change to a series costs five of the ten changes a key can make at once", async () => {
@@ -224,6 +224,41 @@ it("warns before a meeting planned for 1 hour or less becomes Required", async (
   expect(await note("attendance.setRequired", { sessionIds: [sessionId], required: true })).toContain(SHORT_ONE);
   await f.t.run(async ctx => { const session = (await ctx.db.get(sessionId))!; await ctx.db.patch(sessionId, { scheduledEnd: session.scheduledStart + 61 * 60_000 }); });
   expect(await note("attendance.setRequired", { sessionIds: [sessionId], required: true })).not.toContain("1 hour or less");
+});
+
+it("never warns about, or gets stuck on, a short meeting that was corrected to certain subteams", async () => {
+  const f = await fixture(), [first, second] = await f.rows(), { token } = await f.newKey(FULL, "all");
+  const held = await f.open(first._id), other = await f.open(second._id);
+  const correct = (sessionId: Id<"timeclockSessions">, subteams: string[]) => f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId, subteams });
+  await f.t.run(async ctx => { for (const id of [held, other]) { const session = (await ctx.db.get(id))!; await ctx.db.patch(id, { requiredOverride: false, scheduledEnd: session.scheduledStart + 50 * 60_000 }); } });
+  await correct(held, ["Build"]);
+  // One of the two short ones can still be Required, so the warning counts only that one.
+  expect((await f.coach.query(api.requiredMeetings.forEvent, { eventId: second._id }))!.series).toMatchObject({ toRequired: 2, toRequiredShort: 1, cannotBeRequired: 1 });
+  expect((await f.run(token, SET, { eventId: second._id, required: true, scope: "series" }, true)).body.previewNote!.join(" ")).toContain("1 of these meetings is planned for 1 hour or less.");
+  expect((await f.coach.query(api.attendanceOperations.sessions, { paginationOpts: { numItems: 5, cursor: null } })).page.map(row => [row.sessionId, row.neverRequired])).toEqual([[other, false], [held, true]]);
+  expect(JSON.stringify((await f.run(token, "timeclock.event", { sessionId: held })).body)).not.toContain("neverRequired");
+  // The second one is corrected too, after the change began and stopped with only these two left.
+  const { jobId } = await f.coach.mutation(api.requiredMeetings.setForEvent, { eventId: second._id, required: true, scope: "series" });
+  await correct(other, ["CAD"]);
+  await f.t.run(ctx => ctx.db.patch(jobId!, { state: "failed", pending: [first._id, second._id] }));
+  await f.coach.mutation(api.requiredMeetings.retry, { jobId: jobId! });
+  await f.drain();
+  expect(await f.coach.query(api.requiredMeetings.unfinishedChanges, {})).toEqual([]);
+  expect(await f.t.run(ctx => ctx.db.get(jobId!))).toMatchObject({ state: "complete", changed: 0, skipped: 2 });
+  expect((await f.clock()).sessions.map(session => session.subteams)).toEqual([["Build"], ["CAD"]]);
+});
+
+it.each<[string, object]>([["Mentors only", { audienceKind: "mentorsOnly" }], ["certain students", { audienceKind: "students" }], ["certain subteams", { audienceKind: "subteams", audienceSubteams: ["Build"] }]])("a key without Events isn't told that a hidden event is for %s when Required is refused", async (who, audience) => {
+  const f = await fixture(), [first] = await f.rows();
+  await f.t.run(ctx => ctx.db.patch(first._id, audience));
+  const sessionId = await f.open(first._id);
+  const refusals = async (scopes: Partial<AssistantScopes>) => {
+    const { token } = await f.newKey(scopes);
+    return [(await f.run(token, "attendance.setRequired", { sessionIds: [sessionId], required: true })).body.error!.message, (await f.run(token, SET, { eventId: first._id, required: true, scope: "this" })).body.error!.message];
+  };
+  const hidden = "“Team meeting” can't be Required. A Coach can see why in Venom Status. Nothing was changed.";
+  expect(await refusals({ attendance: "write" })).toEqual([`${hidden} Leave it out and try again.`, hidden]);
+  for (const message of await refusals(FULL)) expect(message).toContain(`is for ${who}.`);
 });
 
 describe("countsRequired on a new event or series", () => {
