@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createTest } from "../testUtils";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -65,6 +65,10 @@ describe("mentorHome", () => {
   });
 
   it("includes a repeating series the Mentor created and counts its meetings as theirs", async () => {
+    // A fixed clock: the series below is dated January 2030 and must still be ahead.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-12T18:00:00Z"));
+    onTestFinished(() => { vi.useRealTimers(); });
     const f = await fixture();
     const seriesId = await f.t.run(ctx => ctx.db.insert("eventSeries", {
       seasonId: f.ids.season, createdBy: f.ids.mentor.id, createdAt: 1, name: "Weekly", status: "active", origin: "created",
