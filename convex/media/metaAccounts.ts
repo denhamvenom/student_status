@@ -77,13 +77,14 @@ async function readAccount(config: MetaConfig, platform: PostPlatform, deps: Met
 
 /**
  * Reads one account. On these reads Meta's code 100 means the account can't be reached with this key (an account that was taken away or never
- * given), so it counts as `permission`. Elsewhere 100 stays unknown: 100 with subcode 33 has been seen for a live Reel.
+ * given), so where the mapping reads it as unknown it counts as `permission`. A 100 the mapping knows more about (a server error by its HTTP status
+ * or subcode) is an outage and keeps that reading. Elsewhere 100 stays unknown: 100 with subcode 33 has been seen for a live Reel.
  */
 export async function checkAccount(config: MetaConfig, platform: PostPlatform, deps: MetaDeps = {}): Promise<Found> {
   try {
     return await readAccount(config, platform, deps);
   } catch (error) {
-    if (error instanceof MetaFailure && error.metaCode === 100) throw new MetaFailure("permission", error.metaCode, error.metaSubcode);
+    if (error instanceof MetaFailure && error.code === "unknown" && error.metaCode === 100) throw new MetaFailure("permission", error.metaCode, error.metaSubcode);
     throw error;
   }
 }

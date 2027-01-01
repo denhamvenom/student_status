@@ -183,6 +183,16 @@ describe("the health check", () => {
     for (const platform of ["facebook", "instagram"] as const) expect(await mayPublish(f, platform)).toBe(false);
   });
 
+  it.each([["an HTTP 500", undefined, 500], ["subcode 2207001", 2207001, 400]])("reads code 100 with %s as an outage: the status stays and nobody is told", async (_what, subcode, httpStatus) => {
+    const f = await mediaFixture(modules);
+    await check(f);
+    vi.stubGlobal("fetch", async () => answer({ error: { code: 100, error_subcode: subcode } }, httpStatus));
+    await check(f);
+    expect((await f.rows("socialAccounts")).map(row => [row.status, row.lastErrorCode])).toEqual([["ok", "server"], ["ok", "server"]]);
+    expect(await notices(f)).toEqual([]);
+    for (const platform of ["facebook", "instagram"] as const) expect(await mayPublish(f, platform)).toBe(true);
+  });
+
   it("counts code 100 on the publishing limit alone as refused too", async () => {
     const f = await mediaFixture(modules);
     await check(f);

@@ -1,6 +1,6 @@
 # Release 2026-12-31: Venom Media M8 Meta settings and account health
 
-**Status: not merged, not deployed.** Branch `feat/media-m8-meta`. It builds on M7 ([PR #195](https://github.com/denhamvenom/student_status/pull/195)), which must merge first. PR number: ______ (blank).
+**Status: not merged, not deployed.** Branch `feat/media-m8-meta`. It builds on M7 ([PR #195](https://github.com/denhamvenom/student_status/pull/195)), which must merge first. Pull request [#196](https://github.com/denhamvenom/student_status/pull/196).
 
 | Item | Value |
 | --- | --- |
@@ -20,7 +20,7 @@ Until the settings below exist, Settings shows "Not set up". **Nothing is publis
 ## How it works
 - Once a day, and on "Check now", the server reads the Page's name, the Instagram account's username and its publishing limit. The token goes only in a header, with `appsecret_proof`. No redirect is followed.
 - Only a mapped word is kept about a failure. What Meta says is never stored, logged or returned.
-- A refused key or account makes the account invalid. An outage or a rate limit keeps the last status.
+- A refused key or account makes the account invalid. An outage or a rate limit keeps the last status. Meta’s code 100 counts as a refused account only where nothing says it is an outage: an HTTP 500 with code 100, or code 100 with subcode 2207001, keeps the last status and tells nobody (a Low finding of the security review, fixed).
 - Publishing (M9) will be allowed only on the deployment named for it, and only for an account that has passed a check. The team's pause switch is M9's to check.
 - The development deployment refuses the team's real Page and Instagram account by its address.
 
@@ -51,7 +51,13 @@ Meta has never been called. These are unproven:
 - A copy of the M7 app left open does not know the new notice, so its bell may show "could not load" until the page is reloaded.
 
 ## Validation
-Test counts: ______ (blank). GitHub check: ______ (blank).
+Run before the last merge of M7:
+
+- `bunx vitest run convex/media convex/lib/media convex/lib/metaConfig convex/mediaMatrix.test.ts convex/mediaAccessPolicy.test.ts src/lib/media-access`: 2,173 passed in 26 files.
+- `bunx eslint convex` and `bun run typecheck`: passed.
+- The two tests for the code 100 outage cases failed without the fix.
+
+GitHub check: see pull request #196.
 
 ## Deploy receipt
 ______ (blank)
