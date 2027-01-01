@@ -29,7 +29,7 @@ export function useAttendanceBackend(skip: boolean): { backend: Backend; retry: 
   if (answers && !answered) setAnswered(true)
   const backend: Backend = skip ? 'old'
     : answers || answered ? 'new'
-      : probe instanceof Error ? (goneOn || MISSING.test(probe.message) ? 'old' : 'failed')
+      : probe instanceof Error ? (MISSING.test(probe.message) ? 'old' : goneOn ? 'skipped' : 'failed')
         : 'checking'
-  return { backend, retry: () => setPaused(true), goOnWithout: () => setGoneOn(true) }
+  return { backend, retry: () => { setGoneOn(false); setPaused(true) }, goOnWithout: () => setGoneOn(true) }
 }

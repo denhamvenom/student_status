@@ -3,7 +3,7 @@ import { Fragment, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import { Button } from '../../../components/ui/button'
 import { RadioChoice } from '../audience/RadioChoice'
-import { isPast, laterText, meetingCount, notifyText, shortWarning, someOnlyText, startHint, type Answers, type Problem, type Row, type Screen, type View } from './answers'
+import { isPast, laterText, meetingCount, notifyLines, shortWarning, someOnlyText, startHint, type Answers, type Problem, type Row, type Screen, type View } from './answers'
 import { formCopy as copy } from './copy'
 import { ChangeRow } from './parts'
 import styles from './NewEventForm.module.css'
@@ -23,6 +23,7 @@ function Attendance({ view, update, onRetry, onGoOn }: AttendanceProps) {
     </div>
   </div>
   if (attendance === 'counts') return <ChangeRow label={words.legend} value={words.counts[view.counts ?? 'all']} />
+  if (attendance === 'skipped') return <ChangeRow label={words.legend} value={words.skipped[view.counts ?? 'none']} action={words.retry} onChange={onRetry} />
   if (attendance !== 'ask') return <ChangeRow label={words.legend} value={attendance === 'someOnly' ? someOnlyText(view) : words[attendance]} />
   const warning = shortWarning(view)
   const hint = startHint(view)
@@ -50,11 +51,12 @@ type Props = {
   /** Asks about Attendance choices again, or goes on without one, after that check failed. */
   onRetry: () => void
   onGoOn: () => void
+  mentorsInvited: boolean
 }
 
-export function CheckScreen({ view, update, rows, onChange, onAddMore, calendar, problems, onFix, onRetry, onGoOn }: Props) {
+export function CheckScreen({ view, update, rows, onChange, onAddMore, calendar, problems, onFix, onRetry, onGoOn, mentorsInvited }: Props) {
   const row = (item: Row) => <ChangeRow key={item.key} label={item.label} value={item.value} lines={item.lines} onChange={item.screen ? () => onChange(item.screen as Screen) : undefined} />
-  const later = laterText(view), notify = notifyText(view)
+  const later = laterText(view)
   return <>
     {rows.about.map(row)}
     <Attendance view={view} update={update} onRetry={onRetry} onGoOn={onGoOn} />
@@ -69,6 +71,6 @@ export function CheckScreen({ view, update, rows, onChange, onAddMore, calendar,
       </li>)}</ul>
     </div>}
     {later && <p>{later}</p>}
-    {notify && <p>{notify}</p>}
+    {notifyLines(view, mentorsInvited).map(line => <p key={line}>{line}</p>)}
   </>
 }

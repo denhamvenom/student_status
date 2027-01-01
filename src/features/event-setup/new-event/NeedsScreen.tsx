@@ -15,7 +15,7 @@ export function NeedsScreen({ view, shown, update, onSignup }: { view: View; sho
 
   return <div id="new-event-needs" tabIndex={-1} className={styles.wrap}>
     <p className={styles.hint}>{ticked ? words.ticked(ticked) : words.tick}</p>
-    {view.meeting && <ChangeRow label={copy.signup.legend} value={words.signup} onChange={onSignup} />}
+    {view.meeting && (view.travelTeam || view.audience.kind !== 'mentors') && <ChangeRow label={copy.signup.legend} value={view.mode === 'assigned' ? copy.signup.automatic.label : copy.signup.choose.label} onChange={onSignup} />}
     {!view.virtual && tick('permission', words.permission)}
     {view.type === 'Competition' ? <p className={styles.hint}>{words.firstAutomatic}</p> : tick('first', words.first)}
     {!view.noTravel && tick('travel', words.travel)}

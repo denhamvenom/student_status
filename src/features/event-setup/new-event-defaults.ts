@@ -12,8 +12,8 @@ export const calendarChoiceCopy = {
   none: 'Don’t add to Team Calendar',
   checking: 'Checking Calendar for events at this time…',
   noMatches: 'Choose whether this event goes on Team Calendar.',
-  /** Next to a chosen existing Calendar entry: connecting replaces the meeting's name and times with the entry's. */
-  linkNote: 'Uses this calendar entry’s name and time.',
+  /** Next to a chosen existing Calendar entry: connecting replaces the name, the times and a place elsewhere with the entry's. */
+  linkNote: 'Uses this calendar entry’s name and time, and its place if the event is somewhere else.',
   /** In the edit forms, when a Team meeting already on Team Calendar is set to start on a Required weekday (requiredDayEditHint). */
   requiredDayEditHint: (day: 'Monday' | 'Tuesday') => `This meeting is on Team Calendar. On a ${day}, it will count toward student attendance.`,
   /**

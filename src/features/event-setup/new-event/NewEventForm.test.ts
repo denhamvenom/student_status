@@ -60,6 +60,7 @@ const { NewEventForm } = await import('./NewEventForm')
 type Props = { onClick: (event: unknown) => void; onChange: (event: unknown) => void; onSubmit: (event: unknown) => void; disabled?: boolean; checked?: boolean; name?: string; value?: string }
 const props = (node: MiniNode) => (node as unknown as Record<string, Props>)[Object.keys(node).find(key => key.startsWith('__reactProps'))!]
 const text = () => container.textContent
+const times = (words: string) => text().split(words).length - 1
 const find = (tag: string, test: (node: MiniNode) => boolean) => container.all(tag).find(test)
 const button = (name: string) => find('button', node => node.textContent === name || node.getAttribute('aria-label') === name)!
 // React sets an input's name and value as properties, so they are read from its props.
@@ -112,7 +113,7 @@ describe('the check for Attendance choices', () => {
     mocks.probe = redacted
     await openCheck()
     expect(props(submitButton()).disabled).toBe(true)
-    expect(text()).toContain('Couldn’t check the Attendance choice.')
+    expect(text()).toContain('Couldn’t load the Attendance choice.')
     await submit()
     expect(mocks.create).not.toHaveBeenCalled()
     mocks.probe = []
@@ -129,6 +130,16 @@ describe('the check for Attendance choices', () => {
     await press('Go on without it')
     await submit()
     expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('countsRequired')
+  })
+
+  it('still says what will count after going on, with Try again', async () => {
+    mocks.probe = redacted
+    await openCheck()
+    await press('Go on without it')
+    expect(text()).toContain('Won’t count as Required')
+    mocks.probe = []
+    await press('Try again')
+    expect(radio('event-attendance', 'required')).toBeDefined()
   })
 
   it('keeps a Coach’s answer when the check fails after it has answered', async () => {
@@ -166,7 +177,7 @@ describe('the Team Calendar look-up', () => {
   it('chooses nothing when Google already lists the time, and lists it as a problem only once Create is tapped', async () => {
     mocks.find.mockResolvedValue({ items: [entry], error: null })
     await openCheck()
-    expect(text()).toContain('Team Calendar already has this at that time. Choose it to connect, or you’ll have two entries.')
+    expect(text()).toContain('Team Calendar has something at this time. If it’s the same event, choose it to connect, so it isn’t listed twice.')
     expect(['gcal-1', 'create', 'none'].map(value => props(radio('calendar-choice', value)).checked)).toEqual([false, false, false])
     expect(text()).not.toContain('Fix these before you create it.')
     expect(props(submitButton()).disabled).toBe(false)
@@ -201,6 +212,16 @@ describe('saving', () => {
     expect(mocks.navigate).not.toHaveBeenCalled()
     await submit()
     expect(mocks.navigate).toHaveBeenCalledWith('/events/event1')
+  })
+
+  it.each([
+    ['beside the field it belongs to', 'The event needs a name.'],
+    ['above the buttons when no field on the screen has it', 'Only a Coach or Travel Lead can create events.'],
+  ])('says a refusal once, %s', async (_label, message) => {
+    mocks.create.mockRejectedValue(new ConvexError(message))
+    await openCheck()
+    await submit()
+    expect(times(message)).toBe(1)
   })
 })
 
@@ -256,7 +277,7 @@ describe('repeating', () => {
     await press('Change Team meeting or activity')
     await choose('event-repeat-repeats', 'yes')
     await submit()
-    expect(text()).toContain('Not added. Repeating meetings are added only if you choose it.')
+    expect(text()).toContain('Won’t be added. Repeating meetings are added only if you choose it.')
     await submit()
     expect(mocks.createSeries.mock.calls[0][0]).toMatchObject({ addToCalendar: false })
   })

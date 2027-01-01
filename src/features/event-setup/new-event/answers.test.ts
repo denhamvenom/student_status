@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseChicagoInput } from '../../../lib/chicago-time'
 import { WINDOW_DAYS } from '../../../../convex/lib/seriesGenerate'
 import { seriesCreateArgs } from '../series-support'
-import { ADDED_AHEAD_DAYS, someOnlyText, laterText, notifyText, startHint, chooseType, checkRows, createLabel, dateRange, eventArgs, firstMeetingDate, firstOccurrence, helpJobs, isPast, initialAnswers, problems, read, seasonEndDate, serverProblem, shortWarning, steps, whenText, type Answers, type Context, type MentorContext } from './answers'
+import { ADDED_AHEAD_DAYS, someOnlyText, laterText, notifyLines, invitesMentors, startHint, chooseType, checkRows, createLabel, dateRange, eventArgs, firstMeetingDate, firstOccurrence, helpJobs, isPast, initialAnswers, problems, read, seasonEndDate, serverProblem, shortWarning, steps, whenText, type Answers, type Context, type MentorContext } from './answers'
 
 // Today is Thursday, Dec 31, 2026. 2027 kickoff is Saturday, Jan 9: Tuesday is the regular day before it, Monday from it.
 const NOW = parseChicagoInput('2026-12-31T10:00')
@@ -347,12 +347,12 @@ describe('Check and create', () => {
   }
 
   it('lists a plain meeting in a few lines', () => {
-    expect(lines(on('2027-01-07'))).toEqual({ event: 'Team meeting · Thu, Jan 7 · 6:00 – 8:00 PM', who: 'Everyone', signup: 'Students choose', where: 'At our shop', calendar: 'Added' })
+    expect(lines(on('2027-01-07'))).toEqual({ event: 'Team meeting · Thu, Jan 7 · 6:00 – 8:00 PM', who: 'Everyone', signup: 'Students choose', where: 'At our shop', calendar: 'Will be added to Team Calendar' })
   })
 
   it('says what a competition needs', () => {
     expect(lines({ ...competition, fee: '150', overnight: true, rooming: true, roomDeadline: '2027-02-12T18:00' })).toMatchObject({
-      event: 'Lake Invitational · Thu, Mar 4 · 3:00 PM – Sat, Mar 6 · 8:00 PM', who: 'Travel Team', signup: 'Signed up automatically', where: 'Lake Arena', calendar: 'Added',
+      event: 'Lake Invitational · Thu, Mar 4 · 3:00 PM – Sat, Mar 6 · 8:00 PM', who: 'Travel Team', signup: 'Signed up automatically', where: 'Lake Arena', calendar: 'Will be added to Team Calendar',
       forms: 'On · FIRST registration required', travel: 'Charter Bus · overnight · rooms by Fri, Feb 12', fee: '$150.00',
     })
   })
@@ -430,8 +430,26 @@ describe('a meeting that counts without a Coach’s choice', () => {
     expect([view.attendance, view.counts]).toEqual(['counts', 'some'])
   })
 
-  it.each([[coach, 'failed'], [lead, 'failed'], [mentor, 'none']])('a check that failed holds the answer for %o', (ctx, attendance) => {
-    expect(read(initialAnswers(), { ...ctx, backend: ctx.role === 'mentor' ? 'old' : 'failed' }).attendance).toBe(attendance)
+  it('holds the answer for a Coach whose check failed', () => {
+    expect(read(initialAnswers(), { ...coach, backend: 'failed' }).attendance).toBe('failed')
+  })
+
+  // Only a Coach has an Attendance choice to lose, so nobody else waits for the check.
+  it.each(['checking', 'old', 'failed', 'skipped'] as const)('tells a Travel Lead what will count while the backend is %s', backend => {
+    const attendance = (patch: Partial<Answers>) => read(answers(patch), { ...lead, backend }).attendance
+    expect([attendance(on('2027-01-05', { calendar: 'create' })), attendance(on('2027-01-07'))]).toEqual(['counts', 'none'])
+  })
+
+  // After "Go on without it" nothing about attendance is sent, so the backend's calendar rule decides.
+  it.each<[string, Partial<Answers>, 'all' | 'some' | null]>([
+    ['the regular day, on Team Calendar', on('2027-01-05', { calendar: 'create' }), 'all'],
+    ['another day', on('2027-01-07'), null],
+    ['left off Team Calendar', on('2027-01-05', { calendar: 'none' }), null],
+    ['some of a series', on('2027-01-11', { repeat: weekly([1, 3]), daysTapped: true, calendar: 'create' }), 'some'],
+  ])('tells a Coach who went on without the choice what will count: %s', (_label, patch, counts) => {
+    const view = read(answers(patch), { ...coach, backend: 'skipped' })
+    expect([view.attendance, view.counts]).toEqual(['skipped', counts])
+    expect(eventArgs(view, [])).not.toHaveProperty('countsRequired')
   })
 })
 
@@ -512,7 +530,18 @@ describe('words that follow the choices', () => {
   const row = (key: string, patch: Partial<Answers>, ctx: Context = coach) => rows(patch, ctx).find(item => item.key === key)!
 
   it('never says a Mentor’s repeating meeting was added to Team Calendar', () => {
-    expect(row('calendar', { repeat: weekly([4]), calendar: 'create' }, mentor).value).toBe('Not added. Repeating meetings aren’t added to Team Calendar.')
+    expect(row('calendar', { repeat: weekly([4]), calendar: 'create' }, mentor).value).toBe('Won’t be added. Repeating meetings aren’t added to Team Calendar.')
+  })
+
+  it.each<[string, Partial<Answers>, string]>([
+    ['a new entry', {}, 'Will be added to Team Calendar'],
+    ['left off', { calendar: 'none' }, 'Won’t be added'],
+    ['a series', { repeat: weekly([4]) }, 'Won’t be added. Repeating meetings are added only if you choose it.'],
+    ['a series of another type', { ...competition, repeat: weekly([4]) }, 'Won’t be added. Repeating events are added only if you choose it.'],
+    ['a connected entry', { calendar: 'gcal-1' }, 'Will connect to “Shop night”'],
+  ])('says before creating what will happen on Team Calendar: %s', (_label, patch, words) => {
+    const { more } = checkRows(read(answers(patch), coach), { mentorText: '', linkedTitle: 'Shop night' })
+    expect(more.find(item => item.key === 'calendar')!.value).toBe(words)
   })
 
   it('asks who a meeting is for', () => {
@@ -552,17 +581,33 @@ describe('words that follow the choices', () => {
   })
 
   const students = { travelTeam: false, audience: { ...everyoneRequired, required: true } }
+  const mentorsOnly = { travelTeam: false, audience: { ...everyoneRequired, kind: 'mentors' as const } }
+  const build = { travelTeam: false, audience: { kind: 'subteams' as const, subteams: ['Build'], studentIds: [], required: false } }
+  const invite = { mentorIds: ['m1'], includeSubteamMentors: false }
+  const bySubteam = { mentorIds: [], includeSubteamMentors: true }
   const chosen = 'Students who can sign up, and their Parents, are notified as soon as you create this.'
   const automatic = 'Students are signed up, and they and their Parents are notified, as soon as you create this.'
-  it.each<[string, Context, Partial<Answers>, string | null]>([
-    ['students choose', coach, {}, chosen],
-    ['signed up automatically', coach, { who: students }, automatic],
-    ['Travel Team', coach, competition, automatic],
-    ['a series', coach, { repeat: weekly([4]) }, chosen],
-    ['a Mentor’s meeting', mentor, {}, chosen],
-    ['Mentors only', coach, { who: { travelTeam: false, audience: { ...everyoneRequired, kind: 'mentors' } } }, null],
-    ['an event that has ended', coach, on('2026-12-30'), null],
+  const invited = 'Invited Mentors are notified as soon as you create this.'
+  it.each<[string, Context, Partial<Answers>, string[]]>([
+    ['students choose', coach, {}, [chosen]],
+    ['signed up automatically', coach, { who: students }, [automatic]],
+    ['Travel Team', coach, competition, [automatic]],
+    ['a series', coach, { repeat: weekly([4]) }, [chosen]],
+    ['a Mentor’s meeting', mentor, {}, [chosen]],
+    ['Mentors only, none invited', coach, { who: mentorsOnly }, []],
+    ['Mentors only', coach, { who: mentorsOnly, mentors: invite }, [invited]],
+    ['students and a picked Mentor', coach, { mentors: invite }, [chosen, invited]],
+    ['a subteam’s Mentors', coach, { who: build, mentors: bySubteam }, [chosen, invited]],
+    ['a subteam tick left over on Everyone', coach, { mentors: bySubteam }, [chosen]],
+    ['an event that has ended', coach, on('2026-12-30'), []],
+    ['an event that has ended, with a Mentor', coach, on('2026-12-30', { mentors: invite }), [invited]],
   ])('says who is told: %s', (_label, ctx, patch, words) => {
-    expect(notifyText(read(answers(patch), ctx))).toBe(words)
+    const view = read(answers(patch), ctx)
+    expect(notifyLines(view, invitesMentors(view, mentors))).toEqual(words)
+  })
+
+  it('counts a subteam invitation from a Mentor who can’t see the Mentor list', () => {
+    const view = read(answers({ who: build, mentors: bySubteam }), mentor)
+    expect(invitesMentors(view, { options: [], available: false, unavailableMessage: '' })).toBe(true)
   })
 })

@@ -26,7 +26,7 @@ import { withoutInvalid, type ExtrasScreen } from '../new-event-extras'
 import { QuestionsStep, RequirementsStep, SlotsStep } from '../NewEventSteps'
 import { useCreateSeries } from '../series-support'
 import type { RepeatValue } from '../audience/types'
-import { checkRows, chooseType, createLabel, eventArgs, firstOccurrence, helpJobs, initialAnswers, problems, read, serverProblem, steps, type Answers, type Problem, type Role, type Screen } from './answers'
+import { checkRows, chooseType, createLabel, eventArgs, firstOccurrence, helpJobs, initialAnswers, invitesMentors, meetingCount, problems, read, saidBeside, serverProblem, steps, type Answers, type Problem, type Role, type Screen } from './answers'
 import { BasicsScreen } from './BasicsScreen'
 import { CalendarField, type CalendarCandidate, type CalendarLookup } from './CalendarField'
 import { CheckScreen } from './CheckScreen'
@@ -253,7 +253,7 @@ export function NewEventForm({ role, year, children }: Props) {
       const args = eventArgs(view, mentorOptions)
       const id = view.repeats ? await createSeries(args, view.repeat, startInput) : await create(args)
       if (id) await addHelpJobs(id as Id<'events'>)
-      if (view.meeting) toast.success(view.repeats ? copy.seriesCreated : copy.created)
+      toast.success(!view.meeting ? copy.eventsCreated(meetingCount(view)) : view.repeats ? copy.seriesCreated : copy.created)
       navigate(id ? `/events/${id}` : '/events')
     } catch (cause) {
       const message = userFacingError(cause)
@@ -297,6 +297,7 @@ export function NewEventForm({ role, year, children }: Props) {
   }
 
   const calendarField = <CalendarField view={view} shown={shown} lookup={lookup} busy={busy} onChoose={chooseCalendar} />
+  const calendarOnCheck = calendarAsked && (lookup.items.length > 0 || lookup.loading || lookup.failed)
   const invalid = { field: shown?.field ?? null, message: shown?.message ?? '' }
   const rows = () => checkRows(view, {
     mentorText: mentor
@@ -322,7 +323,7 @@ export function NewEventForm({ role, year, children }: Props) {
         event={Number.isFinite(startMs) && Number.isFinite(endMs) ? { startsAt: startMs, endsAt: endMs } : null} onSkip={skipHelp} className={setup.stack} /></div>
       case 'check': return <CheckScreen view={view} update={update} rows={rows()} onChange={jump}
         onAddMore={mentor ? undefined : () => { setNeedsAsked(true); jump('needs') }}
-        calendar={calendarAsked && (lookup.items.length > 0 || lookup.loading || lookup.failed) ? calendarField : null}
+        calendar={calendarOnCheck ? calendarField : null} mentorsInvited={invitesMentors(view, mentorContext)}
         problems={listed} onFix={fix} onRetry={attendanceCheck.retry} onGoOn={attendanceCheck.goOnWithout} />
     }
   }
@@ -341,7 +342,7 @@ export function NewEventForm({ role, year, children }: Props) {
           className={side ? `${styles.wizard} ${styles.single}` : styles.wizard}
           onNext={next} nextLabel={onCheck ? busy ? copy.create.creating : createLabel(view) : side ? copy.done : copy.continue}
           nextDisabled={onCheck && (listed.length > 0 || held)}
-          onBack={screen === 'basics' && !jumped ? undefined : back} onCancel={requestCancel} cancelFirst busy={busy} error={shown?.message ?? null}>
+          onBack={screen === 'basics' && !jumped ? undefined : back} onCancel={requestCancel} cancelFirst busy={busy} error={shown && !saidBeside(view, screen, shown.field, calendarOnCheck) ? shown.message : null}>
           <div className={styles.body} onKeyDown={event => {
             const target = event.target as HTMLElement
             if (event.key === 'Enter' && holdsEnter && target.tagName === 'INPUT') event.preventDefault()

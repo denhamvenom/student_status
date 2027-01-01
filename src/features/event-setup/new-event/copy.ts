@@ -67,9 +67,11 @@ export const formCopy = {
       all: 'This will count as Required, because it is on Team Calendar on the regular meeting day. Only a Coach can change that.',
       some: 'The dates on the regular meeting day will count as Required, because they are on Team Calendar. Only a Coach can change that.',
     },
-    failed: 'Couldn’t check the Attendance choice. Try again, or go on without it. Nothing has been created yet.',
+    failed: 'Couldn’t load the Attendance choice. Try again, or go on without choosing. Then only a meeting for everyone, on Team Calendar on the regular meeting day, counts as Required. Nothing has been created yet.',
     retry: 'Try again',
     goOn: 'Go on without it',
+    /** After going on without the choice: what the calendar rule will do. */
+    skipped: { all: 'Will count as Required', some: 'Dates on the regular meeting day will count as Required', none: 'Won’t count as Required' },
     outreach: 'Not required. Outreach meetings are never Required.',
     someOnly: 'Only a meeting for everyone can be Required. This one doesn’t count toward the team’s 80% goal.',
     subteams: 'Meetings for certain subteams count toward subteam attendance, not the 80% goal.',
@@ -77,18 +79,17 @@ export const formCopy = {
     checking: 'Checking attendance choices…',
   },
   calendar: {
-    added: 'Added',
-    notAdded: 'Not added',
-    repeating: 'Not added. Repeating meetings are added only if you choose it.',
-    repeatingEvent: 'Not added. Repeating events are added only if you choose it.',
-    mentorRepeating: 'Not added. Repeating meetings aren’t added to Team Calendar.',
-    already: 'Team Calendar already has this at that time. Choose it to connect, or you’ll have two entries.',
-    linked: (title: string) => `Connected to “${title}”`,
+    added: 'Will be added to Team Calendar',
+    notAdded: 'Won’t be added',
+    repeating: 'Won’t be added. Repeating meetings are added only if you choose it.',
+    repeatingEvent: 'Won’t be added. Repeating events are added only if you choose it.',
+    mentorRepeating: 'Won’t be added. Repeating meetings aren’t added to Team Calendar.',
+    already: 'Team Calendar has something at this time. If it’s the same event, choose it to connect, so it isn’t listed twice.',
+    linked: (title: string) => `Will connect to “${title}”`,
     gone: 'The selected Calendar entry is no longer in the current matches. Choose a current entry, a separate entry, or leave it off Team Calendar.',
     unavailable: 'Choose an available Calendar event, create a separate entry, or leave it off Team Calendar.',
   },
   needs: {
-    signup: 'Students choose, or signed up automatically',
     ticked: (type: string) => `Ticked for ${type}. Untick what this one doesn’t need.`,
     tick: 'Tick only what this one needs.',
     travelElsewhere: 'Travel shows here when it is somewhere else. Change “Where is it?” to add it.',
@@ -130,6 +131,7 @@ export const formCopy = {
   notified: {
     choose: 'Students who can sign up, and their Parents, are notified as soon as you create this.',
     automatic: 'Students are signed up, and they and their Parents are notified, as soon as you create this.',
+    mentors: 'Invited Mentors are notified as soon as you create this.',
   },
   /** A Mentor's "Students choose whether to sign up" note, when the meeting will count anyway. */
   mentorCounts: (words: string) => `Students choose whether to sign up. ${words}`,
@@ -144,4 +146,6 @@ export const formCopy = {
   },
   created: 'Team meeting created.',
   seriesCreated: 'Repeating team meeting created.',
+  /** Any other type. */
+  eventsCreated: (count: number) => count === 1 ? 'Event created.' : `${count} events created.`,
 } as const

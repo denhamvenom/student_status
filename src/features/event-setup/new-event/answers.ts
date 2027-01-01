@@ -16,7 +16,7 @@ import { subteamDisplay } from '../../../lib/subteams'
 import { jobIssue, jobSummary, type JobDraft } from '../../volunteer/staff/logic'
 import { volunteerStaffCopy } from '../../volunteer/staff/copy'
 import { audienceCopy } from '../audience/audience-copy'
-import { audienceIssue, defaultAudience, defaultMentorInvite, mentorInviteIssue, needsPermissionForm, whereFields } from '../audience/audience-rules'
+import { audienceIssue, defaultAudience, defaultMentorInvite, invitedMentorIds, mentorInviteIssue, needsPermissionForm, whereFields } from '../audience/audience-rules'
 import { defaultRepeat, listWords, parseDay, repeatIssue, repeatPreview, repeatSummary, seriesDates, weekdayOf } from '../audience/repeat'
 import type { AudienceValue, MentorInviteValue, MentorOption, RepeatValue, Where } from '../audience/types'
 import { audienceCreateArgs, capacityApplies, whoSignupMode, type WhoChoice } from '../event-audience-wiring'
@@ -29,8 +29,11 @@ import { formCopy as copy } from './copy'
 export type CreateEventArgs = FunctionArgs<typeof api.admin.createEvent>
 export type Role = 'coach' | 'travelLead' | 'mentor'
 /** Whether the live backend saves the Attendance choice yet (screens are published before the backend). */
-/** 'failed': the check itself went wrong, so what the backend saves is unknown and Create waits. */
-export type Backend = 'checking' | 'new' | 'old' | 'failed'
+/**
+ * 'failed': the check itself went wrong, so what the backend saves is unknown and a Coach's Create waits.
+ * 'skipped': the Coach went on without the choice after that, so nothing about it is sent.
+ */
+export type Backend = 'checking' | 'new' | 'old' | 'failed' | 'skipped'
 export type Screen = 'basics' | 'who' | 'where' | 'calendar' | 'needs' | 'slots' | 'travel' | 'fee' | 'questions' | 'requirements' | 'help' | 'check'
 export type Part = 'permission' | 'first' | 'travel' | 'fee' | 'slots' | 'questions' | 'requirements' | 'help' | 'media' | 'outreach'
 
@@ -170,17 +173,18 @@ export function read(a: Answers, ctx: Context) {
   // (upcomingRequired in convex/lib/requiredChoice.ts). A Mentor's repeating meeting is never added to Team Calendar.
   const backendOutreach = parts.outreach || (type !== 'Fundraiser' && /outreach/i.test(name))
   const onCalendar = calendar !== 'none' && !(mentor && repeats)
-  const counts: 'all' | 'some' | null = !coach && wholeTeam && !backendOutreach && onCalendar && someRegular ? (regularDay ? 'all' : 'some') : null
+  const counts: 'all' | 'some' | null = wholeTeam && !backendOutreach && onCalendar && someRegular ? (regularDay ? 'all' : 'some') : null
 
-  const attendance: 'ask' | 'counts' | 'coachOnly' | 'outreach' | 'someOnly' | 'otherType' | 'checking' | 'failed' | 'none' =
-    mentor ? (counts ? 'counts' : 'none')
+  // Only a Coach has a choice to make. A Mentor, or a Travel Lead while the backend isn't known to save a choice, is
+  // only told what the calendar rule will count.
+  const attendance: 'ask' | 'counts' | 'coachOnly' | 'outreach' | 'someOnly' | 'otherType' | 'checking' | 'failed' | 'skipped' | 'none' =
+    mentor || !coach && ctx.backend !== 'new' ? (counts ? 'counts' : 'none')
       : ctx.backend === 'old' ? 'none'
-        : ctx.backend === 'failed' ? 'failed'
-          : ctx.backend === 'checking' ? (coach ? 'checking' : 'none')
-            : !meeting ? (coach ? 'otherType' : counts ? 'counts' : 'none')
-              : !wholeTeam ? 'someOnly'
-                : outreach ? 'outreach'
-                  : coach ? 'ask' : counts ? 'counts' : 'coachOnly'
+        : ctx.backend !== 'new' ? ctx.backend
+          : !meeting ? (coach ? 'otherType' : counts ? 'counts' : 'none')
+            : !wholeTeam ? 'someOnly'
+              : outreach ? 'outreach'
+                : coach ? 'ask' : counts ? 'counts' : 'coachOnly'
   const required = attendance === 'ask' && (a.required ?? regularDay)
 
   return {
@@ -288,6 +292,25 @@ export function problems(view: View, mentors: MentorContext, calendarMatches = 0
     if (blocked) out.push(view.travelTeam ? { screen: 'who', field: 'event-who', message: blocked } : hasExtras ? { screen: 'needs', field: 'new-event-needs', message: blocked } : { screen: calendarScreen, field: 'event-calendar', message: blocked })
   }
   return out
+}
+
+/** The problems each screen shows beside their own field. */
+const BESIDE: Partial<Record<Screen, RegExp>> = {
+  basics: /^event-(name|start|end|repeat-.+)$/,
+  who: /^event-(capacity|audience-.+|mentors-.+)$/,
+  needs: /^new-event-needs$/,
+  travel: /^event-(travel|room-deadline)$/,
+  fee: /^event-fee$/,
+  slots: /^(new-event-slots|event-(max|min)-shifts)$/,
+  questions: /^new-event-question(s|-.+)$/,
+  requirements: /^new-event-requirement-.+$/,
+}
+
+/** Whether the screen already says this field's problem beside it, so the line above the buttons would repeat it. */
+export function saidBeside(view: View, screen: Screen, field: string, calendarOnCheck: boolean): boolean {
+  if (field === 'event-calendar') return screen === 'check' ? calendarOnCheck : screen === (view.meeting ? 'calendar' : 'basics')
+  if (field === 'event-destination') return view.where === 'elsewhere' && screen === (view.meeting ? 'where' : 'basics')
+  return !!BESIDE[screen]?.test(field)
 }
 
 /** Where to send someone when the server refuses the event, or null to stay on Check and create. */
@@ -430,13 +453,23 @@ export function laterText(view: View): string | null {
   return first < edge ? copy.later.weeks : view.meeting ? copy.later.meeting : copy.later.event
 }
 
-/** Who is told as soon as it is created (convex/lib/notificationTriggers.ts), or null when no student is. */
-export function notifyText(view: View): string | null {
+/** Whether any Mentor is invited, by name or with a chosen subteam. */
+export function invitesMentors(view: View, mentors: MentorContext): boolean {
+  const invite = view.a.mentors, audience = view.travelTeam ? defaultAudience() : view.audience
+  // A Mentor who can't see the Mentor list can still invite by subteam.
+  if (!mentors.available) return audience.kind === 'subteams' && invite.includeSubteamMentors
+  return invitedMentorIds(invite, mentors.options, audience).length > 0
+}
+
+/** Who is told as soon as it is created (convex/lib/notificationTriggers.ts): a line for students, one for Mentors. */
+export function notifyLines(view: View, mentorsInvited: boolean): string[] {
   const students = view.travelTeam || view.audience.kind !== 'mentors'
-  // Nothing is sent for a one-time event that has already ended.
+  // Students are told nothing about a one-time event that has already ended. Invited Mentors still are.
   const ended = !view.repeats && !!view.end && view.end <= chicagoInputTime(view.ctx.now)
-  if (!students || ended) return null
-  return view.mode === 'assigned' ? copy.notified.automatic : copy.notified.choose
+  return [
+    ...(students && !ended ? [view.mode === 'assigned' ? copy.notified.automatic : copy.notified.choose] : []),
+    ...(mentorsInvited ? [copy.notified.mentors] : []),
+  ]
 }
 
 const whoText = (view: View) => {
