@@ -107,6 +107,8 @@ Choosing which meetings are Required (released January 1, 2027): once any choice
 
 Subteam attendance: once a meeting has been opened with it, a plain revert is refused, because the older schema doesn't accept the new data. A rollback keeps `timeclockSessions.subteams` and `subteamRosterId` with the index `by_seasonId_and_subteams`, the `timeclockSubteamRosters` table with its index, and `timeclockSessionReportStates.qualifiedStudentIds`.
 
+Meetings started on VenomTime in Venom Status: once one event has `importedFrom`, the previous version refuses to deploy, because its schema doesn't accept the new data. Fix forward, or keep the optional fields in the rollback: `events.importedFrom`, `timeclockOccurrences.renamedInApp` and `timeclockSessions.buildOverride`. After the release, reload every VenomTime tablet: a page opened before it starts meetings without an event.
+
 - Meanwhile, older code ignores who a meeting was for: one corrected to certain subteams can count as Required again, by its mark or the weekday.
 - Meetings opened in that window have no record of who was in each subteam, so they never count for a subteam.
 - Afterwards, a Coach chooses Recalculate attendance. Until then, required attendance and the subteam numbers can be wrong or missing.

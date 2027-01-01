@@ -6,6 +6,7 @@ import type { Id } from '../../../convex/_generated/dataModel'
 import { resolveAudience, type AudienceEventFields } from '../../../convex/lib/eventAudienceRules'
 import { subteamDisplay } from '@/lib/subteams'
 import { onsitePlace, virtualPlace } from '@/lib/event-place'
+import { noSignups } from '@/lib/tablet-meeting'
 import { uiCopy } from '@/lib/ui-copy'
 import { audienceCopy } from './audience/audience-copy'
 import { invitedMentorIds } from './audience/audience-rules'
@@ -131,7 +132,8 @@ export function eventBadges(event: { signupMode?: string; assignmentScope?: stri
     const saved = event as SavedEvent
     const audience = resolveAudience(saved)
     badges.push(audience.kind === 'subteams' && audience.subteams.length ? subteamList(audience.subteams) : eventAudienceLabel(saved))
-    if (audience.kind !== 'mentorsOnly') badges.push(audience.mandatory ? badgeCopy.required : badgeCopy.optional)
+    // A meeting started on VenomTime asks for no sign-up, so it gets no "Optional signup" badge.
+    if (audience.kind !== 'mentorsOnly' && !noSignups(event)) badges.push(audience.mandatory ? badgeCopy.required : badgeCopy.optional)
   }
   if (isVirtualEvent(event)) badges.push(badgeCopy.virtual)
   return badges

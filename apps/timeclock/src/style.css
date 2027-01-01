@@ -229,6 +229,12 @@ h3 { font-size: 1rem; line-height: 1.3; }
 .tc-step { margin-bottom: 4px; color: var(--text-muted); font-size: .8125rem; font-weight: 700; }
 .tc-question { margin: 0 0 8px; font-size: 1.125rem; }
 .tc-for { margin-bottom: 4px; font-size: 1rem; }
+/* Who will read a meeting's name, said before it is typed, and the note about a web address under the box. */
+.tc-readers { margin: 14px 0 0; font-size: 1rem; font-weight: 700; }
+.tc-dialog .tc-readers + .tc-label { margin-top: 6px; }
+/* A note's live region sits between two fields, and is usually empty. */
+.tc-dialog .tc-label + div + .tc-label { margin-top: 14px; }
+.tc-web-note { margin: 8px 0 0; }
 .tc-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; }
 .tc-choices-main { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
 .tc-dialog .tc-choices-main { margin-top: 14px; }

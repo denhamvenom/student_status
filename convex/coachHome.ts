@@ -6,6 +6,7 @@ import { configured as timeclockCalendarConfigured, writeEnabled as teamCalendar
 import { firstState } from "./firstRegistration";
 import { activeSeason, requireRole, viewer } from "./lib/access";
 import { CALENDAR_STALE_MS, calendarSyncStale } from "./lib/calendarSchedule";
+import { asksForSignups } from "./lib/eventAudienceRules";
 import { enrollmentPending } from "./lib/eventEnrollmentState";
 import { plausibleAsOf } from "./lib/mentorMeetings";
 import { nextChicagoMidnightAfter } from "./lib/nextChange";
@@ -63,8 +64,8 @@ const COUNT_CAP = 100;
 const UPCOMING_EVENTS_READ = 300;
 /** Events under way read for sign-ups to approve (an event is archived when it ends, so only a few are ever under way). */
 const UNDER_WAY_EVENTS_READ = 20;
-/** Events whose pending sign-ups are read (one call each), and how many of them at a time. */
-const MAX_SIGNUP_EVENTS = 150, SIGNUP_EVENTS_AT_ONCE = 25;
+/** Events whose pending sign-ups are read (one call each, every event under way and upcoming that was read), and how many at a time. */
+const MAX_SIGNUP_EVENTS = UPCOMING_EVENTS_READ + UNDER_WAY_EVENTS_READ, SIGNUP_EVENTS_AT_ONCE = 25;
 /** Active students of the season read once, so counting an event's sign-ups needs no read per student (the team has about 60). */
 const MAX_ROSTER = 500;
 /** Active students whose FIRST registration state is read at a time (one call each; the table has no index by season or status). */
@@ -125,6 +126,10 @@ const comingUpEvent = v.object({
   name: v.string(),
   type: eventType,
   startsAt: v.number(),
+  /** "tablet": started on VenomTime, so its place may be empty. */
+  importedFrom: v.optional(v.literal("tablet")),
+  /** Sent only as false: a tablet meeting that asks for no sign-ups (eventAudienceRules.asksForSignups). */
+  asksForSignups: v.optional(v.literal(false)),
   /** `lib/transportation.eventLocation` ("On site" when onsite, else `destination`), trimmed; null when empty. */
   location: v.union(v.string(), v.null()),
   /** True when the event belongs to a repeating series (`seriesId`) or mirrors a recurring calendar event (`calendarRecurring`). */
@@ -609,6 +614,8 @@ export const summary = query({
         transport: detailed.has(event._id) ? await facts.transport(event) : null,
         rooms: detailed.has(event._id) ? await facts.rooms(event) : null,
         volunteerSpots: volunteerCounts.get(event._id) ?? null,
+        ...(event.importedFrom !== undefined ? { importedFrom: event.importedFrom } : {}),
+        ...(asksForSignups(event) ? {} : { asksForSignups: false as const }),
       });
     }
 

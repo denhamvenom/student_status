@@ -5,6 +5,7 @@ import { activeSeason, requireRole } from "./access";
 import { assistantError, plural, type Args } from "./assistantOpKit";
 import { enrollmentPending } from "./eventEnrollmentState";
 import { coverageFor, permissionAccepted } from "./permissionCoverage";
+import { formatChicagoDay } from "./reminderSchedule";
 import { owedSummaryFor } from "../financeDetails";
 import { healthStatusFor } from "../workflowSummaries";
 import type { RegistryPart } from "./assistantOperations";
@@ -68,7 +69,7 @@ export function offsetOf(cursor: unknown) {
 
 const PERMISSION_EVENTS_CAP = 8;
 const PARTICIPANTS_CAP = 200;
-const UPCOMING_SCAN = 60;
+const UPCOMING_SCAN = 400;
 /** Events that started up to this long ago are looked at, so one in progress (started, not ended) counts as upcoming. */
 const IN_PROGRESS_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 /** Students named in a note when some could not be checked. */
@@ -121,6 +122,8 @@ export const LIST_OPERATIONS: RegistryPart<"fees.whoOwes" | "permissions.missing
       const limit = pageSize(args), offset = offsetOf(args.cursor);
       let events: Doc<"events">[];
       let notListed = 0;
+      // The last start time looked at, when there were more events than one call looks at.
+      let scanCutAt: number | null = null;
       if (args.eventId) {
         const event = await ctx.db.get(args.eventId as Id<"events">);
         if (!event || event.seasonId !== season._id || event.archived) throw assistantError("not_found", "That event isn't a current event this season.", "Use events.list to find the event's id.");
@@ -130,8 +133,10 @@ export const LIST_OPERATIONS: RegistryPart<"fees.whoOwes" | "permissions.missing
         events = [event];
       } else {
         // Upcoming events and any in progress (started, not ended) that need a form, soonest first.
-        const nearby = await ctx.db.query("events").withIndex("by_seasonId_and_startsAt", q => q.eq("seasonId", season._id).gte("startsAt", now - IN_PROGRESS_LOOKBACK_MS)).take(UPCOMING_SCAN);
-        const needing = nearby.filter(event => !event.archived && !event.cancelled && event.permissionRequired && !enrollmentPending(event) && event.endsAt >= now);
+        const read = await ctx.db.query("events").withIndex("by_seasonId_and_archived_and_startsAt", q => q.eq("seasonId", season._id).eq("archived", false).gte("startsAt", now - IN_PROGRESS_LOOKBACK_MS)).take(UPCOMING_SCAN + 1);
+        const nearby = read.slice(0, UPCOMING_SCAN);
+        if (read.length > UPCOMING_SCAN) scanCutAt = nearby[nearby.length - 1].startsAt;
+        const needing = nearby.filter(event => !event.cancelled && event.permissionRequired && !enrollmentPending(event) && event.endsAt >= now);
         events = needing.slice(0, PERMISSION_EVENTS_CAP);
         notListed = needing.length - events.length;
       }
@@ -161,6 +166,7 @@ export const LIST_OPERATIONS: RegistryPart<"fees.whoOwes" | "permissions.missing
       const notes = [
         overCap.length ? `${overCap.join(", ")} ${overCap.length === 1 ? "has" : "have"} more than ${PARTICIPANTS_CAP} confirmed signups, so only the first ${PARTICIPANTS_CAP} were checked.` : "",
         notListed > 0 ? `${plural(notListed, "more upcoming event")} that need${notListed === 1 ? "s" : ""} a permission form ${notListed === 1 ? "was" : "were"} not checked. Pass eventId to check another event.` : "",
+        scanCutAt !== null ? `Only the first ${UPCOMING_SCAN} upcoming events were looked at, so an event after ${formatChicagoDay(scanCutAt)} that needs a permission form is not included. Pass eventId to check it.` : "",
       ].filter(Boolean);
       return {
         events: checked, ...(notCheckedYet.length ? { eventsNotCheckedYet: notCheckedYet } : {}),

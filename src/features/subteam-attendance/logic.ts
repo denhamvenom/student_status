@@ -78,13 +78,18 @@ export function isChange(meeting: MeetingFor, next: string[] | null): boolean {
 export const unchangedText = (meeting: MeetingFor, next: string[]) =>
   !next.length && (meeting.forWhom === 'students' || meeting.forWhom === 'mentorsOnly') ? copy.change.countsForNone : copy.change.pickDifferent
 
-/** The check step's lines. A meeting being reviewed counts for nothing until then, even once it ends. */
-export function changeEffects(meeting: MeetingFor & MeetingState & { required: boolean; requiredIfWholeTeam: boolean; scheduledStart: number; scheduledEnd: number }, next: string[]): string[] {
+/**
+ * The check step's lines. A meeting being reviewed counts for nothing until then, even once it ends. `eventFollows`: the meeting
+ * has an event whose audience moves with its subteams, so the change also moves who sees it. `hasEvent` without it: the event
+ * stays as it is.
+ */
+export function changeEffects(meeting: MeetingFor & MeetingState & { required: boolean; requiredIfWholeTeam: boolean; scheduledStart: number; scheduledEnd: number; hasEvent?: true; eventFollows?: true }, next: string[]): string[] {
   const words = copy.change
   const counts = !meeting.short ? words.willCount(groupList(next, 'disjunction')) : meeting.state === 'open' ? words.plannedShort : words.ranShort
   return [
     ...(next.length ? [counts, meeting.required ? words.stopsRequired : words.notRequired] : [words.willStop, ...(meeting.requiredIfWholeTeam ? [words.becomesRequired, ...(isShortMeeting(meeting.scheduledStart, meeting.scheduledEnd) ? [shortMeetingWarning(1, 1)] : [])] : [words.staysNotRequired])]),
     ...(meeting.needsReview ? [words.underReview] : meeting.state === 'open' && !(meeting.short && next.length) ? [words.inProgress] : []),
+    ...(meeting.eventFollows ? [words.willShowTo(next.length ? groupList(next) : '')] : meeting.hasEvent ? [words.staysVisible] : []),
     words.clockTimes,
   ]
 }

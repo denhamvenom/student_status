@@ -1,6 +1,6 @@
 # Language: Coach and Travel Lead screens
 
-Area file of [LANGUAGE.md](LANGUAGE.md) (global rules, Roles and Terms live there). Edit students on an event, Bulk adult invitations, Venom Media access, Coach Home and the event page's Attendance line.
+Area file of [LANGUAGE.md](LANGUAGE.md) (global rules, Roles and Terms live there). Edit students on an event, Bulk adult invitations, Venom Media access, Coach Home, the event page's Attendance line and meetings started on VenomTime.
 
 ## Edit students on an event (November 30)
 
@@ -193,3 +193,18 @@ Coach and Travel Lead event page, a row in Event details. Only a Coach gets Chan
 | A change to a series | Changing meetings to Required (or Not required): {done} of {n} meetings done.; The change to Required (or Not required) stopped: {done} of {n} meetings done. (Coach: Try again, and a reason from the server, or Select Try again to finish., follows the sentence; Travel Lead: A Coach can try again.); Saved. {n} meetings changed to Required. (or No meeting needed to change.) {n} meetings were left as they were. | job, batch, failed |
 | Adding meetings to a series marked Required (Travel Lead, Mentor) | A Coach marked these meetings Required, so only a Coach can add more of them. Ask a Coach to make this change. (when saving new days or a later end, and under a later end date) | permission, countsRequired |
 | Season change while a change isn't finished | Meetings are still being changed to Required or Not required. Wait until that finishes, then confirm the season change again. / A change to which meetings are Required stopped partway. Go to Attendance, then Required meetings, and select Try again. Then confirm the season change again. | job, stalled |
+
+## Meetings started on VenomTime (December 31)
+
+A meeting started on VenomTime is also a plain Team event. Until someone adds them, screens leave out what it doesn't have: the place, the ride, the sign-up button and Required or Optional signup, and "0 signed up". No screen says "sign-ups closed" for it. A place, sign-up or requirement added later shows as usual. Strings live in `src/lib/operations-copy.ts` and `src/features/operations/event-page.ts`; the rules are in `src/lib/tablet-meeting.ts`.
+
+| Place | Words | Avoid |
+|---|---|---|
+| Coach and Travel Lead event page, under the title | Started on VenomTime. | imported, tablet event, unscheduled |
+| Signups and capacity, while sign-up is not open | Signup is not open | Signup closed, expired, missed |
+| Under it | Coach: To open it, clear “Signup closes (Central Time)” in Event settings, then choose Save settings. Travel Lead: A Coach can open it. | |
+| Attendance page, before saving who a meeting was for, when its event changes too | Venom Status will show this meeting to students in {groups} and their parents. (whole team: Venom Status will show this meeting to all students and parents.) | audience, visibility, sync |
+| The same step, when the meeting has an event that stays as it is | Its event stays visible to the same people. | audience, unchanged, sync |
+| Team Calendar section, instead of the choice to add it | This meeting was started on VenomTime, so it isn't added to Team Calendar. | can't connect, blocked, sync |
+| Past events, on such a meeting's card (Coach only, current season) | Rename. Opens: Rename meeting; Name; Cancel; Save name (Saving… while it saves). After saving: Name changed. If it can't be saved: The name was not saved. Please try again. (or the server's reason) | edit, title, update |
+| In that dialog, above the box | Students and parents see this name in Attendance. A new name shows there too. Clock times and what counts stay the same. (subteam meeting: Students in {groups}, anyone else who clocked in, and their parents see this name in Attendance. Any other audience: Students and parents who can see this meeting see this name in Attendance. Both end the same way.) If the event changed after the dialog opened: Someone else changed this meeting. Choose Cancel, then Rename, and try again. Not "in Events": families can't open past events. | visible, published |

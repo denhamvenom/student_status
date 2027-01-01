@@ -456,6 +456,21 @@ Released December 30, 2026 ([receipt](releases/RELEASE_2026-12-30_APP_MEETINGS_O
 - **Forms after an undone cancellation.** When an announced cancellation is undone, Parents whose student's permission form it reset are told once to sign again.
 - **Older Google versions.** An edit saved in Venom Status wins over an older Google version. A later Google edit still applies.
 
+## Meetings started on VenomTime in Venom Status (December 30, 2026)
+
+Built, not released; going live needs the owner's OK. The owner asked for one meeting in all three places. (owner) and (lead) mark whose decision a rule is; the rest is how it was built.
+
+- **Also an event (owner).** A meeting started on the tablet, or by an assistant, is saved as a plain Team event for the same people: everyone, or the chosen subteams. Meetings started before the release get no event.
+- **Asks for nothing (lead).** Sign-up is closed from the start and no notice or reminder is sent. It isn't listed on Home among events to sign up for. A Coach can open sign-up by removing the deadline or setting a new one.
+- **Never on Team Calendar (lead).** It can't be added or connected there.
+- **The PIN shows the name (lead, December 31).** Starting a meeting that families will see takes the operator PIN. A tablet page opened before the update starts its meeting as before, without a PIN and without an event, because it never said who sees the name.
+- **Who sees the name (lead, December 31).** In attendance, Students and Parents see it by the rule for other events: a meeting for certain subteams is shown to those subteams' students, their Parents, and any student who was there. Without an event, who the meeting was for decides.
+- **Attendance is unchanged (lead).** It starts as Not required and counts exactly as before. Changing, moving or canceling the event never changes a clock time and never shortens, extends or ends a running meeting, a later end included. Only the tablet can extend it.
+- **Taking back a name (lead, December 31).** A new name reaches the meeting after it ended too, and a Coach can change the title, and nothing else, of such a meeting in Past events. A finished meeting keeps counting as it did. Renaming a running one can change what it counts as (Outreach or Build in the name), as with other events.
+- **The meeting always starts.** If the event can't be saved, the meeting starts without it. A name with a web address gets no event; attendance still shows it. Characters nobody sees are taken out of a name first.
+- **Who it was for.** Correcting the groups also changes the event, until someone edits the event, signs up, is invited, or adds a requirement, shift, question, volunteer job or fee. After that only the attendance record changes.
+- **Assistant keys (lead).** See and change on Attendance is enough; no Events access is needed. The question says who will see the meeting, and no PIN is asked. A key without at least See on Events reads a name given in Venom Status as "Team meeting".
+
 ## Subteam attendance and who a meeting is for (December 28 and 30, 2026)
 
 Why: to encourage students to be there with their own subteam. The owner gave the go-ahead to build on December 30, 2026; it went live on January 1, 2027 ([receipt](releases/RELEASE_2027-01-01_SUBTEAM_ATTENDANCE.md)). (owner) and (lead) mark whose decision a rule is; the rest is how it was built. Lead defaults were told to the owner on December 30. How it works: [ATTENDANCE_REPORT_IMPLEMENTATION.md](ATTENDANCE_REPORT_IMPLEMENTATION.md#subteam-attendance).

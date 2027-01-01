@@ -313,7 +313,7 @@ async function retireSet(ctx: MutationCtx, set: StoredSet, people: People, teamm
  * Reactivating here also clears archivedAt and, unlike the Coach's roster reactivation, adds nobody to Whole Team events.
  */
 async function updateRoster(ctx: MutationCtx, coach: Doc<"appUsers">, student: Doc<"students">, fields: { roomCategory?: RoomType; active?: boolean; travelTeam?: boolean }) {
-  if (fields.roomCategory !== undefined && fields.roomCategory !== student.roomCategory) await markRoomCategoryReview(ctx, student._id, student.seasonId, true);
+  if (fields.roomCategory !== undefined && fields.roomCategory !== student.roomCategory) await markRoomCategoryReview(ctx, student._id, student.seasonId);
   const archivedAt = fields.active === false ? (student.active ? Date.now() : student.archivedAt) : fields.active === true ? undefined : student.archivedAt;
   const changes = { ...fields, ...(fields.roomCategory !== undefined ? { roomCategoryLocked: true } : {}), archivedAt, profileRevision: (student.profileRevision ?? 0) + 1 };
   await ctx.db.patch("students", student._id, changes);
