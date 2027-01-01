@@ -36,7 +36,7 @@ export const shared = {
   removedAll: "Removed all shared files.",
   question: { title: "Remove all shared files?", note: "They’re removed from Venom Media. The originals stay where they are on your phone.", keep: "Keep them" },
   emptyTitle: "No shared files",
-  emptyNote: "Install Venom Media on an Android phone to share photos and videos to it from other apps.",
+  emptyNote: "On an Android phone with Venom Media installed, you can share photos and videos to it from other apps.",
   shareFailed: "Your last share didn’t come through. Check that your phone has free space, then share the files again.",
   readFailed: "Shared files could not load. Try again. If it keeps happening, contact a Coach.",
   addFailed: "These files couldn’t be added. Try again. If it keeps happening, share them again.",

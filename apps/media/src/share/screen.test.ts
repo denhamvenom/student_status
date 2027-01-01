@@ -346,6 +346,34 @@ describe("the shared files screen", () => {
     expect(text().indexOf(uploadMessage("phone_upload_off"))).toBeLessThan(text().indexOf("a.jpg"));
   });
 
+  it("does not tell someone whose uploads are off to add what was left out", async () => {
+    await signedIn();
+    await worker.post({ files: [photo("a.jpg"), sized("b.heic", "image/heic", 5)] });
+    app.allowed = { allowed: false };
+    await show();
+    const told = () => [copy.leftOut(1), copy.reasons.heic(1), uploadMessage("phone_upload_off")].map(words => text().includes(words));
+    expect([told(), text().includes("a.jpg")]).toEqual([[false, false, true], true]);
+    app.allowed = { allowed: true };
+    await show();
+    expect(told()).toEqual([true, true, false]);
+  });
+
+  it("says that uploads are off, with a way out, when every file of the share was left out", async () => {
+    await signedIn();
+    await worker.post({ files: [sized("b.heic", "image/heic", 5)] });
+    app.allowed = { allowed: false };
+    await show();
+    expect([byTag("H2")[0]?.textContent, text().includes(uploadMessage("phone_upload_off")), named(copy.close).length]).toEqual([copy.heading, true, 1]);
+    expect([copy.allLeftOut, copy.reasons.heic(1), copy.sharedAt("12:40 pm", 0), copy.emptyTitle].filter(words => text().includes(words))).toEqual([]);
+  });
+
+  it("stays the empty screen for someone whose uploads are off when nothing was shared", async () => {
+    await signedIn();
+    app.allowed = { allowed: false };
+    await show();
+    expect([text().includes(copy.emptyTitle), text().includes(uploadMessage("phone_upload_off"))]).toEqual([true, false]);
+  });
+
   it("says when it is the connection that keeps Add waiting", async () => {
     await signedIn();
     await worker.post({ files: [photo("a.jpg")] });
