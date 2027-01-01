@@ -51,8 +51,12 @@ export const postSnapshotValidator = v.object({
   platforms: v.array(postPlatformValidator),
   plannedAt: v.union(v.number(), v.null()),
 });
-/** `submitted` is a send by the author; the other three are a Reviewer's (M7). */
-export const postDecisionValidator = v.union(v.literal("submitted"), v.literal("approved"), v.literal("changes"), v.literal("rejected"));
+/** `submitted` is a send by the author; the others are a Reviewer's: `undone` takes their last decision back (M7). */
+export const postDecisionValidator = v.union(v.literal("submitted"), v.literal("approved"), v.literal("changes"), v.literal("rejected"), v.literal("undone"));
+
+/** What a bell notice is about (M7). The last three are for publishing (M9). */
+export const mediaNoticeKindValidator = v.union(v.literal("sent"), v.literal("approved"), v.literal("changes"), v.literal("rejected"), v.literal("published"), v.literal("partial"), v.literal("failed"));
+export type MediaNoticeKind = Infer<typeof mediaNoticeKindValidator>;
 
 // Graphic templates. Only the shapes: the limits are checked in graphicLayers.ts, which the app shares.
 export const graphicAspectValidator = v.union(v.literal("4:5"), v.literal("1:1"), v.literal("9:16"));

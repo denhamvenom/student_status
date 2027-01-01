@@ -5,6 +5,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import type { Member } from "../accessRefusal";
 import { sentPostTitle } from "../copy";
+import { Feedback } from "../Feedback";
 import { usePageTitle } from "../pageTitle";
 import { EmptyState } from "../components";
 import { compose as copy } from "../compose/copy";
@@ -35,8 +36,9 @@ function ClosedPost({ post, member }: { post: ServerPost; member: Member }) {
   return (
     <div className="np np-closed">
       <div className="np-form">
-        <div className="np-top"><StatusMark status={post.status} />{linksToMine(member) ? <Link className="np-link" to="/mine">{copy.myPosts}</Link> : null}</div>
-        <p className="np-note">{copy.closedNote}</p>
+        <div className="np-top"><StatusMark status={post.status} decision={post.feedback?.decision} />{linksToMine(member) ? <Link className="np-link" to="/mine">{copy.myPosts}</Link> : null}</div>
+        <p className="np-note">{post.status === "cancelled" && post.feedback?.decision === "rejected" ? copy.rejectedNote : copy.closedNote}</p>
+        {post.feedback ? <Feedback feedback={post.feedback} className="np-note" /> : null}
         <dl className="rows">
           <div><dt>{copy.event}</dt><dd>{post.event?.name ?? copy.none}</dd></div>
           <div><dt>{copy.when.heading}</dt><dd>{planned ? `${planned.date}, ${planned.time}` : copy.noDate}</dd></div>

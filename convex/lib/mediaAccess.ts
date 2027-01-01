@@ -2,6 +2,7 @@ import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { viewer } from "./access";
+import { usableParentName } from "./parentDisplayName";
 import type { MediaRole } from "./mediaValidators";
 
 type Ctx = QueryCtx | MutationCtx;
@@ -105,6 +106,9 @@ export function canUseAsset(userId: Id<"appUsers">, mediaRole: MediaRole, asset:
   if (mediaRole === "none") return false;
   return asset.createdBy === userId || asset.source === "drive" || RANK[mediaRole] >= RANK.reviewer;
 }
+
+/** A person's name as another Media user may read it. A stored name can be an email address (parentDisplayName.ts), which is never shown. */
+export const shownName = (user: Pick<Doc<"appUsers">, "name" | "email"> | null): string => usableParentName(user?.name, user?.email) ?? "Name not set";
 
 /**
  * Subteam label for a new post (IMPLEMENTATION.md 7). Later milestones (posts.create) must reuse this. Only a Student gets one,

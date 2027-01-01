@@ -2,7 +2,7 @@
 
 Changes to these paths take a Tier 3 review: an Opus correctness review plus an Opus Reviewer security review, plus the Sonnet wording/UX pass when screens change (see CLAUDE.md "Delivery, design and review"). Read [SECURITY.md](SECURITY.md) first. Env var values are never listed here, only names.
 
-Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files excluded). Later merges on main were docs only (PR #122, #124). The three Venom Media M6 rows (sections 2 and 6) were added on 2026-12-24 from main at 2ee4f23. Re-check a row before relying on a line number. Convex code reads env only through the typed `env` import from `./_generated/server`; `convex/convex.config.ts` declares every name.
+Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files excluded). Later merges on main were docs only (PR #122, #124). The three Venom Media M6 rows (sections 2 and 6) were added on 2026-12-24 from main at 2ee4f23. The Venom Media M7 row (section 2) was added on 2026-12-30. Re-check a row before relying on a line number. Convex code reads env only through the typed `env` import from `./_generated/server`; `convex/convex.config.ts` declares every name.
 
 ## 1 Sign-in and auth (19)
 | Path | What it does | Evidence |
@@ -27,7 +27,7 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `apps/timeclock/src/main.tsx`, `convex/lib/timeclockPin.ts`, `convex/timeclockPinControl.ts` | Timeclock kiosk operator PIN check | `TIMECLOCK_OPERATOR_PIN` timeclockPin.ts:23; `authorizeSignOutControl` :7 |
 | `scripts/setup-dev-auth.mjs` | Sets dev Convex Auth keys (JWT_PRIVATE_KEY etc.) | :12 |
 
-## 2 Roles, permissions and backend access rules (15)
+## 2 Roles, permissions and backend access rules (16)
 | Path | What it does | Evidence |
 |---|---|---|
 | `convex/lib/access.ts` | Core role/identity/per-record access | Importers: `viewer` 87 files, `audit` 74, `activeSeason` 70, `requireRole` 40, `isCoachOrTravelLead` 32, `AppUser` 29, `studentAccess` 17, `ownStudent` 10, `timeclockOperator` 4, `privateStudent` 4, `requireSeasonProfileWritable` 4, `publicStudent` 3, `identity` 2, `linkedStudents` 2; 1 each: `maybeViewer`, `operatingRole`, `grantedBackgroundActor`, `mentorStudent`, `mentorEvent`, `studentGroups`, `availableRoles`, `maybeTimeclockOperator`; `requireCoachOrTravelLead` 0 |
@@ -43,7 +43,8 @@ Audited on 2026-12-17 from code at origin/main 2d691bc (100 rows; test files exc
 | `convex/lib/subteamEnrollment.ts`, `convex/studentSubteams.ts` | Subteam membership used by audience rules | - |
 | `convex/lib/publicErrors.ts` | Error text returned to clients (leak surface) | - |
 | `apps/media/src/access.ts`, `apps/media/src/accessRefusal.ts`, `apps/media/src/NoAccess.tsx` | Media client-side role routing (UI only, backend enforces) | - |
-| `convex/media/posts.ts`, `events.ts`, `graphicTemplates.ts`, `convex/lib/mediaPost.ts`, `mediaFill.ts`, `graphicLayers.ts` | Media posts and graphic templates: only the author changes a post, Reviewers may read others'; Students never get Mentors-only events; only Reviewers and up save templates; a post keeps a Student author's subteam | `ownPost` posts.ts:129, read rule :314, `teamLabel` :144; `canSeeEvent` events.ts:17; `save` graphicTemplates.ts:91; `sendCheck` mediaPost.ts:105 |
+| `convex/media/posts.ts`, `events.ts`, `graphicTemplates.ts`, `convex/lib/mediaPost.ts`, `mediaFill.ts`, `graphicLayers.ts` | Media posts and graphic templates: only the author changes a post or opens it as it stands; a Reviewer reads the copy that was sent (`review.ts`) and plays its video while it is still of the current revision; Students never get Mentors-only events; only Reviewers and up save templates; a post keeps a Student author's subteam | `ownPost` posts.ts:133, read rules `get` :329 (author only) and `previewKey` :385, `teamLabel` :146; `canSeeEvent` events.ts:18; `save` graphicTemplates.ts:91; `sendCheck` mediaPost.ts:105 |
+| `convex/media/review.ts`, `calendar.ts`, `notifications.ts` | Media review decisions, calendar and bell: Reviewers and up decide, never on their own post except a Coach with an audited reason; Students never get a post or a note about an event they may not see; an Editor sees only a few facts of others' posts on the calendar; a person reads only their own notices. Accepted leak: the review queue pages before the event filter, so a Student Reviewer can tell from a short page that a hidden post exists, roughly when it was sent, and its subteam; never its title, author or id. Accepted leak: `calendar.range` sets `truncated` before the event rule, so any Student with a Media role can work out how many posts are hidden from them and roughly when they are planned or scheduled; never title, author or id (calendar.ts `truncated` :84, event rule :74) | `requireMediaRole` in every public function; `maySeePostEvents` and `historyFor` review.ts, `maySelfApprovePost`; `limitedEntry` calendar.ts; `shownPost` notifications.ts |
 | `apps/media/src/compose/`, `apps/media/src/graphicEditor/` | Media New post and graphic editor screens: send post content, ask for video preview addresses, upload finished graphics (backend enforces) | compose/Editor.tsx:91, graphicEditor/server.ts:32 |
 
 ## 3 Secrets and env, names only (20)

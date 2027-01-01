@@ -12,6 +12,7 @@ vi.mock("convex/react", () => ({ usePaginatedQuery: mocks.query, useMutation: ()
 vi.mock("react-router", () => ({ useOutletContext: () => ({ name: "Alex Example", role: mocks.role }) }));
 vi.mock("./session", () => ({ useSignOut: () => vi.fn() }));
 vi.mock("./pwa/InstallHelp", () => ({ InstallHelp: () => null }));
+vi.mock("./routes/NotificationChoices", () => ({ NotificationChoices: () => null }));
 
 const person = (name: string, picturesPerHour: number | null, megabytesPerDay: number | null) => ({ userId: name, name, role: "editor", picturesPerHour, megabytesPerDay, revision: 0 });
 
