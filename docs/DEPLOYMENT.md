@@ -105,6 +105,12 @@ Choosing which meetings are Required (released January 1, 2027): once any choice
 - Meanwhile, older code ignores the saved choices. An unopened meeting counts by the older rules: one on Team Calendar by the weekday, also when it is for certain subteams, certain students or Mentors only, and one only in Venom Status as Not required. Meetings already opened keep their mark.
 - Afterwards, check every meeting opened in that window. Its mark was set without the saved choice and doesn't correct itself when the newer code returns: a Coach sets it on the event page or under Attendance → Required meetings.
 
+Subteam attendance: once a meeting has been opened with it, a plain revert is refused, because the older schema doesn't accept the new data. A rollback keeps `timeclockSessions.subteams` and `subteamRosterId` with the index `by_seasonId_and_subteams`, the `timeclockSubteamRosters` table with its index, and `timeclockSessionReportStates.qualifiedStudentIds`.
+
+- Meanwhile, older code ignores who a meeting was for: one corrected to certain subteams can count as Required again, by its mark or the weekday.
+- Meetings opened in that window have no record of who was in each subteam, so they never count for a subteam.
+- Afterwards, a Coach chooses Recalculate attendance. Until then, required attendance and the subteam numbers can be wrong or missing.
+
 Venom Status service worker and update message:
 - A fix in `public/sw.js` alone waits until all tabs close or someone taps Refresh. To make it take over at once, call `self.skipWaiting()` in that release's install step (pages do not reload), and raise `VERSION` as well to drop saved pages and files.
 - A rollback of the site must keep the build id (`appBuild.ts` and its line in `vite.config.ts`), or open copies are not told about it.

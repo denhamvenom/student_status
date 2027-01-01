@@ -10,13 +10,15 @@ const students = [
   { studentId: 'student-c', displayName: 'Casey C.', subteam: 'Build', collision: true },
 ];
 const event = { occurrenceId: 'occurrence-a', title: 'Synthetic build meeting', allDay: false, scheduledStart: now - 3600000, scheduledEnd: now + 3600000, effectiveEnd: now + 3600000, sessionId: 'session-a', state: 'open', available: true, revision: 1, needsReview: false };
-const state = { authenticated: true, allowed: true, selected: null, revision: 0, statuses: {}, calls: [], failNext: false, stale: false, closed: false, conflict: false, groupUnlocked: false, coach: false };
+const state = { authenticated: true, allowed: true, selected: null, revision: 0, statuses: {}, calls: [], failNext: false, stale: false, closed: false, conflict: false, groupUnlocked: false, coach: false, oldBackend: false };
 function emit() { version++; listeners.forEach(f => f()); }
 function subscribe(f) { listeners.add(f); return () => listeners.delete(f); }
 function watch() { useSyncExternalStore(subscribe, () => version); }
 function name(ref) { return ref[Symbol.for('functionName')]; }
 function read(ref, args) {
   switch (name(ref)) {
+    // Only used to learn whether the backend knows subteams: a refusal written by the server carries `data`, a missing function doesn't.
+    case 'subteamAttendance:student': throw state.oldBackend ? new Error('Server Error') : Object.assign(new Error('Server Error'), { data: 'Choose a student to see their attendance.' });
     case 'timeclock:previewGroup': return { ok: true, sessionRevision: event.revision, expected: args.studentIds.map(studentId => ({ studentId, intervalId: state.conflict ? 'other-interval' : state.statuses[studentId] === 'in' ? `interval-${studentId}` : null, sessionId: state.conflict ? 'other-session' : state.statuses[studentId] === 'in' ? 'session-a' : null })), conflicts: state.conflict ? args.studentIds.map(studentId => ({ studentId, sessionId: 'other-session', intervalId: 'other-interval' })) : [] };
     case 'timeclock:groupClockStatus': return { unlocked: state.groupUnlocked && state.selected === args.sessionId };
     case 'timeclockRoster:operatorStatus': return { allowed: state.allowed, role: state.allowed ? state.coach ? 'coach' : 'mentor' : null };

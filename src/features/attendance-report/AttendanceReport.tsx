@@ -11,6 +11,7 @@ import { dashboardButtonVariants, focusRing, inset } from '@/components/dashboar
 import { hoursMinutesLine } from '../attendance/logic'
 import { formatLongDate, formatShortDate } from '../student-home/format'
 import { useNow } from '../student-home/useNow'
+import { SubteamMeetings } from '../subteam-attendance/SubteamMeetings'
 import { reportCopy as copy } from './copy'
 import { calendarWeeks, chicagoMonth, DEFAULT_VIEW, clampMonth, dayStatus, formatMonth, formatTime, formatTimeRange, monthLimits, neutralKey, statusBadges, statusWord, timesLine, visibleEvents, type AttendanceMonth, type CalendarDay, type Month, type ReportEvent } from './logic'
 
@@ -135,8 +136,9 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   return <div className="flex flex-col gap-0.5"><dt className="text-[12px] font-semibold text-vs-muted">{label}</dt><dd className="m-0 text-[14px] text-vs-text">{children}</dd></div>
 }
 
-function EventDetail({ event, now }: { event: ReportEvent; now: number }) {
-  const neutral = event.status === 'neutral' ? copy.neutralNote[neutralKey(event, now)] : null
+function EventDetail({ event, now, parent }: { event: ReportEvent; now: number; parent: boolean }) {
+  const key = event.status === 'neutral' ? neutralKey(event, now) : null
+  const neutral = key === null ? null : key === 'optional' && parent ? copy.optionalNoteParent : copy.neutralNote[key]
   return <div className="flex flex-col gap-3">
     <div className="flex flex-wrap items-center gap-2"><EventBadges event={event} now={now} /><span className="text-[13px] text-vs-muted">{copy.kinds[event.kind]}</span></div>
     {neutral && <p className="m-0 text-[14px] text-vs-text-2">{neutral}</p>}
@@ -159,7 +161,7 @@ type Selection = { title: string; events: ReportEvent[] }
  * Monthly attendance for one Student, for the Student or a linked Parent. Opens on the list, which names every meeting; the calendar is one tap away. 
  * Tapping an event (or a day) opens its clock times in a sheet.
  */
-export function AttendanceReport({ studentId }: { studentId: Id<'students'> }) {
+export function AttendanceReport({ studentId, parent = false }: { studentId: Id<'students'>; parent?: boolean }) {
   const now = useNow()
   const [chosenView, setChosenView] = useState<'calendar' | 'list' | null>(null)
   const view = chosenView ?? DEFAULT_VIEW
@@ -198,10 +200,11 @@ export function AttendanceReport({ studentId }: { studentId: Id<'students'> }) {
         : view === 'calendar' ? <CalendarView month={month} events={events} now={now} onOpen={openDay} /> : <ListView events={events} now={now} onOpen={event => setSelection({ title: eventTitle(event), events: [event] })} />)}
       <Legend />
     </DashboardTile>
+    <SubteamMeetings studentId={studentId} />
     <DetailsSheet open={selection !== null} onOpenChange={open => { if (!open) setSelection(null) }} title={selection?.title ?? ''}>
       {selection && <div className="flex flex-col gap-5">{selection.events.map(event => <section key={event.key} aria-label={eventTitle(event)} className="flex flex-col gap-2">
         {selection.events.length > 1 && <h3 className="m-0! text-[16px]! font-semibold! text-vs-heading">{eventTitle(event)}</h3>}
-        <EventDetail event={event} now={now} />
+        <EventDetail event={event} now={now} parent={parent} />
       </section>)}</div>}
     </DetailsSheet>
   </div>

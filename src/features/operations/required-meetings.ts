@@ -16,6 +16,8 @@ export type Meeting = {
   outreach?: boolean
   /** Counts as Required now, and the server would refuse to mark it Required again. Missing from an older backend. */
   oneWay?: boolean
+  /** The server would refuse to mark it Required: it is Outreach or only for some people. Missing from an older backend. */
+  neverRequired?: boolean
 }
 export type ListedMeeting = Meeting & { required: boolean; outreach: boolean }
 
@@ -37,8 +39,8 @@ export const selectable = (meeting: ListedMeeting) => !meeting.outreach
 export const meetingsToChange = (meetings: readonly ListedMeeting[], chosen: ReadonlySet<string>, required: boolean) =>
   meetings.filter(meeting => selectable(meeting) && chosen.has(meeting.sessionId) && meeting.required !== required)
 
-/** Planned for an hour or less. Never guessed when the length is missing. */
-export const isShort = ({ scheduledStart, scheduledEnd }: Meeting) => scheduledEnd !== undefined && isShortMeeting(scheduledStart, scheduledEnd)
+/** Can become Required and is planned for an hour or less. Never guessed when the length is missing. */
+export const isShort = ({ scheduledStart, scheduledEnd, neverRequired }: Meeting) => !neverRequired && scheduledEnd !== undefined && isShortMeeting(scheduledStart, scheduledEnd)
 
 /** One button's change. The limit counts what would change, not what is chosen. */
 export function changeFor(meetings: readonly ListedMeeting[], chosen: ReadonlySet<string>, required: boolean) {

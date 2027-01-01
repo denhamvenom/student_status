@@ -155,6 +155,19 @@ describe('Required meetings section', () => {
     expect(container.textContent).not.toContain('1 hour or less')
   })
 
+  it('never names or counts a meeting that can\'t be Required in the short warning', async () => {
+    const short = { required: false, scheduledEnd: TUESDAY + HOUR }
+    await mount([meeting('build', { ...short, neverRequired: true }), meeting('team', short)])
+    await press('build')
+    await press('Mark required (1)')
+    expect(container.textContent).not.toContain('1 hour or less')
+    await press('Cancel')
+    await press('team')
+    await press('Mark required (2)')
+    expect(container.textContent).not.toContain('build, Tue, Nov 10, 2026 (1 hour or less)')
+    expect(container.textContent).toContain('1 of these meetings is planned for 1 hour or less.')
+  })
+
   const change = { jobId: 'job1', name: 'Shop night', scope: 'series', required: true, state: 'failed', total: 40, done: 14, changed: 14, skipped: 0, error: null, canRetry: true, updatedAt: 1 }
   it.each<[string, unknown]>([['loading', undefined], ['a backend without it yet', new Error('Could not find public function for requiredMeetings:unfinishedChanges')], ['none unfinished', []]])('looks as before: %s', async (_name, answer) => {
     mocks.unfinished = answer

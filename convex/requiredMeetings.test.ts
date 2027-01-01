@@ -235,23 +235,23 @@ describe("one meeting", () => {
     expect(await set(f, eventId, false, "this")).toEqual({ meetings: 0, jobId: null });
   });
 
-  it("a held meeting for one subteam keeps the Required mark it has, and can't get it back", async () => {
+  it("a held meeting for certain students keeps the Required mark it has, and can't get it back", async () => {
     const f = await fixture();
     const eventId = await create(f, "2026-11-17", { countsRequired: true }), sessionId = await open(f, eventId, true);
-    await f.t.run(ctx => ctx.db.patch(eventId, { audienceKind: "subteams", audienceSubteams: ["Build"] }));
+    await f.t.run(ctx => ctx.db.patch(eventId, { audienceKind: "students" }));
     const mark = (required: boolean) => f.coach.mutation(api.attendanceOperations.setRequired, { sessionIds: [sessionId], required });
     expect(await mark(true)).toEqual({ changedSessionIds: [] });
     expect((await details(f, eventId)).required).toBe(true);
     expect(await mark(false)).toEqual({ changedSessionIds: [sessionId] });
-    await expect(mark(true)).rejects.toThrow("is for certain subteams");
+    await expect(mark(true)).rejects.toThrow("is for certain students");
   });
 
-  it("says before it happens that a held meeting for one subteam can't be Required again", async () => {
+  it("says before it happens that a held meeting for certain students can't be Required again", async () => {
     const f = await fixture();
     const eventId = await create(f, "2026-11-17", { countsRequired: true }), sessionId = await open(f, eventId, true);
     const listed = async () => (await f.coach.query(api.attendanceOperations.sessions, { paginationOpts: { numItems: 10, cursor: null } })).page.find(row => row.sessionId === sessionId);
     expect([(await details(f, eventId)).thisMeeting.oneWay, (await listed())?.oneWay]).toEqual([0, false]);
-    await f.t.run(ctx => ctx.db.patch(eventId, { audienceKind: "subteams", audienceSubteams: ["Build"] }));
+    await f.t.run(ctx => ctx.db.patch(eventId, { audienceKind: "students" }));
     expect([(await details(f, eventId)).thisMeeting.oneWay, (await listed())?.oneWay]).toEqual([1, true]);
     await set(f, eventId, false, "this");
     expect([(await details(f, eventId)).thisMeeting.oneWay, (await listed())?.oneWay]).toEqual([0, false]);
@@ -320,6 +320,17 @@ describe("a meeting VenomTime opened from Team Calendar before its event was con
     expect((await f.t.run(ctx => ctx.db.query("timeclockOccurrences").take(5))).map(row => row.eventId)).toEqual([eventId]);
     expect((await details(f, eventId)).required).toBe(expected ?? true);
     if (expected !== undefined) expect((await f.t.run(ctx => ctx.db.query("timeclockSessionReportStates").withIndex("by_sessionId", q => q.eq("sessionId", before._id)).unique()))?.required).toBe(expected);
+  });
+
+  it("a meeting a Coach corrected to one subteam doesn't take a saved Required choice", async () => {
+    const f = await fixture(), { _id } = await opened(f);
+    await f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId: _id, subteams: ["Build"] });
+    const eventId = await create(f, "2026-11-10", { countsRequired: true });
+    await claim(f, eventId);
+    await align(f, eventId);
+    expect(await f.t.run(ctx => ctx.db.get(_id))).toMatchObject({ subteams: ["Build"] });
+    expect((await f.t.run(ctx => ctx.db.get(_id)))?.requiredOverride).toBeUndefined();
+    expect((await details(f, eventId)).required).toBe(false);
   });
 
   it("keeps a mark the Coach already gave it", async () => {
@@ -395,6 +406,26 @@ describe("a series", () => {
     expect((await set(f, list[0]._id, true, "series")).meetings).toBe(6);
     await drain(f);
     expect(await truth(f, seriesId)).toEqual(list.map((_, index) => index !== 1 && index !== 2));
+  });
+
+  it("a held meeting corrected to one subteam is left as it is, and counted; corrected back, it changes with the rest", async () => {
+    const { f, seriesId, list } = await withHeld(3);
+    const held = await f.t.run(ctx => ctx.db.query("timeclockSessions").take(5));
+    const correct = (subteams: string[], index = 1) => f.coach.mutation(api.subteamAttendance.setMeetingSubteams, { sessionId: held.find(row => row.scheduledStart === list[index].startsAt)!._id, subteams });
+    await correct(["Build"]);
+    expect((await details(f, list[0]._id)).series).toMatchObject({ toRequired: 7, toRequiredHeld: 2, cannotBeRequired: 1 });
+    expect((await set(f, list[0]._id, true, "series")).meetings).toBe(7);
+    // Another one is corrected before the change gets to it: it is skipped, and the rest still finishes.
+    await correct(["Build"], 2);
+    await drain(f);
+    expect(await jobs(f)).toMatchObject([{ state: "complete", changed: 6, skipped: 1 }]);
+    expect(await truth(f, seriesId)).toEqual(list.map((_, index) => index !== 1 && index !== 2));
+    await correct([]);
+    await correct([], 2);
+    expect((await details(f, list[0]._id)).series).toMatchObject({ toRequired: 2, cannotBeRequired: 0, oneWay: 0 });
+    await set(f, list[0]._id, true, "series");
+    await drain(f);
+    expect(await truth(f, seriesId)).toEqual(list.map(() => true));
   });
 
   it("a series for one subteam can't be Required, and a one-time meeting has no series", async () => {

@@ -1,8 +1,8 @@
 # Release 2026-12-31: Venom Media sign-out fix
 
-**Status: not merged and not deployed ([PR #193](https://github.com/denhamvenom/student_status/pull/193)).** Merging needs the owner's approval. Media sign-in is off in production until M11, so nobody sees this there yet. Branch `fix/media-signout-renewal`.
+**Status: merged on January 1, 2027, 10:24 AM Central (16:24:51 UTC) ([PR #193](https://github.com/denhamvenom/student_status/pull/193), merge commit `3aef832`). No Convex deploy was needed or made.** The owner approved on January 1, 2027. Main before the merge was `f8da46f` (#197, already live). Venom Media has no published site until M11, so merging doesn't publish it, and nobody sees a change yet. Branch `fix/media-signout-renewal`.
 
-Commits on the branch: `836d90c`, `1e8889c`, `a64fa6c`, `3a5fb22` and `1b5fd66`, plus `____` for this note. The last code commit is `1b5fd66`.
+Commits on the branch: `836d90c`, `1e8889c`, `a64fa6c`, `3a5fb22`, `1b5fd66`, `2201dde` (this note) and `bc17fc3` (tests only: a slow first load no longer counts against a test's time limit). The last code change is `1b5fd66`, and the final head was `bc17fc3`.
 
 | Item | Value |
 | --- | --- |
@@ -57,7 +57,8 @@ Other limits:
 
 ## Production impact
 - No database or server change, and no Convex deploy.
-- Cloudflare rebuilds the sites on every merge to main. Only Venom Media behaves differently, and its sign-in is off in production until M11.
+- After the merge, Cloudflare built Venom Status (16:28 UTC) and VenomTime (16:26 UTC) successfully, and both addresses answered 200. Neither app changed.
+- Venom Media has no published site until M11, so merging doesn't publish it, and nobody sees a change yet.
 
 ## Validation
 
@@ -67,6 +68,11 @@ Other limits:
 | App tests on `1b5fd66` | 45 files, 840 passed |
 | `check:media` (lint, tests, type check and build) on `1b5fd66` | Passed |
 | GitHub `check` on `1b5fd66` | Passed |
+| Lint and type checks on the final head `bc17fc3` | Passed |
+| App tests on `bc17fc3` | 45 files, 840 passed |
+| GitHub `check` on `bc17fc3` | Passed |
+| GitHub `check` on main right after the merge | Failed for one reason only: a Venom Status spreadsheet test had the year 2026 written in (1 failed file, 398 passed) |
+| GitHub `check` on main after #199 fixed that test (`efe42d5`) | Passed |
 | Real browser, before the fix | The fault was reproduced |
 | Real browser, this version, desktop Chrome | Every case of the last round passed: three windows, a crash in the middle, a late or failing renewal, hidden and kept pages, normal use |
 | Virtual Android phone, connection off just before the tap: swipe Chrome away about 1.3 seconds after the tap | Signed out, 3 of 3 |
