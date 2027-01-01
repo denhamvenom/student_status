@@ -927,7 +927,7 @@ export const purge = internalMutation({
  * Whether the Drive file this asset was copied from has left the library since (A-L7), for the "Removed from Drive" note on a post under review. Reviewers
  * and Admins get the truth; anyone else gets false. The copy itself is never affected.
  */
-export async function driveSourceRemoved(ctx: Ctx, asset: Pick<Doc<"mediaAssets">, "source" | "driveFileId">, role: MediaRole): Promise<boolean> {
+export async function driveSourceRemoved(ctx: Ctx, asset: Pick<Doc<"mediaAssets">, "source" | "driveFileId">, role: MediaRole, fileOf: (driveFileId: string) => Promise<Doc<"driveFiles"> | null> = id => fileRow(ctx, id)): Promise<boolean> {
   if ((role !== "reviewer" && role !== "admin") || asset.source !== "drive" || !asset.driveFileId) return false;
-  return (await fileRow(ctx, asset.driveFileId))?.removed === true;
+  return (await fileOf(asset.driveFileId))?.removed === true;
 }

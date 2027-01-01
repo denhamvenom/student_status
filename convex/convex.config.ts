@@ -39,6 +39,15 @@ const app = defineApp({ env: {
   MEDIA_DRIVE_TEST_FOLDER_ID: v.optional(v.string()),
   MEDIA_DRIVE_SCOPE: v.optional(v.string()),
   MEDIA_DRIVE_TEAM_CLOUD_URL: v.optional(v.string()),
+  /**
+   * Venom Media Meta accounts (IMPLEMENTATION.md 4, 5.1): the Facebook Page, the Instagram account, the system user's token and the app secret.
+   * Any of the four unset or malformed means Meta is not set up. Publishing also needs MEDIA_PUBLISH_CLOUD_URL to equal this deployment's CONVEX_CLOUD_URL.
+   */
+  MEDIA_FB_PAGE_ID: v.optional(v.string()),
+  MEDIA_IG_USER_ID: v.optional(v.string()),
+  META_SYSTEM_USER_TOKEN: v.optional(v.string()),
+  META_APP_SECRET: v.optional(v.string()),
+  MEDIA_PUBLISH_CLOUD_URL: v.optional(v.string()),
   PARENT_INVITE_EMAIL_ENABLED: v.optional(v.string()),
   RESEND_API_KEY: v.optional(v.string()),
   PARENT_INVITE_EMAIL_FROM: v.optional(v.string()),

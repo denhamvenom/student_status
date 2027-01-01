@@ -41,7 +41,7 @@ export const ROUTES: readonly RouteInfo[] = [
   { id: "mine", path: "mine", title: pages.mine.title, phoneTitle: pages.mine.title, audience: EVERYONE, newPost: "show" },
   { id: "compose", path: "compose", title: pages.compose.title, phoneTitle: pages.compose.title, audience: EVERYONE, newPost: "hide" },
   { id: "composeShared", path: "compose/shared", title: pages.compose.title, phoneTitle: pages.compose.title, audience: EVERYONE, newPost: "hide" },
-  { id: "review", path: "review", title: pages.review.title, phoneTitle: pages.review.tab, audience: ["reviewer", "admin"], newPost: "show" },
+  { id: "review", path: "review", title: pages.review.title, phoneTitle: pages.review.tab, audience: ["reviewer", "admin"], newPost: "quiet" },
   { id: "reviewPost", path: "review/:postId", title: pages.reviewPost.title, phoneTitle: pages.reviewPost.tab, audience: ["reviewer", "admin"], newPost: "hide" },
   { id: "media", path: "media", title: pages.media.title, phoneTitle: pages.media.tab, audience: EVERYONE, newPost: "show" },
   { id: "directory", path: "directory", title: pages.directory.title, phoneTitle: pages.directory.title, audience: EVERYONE, newPost: "quiet", editorNewPost: "show" },

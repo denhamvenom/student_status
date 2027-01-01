@@ -9,7 +9,7 @@ import { answerValue, questionKind } from "./lib/eventSignupExtras";
 import { sheetFileKind, sheetFolder } from "./lib/sheetKinds";
 import {
   directoryCategoryValidator, driveIndexErrorCodeValidator, graphicAspectValidator, graphicLayerValidator, mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaVariantTargetValidator, mediaMimeTypeValidator, mediaRoleValidator,
-  postDecisionValidator, postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, uploadSessionStateValidator,
+  mediaNoticeKindValidator, metaCodeValidator, socialStatusValidator, postDecisionValidator, postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, uploadSessionStateValidator,
 } from "./lib/mediaValidators";
 import { assistantApprovalValidator, assistantJobFields, assistantRequestStatusValidator, assistantScopesValidator, assistantStoredModeValidator } from "./lib/assistantKeyValidators";
 
@@ -670,18 +670,45 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     captionTemplateId: v.optional(v.id("captionTemplates")), revision: v.number(), reviewedRevision: v.optional(v.number()),
     approvedBy: v.optional(v.id("appUsers")), scheduledBy: v.optional(v.id("appUsers")), scheduledAt: v.optional(v.number()), scheduledJobId: v.optional(v.id("_scheduled_functions")),
     authorTeamLabel: v.optional(v.string()), submittedAt: v.optional(v.number()), createdAt: v.number(), updatedAt: v.number(),
-  }).index("by_authorId_and_status", ["authorId", "status"]).index("by_authorId_and_updatedAt", ["authorId", "updatedAt"]).index("by_status_and_scheduledAt", ["status", "scheduledAt"]),
+  }).index("by_authorId_and_status", ["authorId", "status"]).index("by_authorId_and_updatedAt", ["authorId", "updatedAt"]).index("by_status_and_scheduledAt", ["status", "scheduledAt"])
+    // The review queue, longest waiting first, and the calendar, where a post sits at scheduledAt, else at plannedAt (M7).
+    .index("by_status_and_submittedAt", ["status", "submittedAt"]).index("by_status_and_authorTeamLabel_and_submittedAt", ["status", "authorTeamLabel", "submittedAt"])
+    .index("by_status_and_scheduledAt_and_plannedAt", ["status", "scheduledAt", "plannedAt"]).index("by_authorId_and_status_and_scheduledAt_and_plannedAt", ["authorId", "status", "scheduledAt", "plannedAt"]),
   /** Append-only. Each send adds a `submitted` row with the content as it read then; it is never changed. */
   postReviews: defineTable({
     postId: v.id("posts"), revision: v.number(), decision: postDecisionValidator, snapshot: postSnapshotValidator,
     by: v.id("appUsers"), selfApprovalReason: v.optional(v.string()), at: v.number(), note: v.optional(v.string()),
-  }).index("by_postId_and_at", ["postId", "at"]),
+  }).index("by_postId_and_at", ["postId", "at"]).index("by_postId_and_decision_and_at", ["postId", "decision", "at"]),
+  /**
+   * The decisions that stand, for the history (M7): a decision adds a row and Undo deletes it. `postReviews` is append-only, so what was taken back
+   * is told apart here, and an older note is never pushed out of the history by it.
+   */
+  postDecisions: defineTable({ postId: v.id("posts"), decision: v.union(v.literal("approved"), v.literal("changes"), v.literal("rejected")), reviewId: v.id("postReviews"), at: v.number() })
+    .index("by_postId_and_decision_and_at", ["postId", "decision", "at"]).index("by_reviewId", ["reviewId"]),
+  /**
+   * The Venom Media bell (M7), written only by `media/notifications.ts`. No title or sentence is stored: both are worked out when read, for that reader.
+   * `revision` is the post's at the time and `reviewId` the decision the notice is about: what lets Undo take it back. `runKey` is the publish run a
+   * finished notice is about: what makes it once-only. A post's "sent" rows are deleted when it is decided.
+   * An "account" notice (M8) is about no post: it names the `platform` instead, and has no `postId` or `revision`.
+   */
+  mediaNotifications: defineTable({ userId: v.id("appUsers"), kind: mediaNoticeKindValidator, postId: v.optional(v.id("posts")), revision: v.optional(v.number()), platform: v.optional(postPlatformValidator), reviewId: v.optional(v.id("postReviews")), runKey: v.optional(v.string()), createdAt: v.number(), readAt: v.optional(v.number()) })
+    .index("by_userId_and_createdAt", ["userId", "createdAt"]).index("by_userId_and_readAt_and_createdAt", ["userId", "readAt", "createdAt"]).index("by_postId_and_userId_and_kind", ["postId", "userId", "kind"])
+    .index("by_postId_and_kind", ["postId", "kind"]).index("by_postId_and_userId_and_runKey", ["postId", "userId", "runKey"]),
+  /** Which bell notices a person wants. No row means all of them. */
+  mediaNotificationPrefs: defineTable({ userId: v.id("appUsers"), review: v.boolean(), decisions: v.boolean(), failed: v.boolean() })
+    .index("by_userId", ["userId"]),
   /** Graphic templates that Reviewers saved. The starter ones ship in the app. nameKey is unique among live templates. The layers are in the version rows. */
   graphicTemplates: defineTable({ name: v.string(), nameKey: v.string(), aspect: graphicAspectValidator, currentVersionId: v.optional(v.id("graphicTemplateVersions")), archived: v.boolean(), revision: v.number(), updatedBy: v.id("appUsers"), updatedAt: v.number() })
     .index("by_archived_and_nameKey", ["archived", "nameKey"]),
   /** Never changed: each save of a template adds one. At most 30 layers (lib/graphicLayers.ts). */
   graphicTemplateVersions: defineTable({ templateId: v.id("graphicTemplates"), version: v.number(), layers: v.array(graphicLayerValidator), createdBy: v.id("appUsers"), createdAt: v.number() })
     .index("by_templateId_and_version", ["templateId", "version"]),
+  /**
+   * What the last check of each Meta account found (M8). A status cache only: no token, URL or Meta message. A row whose `externalId` is not the
+   * one set for this deployment counts as not checked. `lastCheckedAt` is when that check started, so an older one cannot overwrite a newer one.
+   */
+  socialAccounts: defineTable({ platform: postPlatformValidator, externalId: v.string(), displayName: v.string(), handle: v.optional(v.string()), status: socialStatusValidator, lastCheckedAt: v.number(), lastErrorCode: v.optional(metaCodeValidator) })
+    .index("by_platform", ["platform"]),
   /** Events an organization is linked to, for tag suggestions in Compose (M6). Nothing writes it yet. */
   directoryEventLinks: defineTable({ orgId: v.id("directoryOrgs"), eventId: v.id("events") }).index("by_eventId", ["eventId"]).index("by_orgId", ["orgId"]),
 });

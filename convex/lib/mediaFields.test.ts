@@ -54,7 +54,7 @@ describe("directory fields", () => {
     expect(normalizeInstagramHandle(text)).toBe(expected);
   });
   it("checks IDs and team numbers", () => {
-    expect(isNumericId("17841418283922358")).toBe(true);
+    expect(isNumericId("17840000000000000")).toBe(true);
     expect(isNumericId("1234")).toBe(false);
     expect(isNumericId("12a45")).toBe(false);
     expect(isTeamNumber("8044")).toBe(true);

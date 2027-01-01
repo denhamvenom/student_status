@@ -35,9 +35,12 @@ describe("New post in the top bar", () => {
     expect(stateFor("directory", "reviewer")).toBe("quiet");
     expect(stateFor("directory", "admin")).toBe("quiet");
   });
+  it("is quiet on the Review queue, so no phone button covers a row’s decisions", () => {
+    for (const role of ["reviewer", "admin"] as const) expect(stateFor("review", role)).toBe("quiet");
+  });
   it("is gold on the screens that have no gold action, and hidden where posts are written, reviewed or set up, for every role", () => {
     for (const role of ROLES) {
-      for (const id of ["calendar", "mine", "review", "media"]) expect(stateFor(id, role)).toBe("show");
+      for (const id of ["calendar", "mine", "media"]) expect(stateFor(id, role)).toBe("show");
       for (const id of ["compose", "composeShared", "reviewPost", "settings"]) expect(stateFor(id, role)).toBe("hide");
     }
   });
