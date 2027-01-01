@@ -16,6 +16,7 @@ describe("a notice’s words", () => {
     expect(words("published", null)).toBe("“Meet the drive team” was published");
     expect(words("partial", null)).toBe("“Meet the drive team” was only partly published");
     expect(words("failed", null)).toBe("“Meet the drive team” didn’t publish");
+    expect(noticeWords({ kind: "account", title: "Instagram", actorName: null })).toBe("The team’s Instagram account stopped working");
   });
 
   it("has words for every kind the server can send, with or without a name", () => {
@@ -37,6 +38,7 @@ describe("what a notice opens", () => {
     ["failed", true, "/mine"],
     ["failed", false, "/review/p1"],
     ["published", false, "/review/p1"],
+    ["account", false, "/settings"],
   ] as const)("a %s notice (own post: %s) opens %s", (kind, mine, opens) => {
     expect(path(kind, mine)).toBe(opens);
   });

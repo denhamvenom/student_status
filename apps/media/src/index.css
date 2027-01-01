@@ -350,6 +350,24 @@ dialog.modal.ask { width: min(360px, calc(100% - 32px)); }
 .limits-empty { margin-top: 16px; }
 .limits .rows-skel { margin-top: 16px; }
 
+/* Accounts (Settings, Reviewers and Admins). The dot colours are the demo's .pill.conn (DESIGN.md section 3.1). */
+.accounts { max-width: 480px; margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--line); }
+.accounts h2 { margin-bottom: 8px; }
+.accounts-list { list-style: none; margin: 0 0 16px; padding: 0; }
+.accounts-list li { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.accounts-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 16px; }
+.conn { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.conn::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); box-sizing: border-box; }
+.conn.ok::before { border: 0; background: #16A34A; }
+.conn.warn::before { border: 0; background: #D97706; }
+[data-theme="dark"] .conn.ok::before { background: #4ADE80; }
+[data-theme="dark"] .conn.warn::before { background: #FBBF24; }
+.accounts-note { font-size: 13px; line-height: 1.5; }
+.accounts > p, .accounts-check p { margin-bottom: 12px; }
+.accounts .btn[aria-disabled="true"] { opacity: .6; cursor: default; }
+.accounts .rows-skel { margin-top: 16px; }
+@media (max-width: 860px) { .accounts .btn { min-height: 44px; } }
+
 /* Install help (Settings) */
 .install { max-width: 480px; margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--line); }
 .install h2 { margin-bottom: 8px; }

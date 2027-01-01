@@ -3,16 +3,18 @@ import { ConvexError, v, type Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { mediaRolesForList, requireMediaRole, shownName } from "../lib/mediaAccess";
-import { mediaNoticeKindValidator, type MediaNoticeKind, type MediaRole } from "../lib/mediaValidators";
+import { mediaNoticeKindValidator, type MediaNoticeKind, type MediaRole, type PostPlatform } from "../lib/mediaValidators";
 import { maySeePostEvents, titleFor } from "./events";
 
 // The Venom Media bell (IMPLEMENTATION.md 3.5, 4, 5.3). In the app only: no push or email, and nothing of Venom Status's own notifications.
 // A row says who, what kind and which post. Its title and names are read when it is shown, by the rules of that moment, and a notice about a post
 // the reader may no longer get is left out. A "sent" notice lasts only while the post waits for review: a decision deletes it and Undo writes it again.
+// An "account" notice (M8) is about no post: it tells Admins that a Meta account stopped working, and only someone who is an Admin now is shown it.
 
 type Preference = "review" | "decisions" | "failed";
-/** Which choice turns a kind off. "published" has none. */
-const PREFERENCE: Record<MediaNoticeKind, Preference | null> = { sent: "review", approved: "decisions", changes: "decisions", rejected: "decisions", published: null, partial: "failed", failed: "failed" };
+/** Which choice turns a kind off. "published" and "account" have none. */
+const PREFERENCE: Record<MediaNoticeKind, Preference | null> = { sent: "review", approved: "decisions", changes: "decisions", rejected: "decisions", published: null, partial: "failed", failed: "failed", account: null };
+const PLATFORM_NAMES: Record<PostPlatform, string> = { facebook: "Facebook", instagram: "Instagram" };
 const ALL_ON = { review: true, decisions: true, failed: true };
 /** Far above a team's Reviewers, grants of past seasons included (those resolve to no role). */
 const MAX_GRANTS = 200;
@@ -34,8 +36,8 @@ const wants = async (ctx: QueryCtx, userId: Id<"appUsers">, kind: MediaNoticeKin
 const noticeOf = (ctx: QueryCtx, postId: Id<"posts">, userId: Id<"appUsers">, kind: MediaNoticeKind) =>
   ctx.db.query("mediaNotifications").withIndex("by_postId_and_userId_and_kind", q => q.eq("postId", postId).eq("userId", userId).eq("kind", kind)).order("desc").first();
 
-/** Everyone whose Media role is now Reviewer or higher. */
-async function reviewersNow(ctx: QueryCtx): Promise<Doc<"appUsers">[]> {
+/** Everyone whose Media role is now Reviewer or higher, or with `adminsOnly` Admin. */
+async function reviewersNow(ctx: QueryCtx, adminsOnly = false): Promise<Doc<"appUsers">[]> {
   const [reviewers, admins, coaches] = await Promise.all([
     ctx.db.query("mediaAccess").withIndex("by_role", q => q.eq("role", "reviewer")).take(MAX_GRANTS),
     ctx.db.query("mediaAccess").withIndex("by_role", q => q.eq("role", "admin")).take(MAX_GRANTS),
@@ -43,7 +45,7 @@ async function reviewersNow(ctx: QueryCtx): Promise<Doc<"appUsers">[]> {
   ]);
   const ids = [...new Set([...reviewers.map(row => row.userId), ...admins.map(row => row.userId), ...coaches.map(row => row._id)])];
   const roles = await mediaRolesForList(ctx, ids);
-  const users = await Promise.all(ids.filter((_id, index) => roles[index] === "reviewer" || roles[index] === "admin").map(id => ctx.db.get(id)));
+  const users = await Promise.all(ids.filter((_id, index) => (roles[index] === "reviewer" && !adminsOnly) || roles[index] === "admin").map(id => ctx.db.get(id)));
   return users.filter(user => user !== null);
 }
 
@@ -113,30 +115,43 @@ export async function notifyFinished(ctx: MutationCtx, postId: Id<"posts">, runK
   }
 }
 
+/**
+ * An account stopped working (M8, media/metaAccounts.ts, which calls this once, when it turns). Every Admin is told, in the bell only, with no off
+ * switch.
+ */
+export async function notifyAccountInvalid(ctx: MutationCtx, platform: PostPlatform): Promise<void> {
+  const createdAt = Date.now();
+  for (const user of await reviewersNow(ctx, true)) await ctx.db.insert("mediaNotifications", { userId: user._id, kind: "account", platform, createdAt });
+}
+
 // ---------- Reading ----------
 
-/** The post a notice is about, if this reader still gets the notice. */
-async function shownPost(ctx: QueryCtx, user: Doc<"appUsers">, role: MediaRole, notice: Doc<"mediaNotifications">): Promise<Doc<"posts"> | null> {
-  const post = await ctx.db.get(notice.postId);
-  if (!post) return null;
+/** What a notice is about, if this reader still gets it: its post, or null for an account notice. `undefined` means the notice is left out. */
+async function shownAbout(ctx: QueryCtx, user: Doc<"appUsers">, role: MediaRole, notice: Doc<"mediaNotifications">): Promise<Doc<"posts"> | null | undefined> {
+  if (notice.kind === "account") return role === "admin" ? null : undefined;
+  const post = notice.postId ? await ctx.db.get(notice.postId) : null;
+  if (!post) return undefined;
   const mine = post.authorId === user._id;
-  if (!mine && (role === "editor" || !(await maySeePostEvents(ctx, user, post)))) return null;
-  return notice.kind === "sent" && (mine || role === "editor" || post.status !== "pending") ? null : post;
+  if (!mine && (role === "editor" || !(await maySeePostEvents(ctx, user, post)))) return undefined;
+  return notice.kind === "sent" && (mine || role === "editor" || post.status !== "pending") ? undefined : post;
 }
 
 const noticeView = v.object({
-  id: v.id("mediaNotifications"), kind: mediaNoticeKindValidator, postId: v.id("posts"), createdAt: v.number(), read: v.boolean(),
-  title: v.string(), mine: v.boolean(),
+  id: v.id("mediaNotifications"), kind: mediaNoticeKindValidator, createdAt: v.number(), read: v.boolean(),
+  /** Null for an account notice, whose `title` is the platform's name. */
+  postId: v.union(v.id("posts"), v.null()), title: v.string(), mine: v.boolean(),
   /** Who sent it for review, or who decided. Null for publishing. */
   actorName: v.union(v.string(), v.null()),
 });
 
 async function viewNotice(ctx: QueryCtx, user: Doc<"appUsers">, role: MediaRole, notice: Doc<"mediaNotifications">): Promise<Infer<typeof noticeView> | null> {
-  const post = await shownPost(ctx, user, role, notice);
-  if (!post) return null;
+  const post = await shownAbout(ctx, user, role, notice);
+  if (post === undefined) return null;
+  const common = { id: notice._id, kind: notice.kind, createdAt: notice.createdAt, read: notice.readAt !== undefined };
+  if (post === null) return { ...common, postId: null, title: notice.platform ? PLATFORM_NAMES[notice.platform] : "", mine: false, actorName: null };
   const actorId = notice.kind === "sent" ? post.authorId : notice.reviewId ? (await ctx.db.get(notice.reviewId))?.by : undefined;
   return {
-    id: notice._id, kind: notice.kind, postId: post._id, createdAt: notice.createdAt, read: notice.readAt !== undefined, title: await titleFor(ctx, user, post),
+    ...common, postId: post._id, title: await titleFor(ctx, user, post),
     mine: post.authorId === user._id, actorName: actorId ? shownName(await ctx.db.get(actorId)) : null,
   };
 }
@@ -165,7 +180,7 @@ export const unreadCount = query({
   handler: async ctx => {
     const { user, role } = await requireMediaRole(ctx, "editor");
     const rows = await unreadOf(ctx, user._id).take(MAX_COUNT + 1);
-    const shown = (await Promise.all(rows.map(row => shownPost(ctx, user, role, row)))).filter(post => post !== null).length;
+    const shown = (await Promise.all(rows.map(row => shownAbout(ctx, user, role, row)))).filter(about => about !== undefined).length;
     return { count: Math.min(shown, MAX_COUNT), more: rows.length > MAX_COUNT };
   },
 });

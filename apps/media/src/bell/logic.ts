@@ -16,15 +16,17 @@ export function noticeWords({ kind, title, actorName }: Pick<Notice, "kind" | "t
     case "published": return copy.published(title);
     case "partial": return copy.partial(title);
     case "failed": return copy.failed(title);
+    case "account": return copy.account(title);
     default: { const unreachable: never = kind; throw new Error(`Unknown notice: ${String(unreachable)}`); }
   }
 }
 
 /**
  * The screen a notice opens. A Reviewer's notice, and any about another person's post, opens Review post. The author's opens the post where they can
- * still act on it (approved, or sent back), else My posts.
+ * still act on it (approved, or sent back), else My posts. A notice about an account opens Settings, where the accounts are.
  */
 export function noticePath({ kind, mine, postId }: Pick<Notice, "kind" | "mine" | "postId">): string {
+  if (kind === "account") return "/settings";
   if (kind === "sent" || !mine) return `/review/${postId}`;
   switch (kind) {
     case "approved": case "changes": case "rejected": return `/compose?post=${postId}`;

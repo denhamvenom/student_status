@@ -9,7 +9,7 @@ import { answerValue, questionKind } from "./lib/eventSignupExtras";
 import { sheetFileKind, sheetFolder } from "./lib/sheetKinds";
 import {
   directoryCategoryValidator, driveIndexErrorCodeValidator, graphicAspectValidator, graphicLayerValidator, mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaVariantTargetValidator, mediaMimeTypeValidator, mediaRoleValidator,
-  mediaNoticeKindValidator, postDecisionValidator, postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, uploadSessionStateValidator,
+  mediaNoticeKindValidator, metaCodeValidator, socialStatusValidator, postDecisionValidator, postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, uploadSessionStateValidator,
 } from "./lib/mediaValidators";
 import { assistantApprovalValidator, assistantJobFields, assistantRequestStatusValidator, assistantScopesValidator, assistantStoredModeValidator } from "./lib/assistantKeyValidators";
 
@@ -689,8 +689,9 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
    * The Venom Media bell (M7), written only by `media/notifications.ts`. No title or sentence is stored: both are worked out when read, for that reader.
    * `revision` is the post's at the time and `reviewId` the decision the notice is about: what lets Undo take it back. `runKey` is the publish run a
    * finished notice is about: what makes it once-only. A post's "sent" rows are deleted when it is decided.
+   * An "account" notice (M8) is about no post: it names the `platform` instead, and has no `postId` or `revision`.
    */
-  mediaNotifications: defineTable({ userId: v.id("appUsers"), kind: mediaNoticeKindValidator, postId: v.id("posts"), revision: v.number(), reviewId: v.optional(v.id("postReviews")), runKey: v.optional(v.string()), createdAt: v.number(), readAt: v.optional(v.number()) })
+  mediaNotifications: defineTable({ userId: v.id("appUsers"), kind: mediaNoticeKindValidator, postId: v.optional(v.id("posts")), revision: v.optional(v.number()), platform: v.optional(postPlatformValidator), reviewId: v.optional(v.id("postReviews")), runKey: v.optional(v.string()), createdAt: v.number(), readAt: v.optional(v.number()) })
     .index("by_userId_and_createdAt", ["userId", "createdAt"]).index("by_userId_and_readAt_and_createdAt", ["userId", "readAt", "createdAt"]).index("by_postId_and_userId_and_kind", ["postId", "userId", "kind"])
     .index("by_postId_and_kind", ["postId", "kind"]).index("by_postId_and_userId_and_runKey", ["postId", "userId", "runKey"]),
   /** Which bell notices a person wants. No row means all of them. */
@@ -702,6 +703,12 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   /** Never changed: each save of a template adds one. At most 30 layers (lib/graphicLayers.ts). */
   graphicTemplateVersions: defineTable({ templateId: v.id("graphicTemplates"), version: v.number(), layers: v.array(graphicLayerValidator), createdBy: v.id("appUsers"), createdAt: v.number() })
     .index("by_templateId_and_version", ["templateId", "version"]),
+  /**
+   * What the last check of each Meta account found (M8). A status cache only: no token, URL or Meta message. A row whose `externalId` is not the
+   * one set for this deployment counts as not checked. `lastCheckedAt` is when that check started, so an older one cannot overwrite a newer one.
+   */
+  socialAccounts: defineTable({ platform: postPlatformValidator, externalId: v.string(), displayName: v.string(), handle: v.optional(v.string()), status: socialStatusValidator, lastCheckedAt: v.number(), lastErrorCode: v.optional(metaCodeValidator) })
+    .index("by_platform", ["platform"]),
   /** Events an organization is linked to, for tag suggestions in Compose (M6). Nothing writes it yet. */
   directoryEventLinks: defineTable({ orgId: v.id("directoryOrgs"), eventId: v.id("events") }).index("by_eventId", ["eventId"]).index("by_orgId", ["orgId"]),
 });

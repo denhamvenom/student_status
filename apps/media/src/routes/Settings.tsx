@@ -3,10 +3,14 @@ import type { Member } from "../accessRefusal";
 import { roles, settings } from "../copy";
 import { InstallHelp } from "../pwa/InstallHelp";
 import { useSignOut } from "../session";
+import { Accounts } from "./Accounts";
 import { NotificationChoices } from "./NotificationChoices";
 import { PictureLimits } from "./PictureLimits";
 
-/** Who is signed in, the Sign out button the phone layout has no other place for, and help to install the app. An Admin also sets picture limits here. */
+/**
+ * Who is signed in, the Sign out button the phone layout has no other place for, whether the team's accounts are connected, and help to install
+ * the app. An Admin also sets picture limits here.
+ */
 export function Component() {
   const member = useOutletContext<Member>();
   const signOut = useSignOut();
@@ -20,6 +24,7 @@ export function Component() {
         </dl>
         <button type="button" className="btn" onClick={signOut}>{settings.signOut}</button>
       </section>
+      <Accounts />
       <NotificationChoices role={member.role} />
       {member.role === "admin" ? <PictureLimits /> : null}
       <InstallHelp />

@@ -112,6 +112,9 @@ const MATRIX: Record<string, Entry> = {
   "media/graphicTemplates:save": { min: "reviewer", args: () => ({ name: "Matrix check", aspect: "1:1", layers: [layer] }) },
   "media/graphicTemplates:archive": { min: "reviewer", args: ids => ({ templateId: ids.graphic, expectedRevision: 1 }) },
   "media/graphicTemplates:restore": { min: "reviewer", args: ids => ({ templateId: ids.archivedGraphic, expectedRevision: 2 }) },
+  // Meta accounts (M8). Meta is not set up in this file, so neither calls out; the rest is in convex/media/metaAccounts.test.ts.
+  "media/metaAccounts:status": { min: "editor", args: () => ({}) },
+  "media/metaAccounts:recheck": { min: "admin", args: () => ({}) },
 };
 
 // The upload and library functions call R2 and Google once the role check passes, so the whole file runs against the in-memory fakes and with

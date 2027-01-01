@@ -55,7 +55,7 @@ export const postSnapshotValidator = v.object({
 export const postDecisionValidator = v.union(v.literal("submitted"), v.literal("approved"), v.literal("changes"), v.literal("rejected"), v.literal("undone"));
 
 /** What a bell notice is about (M7). The last three are for publishing (M9). */
-export const mediaNoticeKindValidator = v.union(v.literal("sent"), v.literal("approved"), v.literal("changes"), v.literal("rejected"), v.literal("published"), v.literal("partial"), v.literal("failed"));
+export const mediaNoticeKindValidator = v.union(v.literal("sent"), v.literal("approved"), v.literal("changes"), v.literal("rejected"), v.literal("published"), v.literal("partial"), v.literal("failed"), v.literal("account"));
 export type MediaNoticeKind = Infer<typeof mediaNoticeKindValidator>;
 
 // Graphic templates. Only the shapes: the limits are checked in graphicLayers.ts, which the app shares.
@@ -76,3 +76,8 @@ export type GraphicAspect = Infer<typeof graphicAspectValidator>;
 
 /** The six directory groups (IMPLEMENTATION.md 4, `directoryOrgs.category`). Keep in step with DIRECTORY_CATEGORIES in mediaFields.ts. */
 export const directoryCategoryValidator = v.union(v.literal("first"), v.literal("teams"), v.literal("sponsors"), v.literal("companies"), v.literal("schools"), v.literal("media"));
+
+// Meta accounts (M8). Only these words are kept about a failed call; what Meta said never is.
+export const metaCodeValidator = v.union(v.literal("auth"), v.literal("permission"), v.literal("rate_limited"), v.literal("media_spec"), v.literal("processing_timeout"), v.literal("network"), v.literal("server"), v.literal("unknown"));
+export type MetaCode = Infer<typeof metaCodeValidator>;
+export const socialStatusValidator = v.union(v.literal("ok"), v.literal("invalid"), v.literal("unconfigured"));
