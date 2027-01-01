@@ -22,7 +22,7 @@ export function Decide({ detail, now, busy, dock, onApprove, onChanges, onReject
       <div role="status">
         {waiting ? null : (
           <p className="rv-decided">
-            <StatusMark status={detail.status} />
+            <StatusMark status={detail.status} decision={latest?.decision === "rejected" ? "rejected" : undefined} />
             {latest ? <span>{copy.decidedBy(copy.decisions[latest.decision], latest.byName, whenWords(latest.at, now))}</span> : null}
           </p>
         )}

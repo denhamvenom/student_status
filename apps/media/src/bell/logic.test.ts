@@ -31,7 +31,7 @@ describe("what a notice opens", () => {
     ["sent", false, "/review/p1"],
     ["approved", true, "/compose?post=p1"],
     ["changes", true, "/compose?post=p1"],
-    ["rejected", true, "/mine"],
+    ["rejected", true, "/compose?post=p1"],
     ["published", true, "/mine"],
     ["partial", true, "/mine"],
     ["failed", true, "/mine"],

@@ -27,8 +27,8 @@ export function noticeWords({ kind, title, actorName }: Pick<Notice, "kind" | "t
 export function noticePath({ kind, mine, postId }: Pick<Notice, "kind" | "mine" | "postId">): string {
   if (kind === "sent" || !mine) return `/review/${postId}`;
   switch (kind) {
-    case "approved": case "changes": return `/compose?post=${postId}`;
-    case "rejected": case "published": case "partial": case "failed": return "/mine";
+    case "approved": case "changes": case "rejected": return `/compose?post=${postId}`;
+    case "published": case "partial": case "failed": return "/mine";
     default: { const unreachable: never = kind; throw new Error(`Unknown notice: ${String(unreachable)}`); }
   }
 }

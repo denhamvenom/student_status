@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useOutletContext, useSearchParams } from "react-router";
+import { Link, useOutletContext, useSearchParams } from "react-router";
 import { useQuery } from "convex/react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { chicagoDateString } from "../../../../shared/chicago-time";
@@ -60,7 +60,11 @@ function CalendarScreen() {
     // Days outside the chosen month are on the grid too, but a list only has its own.
     const noPostsShown = !days.some(value => shown.posts.has(value));
     const nothing = noPostsShown && shown.events.size === 0;
-    const noPosts = <EmptyState title={empty.calendar} action={status === "all" ? { label: shell.newPost, to: "/compose" } : undefined}>{status === "all" ? null : <button type="button" className="btn" onClick={() => go({ status: "all" })}>{copy.showAllStatuses}</button>}</EmptyState>;
+    const showAll = <button type="button" className={nothing ? "btn" : "btn sm"} onClick={() => go({ status: "all" })}>{copy.showAllStatuses}</button>;
+    // With nothing to show, the whole empty block. With events below, one line, so they are not pushed off the screen.
+    const noPosts = nothing
+      ? <EmptyState title={empty.calendar} action={status === "all" ? { label: shell.newPost, to: "/compose" } : undefined}>{status === "all" ? null : showAll}</EmptyState>
+      : <p className="cal-none"><span>{empty.calendar}</span>{status === "all" ? <Link className="btn sm" to="/compose">{shell.newPost}</Link> : showAll}</p>;
     body = (
       <>
         {total.posts > 0 ? (
@@ -105,6 +109,8 @@ function CalendarScreen() {
         </div>
       </div>
       {offline ? <p className="cal-note" role="status">{copy.offline}</p> : null}
+      {/* The server shows drafts and returned posts to their author only, so an empty view does not mean there are none. */}
+      {status === "draft" || status === "changes" ? <p className="cal-note" role="status">{copy.ownOnly[status]}</p> : null}
       {body}
     </div>
   );

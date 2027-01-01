@@ -2,7 +2,7 @@
 
 **Status: not merged, not deployed ([PR #195](https://github.com/denhamvenom/student_status/pull/195)).** Merging and deploying to production each need the owner's approval. Media sign-in is off in production until M11, so nobody will see this there yet. Branch `feat/media-m7-review`.
 
-Commits on the branch: `701e70a` (server), `186354d` (Review queue and Review post), `501b4cf` (review fixes), `08e2042` (calendar, bell and notification choices), `3f762ff` (review findings), plus `____` (the last round, with this note). Final head: `____`.
+Commits on the branch: `701e70a` (server), `186354d` (Review queue and Review post), `501b4cf` (review fixes), `08e2042` (calendar, bell and notification choices), `3f762ff` (review findings), `331f58e` (one gold button on My posts, wording, this note), then the fixes from the persona round. Final head: see pull request #195.
 
 | Item | Value |
 | --- | --- |
@@ -13,12 +13,20 @@ Commits on the branch: `701e70a` (server), `186354d` (Review queue and Review po
 What people will see:
 - **Review queue** (`/review`, Reviewers and Admins): posts waiting for review, longest waiting first, all of them or one subteam's. Approve, Request changes and Reject on each. Up to 20 posts can be approved together. Request changes and Reject are one post at a time.
 - **Review post** (`/review/…`): the copy the author sent, with its pictures or video, texts, planned time, event and tags, the warnings, and earlier decisions.
-- **Calendar** (`/calendar`): posts and events by week, month or list, in Central time, with a status filter, counts and the next event.
+- **Calendar** (`/calendar`): posts and events by week, month or list, in Central time, with a status filter, counts and the next event. With the filter on Draft or Needs changes it says that only your own show here. The month has a key to its marks.
 - **My posts:** two groups, "To do" (drafts and returned posts) and "Submitted". A returned post shows what the Reviewer wrote and "Fix this". A rejected post shows "Rejected".
 - **Bell:** notices inside the app. **Settings:** which notices a person gets.
 - Code:
   - Functions: `convex/media/review.ts`, `calendar.ts` and `notifications.ts`, and new ones in `convex/media/posts.ts`. Shared helpers in `convex/media/events.ts`.
   - Screens: `apps/media/src/review/`, `calendar/`, `bell/` and `routes/`.
+
+## Changed after the persona round
+Screens and words only; the server is as it was.
+- **Calendar:** says that only your own drafts, or only your own posts that need changes, show under those filters. When events show and posts don't, one short line replaces the large empty block. The Status arrow has more room, and longer choices are no longer cut off on phones.
+- **Review queue:** after the subteam filter changes, the preview shows only a post from the chosen list, or nothing. Undo pressed after a filter change no longer opens a post of another subteam. On a wide screen the bar with the chosen posts stays under the page header.
+- **Words:** the message after Request changes names the post. A rejected post reads "Rejected" on Review post. "2 flagged" is now "2 with a warning". The reason box for your own post has its own hint. A returned post says "send it for review", as its button does.
+- **My posts on the phone:** the round + button stays while a post needs changes, without the gold.
+- **Bell:** a "rejected" notice opens the rejected post.
 
 ## How it works
 Deciding:
@@ -32,7 +40,7 @@ Who sees what:
 - Only its author can open a post as it stands. Reviewers read the sent copy. Before this release Reviewers and Admins could open other people's posts.
 - A Reviewer can play a post's video while the sent copy is the current one. The address works for up to 14 minutes, and anyone who has it in that time can open the video.
 - A Student never gets a post, or a note, about an event they may not see, also as a Reviewer.
-- On the calendar a person sees their own posts (not canceled ones) and other people's from "In review" on. An Editor sees only the title, type, platforms, time and status of other people's posts, and can't open them. A post with no planned time is not on the calendar.
+- On the calendar a person sees their own posts (not canceled ones) and other people's from "In review" on. An Editor sees only the title, type, platforms, time and status of other people's posts, and can't open them. Other people's drafts and returned posts are not on it, and the screen says so under those two filters. A post with no planned time is not on the calendar.
 
 Calendar and bell:
 - Phones open the calendar on the list, desktops on the week.
@@ -55,6 +63,10 @@ Calendar and bell:
   - The "published", "partly published" and "failed" notices. The function that writes them exists and nothing calls it, so the "Posts that failed" choice has nothing to turn off yet.
   - The warnings against the real posting time. They compare with the planned time, or with now.
 - "Try again" and "Ask to try again" for a failed post are not built.
+- **Deferred to M9:**
+  - A place where Reviewers find approved posts with no date. Today such a post leaves the queue and is not on the calendar; a Reviewer reaches it only through a link, such as a notice in the bell.
+  - Undo after leaving the screen. Today the Undo message ends there.
+- **Not proven:** that a video still plays after its 15-minute link has expired. It played again just after that time, but the 5-second test clip may have been held by the browser.
 - Old notices, decisions and sent copies are not cleaned up. `docs/DECISIONS.md` records the storage exception and what of it is built; the cleanup job belongs to M9.
 - New posts by a Student store the subteam under its current name.
 
@@ -84,13 +96,21 @@ Calendar and bell:
 
 | Check | Result |
 | --- | --- |
-| App tests on the final head | ____ |
-| Server and access tests on the final head | ____ |
-| Lint, type checks and Media build on the final head | ____ |
-| GitHub `check` on the final head | ____ |
-| GitHub `check` on merged main | ____ |
-| Live run on development (real build) | ____ |
-| Persona round (C3) | ____ |
+| App tests on the final head | `bunx vitest run apps/media src/lib/media-access`: 1,024 passed in 52 files |
+| Server and access tests on the final head | `bunx vitest run convex/media convex/lib/media convex/mediaMatrix.test.ts convex/mediaAccessPolicy.test.ts`: 1,957 passed in 22 files |
+| Lint, type checks and Media build on the final head | Passed: Media lint, `bun run typecheck`, and `bun run check:media` (933 tests in 51 files, then the build) |
+| GitHub `check` on the final head | See pull request #195 |
+| GitHub `check` on merged main | Not run: not merged |
+| Live run on development (real build) | No run of a production build is recorded here. The persona round used the development server |
+| Persona round (C3) | Dec 31, 2026 at `331f58e`: Student (two visits), Mentor and Coach. High 1. See below |
+
+Persona round findings:
+- **High 1, fixed** (Mentor): the calendar showed "No posts" for a Student's returned post under "Needs changes" and did not say why.
+- **Medium, fixed:** the preview kept another subteam's post after a filter change, and the Request changes message named no post (Mentor). The + button left My posts, and the "rejected" notice did not open the post (Student). The approve bar scrolled out of view (Coach).
+- **Medium, deferred to M9** (Coach): no place for approved posts with no date, and Undo ends on leaving the screen.
+- **Medium, not changed** (Student, first visit): adding media can take about 30 seconds while the screen says "Saved", and two Stories both read "Untitled Story".
+- **Low:** fixed the empty block on the calendar, the Status arrow, the month key, "Canceled" on a rejected post, the send-again sentence, "flagged" and the reason hint. The others are as they were.
+- The Mentor's re-check of these fixes is still to come.
 
 - **Correctness (Opus),** two passes: no High. All Medium findings fixed.
 - **Security (Opus Reviewer),** two passes: no High. Every finding fixed or accepted (see "Accepted leak"). The last re-check passed.
@@ -130,5 +150,7 @@ For the owner to overrule.
 - "Published" notices have no off switch, and there is no weekly events choice.
 - The Undo message ends when the person leaves the screen.
 - Phones open the calendar on the list, desktops on the week.
-- While a post on My posts needs changes, "Fix this" on the first one is the one gold button: New post is quiet, and the phone's round + button is hidden on that screen.
+- While a post on My posts needs changes, "Fix this" on the first one is the one gold button: New post and the phone's round + button stay, without the gold.
+- The calendar still shows drafts and returned posts to their author only. The screen now says so.
+- A Reviewer has no list of approved posts with no date until M9.
 - Not built here: a new post straight from an event, an Edit button on Review post, and the cleanup job (M9).

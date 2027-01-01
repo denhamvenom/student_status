@@ -18,13 +18,15 @@ const server = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   let version = 0;
   const address = { search: "view=list&day=2026-12-15" };
+  const person = { role: "editor" };
   return {
     answers,
     address,
+    person,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     version: () => version,
     push(name: string, value: unknown) { answers.set(name, value); version += 1; for (const listener of listeners) listener(); },
-    reset() { answers.clear(); listeners.clear(); address.search = "view=list&day=2026-12-15"; },
+    reset() { answers.clear(); listeners.clear(); address.search = "view=list&day=2026-12-15"; person.role = "editor"; },
   };
 });
 
@@ -47,7 +49,7 @@ vi.mock("convex/react", () => {
 });
 vi.mock("react-router", () => ({
   Link: ({ to, children }: { to: string; children: ReactNode }) => createElement("a", { href: to }, children),
-  useOutletContext: () => ({ name: "Alex Example", role: "editor" }),
+  useOutletContext: () => ({ name: "Alex Example", role: server.person.role }),
   useSearchParams: () => {
     useSyncExternalStore(server.subscribe, server.version);
     return [new URLSearchParams(server.address.search), (next: Record<string, string>) => { server.address.search = new URLSearchParams(next).toString(); server.push("address", null); }];
@@ -141,7 +143,43 @@ describe("a status change that arrives from the server", () => {
     // New post is the shell's, outside this screen: the stylesheet is what steps it back. There is no layout here, so the rules are read.
     const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
     expect(css).toMatch(/body:has\([^)]*\.mine-fix[^)]*\) \.topbar \.new-post\.primary \{ background: var\(--surface\)/);
-    expect(css).toMatch(/body:has\([^)]*\.mine-fix[^)]*\) \.fab \{ display: none; \}/);
+    // The phone's round button stays, without the gold. Only chosen files take it away.
+    expect(css).toMatch(/body:has\(\.mine-fix\) \.fab \{ background: var\(--surface\); color: var\(--text\);/);
+    expect(css).toMatch(/body:has\(\.selbar\) \.fab \{ display: none; \}/);
+    expect(css).not.toMatch(/mine-fix[^{}]*\.fab \{ display: none/);
+  });
+
+  it.each([
+    ["week", "draft", "Only your own drafts show here."], ["month", "draft", "Only your own drafts show here."], ["list", "draft", "Only your own drafts show here."],
+    ["week", "changes", "Only your own posts that need changes show here."], ["month", "changes", "Only your own posts that need changes show here."], ["list", "changes", "Only your own posts that need changes show here."],
+  ])("says in the %s view that the %s filter shows only your own, with and without one in range", async (view, status, words) => {
+    server.address.search = `view=${view}&day=2026-12-15&status=${status}`;
+    server.answers.set("media/calendar:range", { posts: [], events: [], truncated: false });
+    server.answers.set("media/events:forMedia", []);
+    await mount(createElement(Calendar));
+    expect(shows()).toContain(words);
+
+    await arrives("media/calendar:range", { posts: [onCalendar(status)], events: [], truncated: false });
+    expect(shows()).toContain(words);
+  });
+
+  it("says it to a Reviewer in the month view too, whose own posts are no exception", async () => {
+    server.person.role = "reviewer";
+    server.address.search = "view=month&day=2026-12-15&status=changes";
+    server.answers.set("media/calendar:range", { posts: [], events: [], truncated: false });
+    server.answers.set("media/events:forMedia", []);
+    await mount(createElement(Calendar));
+    expect(shows()).toContain("Only your own posts that need changes show here.");
+  });
+
+  it("says nothing about your own posts under the other filters", async () => {
+    server.answers.set("media/calendar:range", { posts: [onCalendar("pending")], events: [], truncated: false });
+    server.answers.set("media/events:forMedia", []);
+    for (const status of ["all", "pending"]) {
+      server.address.search = `view=list&day=2026-12-15&status=${status}`;
+      await mount(createElement(Calendar));
+      expect(shows()).not.toContain("Only your own");
+    }
   });
 
   it("says Rejected to the author of a rejected post, and Canceled of one they canceled", async () => {
