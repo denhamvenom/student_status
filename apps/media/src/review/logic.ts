@@ -14,7 +14,7 @@ type ApproveResult = FunctionReturnType<typeof api.media.review.approve>[number]
 type UndoResult = FunctionReturnType<typeof api.media.review.undo>[number];
 
 /** One post as the screen showed it, which is what a decision is made on. */
-export type Target = { id: Id<"posts">; revision: number; title: string; authorName: string };
+export type Target = { id: Id<"posts">; revision: number; title: string; authorName: string; mine: boolean };
 
 /** How many posts one bulk approve takes, and how long the server takes a decision back (convex/media/review.ts). */
 export const MAX_SELECTED = 20;
@@ -122,7 +122,7 @@ export function approvalOutcome(results: readonly ApproveResult[], targets: read
     const target = targets.find(item => item.id === result.postId);
     if (!target) continue;
     if (result.ok) { reviewIds.push(result.reviewId); approved.push(target); }
-    else refused.push({ postId: result.postId, title: target.title, why: copy.refusals[result.reason] });
+    else refused.push({ postId: result.postId, title: target.title, why: target.mine && result.reason === "media_unusable" ? copy.ownUnusable : copy.refusals[result.reason] });
   }
   return { reviewIds, approved, refused };
 }

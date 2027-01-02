@@ -139,7 +139,7 @@ describe("the next post", () => {
 });
 
 describe("bulk answers", () => {
-  const targets: Target[] = ["a", "b", "c"].map(name => ({ id: id(name), revision: 1, title: `Post ${name}`, authorName: "Sam Lee" }));
+  const targets: Target[] = ["a", "b", "c"].map(name => ({ id: id(name), revision: 1, title: `Post ${name}`, authorName: "Sam Lee", mine: false }));
 
   it("says what was approved and, in plain words, what was not and why", () => {
     const outcome = approvalOutcome([
@@ -153,6 +153,12 @@ describe("bulk answers", () => {
       { postId: "b", title: "Post b", why: "It changed since you opened it. Open it again, then decide." },
       { postId: "c", title: "Post c", why: "Its photo or video isn’t ready to post. Request changes instead." },
     ]);
+  });
+
+  it("tells the author of an unusable post to edit it, and a Reviewer of another’s to request changes", () => {
+    const why = (mine: boolean) => approvalOutcome([{ postId: id("a"), ok: false, reason: "media_unusable" }], [{ ...targets[0], mine }]).refused[0].why;
+    expect(why(true)).toBe("Its photo or video isn’t ready to post. Edit the post and choose another one.");
+    expect(why(false)).toBe("Its photo or video isn’t ready to post. Request changes instead.");
   });
 
   it.each(["not_found", "not_pending", "own_post"] as const)("has a sentence for %s", reason => {

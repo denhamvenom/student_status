@@ -360,6 +360,46 @@ describe("one’s own post", () => {
     expect(shows()).toContain("Not selected: 1 of yours");
   });
 
+  const WHY = {
+    own: "Its photo or video isn’t ready to post. Edit the post and choose another one.",
+    theirs: "Its photo or video isn’t ready to post. Request changes instead.",
+  };
+  const GONE = { own: "This file is gone. Edit the post and choose another one.", theirs: "This file is gone. Request changes so the sender picks another one." };
+  const unusable = (postId: string) => ({ postId, ok: false, reason: "media_unusable" });
+
+  it.each([["own", mine(), WHY.own, WHY.theirs], ["another’s", {}, WHY.theirs, WHY.own]] as const)("says what to do when the file of a post, %s, is not ready at approval", async (_whose, more, said, unsaid) => {
+    open(more);
+    server.mutation("media/review:approve").mockResolvedValue([unusable("p1")]);
+    await mount(createElement(ReviewPost));
+    await click(button("Approve"));
+    expect(shows()).toContain(`Not approved. ${said}`);
+    expect(shows()).not.toContain(unsaid);
+  });
+
+  it("says it line by line after a group approval, each post in its own words", async () => {
+    server.answers.set("media/review:queue", [row("p1", mine()), row("p2")]);
+    server.mutation("media/review:approve").mockResolvedValue([unusable("p1"), unusable("p2")]);
+    await mount(createElement(Review));
+    for (const box of boxes()) await click(box);
+    await click(button("Approve 2 posts"));
+    expect(shows()).toContain(`“Title p1”: ${WHY.own}`);
+    expect(shows()).toContain(`“Title p2”: ${WHY.theirs}`);
+  });
+
+  const gone = { items: [{ assetId: "a1", variantIds: [], coverMs: null, file: null, picture: null, preview: null, usable: false, notInDrive: false }] };
+  it.each([
+    ["own, on Review post", ReviewPost, false, mine(gone), GONE.own, GONE.theirs],
+    ["own, in the preview of the queue", Review, true, mine(gone), GONE.own, GONE.theirs],
+    ["another’s, on Review post", ReviewPost, false, gone, GONE.theirs, GONE.own],
+    ["another’s, in the preview of the queue", Review, true, gone, GONE.theirs, GONE.own],
+  ] as const)("says what to do about a file that is gone: %s", async (_where, screen, pane, more, said, unsaid) => {
+    extra.wide.pane = pane;
+    open(more);
+    await mount(createElement(screen));
+    expect(shows()).toContain(said);
+    expect(shows()).not.toContain(unsaid);
+  });
+
   it("still shows the reason kept with an earlier self-approval", async () => {
     server.answers.set("media/review:queue", []);
     server.answers.set("media/review:get p1", detail("p1", mine({ status: "approved", decisions: [{ decision: "approved", note: null, selfApprovalReason: "Nobody else is here", at: NOON, byName: "Ms. Alvarez" }] })));
