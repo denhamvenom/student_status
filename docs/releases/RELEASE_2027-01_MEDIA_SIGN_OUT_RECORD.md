@@ -50,7 +50,8 @@ Code: `apps/media/src/signOutRecord.ts` (new), `apps/media/src/session.ts`, `app
 | Same phone: sign in again as the same and as another person, then restart twice | Stays signed in (`b2b6451`). On `bd6ccc8`: as another person, after an ordinary sign-out with a connection |
 | Time the start waits for the record (`b2b6451`, 5 starts) | 64 ms (58 to 78) |
 | Page start to first screen (median of 5) | 437 ms with the change, 454 ms without: no clear difference |
-| Real Android phone and real iPhone | `____` |
+| Real iPhone | January 1, 2027, the built app of `bd6ccc8`: signed out without a connection and swiped away at once, at least 3 times, one of them after about 15 minutes between sign-ins with the app waiting in the background. Each time the app asked to sign in again. 5 had been planned |
+| Real Android phone | `____` |
 
 Not shown on a phone: whether the second write attempt ever ran, anything ended sooner than about 1 second after the tap, and real phones.
 
