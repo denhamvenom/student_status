@@ -15,8 +15,8 @@ Commits on the branch: `d1a361a`, `bfd626c`, `04a9a2d`, `2970a2f`, `e82eb55`, `4
 
 ## Scope
 What people will see:
-- **Add from phone** in New post, and **New post from phone** in the Media library. With a mouse the buttons say **Add from computer** and **New post from computer**. A Reel or a Story that already has a file says **Replace from phone** or **Replace from computer**.
-- The button that opens the team Drive files in New post now says **Add from library** (or **Replace from library**).
+- **Add from phone** in New post, and **New post from phone** in the Team Library. With a mouse the buttons say **Add from computer** and **New post from computer**. A Reel or a Story that already has a file says **Replace from phone** or **Replace from computer**.
+- The button that opens the team Drive files in New post now says **Add from Team Library** (or **Replace from Team Library**).
 - Each photo and video has its own tile: in line, preparing, uploading with a percent, checking, ready. One that fails says why and what to do.
 - The bar under a video shows how far it is.
 - While files are in line, being prepared or being sent, New post says "Keep Venom Media open until your files are added."
@@ -24,7 +24,7 @@ What people will see:
 - The app asks before a video is removed for good, and before you leave with files that aren't in the post yet.
 - Without a connection, a video and a photo still in line go on by themselves when you're back. A photo that was being sent needs **Try again**.
 - Esc closes the Event, Template and Sponsor lists.
-- A very long file name in the Media library is cut after three lines.
+- A very long file name in the Team Library is cut after three lines.
 - While the app asks whether someone may upload, the button says **Checking…** and can't be pressed. If asking fails, the button is there anyway, because the server checks every upload.
 - Opened without a connection, the app showed only grey boxes for as long as that lasted, for everyone with a saved sign-in. After a few seconds it now says "No connection. Check your signal." Opened by a share, it also says that the shared files stay on the phone for up to an hour.
 - **Share from an Android phone**: with Venom Media installed, photos and videos can be shared to it from other apps. See "Share from Android" below.
@@ -103,6 +103,7 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 - Files still in line are kept only while the app is open. If the phone closes it, those files have to be chosen again, and the app can't say so afterwards (a video that was partly sent is listed under "Unfinished videos"). The app asks you to keep it open while files are on their way. An iPhone may not ask before the page closes.
 - Video tiles in New post show a film icon instead of a picture, so two clips differ only by their names. This is planned as polish.
 - While the "Keep Venom Media open" sentence shows, Tag and the platform boxes move down by one line.
+- A video that was closed partway can be added again by mistake instead of carried on, because "Unfinished videos" is easy to miss. It happened once on the owner's iPhone. A known small point.
 - The app can't tell a video still uploading on another device from one that was cut off, so it says both and asks before removing.
 - If the answer to starting a video is lost, that video can show twice, once as failed and once as unfinished. The unfinished one can be removed.
 - A photo the connection was still holding when another window signed out can still be added to the library of the person who chose it, never to anyone else's.
@@ -122,7 +123,7 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 - **Share:** shared files can't go into a draft that already exists, only into a new post. In a draft, Add from phone does it.
 
 ## What the owner should know
-- A photo goes into a post, not into the Media library, which only shows the team's Google Drive.
+- A photo goes into a post, not into the Team Library, which only shows the team's Google Drive.
 - A photo used in a post counts as two saved pictures toward a person's limits: the photo and its post shape.
 - Server messages such as "Phone uploads aren't turned on for you" say "phone" on a computer too.
 
@@ -163,9 +164,9 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 | Design score | Opus Reviewer, December 31, 2026, on `68e1682`: Modern 8, Avoids the AI-generic look 7, Judge-ready 7. Passed, each exactly at the minimum (8 / 7 / 7). Its one fault to fix at once, the sliding upload bar, is fixed in `ef67e70` |
 | Design score of the Share screens | January 1, 2027, on `5e3b9ef`: Modern 8, Avoids the AI-generic look 7, Judge-ready 7. Passed, each exactly at the minimum (8 / 7 / 7) |
 | Real Android phone | ____ |
-| Real iPhone | ____ |
+| Real iPhone | January 1, 2027, the owner's iPhone, the built app of `bd6ccc8` (branch `fix/media-signout-record`, which contains this branch), opened from the Home Screen over a private address, on the development copy. Passed: sign in and install; ten photos at once (four were made smaller to 4096 pixels); a photo taken with location on (none of the 22 stored picture files had location or camera details); a 208 MB, 2 minute 11 second video with the phone locked in the middle; the same video with the app closed in the middle, carried on and finished as one upload, with a stored file identical to the uninterrupted ones; moving and resizing graphic layers by touch (the owner's word, nothing stored). The owner once added a closed video again instead of carrying it on (see the limits). HEIC: the iPhone handed over JPEG files |
 
-This may not be merged until both real phones pass.
+The iPhone has passed. This may not be merged until a real Android device passes too.
 
 ## Reviews
 - **Server:** correctness 1 Medium, fixed. Security: nothing High or Medium.
@@ -174,14 +175,14 @@ This may not be merged until both real phones pass.
 - **Overall review of `68e1682`:** nothing High, 4 Medium and 6 Low. The two in the app are fixed in `ef67e70`. The rest were corrections to this note and the plan, or are limits above.
 
 ## Design checks (DESIGN section 11, b to e)
-- **b, words:** new or changed on the buttons and lines: "Add from library", "Replace from library", "Add from phone" or "Add from computer", "Replace from phone" or "from computer", "New post from phone" or "from computer", the tile words "In line", "Uploading" and "Checking…", "No connection. It goes on when you’re back online.", "No connection. Check your signal." and "Keep Venom Media open until your files are added." A Sonnet wording review read the upload screens, and its findings are fixed. The new button words and the last two sentences came after it. The banned-words test passes.
-- **c, accessibility:** from trial runs as a mentor and a coach would use it, on `bd70983`, New post and the Media library:
+- **b, words:** new or changed on the buttons and lines: "Add from Team Library", "Replace from Team Library", "Add from phone" or "Add from computer", "Replace from phone" or "from computer", "New post from phone" or "from computer", the tile words "In line", "Uploading" and "Checking…", "No connection. It goes on when you’re back online.", "No connection. Check your signal." and "Keep Venom Media open until your files are added." A Sonnet wording review read the upload screens, and its findings are fixed. The new button words and the last two sentences came after it. The banned-words test passes.
+- **c, accessibility:** from trial runs as a mentor and a coach would use it, on `bd70983`, New post and the Team Library:
   - Passed: Tab order and a visible focus (desktop), names on icon buttons, and 44px touch targets on a phone (only "Skip to content", off screen until the keyboard reaches it, is smaller). Light and dark were judged by eye.
   - Found: Esc did not close the Event and Template lists. Fixed since, with tests.
   - From the code: this branch adds no new color pair and no new animation. With reduced motion on, the styles turn off every animation and transition.
   - Since checked in the running app: with reduced motion on, the upload bar keeps the right width and nothing moves.
   - Not checked: a real screen reader and measured contrast.
-- **d, one gold action per screen:** New post: Send for review or Send again (the button in the "Add media" window while it is open). Media library: New post, and Use in post while files are chosen. The buttons this branch adds or renames are not gold.
+- **d, one gold action per screen:** New post: Send for review or Send again (the button in the "Add media" window while it is open). Team Library: New post, and Use in post while files are chosen. The buttons this branch adds or renames are not gold.
 - **e, DESIGN section 10 checklist:** 18 boxes pass, none fails, and 3 can't be judged without real use (avatars of more than two people, real team photos, real event names).
 
 ## Decisions I made
@@ -189,8 +190,8 @@ For the owner to overrule.
 - Changing who may upload belongs to M10. Until then it is Editors and up.
 - A video already in a draft goes on uploading when you leave New post. Files not in the draft yet are stopped if you choose Leave. The exception: a photo that is already being sent, or a video in its last step, can't be stopped. It is stored but in no post, and a photo counts toward the person's limit.
 - Someone whose phone uploads are turned off can still cancel an upload they started.
-- Files already chosen in the Media library go into the new post along with the uploaded ones.
-- With a mouse the button says "Add from computer" instead of "Add from phone", "Add" is now "Add from library", and the Media library's button says "New post from phone" (or computer). The design has "Add from phone" everywhere, and people stumbled over it.
+- Files already chosen in the Team Library go into the new post along with the uploaded ones.
+- With a mouse the button says "Add from computer" instead of "Add from phone", "Add" is now "Add from Team Library", the screen called "Media library" is now "Team Library", and that screen's button says "New post from phone" (or computer). The design has "Add from phone" everywhere, and people stumbled over it.
 - Esc also closes the Sponsor list, as it does the Event and Template lists.
 - Share, in the order of the screen:
   - The title is "Shared files", not "New post", because nothing is in a post yet.

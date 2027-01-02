@@ -3,7 +3,7 @@ import type { api } from "../../../convex/_generated/api";
 import { assertNever } from "./access";
 import { mediaLibrary as copy } from "./copy";
 
-// The Media library screen's rules that can be wrong: how a time, size and length read, what a folder is called,
+// The Team Library screen's rules that can be wrong: how a time, size and length read, what a folder is called,
 // which state to show, and which column a tile sits in. The server (convex/media/library.ts) decides what is listed.
 
 export type LibraryFile = FunctionReturnType<typeof api.media.library.browseIndex>["page"][number];

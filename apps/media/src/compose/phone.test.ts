@@ -1127,7 +1127,7 @@ describe("a screen that stops and starts again", () => {
   });
 });
 
-describe("from the Media library", () => {
+describe("from the Team Library screen", () => {
   function handOver(chosen: File[], driveFiles?: DriveChoice[]): ComposeIncoming {
     let handed: ComposeIncoming | null = null;
     const navigate = ((to: string, options: { state: { compose: ComposeIncoming } }) => { expect(to).toBe("/compose"); handed = options.state.compose; }) as never;

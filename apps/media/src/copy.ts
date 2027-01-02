@@ -60,7 +60,7 @@ export const pages = {
   composeShared: { title: "Shared files" },
   review: { title: "Review queue", nav: "Review queue", tab: "Review" },
   reviewPost: { title: "Review post", nav: "Review queue", tab: "Review" },
-  media: { title: "Media library", nav: "Media", tab: "Media" },
+  media: { title: "Team Library", nav: "Media", tab: "Media" },
   directory: { title: "Directory", nav: "Directory", tab: "Directory" },
   templates: { title: "Templates", nav: "Templates", tab: "Templates" },
   settings: { title: "Settings", nav: "Settings", tab: "Settings" },
@@ -77,7 +77,7 @@ export const empty = {
   media: "No media",
 } as const;
 
-/** The Media library: the team Drive folder's photos and videos (convex/media/library.ts). Refusals of Check now are the server's own words. */
+/** The Team Library: the team Drive folder's photos and videos (convex/media/library.ts). Refusals of Check now are the server's own words. */
 export const mediaLibrary = {
   drive: "Team Shared Drive",
   openDrive: "Open Shared Drive",
@@ -118,7 +118,7 @@ export const mediaLibrary = {
   updateFailed: "The last update didn’t finish, so new files may be missing. It tries again by itself; if this is still here tomorrow, contact a Coach.",
   updateFailedAdmin: "The last update didn’t finish, so new files may be missing. It tries again by itself; if this is still here tomorrow, ask the person who set up Venom Media.",
   stillReading: "Still reading the team Drive. More files are on the way.",
-  loadFailed: "Media library could not load. Try again. If it keeps happening, contact a Coach.",
+  loadFailed: "The Team Library could not load. Try again. If it keeps happening, contact a Coach.",
   selected: (count: number) => `${count} selected`,
   selectionLabel: "Selected files",
   clear: "Clear",

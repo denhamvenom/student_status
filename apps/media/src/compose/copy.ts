@@ -56,15 +56,15 @@ export const compose = {
   noMatches: "No matches",
 
   media: "Media",
-  add: "Add from library",
-  replace: "Replace from library",
+  add: "Add from Team Library",
+  replace: "Replace from Team Library",
   addTitle: "Add media",
   /** Why Add waits in the library. */
   addWaits: { post: "Choose a photo or video", reel: "Choose one video", story: "Choose a photo or video" } satisfies Record<PostType, string>,
   addChosen: (count: number) => (count === 0 ? "Add" : `Add ${count}`),
   makeGraphic: "Make a graphic",
   replacesStory: { image: "Replaces the Story’s photo", video: "Replaces the Story’s video" },
-  libraryFailed: "Media library could not load. Try again. If it keeps happening, contact a Coach.",
+  libraryFailed: "The Team Library could not load. Try again. If it keeps happening, contact a Coach.",
   mediaList: "Media in this post",
   duplicate: (name: string) => `“${name}” is already in this post`,
   didNotFit: {

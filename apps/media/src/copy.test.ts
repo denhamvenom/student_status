@@ -137,6 +137,11 @@ describe("banned-words scan (DESIGN.md section 9.2)", () => {
     expect(problems).toEqual([]);
   });
 
+  it("calls the team’s files the Team Library, everywhere", () => {
+    const old = found.filter(item => /media library|from library/i.test(item.text));
+    expect(old.map(item => `${item.file}:${item.line} "${item.text.trim()}"`)).toEqual([]);
+  });
+
   it("keeps sentences out of plain .ts files: they belong in copy.ts", () => {
     const loose = files.filter(file => file.endsWith(".ts") && !/(^|[\\/])copy\.ts$/.test(file)).flatMap(wordsOutsideCopy);
     expect(loose.map(item => `${item.file}:${item.line} "${item.text}"`)).toEqual([]);
