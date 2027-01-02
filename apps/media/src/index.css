@@ -394,7 +394,7 @@ body:has(.update-bar) .content { padding-bottom: 180px; }
   body:has(.update-bar) .content { padding-bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 230px); }
 }
 
-/* Media library: the team Drive folder's photos and videos. The folder chips become a list at the left once there is room for it. */
+/* Team Library: the team Drive folder's photos and videos. The folder chips become a list at the left once there is room for it. */
 .lib-top { position: relative; margin-bottom: 16px; }
 .lib-top .btn[aria-disabled="true"], .lib-main .btn[aria-disabled="true"] { opacity: .6; cursor: default; }
 .lib-when { font-variant-numeric: tabular-nums; }
@@ -473,7 +473,7 @@ body:has(.update-bar) .content { padding-bottom: 180px; }
   .lib-folders .fchip { scroll-margin-inline: 40px; }
 }
 
-/* Choosing on the Media library screen (demo: .selbar). The bar is in the page's flow after the files, so it never covers the last row. */
+/* Choosing on the Team Library screen (demo: .selbar). The bar is in the page's flow after the files, so it never covers the last row. */
 .lib-screen:focus { outline: none; }
 .selbar { position: sticky; bottom: 24px; z-index: 15; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 24px; padding: 8px 8px 8px 16px; background: #222; color: #fff; border: 1px solid #222; border-radius: var(--r-card); box-shadow: var(--pop); font-weight: 600; font-variant-numeric: tabular-nums; --focus: #CDB8F5; }
 [data-theme="dark"] .selbar { background: #2C2C31; border-color: var(--line2); }

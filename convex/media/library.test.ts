@@ -930,11 +930,11 @@ describe("myAssets", () => {
 describe("what a refusal says", () => {
   const PICTURE = "That picture couldn’t be saved. Reload the page and try again. If it keeps happening, contact a Coach.";
   it.each<[LibraryErrorCode, string]>([
-    ["drive_off", "Files can’t be added from the team Drive right now. Ask a Coach."],
-    ["not_in_library", "That file can’t be used from the team Drive. Choose another one, or ask a Coach."],
+    ["drive_off", "Files can’t be added from the Team Library right now. Ask a Coach."],
+    ["not_in_library", "That file can’t be used from the Team Library. Choose another one, or ask a Coach."],
     ["too_many_copies", "You’ve tried to add a lot of files this hour. Wait a little while, then try again."],
     ["too_many_pictures", "You’ve reached your hourly limit for saving pictures. Try again in an hour, or ask a Coach to raise it."],
-    ["daily_copy_limit", "You’ve reached your daily limit for adding files from Drive. Try again in 24 hours."],
+    ["daily_copy_limit", "You’ve reached your daily limit for adding files from the Team Library. Try again in 24 hours."],
     ["daily_picture_limit", "You’ve reached your daily limit for saving pictures. Try again in 24 hours, or ask a Coach to raise it."],
     ["bad_target", PICTURE],
     ["too_large", "That file is too big (photos up to 25 MB, videos up to 300 MB). Choose a smaller one, or ask a Coach."],

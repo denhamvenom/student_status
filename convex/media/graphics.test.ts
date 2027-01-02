@@ -19,7 +19,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 const NOT_SAVED = "That picture couldn’t be saved. Reload the page and try again. If it keeps happening, contact a Coach.";
-const NO_PHOTO = "We can’t find that photo. Go back to the Media library and choose it again.";
+const NO_PHOTO = "We can’t find that photo. Go back to the Team Library and choose it again.";
 type Saved = { assetId: Id<"mediaAssets">; variantId: Id<"mediaVariants">; width: number; height: number };
 type Args = { versionId?: Id<"graphicTemplateVersions"> | null; name?: string; target?: Doc<"mediaVariants">["target"]; madeFrom?: Id<"mediaAssets">[]; countsFrom?: string | null; bytes?: Uint8Array };
 const upload = (f: MediaFixture, { bytes = canvasJpeg(1080, 1350), ...args }: Args = {}, who: Who = "editor") =>
@@ -161,7 +161,7 @@ describe("asset", () => {
 });
 
 describe("videoPreview", () => {
-  const NO_VIDEO = "We can’t find that video. Go back to the Media library and choose it again.";
+  const NO_VIDEO = "We can’t find that video. Go back to the Team Library and choose it again.";
   const video = { kind: "video", mimeType: "video/mp4", backend: "r2", r2Key: "v/secret-key" } as const;
   const preview = (f: MediaFixture, assetId: Id<"mediaAssets">, who: Who = "editor") => f.action<{ url: string; expiresAt: number }>(who, "media/library:videoPreview", { assetId });
 
