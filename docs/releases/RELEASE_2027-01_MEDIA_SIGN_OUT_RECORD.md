@@ -8,9 +8,9 @@
 | Frontend | Venom Media only. Venom Status and VenomTime are unchanged |
 
 ## Scope
-The fault: on the virtual Android phone, in the installed app and without a connection, someone tapped Sign out and swiped the app away. Android ended the app about 1 second after the tap. When it was opened again, the person was still signed in. The likely reason, not proven yet: nothing the app had saved after the tap had reached the phone's storage. This was the first limit in [RELEASE_2026-12-31_MEDIA_SIGN_OUT.md](RELEASE_2026-12-31_MEDIA_SIGN_OUT.md).
+The fault: on the virtual Android phone, in the installed app and without a connection, someone tapped Sign out and swiped the app away. The app was ended about 1 second after the tap. When it was opened again, the person was still signed in. The cause is timing: nothing the app saved after the tap had reached the phone's storage. Without this change, ending it 1 second after the tap left the person signed in (2 of 2), and ending it 10 seconds after left them signed out (1 of 1). This was the first limit in [RELEASE_2026-12-31_MEDIA_SIGN_OUT.md](RELEASE_2026-12-31_MEDIA_SIGN_OUT.md).
 
-What people will notice: nothing, except that a sign-out that was interrupted this way should now hold. The phone runs below still have to show it. No words on any screen changed.
+What people will notice: nothing, except that a sign-out interrupted this way now holds. On the virtual phone it held in 10 of 10 runs; real phones are still to be tried. No words on any screen changed.
 
 Code: `apps/media/src/signOutRecord.ts` (new), `apps/media/src/session.ts`, `apps/media/src/main.tsx`, a comment in `apps/media/killSwitchSw.js`, and the tests.
 
@@ -27,6 +27,8 @@ Code: `apps/media/src/signOutRecord.ts` (new), `apps/media/src/session.ts`, `app
 - If the app is stopped within about 0.2 seconds of the tap, or the device loses power, the earlier person can still be signed in the next time. The 0.2 seconds is an estimate and has not been measured.
 - If the browser's storage never answers, that start takes 1 second longer and leaves things as they were before this change.
 - Only the last sign-out is recorded. If one person signs out, the next signs in and out again, and the app is stopped, all before the browser has saved anything, the first person can come back.
+- If the record can't be written on the second try either, sign-out works as it did before this change.
+- Ending Chrome right after several quick reloads can sign a person out, with or without this change. The saved sign-in is then older than the newest one. They sign in again; nobody else gets in.
 - The fix depends on how the sign-in library builds its keys. A test reads the installed library and fails if that changes.
 - The other limits of the December 31 note still apply.
 
@@ -38,16 +40,25 @@ Code: `apps/media/src/signOutRecord.ts` (new), `apps/media/src/session.ts`, `app
 | Each new rule broken once on purpose (36 breaks) | A test failed every time |
 | First load of the app | 466.96 kB before, 468.12 kB now (145.75 kB and 146.18 kB compressed) |
 | GitHub `check` | `____` |
-| Virtual Android phone, without this change: swipe the app away, ended about 1 second after the tap | Still signed in (one logged run) |
-| Same phone, with this change, 10 runs | `____` |
-| Same phone: sign in again as the same and as another person, then restart twice | `____` |
-| Time the start waits for the record on a phone | `____` |
+| Virtual Android phone, installed app, no connection, January 1, 2027, without this change (`592cde3`): swipe the app away, ended about 1 second after the tap | Still signed in, 2 of 2; nothing written after the tap was on the disk |
+| Same, without this change, ended 10 seconds after the tap | Signed out, 1 of 1 |
+| Same phone, first build with this change (`b2b6451`), ended about 1 second after the tap | Signed out, 3 of 3 |
+| Same phone, final code (`bd6ccc8`), 10 runs, ended 1.05 to 1.44 seconds after the tap | Signed out, 10 of 10; the recorded ID matched each time |
+| Same phone, `bd6ccc8`, ordinary swipes | Signed out, 3 of 3. Chrome itself stays alive, so these don't test a lost save |
+| Same phone, `bd6ccc8`, after 10 minutes in the background | Signed out, 1 of 1 |
+| Same phone, `bd6ccc8`, cut short, opened and swiped away again | Signed out, 1 of 1 |
+| Same phone: sign in again as the same and as another person, then restart twice | Stays signed in (`b2b6451`). On `bd6ccc8`: as another person, after an ordinary sign-out with a connection |
+| Time the start waits for the record (`b2b6451`, 5 starts) | 64 ms (58 to 78) |
+| Page start to first screen (median of 5) | 437 ms with the change, 454 ms without: no clear difference |
 | Real Android phone and real iPhone | `____` |
+
+Not shown on a phone: whether the second write attempt ever ran, anything ended sooner than about 1 second after the tap, and real phones.
 
 ## Reviews
 - **Security (Opus Reviewer):** 0 High, 0 Medium, 3 Low.
 - **Correctness (Opus):** 0 High, 0 Medium, 2 Low. One of them is the same as in the security review.
 - Of these, the second try for a failed write and the wording are fixed, and the missing tests are added. That only the last sign-out is recorded is accepted (see Limits).
+- The security re-check closed the second-try finding. Its two last wording points are fixed in this note and in the kill switch comment.
 - **Wording:** no screen words changed.
 
 ## How to go back
