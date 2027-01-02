@@ -110,7 +110,7 @@ describe("browseIndex", () => {
 
   it.each([0, 51, 1.5])("refuses a page of %s", async numItems => {
     const f = await fixture();
-    const message = "The Media library could not load. Reload the page and try again.";
+    const message = "The Team Library could not load. Reload the page and try again.";
     expect(await errorData(f.editor.query(api.media.library.browseIndex, page(numItems)))).toBe(message);
     expect(await errorData(f.editor.query(api.media.library.searchIndex, { ...page(numItems), text: "x" }))).toBe(message);
   });
@@ -289,7 +289,7 @@ describe("indexStatus and refreshIndex", () => {
   });
 
   it("say in these words that the hourly limit is reached", () => {
-    expect(libraryError("index_limit").data.message).toBe("Check now has been used too many times this hour. Try again in an hour; the library also updates by itself.");
+    expect(libraryError("index_limit").data.message).toBe("Check now has been used too many times this hour. Try again in an hour; the Team Library also updates by itself.");
   });
 
   it("are limited for the whole team together, and a refusal starts nothing", async () => {

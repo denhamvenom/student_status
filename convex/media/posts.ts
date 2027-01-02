@@ -78,7 +78,7 @@ type Loaded = { items: Array<{ asset: Doc<"mediaAssets">; picture: Doc<"mediaVar
 export async function loadContent(ctx: QueryCtx, user: Doc<"appUsers">, content: Content): Promise<Loaded> {
   const items = await Promise.all(content.items.map(async ({ assetId, variantIds, coverMs }) => {
     const asset = await ctx.db.get(assetId);
-    if (!asset || !ownOrDrive(user, asset)) throw new ConvexError("We can’t find one of the photos or videos in this post. Remove it, then add it again from the Media library.");
+    if (!asset || !ownOrDrive(user, asset)) throw new ConvexError("We can’t find one of the photos or videos in this post. Remove it, then add it again from the Team Library.");
     // One saved picture for a photo, none for a video.
     const pictureMessage = "We can’t find the saved picture for one of the photos. Remove the photo, then add it again.";
     if (variantIds.length > (asset.kind === "image" ? 1 : 0)) throw new ConvexError(pictureMessage);

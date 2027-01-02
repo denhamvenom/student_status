@@ -1,6 +1,6 @@
 # Release 2027-01: Venom Media sign-out record
 
-**Status: built, not merged.** Pull request `____`, merge commit `____`. Branch `fix/media-signout-record`, stacked on Share from Android (M6a). Venom Media has no published site until M11, so merging doesn't publish it.
+**Status: built, not merged.** Pull request #208, merge commit `____`. Branch `fix/media-signout-record`, stacked on Share from Android (M6a). Venom Media has no published site until M11, so merging doesn't publish it.
 
 | Item | Value |
 | --- | --- |
@@ -10,7 +10,7 @@
 ## Scope
 The fault: on the virtual Android phone, in the installed app and without a connection, someone tapped Sign out and swiped the app away. The app was ended about 1 second after the tap. When it was opened again, the person was still signed in. The cause is timing: nothing the app saved after the tap had reached the phone's storage. Without this change, ending it 1 second after the tap left the person signed in (2 of 2), and ending it 10 seconds after left them signed out (1 of 1). This was the first limit in [RELEASE_2026-12-31_MEDIA_SIGN_OUT.md](RELEASE_2026-12-31_MEDIA_SIGN_OUT.md).
 
-What people will notice: nothing, except that a sign-out interrupted this way now holds. On the virtual phone it held in 10 of 10 runs; real phones are still to be tried. No words on any screen changed.
+What people will notice: nothing, except that a sign-out interrupted this way now holds. On the virtual phone it held in 10 of 10 runs, and on a real iPhone each time it was tried. A real Android device has not been tested yet. No words on any screen changed.
 
 Code: `apps/media/src/signOutRecord.ts` (new), `apps/media/src/session.ts`, `apps/media/src/main.tsx`, a comment in `apps/media/killSwitchSw.js`, and the tests.
 
@@ -50,10 +50,10 @@ Code: `apps/media/src/signOutRecord.ts` (new), `apps/media/src/session.ts`, `app
 | Same phone: sign in again as the same and as another person, then restart twice | Stays signed in (`b2b6451`). On `bd6ccc8`: as another person, after an ordinary sign-out with a connection |
 | Time the start waits for the record (`b2b6451`, 5 starts) | 64 ms (58 to 78) |
 | Page start to first screen (median of 5) | 437 ms with the change, 454 ms without: no clear difference |
-| Real iPhone | January 1, 2027, the built app of `bd6ccc8`: signed out without a connection and swiped away at once, at least 3 times, one of them after about 15 minutes between sign-ins with the app waiting in the background. Each time the app asked to sign in again. 5 had been planned |
-| Real Android phone | `____` |
+| Real iPhone | Passed. January 1, 2027, the built app of `bd6ccc8`: signed out without a connection and swiped away at once, at least 3 times, one of them after about 15 minutes between sign-ins with the app waiting in the background. Each time the app asked to sign in again. 5 had been planned |
+| Real Android phone | Not tested yet |
 
-Not shown on a phone: whether the second write attempt ever ran, anything ended sooner than about 1 second after the tap, and real phones.
+Not shown on a phone: whether the second write attempt ever ran, anything ended sooner than about 1 second after the tap, and a real Android phone.
 
 ## Reviews
 - **Security (Opus Reviewer):** 0 High, 0 Medium, 3 Low.

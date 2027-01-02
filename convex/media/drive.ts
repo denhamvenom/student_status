@@ -39,7 +39,7 @@ const THUMBNAIL_LIMITS = { tries: 1, timeoutMs: 15_000 } as const;
 export type DriveCode = "drive_off" | "not_in_library" | "type_not_allowed" | "network" | "unknown";
 const MESSAGES: Record<DriveCode, string> = {
   drive_off: "The team Drive is not set up.",
-  not_in_library: "That file is not in the media library.",
+  not_in_library: "That file is not in the Team Library.",
   type_not_allowed: "That kind of file can’t be used.",
   network: "The connection to the team Drive failed. Try again.",
   unknown: "The team Drive could not be read. Try again.",
