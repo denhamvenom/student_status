@@ -7,11 +7,11 @@ import { emptyWords, type PostContent, type PostEvent, type Words } from "./post
 export const id = <Table extends "posts" | "mediaAssets" | "mediaVariants" | "directoryOrgs" | "events" | "captionTemplates">(text: string) => text as Id<Table>;
 
 export const asset = (name: string, extra: Partial<Asset> = {}): Asset => ({
-  id: id("a-" + name), source: "drive", name, kind: "image", mimeType: "image/jpeg", state: "ready", message: null, bytes: 1000, width: 1000, height: 1000, durationMs: null, createdAt: 0, previewUrl: "u-" + name, countsFrom: null, ...extra,
+  id: id("a-" + name), source: "drive", name, kind: "image", mimeType: "image/jpeg", state: "ready", message: null, bytes: 1000, width: 1000, height: 1000, durationMs: null, createdAt: 0, previewUrl: "u-" + name, countsFrom: null, phoneUpload: null, ...extra,
 });
 export const videoAsset = (name: string, extra: Partial<Asset> = {}) => asset(name, { kind: "video", mimeType: "video/mp4", durationMs: 30_000, previewUrl: null, ...extra });
 
-export const file = (name: string, extra: Partial<PostFile> = {}): PostFile => ({ key: name, name, kind: "image", driveFileId: null, assetId: id("a-" + name), asset: asset(name), pictures: {}, coverMs: null, failure: null, ...extra });
+export const file = (name: string, extra: Partial<PostFile> = {}): PostFile => ({ key: name, name, kind: "image", driveFileId: null, assetId: id("a-" + name), asset: asset(name), pictures: {}, coverMs: null, failure: null, upload: null, cutOff: null, replaces: null, ...extra });
 export const readyPhoto = (name: string) => file(name, { pictures: { ig_feed: { variantId: id("v-" + name), url: "", width: 1000, height: 1000 } } });
 export const readyVideo = (name: string, extra: Partial<Asset> = {}) => file(name, { kind: "video", asset: videoAsset(name, extra) });
 

@@ -151,7 +151,7 @@ describe("Media grants: who may grant", () => {
   it("lets the Coach give Admin to a Mentor", async () => {
     const f = await fixture();
     await f.grantAdult(f.mentor.userId, "admin", 0);
-    expect(await f.mentor.client.query(api.media.access.me, {})).toEqual({ role: "admin", name: "Person mentor" });
+    expect(await f.mentor.client.query(api.media.access.me, {})).toEqual({ role: "admin", name: "Person mentor", userId: f.mentor.userId });
   });
 
   it("refuses a grant to a stored Coach with the exact message", async () => {
@@ -402,10 +402,10 @@ describe("Media grants end when their basis ends", () => {
 describe("Media: me", () => {
   it("tells a signed-in person with no grant they are none, and others their role", async () => {
     const f = await fixture();
-    expect(await f.mentor.client.query(api.media.access.me, {})).toEqual({ role: "none", name: "Person mentor" });
+    expect(await f.mentor.client.query(api.media.access.me, {})).toEqual({ role: "none", name: "Person mentor", userId: f.mentor.userId });
     await f.grantAdult(f.mentor.userId, "reviewer", 0);
-    expect(await f.mentor.client.query(api.media.access.me, {})).toEqual({ role: "reviewer", name: "Person mentor" });
-    expect(await f.coach.client.query(api.media.access.me, {})).toEqual({ role: "admin", name: "Person coach" });
+    expect(await f.mentor.client.query(api.media.access.me, {})).toEqual({ role: "reviewer", name: "Person mentor", userId: f.mentor.userId });
+    expect(await f.coach.client.query(api.media.access.me, {})).toEqual({ role: "admin", name: "Person coach", userId: f.coach.userId });
   });
 
   it("refuses someone who is not signed in", async () => {
@@ -752,7 +752,7 @@ describe("Media: a Parent signed in with a staff role selected", () => {
   it("a Parent with staff access and a plain session gets the granted role through me", async () => {
     const f = await fixture();
     await f.grantAdult(f.parentStaff.userId, "editor", 0);
-    expect(await f.parentStaff.client.query(api.media.access.me, {})).toEqual({ role: "editor", name: "Person parentstaff" });
+    expect(await f.parentStaff.client.query(api.media.access.me, {})).toEqual({ role: "editor", name: "Person parentstaff", userId: f.parentStaff.userId });
   });
 });
 

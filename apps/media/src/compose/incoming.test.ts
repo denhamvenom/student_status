@@ -1,7 +1,8 @@
 import { createMemoryRouter, type NavigateFunction } from "react-router";
 import { describe, expect, it } from "vitest";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { openCompose, takeIncoming } from "./incoming";
+import { stopAll } from "../upload/liveUploads";
+import { openCompose, openComposeFromPhone, takeHanded, takeIncoming } from "./incoming";
 import { openSentPost, takeSentPost } from "./sentPost";
 
 function app() {
@@ -26,6 +27,14 @@ describe("what one screen hands to another", () => {
     await router.navigate(-1);
     expect(at().pathname).toBe("/compose");
     expect(takeIncoming(at(), navigate)).toBeNull();
+  });
+
+  it("drops files from a phone that still wait when the person leaves", () => {
+    const { navigate, at } = app();
+    openComposeFromPhone(navigate, [new File(["x"], "a.jpg", { type: "image/jpeg" })]);
+    const key = takeIncoming(at(), navigate)!.phone!;
+    stopAll(null);
+    expect(takeHanded(key)).toEqual([]);
   });
 
   it("shows the sent post in My posts once, and Back does not return to where it was written", async () => {

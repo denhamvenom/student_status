@@ -8,10 +8,10 @@ import { audit } from "../lib/access";
 import { canUseAsset, mediaRoleOf, mediaRolesForList, requireMediaRole } from "../lib/mediaAccess";
 import {
   assetMessage, checkPictureShape, cleanGraphicName, COPY_LIMIT_PER_HOUR, COPY_STALE_MS, DAILY_COPY_BYTES, driveSearchTerms, INDEX_REFRESHES_PER_HOUR, isImageTarget, MAX_INDEX_FOLDERS, isSourceType, libraryError,
-  pictureAllowance, pictureError, pictureLimitError, pictureLimitProblem, sourceKind, type ImageTarget,
+  phonePhotoError, phonePhotoFits, pictureAllowance, pictureError, pictureLimitError, pictureLimitProblem, sourceKind, type ImageTarget, type LibraryErrorData, type PictureRejection,
 } from "../lib/mediaLibrary";
 import { CANVAS_JPEG_MAX_BYTES, checkCanvasJpeg, IMAGE_SOURCE_MAX_BYTES } from "../lib/mediaSpec";
-import { CHECK_STALE_MS, cleanAssetName, DAY_MS, HOUR_MS, isVideoType, MAX_VIDEO_BYTES } from "../lib/mediaUpload";
+import { CHECK_STALE_MS, cleanAssetName, DAY_MS, HOUR_MS, isVideoType, MAX_SENT_NAME_LENGTH, MAX_VIDEO_BYTES } from "../lib/mediaUpload";
 import { mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaMimeTypeValidator, mediaVariantTargetValidator, type MediaVariantTarget } from "../lib/mediaValidators";
 import { MAX_LAYERS } from "../lib/graphicLayers";
 import { usableParentName } from "../lib/parentDisplayName";
@@ -20,11 +20,13 @@ import { r2EnvConfigured, r2FromEnv } from "../lib/r2Env";
 import { isDateKey } from "../lib/volunteerSlots";
 import { driveConfigured, DriveFailure, driveFromEnv, libraryTopId, type DriveFile } from "./drive";
 import { startSync } from "./driveIndex";
+import { requirePhoneUpload } from "./uploads";
 
 // The team Drive library (IMPLEMENTATION.md 6.2, 3.5). `snapshot` takes a checked copy of a Drive file: the live file is looked up, one row is
 // made, and the copy runs in the background (libraryNode.ts). `uploadVariant` takes the browser's re-encoded picture as bytes: no public function
 // accepts a storage id, so a client can never name a stored file to be read, kept or deleted. `uploadGraphic` takes a finished graphic the same way,
-// through the same limits and checks (`chargePicture`, `keepPicture`), and makes its asset and its one version together.
+// through the same limits and checks (`chargePicture`, `keepPicture`), and makes its asset and its one version together. `uploadPhoto` takes a photo
+// from a phone the same way again, whole and uncropped, for those the phone-upload setting allows (uploads.ts); a post makes its version later.
 // Every public function needs Editor or higher; an action checks that through a guarded internal function before anything else. A Media Admin
 // reads and sets each person's saved-picture limits (`pictureLimits`, `setPictureLimits`).
 // `browseIndex`, `searchIndex`, `folders` and `indexStatus` read the index of the Drive folder that driveIndex.ts keeps, and never ask Drive. What
@@ -75,14 +77,18 @@ export const snapshot = action({
 
 type VariantResult = { variantId: Id<"mediaVariants">; width: number; height: number; issues: string[] };
 type Picture = { ok: true; width: number; height: number; sha256: string; issues: string[] } | { ok: false; code: PictureRejection };
-type PictureRejection = "too_large" | "bad_header" | "metadata_found" | "bad_dimensions";
 const pictureRejection = v.union(v.literal("too_large"), v.literal("bad_header"), v.literal("metadata_found"), v.literal("bad_dimensions"));
 
+/** What a picture is for: whether its size will do, and the words of a refusal. */
+type PictureUse = { fits: (size: { width: number; height: number }) => ReturnType<typeof checkPictureShape>; error: (code: PictureRejection) => ConvexError<LibraryErrorData> };
+const versionFor = (target: ImageTarget): PictureUse => ({ fits: size => checkPictureShape(target, size), error: pictureError });
+const PHONE_PHOTO: PictureUse = { fits: size => (phonePhotoFits(size) ? { ok: true, issues: [] } : { ok: false }), error: phonePhotoError };
+
 /** The server's checks of one picture's bytes. Nothing is stored before they pass. */
-async function inspectPicture(bytes: Uint8Array<ArrayBuffer>, target: ImageTarget): Promise<Picture> {
+async function inspectPicture(bytes: Uint8Array<ArrayBuffer>, use: PictureUse): Promise<Picture> {
   const check = checkCanvasJpeg(bytes);
   if (!check.ok) return { ok: false, code: check.code };
-  const shape = checkPictureShape(target, check);
+  const shape = use.fits(check);
   if (!shape.ok) return { ok: false, code: "bad_dimensions" };
   return { ok: true, width: check.width, height: check.height, sha256: await sha256Hex(bytes), issues: shape.issues };
 }
@@ -92,14 +98,14 @@ type SavedPicture = { storageId: Id<"_storage">; width: number; height: number; 
  * Checks one picture's bytes, stores the file and has its row written. A refused picture is never stored. When `save` fails, `unsaved` deletes the
  * file just stored unless a row holds it after all, and says what the caller gets: a result, or null for the error itself.
  */
-async function keepPicture<Result>(ctx: ActionCtx, bytes: ArrayBuffer, target: ImageTarget, steps: {
+async function keepPicture<Result>(ctx: ActionCtx, bytes: ArrayBuffer, use: PictureUse, steps: {
   refused: (code: PictureRejection) => Promise<unknown>; save: (picture: SavedPicture) => Promise<Result>; unsaved: (storageId: Id<"_storage">) => Promise<Result | null>;
 }): Promise<{ picture: SavedPicture; result: Result }> {
   const image = new Uint8Array(bytes);
-  const check = await inspectPicture(image, target);
+  const check = await inspectPicture(image, use);
   if (!check.ok) {
     await steps.refused(check.code);
-    throw pictureError(check.code);
+    throw use.error(check.code);
   }
   const { width, height, sha256, issues } = check;
   const picture = { storageId: await ctx.storage.store(new Blob([image], { type: "image/jpeg" })), width, height, bytes: image.length, sha256, issues };
@@ -127,7 +133,7 @@ export const uploadVariant = action({
       const userId: Id<"appUsers"> = await ctx.runMutation(internal.media.library.variantGate, { assetId, target, bytes: args.image.byteLength });
       if (!isImageTarget(target)) throw libraryError("bad_target"); // already refused by the gate; this narrows the type
       const bytes = args.image.byteLength;
-      const { picture, result: variantId } = await keepPicture<Id<"mediaVariants">>(ctx, args.image, target, {
+      const { picture, result: variantId } = await keepPicture<Id<"mediaVariants">>(ctx, args.image, versionFor(target), {
         refused: code => ctx.runMutation(internal.media.library.auditRejectedPicture, { assetId, userId, target, code, bytes }),
         save: saved => ctx.runMutation(internal.media.library.saveVariant, { assetId, target, ...saved }),
         unsaved: storageId => ctx.runMutation(internal.media.library.dropUnclaimedFile, { storageId, picture: { assetId, userId, target, bytes } }),
@@ -154,7 +160,7 @@ export const uploadGraphic = action({
       const bytes = args.image.byteLength;
       const userId: Id<"appUsers"> = await ctx.runMutation(internal.media.library.graphicGate, { versionId, target, madeFrom, countsFrom, bytes });
       if (!isImageTarget(target)) throw libraryError("bad_target"); // already refused by the gate; this narrows the type
-      const { picture, result } = await keepPicture<GraphicIds>(ctx, args.image, target, {
+      const { picture, result } = await keepPicture<GraphicIds>(ctx, args.image, versionFor(target), {
         refused: code => ctx.runMutation(internal.media.library.auditRejectedGraphic, { userId, target, code, bytes }),
         save: saved => ctx.runMutation(internal.media.library.saveGraphic, { versionId, name: args.name, target, madeFrom, countsFrom, ...saved }),
         unsaved: storageId => ctx.runMutation(internal.media.library.settleGraphic, { storageId, userId, target, bytes }),
@@ -166,12 +172,49 @@ export const uploadGraphic = action({
   },
 });
 
+const uploadedVia = v.union(v.literal("share_target"), v.literal("picker"));
+/**
+ * Adds a photo from the caller's phone as a new asset of theirs. The app has already re-encoded it, so the original and its location never leave the
+ * phone, and the server takes nothing but such a JPEG, within `PHONE_PHOTO_LIMITS`. It is the whole photo: a post saves its own version of it later.
+ */
+export const uploadPhoto = action({
+  args: { name: v.string(), uploadedVia, image: v.bytes(), as: v.optional(v.id("appUsers")) },
+  returns: v.object({ assetId: v.id("mediaAssets"), width: v.number(), height: v.number() }),
+  handler: async (ctx, args): Promise<{ assetId: Id<"mediaAssets">; width: number; height: number }> => {
+    try {
+      const bytes = args.image.byteLength;
+      // A plain slice: this runs before the caller is known to be allowed, so a huge name must cost nothing.
+      const name = args.name.slice(0, MAX_SENT_NAME_LENGTH);
+      const userId: Id<"appUsers"> = await ctx.runMutation(internal.media.library.photoGate, { bytes, as: args.as });
+      const { picture, result: assetId } = await keepPicture<Id<"mediaAssets">>(ctx, args.image, PHONE_PHOTO, {
+        refused: code => ctx.runMutation(internal.media.library.auditRejectedPhoto, { userId, code, bytes }),
+        save: ({ storageId, width, height, sha256 }) => ctx.runMutation(internal.media.library.savePhoto, { name, uploadedVia: args.uploadedVia, storageId, width, height, bytes, sha256 }),
+        unsaved: storageId => ctx.runMutation(internal.media.library.settlePhoto, { storageId, userId, bytes }),
+      });
+      return { assetId, width: picture.width, height: picture.height };
+    } catch (error) {
+      throw error instanceof ConvexError ? error : phonePhotoError("unknown");
+    }
+  },
+});
+
+/** On a file added from a phone, and what kind of account added it, for the Reviewer. Null for a file that came another way. */
+export const phoneUploadView = v.union(v.object({ uploaderKind: v.union(v.literal("student"), v.literal("mentor"), v.literal("coach"), v.literal("parent")) }), v.null());
+export type PhoneUploadView = Infer<typeof phoneUploadView>;
+
+/** The kind is the STORED account role: a Parent with staff access is a Parent here, whatever role they chose for their session. */
+export async function viewPhoneUpload(ctx: QueryCtx, asset: Doc<"mediaAssets">): Promise<PhoneUploadView> {
+  if (asset.source !== "upload") return null;
+  const uploader = await ctx.db.get(asset.createdBy);
+  return uploader && { uploaderKind: uploader.role };
+}
+
 /** What the caller may see of an asset. Never its storage id, key, checksum or Drive id. */
 export const assetView = v.object({
   id: v.id("mediaAssets"), source: v.union(v.literal("drive"), v.literal("canvas"), v.literal("upload")), name: v.string(), kind: v.union(v.literal("image"), v.literal("video")),
   mimeType: mediaMimeTypeValidator, state: mediaAssetStateValidator, message: v.union(v.string(), v.null()), bytes: v.number(),
   width: v.union(v.number(), v.null()), height: v.union(v.number(), v.null()), durationMs: v.union(v.number(), v.null()), createdAt: v.number(), previewUrl: v.union(v.string(), v.null()),
-  countsFrom: v.union(v.string(), v.null()),
+  countsFrom: v.union(v.string(), v.null()), phoneUpload: phoneUploadView,
 });
 
 /** Only for a caller who may use the asset: the preview's address opens the file for anyone who has it. */
@@ -181,13 +224,13 @@ export async function viewAsset(ctx: QueryCtx, asset: Doc<"mediaAssets">): Promi
     message: asset.state === "failed" ? assetMessage(asset.source, asset.errorCode ?? "unknown") : null,
     bytes: asset.bytes, width: asset.width ?? null, height: asset.height ?? null, durationMs: asset.durationMs ?? null, createdAt: asset.createdAt,
     previewUrl: asset.state === "ready" && asset.kind === "image" && asset.storageId ? await ctx.storage.getUrl(asset.storageId) : null,
-    countsFrom: asset.countsFrom ?? null,
+    countsFrom: asset.countsFrom ?? null, phoneUpload: await viewPhoneUpload(ctx, asset),
   };
 }
 
 /**
  * What `asset` and `videoPreview` answer for, and what a post may be made of: the caller's own files and Drive files, whatever their role (IMPLEMENTATION.md 3.5). A Reviewer sees
- * other people's in the post they are in (`posts.get`), so this asks the rule as an Editor.
+ * other people's through the post's own read, so this asks the rule as an Editor.
  */
 export const ownOrDrive = (user: Doc<"appUsers">, row: Doc<"mediaAssets">) => canUseAsset(user._id, "editor", row);
 
@@ -627,11 +670,16 @@ async function requireUsableAsset(ctx: QueryCtx, assetId: Id<"mediaAssets">) {
   return { user };
 }
 
-/** The declared target and size, then the person's hourly count and daily size, which every saved picture shares. A refusal throws, which also undoes the charges. */
+/** The declared target, then the size and the person's limits. */
 async function chargePicture(ctx: MutationCtx, user: Doc<"appUsers">, target: MediaVariantTarget, bytes: number): Promise<void> {
   if (!isImageTarget(target)) throw libraryError("bad_target");
-  if (bytes === 0) throw pictureError("bad_header");
-  if (bytes > CANVAS_JPEG_MAX_BYTES) throw pictureError("too_large");
+  await chargeBytes(ctx, user, bytes, pictureError);
+}
+
+/** The declared size, then the person's hourly count and daily size, which every saved picture shares. A refusal throws, which also undoes the charges. */
+async function chargeBytes(ctx: MutationCtx, user: Doc<"appUsers">, bytes: number, refusal: PictureUse["error"]): Promise<void> {
+  if (bytes === 0) throw refusal("bad_header");
+  if (bytes > CANVAS_JPEG_MAX_BYTES) throw refusal("too_large");
   // A Coach keeps the standard limits, even if limits were set for them before they became a Coach.
   const isCoach = user.role === "coach";
   const { perHour, bytesPerDay } = pictureAllowance(isCoach ? null : await limitsRow(ctx, user._id));
@@ -776,6 +824,68 @@ export const settleGraphic = internalMutation({
     await ctx.storage.delete(args.storageId);
     const actor = await ctx.db.get(args.userId);
     if (actor) await audit(ctx, actor, "appUsers", actor._id, "graphicNotSaved", null, { target: args.target, bytes: args.bytes });
+    return null;
+  },
+});
+
+// ---------- `uploadPhoto`'s side ----------
+
+/** The caller may add photos from a phone. Asked before the bytes are looked at, and again in the transaction that writes the photo. */
+async function requirePhotoUploader(ctx: QueryCtx): Promise<Doc<"appUsers">> {
+  const { user, role } = await requireMediaRole(ctx, "editor");
+  await requirePhoneUpload(ctx, user, role);
+  return user;
+}
+
+/** Who may add this photo, and their limits: the same ones as for any saved picture. */
+export const photoGate = internalMutation({
+  args: { bytes: v.number(), as: v.optional(v.id("appUsers")) },
+  returns: v.id("appUsers"),
+  handler: async (ctx, args) => {
+    const user = await requirePhotoUploader(ctx);
+    // The app names who a photo is for, so a call held from an earlier sign-in is refused. This can only refuse: who may add is decided above.
+    if (args.as !== undefined && args.as !== user._id) throw phonePhotoError("unknown");
+    await chargeBytes(ctx, user, args.bytes, phonePhotoError);
+    return user._id;
+  },
+});
+
+export const savePhoto = internalMutation({
+  args: { name: v.string(), uploadedVia, storageId: v.id("_storage"), width: v.number(), height: v.number(), bytes: v.number(), sha256: v.string() },
+  returns: v.id("mediaAssets"),
+  handler: async (ctx, args) => {
+    const user = await requirePhotoUploader(ctx);
+    const { name, ...photo } = args;
+    const assetId = await ctx.db.insert("mediaAssets", {
+      ...photo, source: "upload", name: cleanAssetName(name, "Photo"), mimeType: "image/jpeg", kind: "image", backend: "convex", state: "ready", createdBy: user._id, createdAt: Date.now(),
+    });
+    await audit(ctx, user, "mediaAssets", assetId, "photoUploaded", null, { uploadedVia: args.uploadedVia, bytes: args.bytes, sha256: args.sha256 });
+    return assetId;
+  },
+});
+
+/** A refused photo has no asset, so the trail keeps it under the person who sent it. */
+export const auditRejectedPhoto = internalMutation({
+  args: { userId: v.id("appUsers"), code: pictureRejection, bytes: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const actor = await ctx.db.get(args.userId);
+    if (actor) await audit(ctx, actor, "appUsers", actor._id, "photoRejected", null, { code: args.code, bytes: args.bytes });
+    return null;
+  },
+});
+
+/** `savePhoto` did not answer: the photo if it was written after all, else the file is deleted. As `settleGraphic`, and ONLY for an id just stored. */
+export const settlePhoto = internalMutation({
+  args: { storageId: v.id("_storage"), userId: v.id("appUsers"), bytes: v.number() },
+  returns: v.union(v.id("mediaAssets"), v.null()),
+  handler: async (ctx, args): Promise<Id<"mediaAssets"> | null> => {
+    const asset = await ctx.db.query("mediaAssets").withIndex("by_storageId", q => q.eq("storageId", args.storageId)).first();
+    if (asset) return asset.createdBy === args.userId ? asset._id : null;
+    if (!await ctx.db.system.get("_storage", args.storageId) || await isClaimed(ctx, args.storageId)) return null;
+    await ctx.storage.delete(args.storageId);
+    const actor = await ctx.db.get(args.userId);
+    if (actor) await audit(ctx, actor, "appUsers", actor._id, "photoNotSaved", null, { bytes: args.bytes });
     return null;
   },
 });

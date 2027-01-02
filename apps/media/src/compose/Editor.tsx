@@ -7,6 +7,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { hasVisibleText } from "../../../../convex/lib/mediaFields";
 import type { PostType } from "../../../../convex/lib/mediaValidators";
 import { dialogs, sentPostTitle } from "../copy";
+import { watchOnline } from "../connection";
 import { Dialog } from "../Dialog";
 import { Feedback } from "../Feedback";
 import { useWide } from "../library/LibraryBrowser";
@@ -14,11 +15,12 @@ import { usePageTitle } from "../pageTitle";
 import { StatusMark } from "../postStatus";
 import { useToasts } from "../Toasts";
 import { useNow } from "../useNow";
+import { takeHandedOver } from "./arriving";
 import { CaptionPart } from "./CaptionPart";
 import { sendBlock, usesField, type Place } from "./checks";
 import { ChooserRow, EventList, failedWords, SponsorList, TemplateList, useTemplateName, type ChooserId } from "./Choosers";
 import { compose as copy } from "./copy";
-import type { PostFile } from "./files";
+import { stillAdding, type PostFile } from "./files";
 import type { ComposeIncoming } from "./incoming";
 import { createLeaving } from "./leaving";
 import { LeaveGuard } from "./LeaveGuard";
@@ -27,10 +29,11 @@ import { removePlace, templateWords, type CaptionTemplate, type PostContent, typ
 import { Preview } from "./Preview";
 import { SendBar } from "./SendBar";
 import { openSentPost } from "./sentPost";
-import { fileWork, postServer, watchOnline } from "./server";
+import { fileWork, postServer } from "./server";
 import { createSession, type Session } from "./session";
 import { TagsPart } from "./TagsPart";
 import { createVideoAddresses } from "./video";
+import { phoneStore } from "../upload/phoneStore";
 import { WherePart } from "./WherePart";
 
 const TYPES: readonly PostType[] = ["post", "reel", "story"];
@@ -97,6 +100,7 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLo
     const files = fileWork(convex);
     const made = createSession({
       ...opened, server: postServer(convex, opened.stored?.status === "changes"), work: files, online: true, onDuplicate: name => outside.current.show(copy.duplicate(name)),
+      phone: phoneStore(convex), onPhoneProblem: message => outside.current.show(message, "error"),
     });
     return { work: files, session: made, leaving: createLeaving(made) };
   });
@@ -107,8 +111,7 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLo
     work.hold();
     session.start();
     const incoming = takeIncoming();
-    const left = incoming ? session.receive(incoming) : 0;
-    if (left > 0) outside.current.show(copy.didNotFit[session.store.getState().words.type](left));
+    if (incoming) takeHandedOver(session, incoming, outside.current.show);
     const stopWatching = watchOnline(convex, session.setOnline);
     return () => { stopWatching(); session.stop(); work.release(); };
   }, [convex, session, takeIncoming, work]);
@@ -223,7 +226,7 @@ export function Editor({ opened, live, takeIncoming, linkToMine, onAddress, onLo
           {wide ? removeEnd : null}
         </div>
         <SendBar
-          save={save} sent={sent} block={block} sending={sending} onSend={() => { void session.send(); }} onFix={() => { if (block) goTo(block.place); }}
+          save={save} sent={sent} block={block} adding={stillAdding(files, words.type)} sending={sending} onSend={() => { void session.send(); }} onFix={() => { if (block) goTo(block.place); }}
           onTryAgain={() => { void session.flush(); }} onLoadAgain={onLoadAgain}
         />
       </div>

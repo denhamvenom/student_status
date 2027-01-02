@@ -1,5 +1,8 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { useAuthActions } from "@convex-dev/auth/react";
+import { clearInbox, clearOwed } from "./share/inboxStore";
+import { openRecord, recordSignOut } from "./signOutRecord";
+import { stopAll as stopUploads } from "./upload/liveUploads";
 
 /** Tab-only storage for the development sign-in key. Defined here, not in the development panel, so signing out clears it from production code too. */
 export const DEV_KEY_STORAGE = "venom-media:dev-key";
@@ -13,6 +16,8 @@ const SIGNED_OUT_MARK = "venom-media:signed-out";
 const SIGNING_OUT_FLAG = "venom-media:signing-out";
 /** The server sign-out goes over the live connection. If that connection is stuck, the library's signOut never settles, so waiting has a limit. */
 export const SIGN_OUT_TIMEOUT_MS = 8000;
+/** How long the start waits to hear which sign-in was last signed out. Storage that hangs must not keep the app closed. */
+export const RECORD_WAIT_MS = 1000;
 
 type KeyStorage = Pick<Storage, "length" | "key" | "removeItem">;
 
@@ -93,6 +98,9 @@ function become(next: State) {
 export const isSigningOut = () => state !== "none";
 export const useIsSigningOut = () => useSyncExternalStore(watch, isSigningOut, isSigningOut);
 
+/** What has been shared to this device is the signed-out person's. A page that follows, or was kept, leaves it alone: it may be the next person's by now. */
+const clearShared = (page: Page) => clearInbox(() => state !== "following" && state !== "kept", page);
+
 function readItem(page: Page, key: string): string | null {
   try {
     return page.localStorage.getItem(key);
@@ -124,10 +132,19 @@ function storedRefresh(page: Page): string {
   }
 }
 
+/**
+ * The session this browser is signed in to, or null. A refresh token is "<its own ID>|<session ID>": a renewal changes the first part and keeps the second,
+ * and every sign-in gets a new session. Keys of more than one server, which only development has, count together.
+ */
+function storedSession(page: Page): string | null {
+  return [...storedRefresh(page).matchAll(/\|([^|,]+)/g)].map(match => match[1]).join() || null;
+}
+
 /** Writes the mark once for each sign-out, at the first moment the page may not get another: a second write would sign out whoever signed in since. */
 function markSignedOut(page: Page) {
   if (state !== "signingOut") return;
   become("signedOut");
+  clearShared(page); // once more, for what was shared since the tap
   writeMark(page);
 }
 
@@ -150,6 +167,7 @@ function clearAfterRenewal(page: Page) {
     // In a window still in use, the sign-in library has heard the renewal's keys and gets no event for our removal: it would go on with them.
     if (removed && state === "none") {
       become("following");
+      stopUploads(null); // the saved hashes may be the next person's by now
       loadStartPage(page);
     }
   });
@@ -174,9 +192,13 @@ function loadStartPage(page: Page) {
  */
 export async function signOutOfPage(signOut: () => Promise<unknown>, page: Page = window): Promise<void> {
   if (state !== "none") return;
+  const session = storedSession(page);
+  if (session !== null) recordSignOut(session); // first of all: the app may have less than a second left
   become("signingOut");
   setSigningOutFlag(page, true);
+  clearShared(page);
   showStartAddress(page);
+  stopUploads(page);
   await signOutWithin({
     signOut,
     clearKey: () => removeDevKey(page),
@@ -188,6 +210,40 @@ export async function signOutOfPage(signOut: () => Promise<unknown>, page: Page 
       clearAfterRenewal(page);
       loadStartPage(page);
     },
+  });
+}
+
+/**
+ * Calls `start`, which guards signing out and renders the app. If the last sign-out here was of the sign-in that is still stored, the app ended before
+ * localStorage was saved: then the flag is put back first, for guardSignOut to finish it. Waits at most RECORD_WAIT_MS, and only if someone is signed in.
+ */
+export function startAfterRecord(start: () => void, page: Page = window): void {
+  // With the flag there, guardSignOut has all it needs.
+  let waiting = storedSession(page) !== null && readItem(page, SIGNING_OUT_FLAG) === null;
+  if (!waiting) {
+    start();
+    openRecord(); // for a sign-out later on
+    return;
+  }
+  const begin = () => {
+    waiting = false;
+    clearTimeout(timer);
+    start();
+  };
+  const timer = setTimeout(begin, RECORD_WAIT_MS);
+  openRecord(recorded => {
+    // Compared with what is stored now: someone may have signed in since, here or in another window.
+    const signedOut = recorded === storedSession(page);
+    if (waiting) {
+      if (signedOut) setSigningOutFlag(page, true);
+      begin();
+    } else if (signedOut && state === "none") {
+      // Too late to do it before the app opened, so a new page does it.
+      setSigningOutFlag(page, true);
+      become("following");
+      stopUploads(page);
+      loadStartPage(page);
+    }
   });
 }
 
@@ -205,10 +261,12 @@ export function guardSignOut(page: Page = window): void {
   const unfinished = readItem(page, SIGNING_OUT_FLAG);
   if (unfinished !== null) {
     clearNow();
+    stopUploads(page); // nothing is under way this early; this forgets the saved upload hashes
+    clearShared(page); // its key is there before the flag goes
     setSigningOutFlag(page, false);
     if (unfinished !== "marked") writeMark(page); // the other windows have not heard of it
     clearAfterRenewal(page); // another window may still be renewing
-  }
+  } else if (clearOwed(page)) clearShared(page); // an earlier page ended before the shared files were gone
   // Read after the write above, so this page does not take its own mark for another window's.
   const markAtLoad = readItem(page, SIGNED_OUT_MARK);
   // The library asks "leave this page?" while it renews the sign-in. Stopping the event here keeps that question away from signing out.
@@ -231,6 +289,7 @@ export function guardSignOut(page: Page = window): void {
   page.addEventListener("storage", event => {
     if ((event as StorageEvent).key !== SIGNED_OUT_MARK || state !== "none") return;
     become("following");
+    stopUploads(page);
     removeDevKey(page);
     clearAfterRenewal(page);
     loadStartPage(page);
@@ -239,6 +298,7 @@ export function guardSignOut(page: Page = window): void {
   page.addEventListener("pageshow", event => {
     if (!(event as PageTransitionEvent).persisted || (state === "none" && readItem(page, SIGNED_OUT_MARK) === markAtLoad)) return;
     become("kept");
+    stopUploads(null); // the saved hashes may be the next person's by now
     // A renewal this page began before it was kept would write the earlier person's keys over those there now.
     const refresh = storedRefresh(page);
     clearIfReplaced = () => { if (storedRefresh(page) !== refresh) clearAuthKeys(page.localStorage); };

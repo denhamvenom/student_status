@@ -1,7 +1,8 @@
 import type { ConvexReactClient } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { ComposeIncoming } from "../compose/incoming";
-import { fileWork, loadPhoto, watchOnline } from "../compose/server";
+import { fileWork, loadPhoto } from "../compose/server";
+import { watchOnline } from "../connection";
 import { openPreviewPicture, pictureIds, renderGraphic, type Graphic } from "../graphics";
 import { userFacingMessage } from "../userFacingMessage";
 import { OfflineError, whileOnline } from "./connection";

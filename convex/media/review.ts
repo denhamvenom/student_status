@@ -12,6 +12,7 @@ import { HOUR_MS } from "../lib/mediaUpload";
 import { postDecisionValidator, postPlatformValidator, postStatusValidator, postTypeValidator, type MediaRole } from "../lib/mediaValidators";
 import { driveSourceRemoved } from "./driveIndex";
 import { canSeeEvent, latestSend, maySeePostEvents, titleFor } from "./events";
+import { viewPhoneUpload } from "./library";
 import { dropSentNotices, notifyDecision, notifyReviewers, retractDecision } from "./notifications";
 import { drivePreview, pictureView, savedPicture } from "./posts";
 
@@ -207,10 +208,10 @@ const reviewDetail = v.object({
 
 async function viewItem(ctx: QueryCtx, read: Lookups, item: Item, role: MediaRole): Promise<Infer<typeof itemView>> {
   const asset = await read.asset(item.assetId);
-  const uploader = asset?.source === "upload" ? await ctx.db.get(asset.createdBy) : null;
+  const phoneUpload = asset ? await viewPhoneUpload(ctx, asset) : null;
   return {
     assetId: item.assetId, variantIds: item.variantIds, coverMs: item.coverMs ?? null,
-    file: asset ? { source: asset.source, kind: asset.kind, name: asset.name, width: asset.width ?? null, height: asset.height ?? null, durationMs: asset.durationMs ?? null, uploaderRole: uploader?.role ?? null } : null,
+    file: asset ? { source: asset.source, kind: asset.kind, name: asset.name, width: asset.width ?? null, height: asset.height ?? null, durationMs: asset.durationMs ?? null, uploaderRole: phoneUpload?.uploaderKind ?? null } : null,
     picture: await savedPicture(ctx, item, read.variant), preview: await drivePreview(ctx, asset, read.driveFile), usable: await usable(read, item),
     // All of them are looked up here: one post has at most 10 graphics of 30 pictures.
     notInDrive: asset ? await inDrive(ctx, read, asset, role, { left: Infinity }) === "missing" : false,

@@ -1,3 +1,4 @@
+import { addFromPhone, noConnection } from "../copy";
 import type { Words } from "./post";
 
 type PostType = Words["type"];
@@ -55,15 +56,15 @@ export const compose = {
   noMatches: "No matches",
 
   media: "Media",
-  add: "Add",
-  replace: "Replace",
+  add: "Add from Team Library",
+  replace: "Replace from Team Library",
   addTitle: "Add media",
   /** Why Add waits in the library. */
   addWaits: { post: "Choose a photo or video", reel: "Choose one video", story: "Choose a photo or video" } satisfies Record<PostType, string>,
   addChosen: (count: number) => (count === 0 ? "Add" : `Add ${count}`),
   makeGraphic: "Make a graphic",
   replacesStory: { image: "Replaces the Story’s photo", video: "Replaces the Story’s video" },
-  libraryFailed: "Media library could not load. Try again. If it keeps happening, contact a Coach.",
+  libraryFailed: "The Team Library could not load. Try again. If it keeps happening, contact a Coach.",
   mediaList: "Media in this post",
   duplicate: (name: string) => `“${name}” is already in this post`,
   didNotFit: {
@@ -71,6 +72,14 @@ export const compose = {
     reel: () => "A Reel is one video. The rest wasn’t added.",
     story: () => "A Story is one photo or video. The rest wasn’t added.",
   } satisfies Record<PostType, (count: number) => string>,
+  /** When not one of the chosen files went in. */
+  noneFit: {
+    post: "This Post is full, so nothing was added. Remove a file, then add it again.",
+    reel: "A Reel needs a video. Choose a video, or change the type to Post or Story.",
+    story: "Nothing was added. Choose one photo or video.",
+  } satisfies Record<PostType, string>,
+  /** Said once, when everything chosen is in. */
+  filesAdded: (count: number) => (count === 1 ? "1 file added." : `${count} files added.`),
   file: {
     adding: "Adding…",
     preparing: "Preparing…",
@@ -97,9 +106,66 @@ export const compose = {
   picture: {
     file_too_large: "This photo is over 25 MB. Remove it and choose a smaller one.",
     too_many_pixels: "This photo is too large to open here. Remove it and choose a smaller one.",
+    bad_dimensions: "This photo is too small, or too long and narrow, to use in a post. Remove it, then add another one.",
     unreadable: "This photo didn’t open. Export it again as a JPG or PNG, or choose another one.",
     unsupported: "This browser is too old to prepare photos. Update it, or use another browser.",
     other: "This photo couldn’t be prepared. Try again. If it keeps happening, contact a Coach.",
+  },
+
+  // Photos and videos from this phone.
+  phone: {
+    add: addFromPhone,
+    inLine: "In line",
+    replace: "Replace from phone",
+    newPost: "New post from phone",
+    /** The same buttons with a mouse, where the files are the computer’s. */
+    computer: { add: "Add from computer", replace: "Replace from computer", newPost: "New post from computer" },
+    uploading: "Uploading…",
+    uploadingPercent: (percent: number) => `Uploading ${percent}%`,
+    checking: "Checking…",
+    offline: "No connection. It goes on when you’re back online.",
+    /** For a photo on its way, which does not go on by itself. */
+    noSignal: noConnection,
+    /** While files are only in this page: a phone that closes it loses them. */
+    keepOpen: "Keep Venom Media open until your files are added.",
+    said: (name: string, problem: string) => `${name}: ${problem}`,
+    photoStopped: "This photo’s upload was stopped. Try again.",
+    cutOff: "This video didn’t finish uploading. Choose the same video to finish it.",
+    unreadableVideo: "This video couldn’t be read. Choose it again. If it keeps happening, contact a Coach.",
+    cantCarryOn: "This video was started on another device or was cut off. If it’s still uploading there, wait. If not, remove it and add it again.",
+    /** The server has nothing left of it to carry on. */
+    lost: "This video didn’t finish uploading. Remove it, then add it again.",
+    chooseVideo: "Choose video",
+    chooseVideoFor: (name: string) => `Choose video: ${name}`,
+    unfinished: "Unfinished videos",
+    unfinishedNote: "Finish or remove these. With two unfinished videos, you can’t upload another.",
+    finishRow: "Choose the same video to finish it.",
+    listFailed: "We couldn’t check for unfinished videos. Check your connection and try again.",
+    notRemoved: "This video couldn’t be removed. Check your connection and try again.",
+    removing: "Removing…",
+    removeQuestion: { title: "Remove this video?", note: "You can’t undo this. If another draft or another device is using this video, it’s removed there too.", keep: "Keep it" },
+    /** A video is chosen for a post with no room for it. */
+    full: {
+      post: "This Post is full. Remove a file, then choose the video again.",
+      reel: "This Reel already has a video. Remove it, then choose the video again.",
+      story: "This Story already has a file. Remove it, then choose the video again.",
+    } satisfies Record<PostType, string>,
+    notFound: "We can’t find this upload. Add the video again to start over.",
+    expired: "This upload ran out of time. Add the video again to start over.",
+    wrongKind: "That kind of file can’t be used. Remove it, then add a JPG or PNG photo, or an MP4 or MOV video.",
+    /** A Reel or a Story keeps the file it has when the one chosen to replace it can't be used. */
+    notReplaced: {
+      type_not_allowed: "That kind of file can’t be used, so nothing was replaced. Add a JPG or PNG photo, or an MP4 or MOV video.",
+      too_large: "That video is over 300 MB, so nothing was replaced. Add a shorter one or one saved at a lower quality.",
+      file_too_large: "That photo is over 25 MB, so nothing was replaced. Add a smaller one.",
+      other: "That file is empty or can’t be read, so nothing was replaced. Add another one.",
+      bad_dimensions: "That photo is too small, or too long and narrow, so nothing was replaced. Add another one.",
+      too_many_pixels: "That photo is too large to open here, so nothing was replaced. Add a smaller one.",
+      unsupported: "This browser is too old to prepare photos, so nothing was replaced. Update it, or use another browser.",
+      phone_upload_off: "Phone uploads aren’t turned on for you, so nothing was replaced. Ask a Coach.",
+      lost: "That video didn’t finish uploading, so nothing was replaced. Add it again.",
+      refused: "That file couldn’t be used, so nothing was replaced. Add another one.",
+    },
   },
 
   cover: "Cover",
@@ -188,6 +254,8 @@ export const compose = {
     sentNote: "Your changes haven’t been sent.",
     sendingTitle: "Still sending",
     sendingNote: "If you leave now, check My posts to see if it was sent.",
+    filesTitle: "Leave before your files are added?",
+    filesNote: "Some photos or videos aren’t in this post yet. If you leave now, they won’t be added.",
     stay: "Stay",
     leave: "Leave",
   },

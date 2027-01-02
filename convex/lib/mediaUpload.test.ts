@@ -4,23 +4,23 @@ import { cleanAssetName, cutText, uploadMessage, type UploadErrorCode } from "./
 // The words a person sees (docs/LANGUAGE.md, docs/ACTIONABLE_ERRORS.md): plain, with contractions and curly apostrophes.
 describe("upload messages", () => {
   const expected: Record<UploadErrorCode, string> = {
-    type_not_allowed: "That file type can’t be uploaded. Choose an MP4 or MOV video.",
-    too_large: "This video is over 300 MB. Choose a shorter one or save it at a lower quality.",
-    size_mismatch: "The upload didn’t match the video you chose. Choose the video again to start over.",
-    bad_header: "That file isn’t a video we can use. Choose an MP4 or MOV video.",
-    metadata_found: "This video wasn’t added. Choose it again.",
-    location_found: "This video wasn’t added. Choose it again.",
-    upload_expired: "This upload ran out of time. Choose the video again to start over.",
+    type_not_allowed: "That file type can’t be uploaded. Remove it, then add an MP4 or MOV video.",
+    too_large: "This video is over 300 MB. Remove it, then add a shorter one or one saved at a lower quality.",
+    size_mismatch: "The upload didn’t match the video you chose. Try again to start over.",
+    bad_header: "That file isn’t a video we can use. Remove it, then add an MP4 or MOV video.",
+    metadata_found: "This video wasn’t added. Remove it, then add it again.",
+    location_found: "This video wasn’t added. Remove it, then add it again.",
+    upload_expired: "This upload ran out of time. Try again to start over.",
     storage: "Videos can’t be saved right now. Try again in a few minutes. If it keeps happening, contact a Coach.",
     network: "The connection dropped. Check your signal and try again.",
     unknown: "The upload failed. Try again. If it keeps happening, contact a Coach.",
     phone_upload_off: "Phone uploads aren’t turned on for you. Ask a Coach.",
-    too_many_open: "You already have two uploads going. Finish or cancel one, then try again.",
+    too_many_open: "You already have two unfinished videos. Finish or remove one, then try again.",
     daily_limit: "You’ve reached your daily upload limit. Try again in 24 hours.",
     too_many_starts: "You’ve started a lot of uploads this hour. Wait a little while, then try again.",
-    bad_part: "Some of the video didn’t upload. Reload the page and choose the video again.",
-    session_not_found: "We can’t find this upload. Choose the video again to start over.",
-    session_closed: "This upload already finished or was stopped. Check the Media library, or choose the video again.",
+    bad_part: "Some of the video didn’t upload. Try again. If it keeps happening, reload the page.",
+    session_not_found: "We can’t find this upload. Try again to start over.",
+    session_closed: "This upload already ended. Remove it, then add the video again.",
   };
   it.each(Object.entries(expected))("%s", (code, text) => { expect(uploadMessage(code as UploadErrorCode)).toBe(text); });
   it("never uses a straight apostrophe", () => {

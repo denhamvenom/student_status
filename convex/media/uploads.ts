@@ -2,12 +2,12 @@ import { RateLimiter } from "@convex-dev/rate-limiter";
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { action, internalAction, internalMutation, internalQuery, mutation, type ActionCtx, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { action, internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { audit } from "../lib/access";
 import { canPhoneUpload, requireMediaRole, type PhoneUploadSetting } from "../lib/mediaAccess";
 import {
   checkStart, DAILY_BYTES, DAY_MS, HOUR_MS, isPlausibleEtag, listedPartsMatch, MAX_OPEN_SESSIONS, MAX_PARTS_PER_CALL, MAX_SWEEP_FAILURES, PART_SIZE, partLength,
-  CHECK_STALE_MS, SESSION_MS, START_LIMIT_PER_HOUR, SWEEP_BATCH, sweepBackoffMs, uploadError,
+  CHECK_STALE_MS, MAX_SENT_NAME_LENGTH, SESSION_MS, START_LIMIT_PER_HOUR, SWEEP_BATCH, sweepBackoffMs, uploadError,
 } from "../lib/mediaUpload";
 import { mediaAssetErrorCodeValidator, type MediaAssetErrorCode } from "../lib/mediaValidators";
 import { mapR2Failure, newR2Key, PART_URL_SECONDS, type R2Client, type R2Part } from "../lib/r2";
@@ -36,11 +36,16 @@ type SweepWork = { sessions: Array<{ sessionId: Id<"uploadSessions">; r2Key: str
 type StartGate = { mimeType: "video/mp4" | "video/quicktime"; name: string; partCount: number };
 const videoTypeValidator = v.union(v.literal("video/mp4"), v.literal("video/quicktime"));
 
+type StoredRole = Awaited<ReturnType<typeof requireMediaRole>>["role"];
 /** Q24 (A-L3): who may phone-upload follows `mediaSettings.phoneUpload`, read here on the server. No settings row means "editors". */
-async function requirePhoneUpload(ctx: Ctx, user: Doc<"appUsers">, role: Awaited<ReturnType<typeof requireMediaRole>>["role"]): Promise<void> {
+async function phoneUploadAllowed(ctx: Ctx, user: Doc<"appUsers">, role: StoredRole): Promise<boolean> {
   const row = await ctx.db.query("mediaSettings").withIndex("by_key", q => q.eq("key", "team")).unique();
   const setting: PhoneUploadSetting = row?.phoneUpload ?? "editors";
-  if (!canPhoneUpload(user, role, setting)) throw uploadError("phone_upload_off");
+  return canPhoneUpload(user, role, setting);
+}
+/** Also asked for a photo (`library.uploadPhoto`), so both ways in follow one rule. */
+export async function requirePhoneUpload(ctx: Ctx, user: Doc<"appUsers">, role: StoredRole): Promise<void> {
+  if (!await phoneUploadAllowed(ctx, user, role)) throw uploadError("phone_upload_off");
 }
 
 /** The caller's own live session, or a refusal. A missing session and someone else's look the same (`session_not_found`). */
@@ -88,11 +93,12 @@ async function discardUpload(ctx: ActionCtx, r2: R2Client, sessionId: Id<"upload
 // ---------- Public functions ----------
 
 export const start = action({
-  args: { name: v.string(), mimeType: v.string(), bytes: v.number(), uploadedVia: v.optional(v.union(v.literal("share_target"), v.literal("picker"))) },
+  args: { name: v.string(), mimeType: v.string(), bytes: v.number(), uploadedVia: v.optional(v.union(v.literal("share_target"), v.literal("picker"))), as: v.optional(v.id("appUsers")) },
   returns: v.object({ sessionId: v.id("uploadSessions"), assetId: v.id("mediaAssets"), partSize: v.number(), partCount: v.number(), expiresAt: v.number() }),
   handler: async (ctx, args): Promise<StartResult> => {
     // Access, the declared file, the open-session limit and the start limit are all decided before R2 is touched.
-    const check: StartGate = await ctx.runMutation(internal.media.uploads.startGate, { name: args.name, mimeType: args.mimeType, bytes: args.bytes });
+    // Cut first, so a huge name costs nothing to carry or to clean.
+    const check: StartGate = await ctx.runMutation(internal.media.uploads.startGate, { name: args.name.slice(0, MAX_SENT_NAME_LENGTH), mimeType: args.mimeType, bytes: args.bytes, as: args.as });
     const r2 = r2OrRefuse();
     const r2Key = newR2Key();
     const r2UploadId = await viaR2(() => r2.createMultipartUpload(r2Key, check.mimeType));
@@ -187,7 +193,7 @@ export const abort = action({
   args: { sessionId: v.id("uploadSessions") },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
-    const session: OwnSession = await ctx.runQuery(internal.media.uploads.ownSession, { sessionId: args.sessionId, now: Date.now() });
+    const session: OwnSession = await ctx.runQuery(internal.media.uploads.ownSession, { sessionId: args.sessionId, now: Date.now(), ending: true });
     const r2 = r2OrRefuse();
     // Claim the session first, the way `complete` does: from here a `complete` is refused, so the object this deletes cannot be one it just finished.
     await ctx.runMutation(internal.media.uploads.claimAbort, { sessionId: args.sessionId });
@@ -201,6 +207,49 @@ export const abort = action({
     const objectDeleted = await deleteQuietly(r2, session.r2Key);
     await ctx.runMutation(internal.media.uploads.finishAbort, { sessionId: args.sessionId, objectDeleted });
     return null;
+  },
+});
+
+/** Whether to offer "Add from phone" to the caller. It only shows or hides buttons: `start` and `library.uploadPhoto` decide for themselves. */
+export const allowed = query({
+  args: {},
+  returns: v.object({ allowed: v.boolean() }),
+  handler: async ctx => {
+    const { user, role } = await requireMediaRole(ctx, "editor");
+    return { allowed: await phoneUploadAllowed(ctx, user, role) };
+  },
+});
+
+/**
+ * Rows looked at for each state, newest first. An upload that is over stays in the scan until the sweeper ends it, so a live one can be older than
+ * many of those. The sweeper runs twice an hour (convex/crons.ts), so what lies between two sweeps reaches into two hourly start windows at most; the
+ * open uploads themselves come on top, one more than the limit when a refused cancel reopens one.
+ */
+const OPEN_SCAN = 2 * (START_LIMIT_PER_HOUR + MAX_OPEN_SESSIONS);
+/**
+ * The caller's own unfinished uploads, newest first, so that after a reload they can be carried on or stopped. All of them in the scan, which can be
+ * more than the open-session limit. A query has no clock, so one that has run out but was not swept yet can still be here: the app compares `expiresAt`.
+ */
+export const mine = query({
+  args: {},
+  returns: v.array(v.object({
+    sessionId: v.id("uploadSessions"), assetId: v.id("mediaAssets"), name: v.string(), bytes: v.number(), partSize: v.number(), partCount: v.number(),
+    savedParts: v.array(v.number()), state: v.union(v.literal("uploading"), v.literal("completing")), expiresAt: v.number(),
+  })),
+  handler: async ctx => {
+    const { user } = await requireMediaRole(ctx, "editor");
+    const open = await Promise.all((["uploading", "completing"] as const).map(async state => {
+      const sessions = await ctx.db.query("uploadSessions").withIndex("by_userId_and_state", q => q.eq("userId", user._id).eq("state", state)).order("desc").take(OPEN_SCAN);
+      return Promise.all(sessions.map(async session => ({ session, state, asset: await ctx.db.get(session.assetId) })));
+    }));
+    return open.flat()
+      // A session whose asset is no longer `uploading` is over and only waits for the sweeper to end it on R2 (`failUpload`).
+      .flatMap(({ session, state, asset }) => (asset?.state === "uploading" ? [{ session, state, name: asset.name }] : []))
+      .sort((a, b) => b.session.createdAt - a.session.createdAt)
+      .map(({ session, state, name }) => ({
+        sessionId: session._id, assetId: session.assetId, name, bytes: session.bytes, partSize: session.partSize, partCount: session.partCount,
+        savedParts: session.parts.map(part => part.partNumber), state, expiresAt: session.expiresAt,
+      }));
   },
 });
 
@@ -222,11 +271,13 @@ async function failComplete(ctx: ActionCtx, r2: R2Client, session: OwnSession, c
  * A refusal throws, which also undoes the charge: only starts that go on to R2 count.
  */
 export const startGate = internalMutation({
-  args: { name: v.string(), mimeType: v.string(), bytes: v.number() },
+  args: { name: v.string(), mimeType: v.string(), bytes: v.number(), as: v.optional(v.id("appUsers")) },
   returns: v.object({ mimeType: videoTypeValidator, name: v.string(), partCount: v.number() }),
   handler: async (ctx, args) => {
     const { user, role } = await requireMediaRole(ctx, "editor");
     await requirePhoneUpload(ctx, user, role);
+    // The app names who an upload is for, so a call held from an earlier sign-in is refused. This can only refuse: who may start is decided above.
+    if (args.as !== undefined && args.as !== user._id) throw uploadError("unknown");
     // With R2 unset nothing can be started: refuse a person who has access (anyone else was refused above), before anything is charged.
     if (!r2EnvConfigured()) throw uploadError("storage");
     const check = checkStart(args);
@@ -243,11 +294,12 @@ const sessionForAction = v.object({
 });
 /** The caller's own live `uploading` session. The server-only fields go to the action, not to a client. */
 export const ownSession = internalQuery({
-  args: { sessionId: v.id("uploadSessions"), now: v.number() },
+  args: { sessionId: v.id("uploadSessions"), now: v.number(), ending: v.optional(v.boolean()) },
   returns: sessionForAction,
   handler: async (ctx, args) => {
     const { user, role } = await requireMediaRole(ctx, "editor");
-    await requirePhoneUpload(ctx, user, role);
+    // Ending an upload only takes away, so it stays open to someone whose phone uploads have been turned off.
+    if (!args.ending) await requirePhoneUpload(ctx, user, role);
     const session = await ownLiveSession(ctx, user._id, args.sessionId, args.now, ["uploading"]);
     return { sessionId: session._id, r2Key: session.r2Key, r2UploadId: session.r2UploadId, bytes: session.bytes, partCount: session.partCount, savedParts: session.parts.map(part => part.partNumber) };
   },
