@@ -1,6 +1,6 @@
 import { captionLengthWithHashtags, countHashtags, countMentions, MAX_CAPTION_LENGTH, MAX_HASHTAGS, MAX_MENTIONS, splitCaption, type CaptionField, fieldToken } from "../../../../convex/lib/mediaFields";
 import { fieldValues, fillCaption, type FieldValues } from "../../../../convex/lib/mediaFill";
-import { missingText, pictureTargetFor, sendCheck, type SendInput, type SendItem, type SendProblem } from "../../../../convex/lib/mediaPost";
+import { FLAGS_OFF, missingText, pictureTargetFor, sendCheck, type SendInput, type SendItem, type SendProblem } from "../../../../convex/lib/mediaPost";
 import type { PostPlatform } from "../../../../convex/lib/mediaValidators";
 import { compose as copy } from "./copy";
 import { stageOf, type PostFile } from "./files";
@@ -25,9 +25,10 @@ function sendItem(file: PostFile, type: Words["type"]): SendItem {
   };
 }
 
+/** The Facebook kinds an Admin can turn on are not offered here yet, so they count as off. The server asks the team's own switches. */
 export function sendInput(words: Words, files: readonly PostFile[], now: number): SendInput {
   const { type, caption, facebookCaption, platforms, plannedAt } = contentOf(words, files);
-  return { type, caption, facebookCaption, platforms, plannedAt, now, values: valuesFor(words, now), items: files.map(file => sendItem(file, type)) };
+  return { type, caption, facebookCaption, platforms, plannedAt, now, values: valuesFor(words, now), flags: FLAGS_OFF, items: files.map(file => sendItem(file, type)) };
 }
 
 /** The texts that will be posted. Text that goes nowhere is not checked and not asked about. */
@@ -93,6 +94,9 @@ function blockFor({ code, message }: SendProblem, words: Words, input: SendInput
   switch (code) {
     case "no_platform": return { place: "platforms", words: copy.block.platform };
     case "story_facebook": return { place: "platforms", words: message };
+    case "facebook_mix": return { place: "platforms", words: copy.block.facebookMix };
+    case "facebook_photos": return { place: "platforms", words: copy.block.facebookPhotos };
+    case "facebook_videos": return { place: "platforms", words: copy.block.facebookVideos };
     case "planned_passed": return { place: "when", words: copy.block.later };
     case "item_count": return { place: "media", words: copy.block.items[words.type] };
     case "item_copying": return { place: "media", words: copy.block.adding };

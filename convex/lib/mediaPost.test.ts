@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { countMentions } from "./mediaFields";
-import { postTitle, sendCheck, type SendInput, type SendItem, type SendProblemCode } from "./mediaPost";
+import { FLAGS_OFF, postTitle, sendCheck, type SendInput, type SendItem, type SendProblemCode } from "./mediaPost";
 
 // The rules are the M6 contract ("Checks at send") and PLAN.md 4.
 const photo: SendItem = { kind: "image", state: "ready", bytes: 10, durationMs: null, pictureTarget: "ig_feed" };
 const video: SendItem = { kind: "video", state: "ready", bytes: 10, durationMs: 30_000, pictureTarget: null };
-const base: SendInput = { type: "post", platforms: ["instagram", "facebook"], caption: "Go Venom", facebookCaption: null, items: [photo], plannedAt: null, now: 1_000_000, values: { "event.name": "Kickoff" } };
+const base: SendInput = { type: "post", platforms: ["instagram", "facebook"], caption: "Go Venom", facebookCaption: null, items: [photo], plannedAt: null, now: 1_000_000, values: { "event.name": "Kickoff" }, flags: FLAGS_OFF };
 const codes = (extra: Partial<SendInput>) => sendCheck({ ...base, ...extra }).problems.map(problem => problem.code);
 const story = { type: "story", platforms: ["instagram"], caption: "" } as const;
 const storyPhoto = { ...photo, pictureTarget: "ig_story" } as const;
@@ -13,8 +13,8 @@ const storyPhoto = { ...photo, pictureTarget: "ig_story" } as const;
 describe("what may be sent", () => {
   it.each<[string, Partial<SendInput>, SendProblemCode[]]>([
     ["a post with one photo", {}, []],
-    ["a post with ten photos and videos", { items: [...Array<SendItem>(9).fill(photo), video] }, []],
-    ["a post with eleven", { items: Array<SendItem>(11).fill(photo) }, ["item_count"]],
+    ["a post with ten photos and videos", { platforms: ["instagram"], items: [...Array<SendItem>(9).fill(photo), video] }, []],
+    ["a post with eleven", { platforms: ["instagram"], items: Array<SendItem>(11).fill(photo) }, ["item_count"]],
     ["a post with nothing", { items: [] }, ["item_count"]],
     ["no platform", { platforms: [] }, ["no_platform"]],
     ["a Reel with one video", { type: "reel", items: [video] }, []],

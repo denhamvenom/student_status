@@ -739,6 +739,8 @@ describe("Convex’s limits for a queue page that grew to 40 posts", () => {
   it("holds for long posts of ten graphics each, about an event, read by a Student Reviewer", async () => {
     const f = await mediaFixture(modules, { transactionLimits: true });
     await studentReviewer(f);
+    // Ten photos go to Facebook only with this on. Both texts are kept then, which makes the rows as long as they can be.
+    await f.insert("mediaSettings", { key: "team", flags: { fbMultiPhoto: true, fbStories: false, fbMentionLinks: false }, publishingPaused: true, metaAppLive: false, phoneUpload: "editors", updatedBy: f.ids.coach, updatedAt: 1 });
     const eventId = await f.event({ startsAt: NOW + 9 * DAY });
     const posts: Ref[] = [];
     let used = 0;

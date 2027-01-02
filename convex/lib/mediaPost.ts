@@ -1,6 +1,6 @@
 import { countHashtags, countMentions, hasVisibleText, HIDDEN_TEXT_MESSAGE, isCaptionField, MAX_CAPTION_LENGTH, MAX_HASHTAGS, MAX_MENTIONS, plainTextProblem, visibleText, type GraphicField } from "./mediaFields";
 import { fillCaption, type FieldValues } from "./mediaFill";
-import type { MediaVariantTarget, PostPlatform, PostType } from "./mediaValidators";
+import type { MediaFlags, MediaVariantTarget, PostPlatform, PostTargetKind, PostType } from "./mediaValidators";
 
 // The rules for a post (Venom Media M6, PLAN.md 4). Pure, so Compose shows what is missing with the same code that the server refuses with.
 // A draft only has to stay inside the bounds below; sending needs `sendCheck` to find nothing.
@@ -23,16 +23,61 @@ export const missingText = (fields: readonly GraphicField[]) => `Missing: ${fiel
 /** The one saved picture a photo needs. A Reel has no photos. */
 export const pictureTargetFor = (type: PostType) => (type === "story" ? "ig_story" : "ig_feed") satisfies MediaVariantTarget;
 
-type VideoLength = { minMs: number; maxMs: number; words: string };
-/** Known lengths only. PLAN.md 4 has none for a video in a Post, so none is checked there. */
-const VIDEO_LENGTHS: Record<PostType, Partial<Record<PostPlatform, VideoLength>>> = {
-  post: {},
-  reel: {
-    instagram: { minMs: 3_000, maxMs: 15 * 60_000, words: "An Instagram Reel can be 3 seconds to 15 minutes long." },
-    facebook: { minMs: 3_000, maxMs: 90_000, words: "A Facebook Reel can be 3 to 90 seconds long." },
+// ---------- Which posts may go to which platform ----------
+
+/** Every Facebook kind that waits for a test is off. */
+export const FLAGS_OFF: MediaFlags = { fbMultiPhoto: false, fbStories: false, fbMentionLinks: false };
+
+export type PlatformRefusal = "item_count" | "story_facebook" | "facebook_mix" | "facebook_photos" | "facebook_videos";
+export type Placement = { ok: true; kind: PostTargetKind } | { ok: false; code: PlatformRefusal; message: string };
+const NO_ITEMS = "Add a photo or video first.";
+const goesAs = (kind: PostTargetKind): Placement => ({ ok: true, kind });
+const refused = (code: PlatformRefusal, message: string): Placement => ({ ok: false, code, message });
+
+/** Owner's question A2: an ordinary Post with one photo goes to Facebook as a photo. Nothing else decides it. */
+const FACEBOOK_ONE_PHOTO: Placement = goesAs("fb_photo");
+/** Owner's question A3: photos and a video together do not go to Facebook. Nothing else decides it. */
+const FACEBOOK_MIX: Placement = refused("facebook_mix", "Facebook can’t take photos and a video in one post. Take out the video, take out the photos or turn off Facebook, then send it again.");
+
+/**
+ * What a post becomes on a platform, or why it can't go there. Asked when a post is sent, scheduled and published, always with the flags of that
+ * moment. It does not count a Reel's or a Story's files: `sendCheck` has done that before a copy is kept.
+ */
+export function placementFor(platform: PostPlatform, { type, items, flags }: { type: PostType; items: ReadonlyArray<Pick<SendItem, "kind">>; flags: MediaFlags }): Placement {
+  const facebook = platform === "facebook";
+  switch (type) {
+    case "reel": return goesAs(facebook ? "fb_reel" : "ig_reel");
+    case "story":
+      if (!facebook) return goesAs("ig_story");
+      return flags.fbStories ? goesAs("fb_story") : refused("story_facebook", "Stories go to Instagram only. Turn off Facebook, then send it again.");
+    case "post": {
+      const videos = items.filter(item => item.kind === "video").length, photos = items.length - videos;
+      if (items.length < 1) return refused("item_count", NO_ITEMS);
+      if (!facebook) return goesAs(items.length > 1 ? "ig_carousel" : videos === 1 ? "ig_reel" : "ig_image");
+      if (photos > 0 && videos > 0) return FACEBOOK_MIX;
+      if (videos > 0) return videos === 1 ? goesAs("fb_reel") : refused("facebook_videos", "Facebook can take only one video in a post. Keep one video or turn off Facebook, then send it again.");
+      if (photos === 1) return FACEBOOK_ONE_PHOTO;
+      return flags.fbMultiPhoto ? goesAs("fb_multi_photo") : refused("facebook_photos", "Facebook can take only one photo for now. Keep one photo or turn off Facebook, then send it again.");
+    }
+    default: { const unreachable: never = type; throw new Error(`Unknown post type: ${String(unreachable)}`); }
+  }
+}
+
+/** By what the post becomes, because a Post with one video goes out as a Reel. None is known for a video beside other files, so none is checked there. */
+const VIDEO_LENGTHS: Partial<Record<PostTargetKind, { minMs: number; maxMs: number; words: string; inPost?: string }>> = {
+  ig_reel: {
+    minMs: 3_000, maxMs: 15 * 60_000, words: "An Instagram Reel can be 3 seconds to 15 minutes long.",
+    inPost: "A Post with one video goes to Instagram as a Reel, which can be 3 seconds to 15 minutes long.",
   },
-  story: { instagram: { minMs: 3_000, maxMs: 60_000, words: "A Story video can be 3 to 60 seconds long." } },
+  fb_reel: {
+    minMs: 3_000, maxMs: 90_000, words: "A Facebook Reel can be 3 to 90 seconds long.",
+    inPost: "A Post with one video goes to Facebook as a Reel, which can be 3 to 90 seconds long.",
+  },
+  ig_story: { minMs: 3_000, maxMs: 60_000, words: "A Story video can be 3 to 60 seconds long." },
+  fb_story: { minMs: 3_000, maxMs: 60_000, words: "A Story video can be 3 to 60 seconds long." },
 };
+
+// ---------- Everything a post needs ----------
 
 export type SendItem = {
   kind: "image" | "video";
@@ -43,18 +88,18 @@ export type SendItem = {
   /** What the saved picture of a photo is for, or null when it has none. */
   pictureTarget: MediaVariantTarget | null;
 };
-export type SendInput = { type: PostType; platforms: readonly PostPlatform[]; caption: string; facebookCaption: string | null; items: readonly SendItem[]; plannedAt: number | null; now: number; values: FieldValues };
+export type SendInput = { type: PostType; platforms: readonly PostPlatform[]; caption: string; facebookCaption: string | null; items: readonly SendItem[]; plannedAt: number | null; now: number; values: FieldValues; flags: MediaFlags };
 export type SendProblemCode =
-  | "no_platform" | "planned_passed" | "story_facebook" | "item_count" | "item_copying" | "item_failed" | "no_picture" | "video_length" | "video_size"
+  | PlatformRefusal | "no_platform" | "planned_passed" | "item_copying" | "item_failed" | "no_picture" | "video_length" | "video_size"
   | "no_caption" | "text_characters" | "unknown_field" | "missing_field" | "too_long" | "too_many_hashtags" | "too_many_mentions";
 export type SendProblem = { code: SendProblemCode; message: string };
 
-function itemProblems({ type, platforms, items }: SendInput): SendProblem[] {
+function itemProblems({ type, platforms, items, flags }: SendInput): SendProblem[] {
   const problems: SendProblem[] = [];
   const videos = items.filter(item => item.kind === "video");
   switch (type) {
     case "post":
-      if (items.length < 1) problems.push({ code: "item_count", message: "Add a photo or video first." });
+      if (items.length < 1) problems.push({ code: "item_count", message: NO_ITEMS });
       if (items.length > MAX_POST_ITEMS) problems.push({ code: "item_count", message: `A Post can have up to ${MAX_POST_ITEMS} photos and videos. Remove some, then send it again.` });
       break;
     case "reel":
@@ -71,8 +116,11 @@ function itemProblems({ type, platforms, items }: SendInput): SendProblem[] {
     problems.push({ code: "no_picture", message: "A photo isn’t ready for this post type. Open the post and wait for it, then send it." });
   }
   for (const platform of platforms) {
-    const length = VIDEO_LENGTHS[type][platform];
-    if (length && videos.some(video => video.durationMs !== null && (video.durationMs < length.minMs || video.durationMs > length.maxMs))) problems.push({ code: "video_length", message: `${length.words} Choose another video.` });
+    const placement = placementFor(platform, { type, items, flags });
+    const length = placement.ok ? VIDEO_LENGTHS[placement.kind] : undefined;
+    if (!length || !videos.some(video => video.durationMs !== null && (video.durationMs < length.minMs || video.durationMs > length.maxMs))) continue;
+    const message = `${(type === "post" ? length.inPost : undefined) ?? length.words} Choose another video.`;
+    if (!problems.some(other => other.message === message)) problems.push({ code: "video_length", message });
   }
   if (type === "story" && videos.some(video => video.bytes > MAX_STORY_VIDEO_BYTES)) problems.push({ code: "video_size", message: "A Story video can be up to 100 MB. Choose a smaller one." });
   return problems;
@@ -106,9 +154,13 @@ export function sendCheck(input: SendInput): { problems: SendProblem[]; instagra
   const { type, platforms, caption, facebookCaption, values } = input;
   const problems: SendProblem[] = [];
   if (platforms.length < 1) problems.push({ code: "no_platform", message: "Pick a platform." });
-  if (type === "story" && platforms.includes("facebook")) problems.push({ code: "story_facebook", message: "Stories go to Instagram only. Turn off Facebook, then send it again." });
   if (input.plannedAt !== null && input.plannedAt < input.now) problems.push({ code: "planned_passed", message: "The planned time has passed. Pick a later time or clear it, then send it again." });
   problems.push(...itemProblems(input));
+  for (const platform of platforms) {
+    const placement = placementFor(platform, input);
+    // How many files a post needs is said above, and a file that is not ready comes first.
+    if (!placement.ok && placement.code !== "item_count") problems.push({ code: placement.code, message: placement.message });
+  }
   // A Story has no text. One that was written before the type changed stays in the post, for if it changes back.
   if (type === "story") return { problems, instagramText: null, facebookText: null };
   const instagram = platforms.includes("instagram") ? platformText("instagram", caption, "caption", values) : null;

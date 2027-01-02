@@ -290,7 +290,9 @@ describe("editing a post that was sent", () => {
     const [tagged, untagged] = [await f.org(), await f.org()];
     // Every optional value once with something in it and once without, in the forms a screen may write.
     const contents: Partial<Content>[] = [
-      { ...seed.content, facebookCaption: "For Facebook", plannedAt: NOW + DAY, items: [...seed.content.items, { assetId: videoId, variantIds: [], coverMs: 0 }], tags: [{ orgId: tagged, inPhoto: true }, { orgId: untagged, inPhoto: false }, { orgId: seed.orgId }] },
+      { ...seed.content, facebookCaption: "For Facebook", plannedAt: NOW + DAY },
+      // Photos and a video together go to Instagram only.
+      { ...seed.content, platforms: ["instagram"], facebookCaption: "For Facebook", plannedAt: NOW + DAY, items: [...seed.content.items, { assetId: videoId, variantIds: [], coverMs: 0 }], tags: [{ orgId: tagged, inPhoto: true }, { orgId: untagged, inPhoto: false }, { orgId: seed.orgId }] },
       { caption: "Plain", facebookCaption: " ", platforms: ["facebook", "instagram"], items: [{ assetId: videoId, variantIds: [] }] },
     ];
     for (const content of contents) {

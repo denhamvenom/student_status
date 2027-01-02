@@ -12,8 +12,8 @@ import { maySeePostEvents, titleFor } from "./events";
 // An "account" notice (M8) is about no post: it tells Admins that a Meta account stopped working, and only someone who is an Admin now is shown it.
 
 type Preference = "review" | "decisions" | "failed";
-/** Which choice turns a kind off. "published" and "account" have none. */
-const PREFERENCE: Record<MediaNoticeKind, Preference | null> = { sent: "review", approved: "decisions", changes: "decisions", rejected: "decisions", published: null, partial: "failed", failed: "failed", account: null };
+/** Which choice turns a kind off. "published", "account" and "returned" have none. */
+const PREFERENCE: Record<MediaNoticeKind, Preference | null> = { sent: "review", approved: "decisions", changes: "decisions", rejected: "decisions", published: null, partial: "failed", failed: "failed", account: null, returned: null, held: "failed", retry_asked: "failed" };
 const PLATFORM_NAMES: Record<PostPlatform, string> = { facebook: "Facebook", instagram: "Instagram" };
 const ALL_ON = { review: true, decisions: true, failed: true };
 /** Far above a team's Reviewers, grants of past seasons included (those resolve to no role). */
@@ -140,7 +140,7 @@ const noticeView = v.object({
   id: v.id("mediaNotifications"), kind: mediaNoticeKindValidator, createdAt: v.number(), read: v.boolean(),
   /** Null for an account notice, whose `title` is the platform's name. */
   postId: v.union(v.id("posts"), v.null()), title: v.string(), mine: v.boolean(),
-  /** Who sent it for review, or who decided. Null for publishing. */
+  /** Who sent it for review or asked for another try, or who decided. Null for publishing. */
   actorName: v.union(v.string(), v.null()),
 });
 
@@ -149,7 +149,7 @@ async function viewNotice(ctx: QueryCtx, user: Doc<"appUsers">, role: MediaRole,
   if (post === undefined) return null;
   const common = { id: notice._id, kind: notice.kind, createdAt: notice.createdAt, read: notice.readAt !== undefined };
   if (post === null) return { ...common, postId: null, title: notice.platform ? PLATFORM_NAMES[notice.platform] : "", mine: false, actorName: null };
-  const actorId = notice.kind === "sent" ? post.authorId : notice.reviewId ? (await ctx.db.get(notice.reviewId))?.by : undefined;
+  const actorId = notice.kind === "sent" || notice.kind === "retry_asked" ? post.authorId : notice.reviewId ? (await ctx.db.get(notice.reviewId))?.by : undefined;
   return {
     ...common, postId: post._id, title: await titleFor(ctx, user, post),
     mine: post.authorId === user._id, actorName: actorId ? shownName(await ctx.db.get(actorId)) : null,

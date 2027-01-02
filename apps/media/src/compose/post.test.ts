@@ -131,11 +131,15 @@ describe("what the Send button says", () => {
     ["no caption", {}, [readyPhoto("a")], "caption", "Write a caption"],
     ["a missing field", { caption: "{{event.name}}" }, [readyPhoto("a")], "missing", "Missing: event name"],
     ["a caption that is too long", { caption: "a".repeat(2300), facebookCaption: "Hi" }, [readyPhoto("a")], "caption", "The caption is 2,300 characters with the event details in it. Shorten it to 2,200."],
+    ["photos and a video for Facebook", good, [readyPhoto("a"), readyVideo("b")], "platforms", "Facebook can’t take photos and a video in one post. Take out the video, take out the photos or turn off Facebook."],
+    ["several photos for Facebook", good, [readyPhoto("a"), readyPhoto("b")], "platforms", "Facebook can take only one photo for now. Keep one photo or turn off Facebook."],
+    ["two videos for Facebook", good, [readyVideo("a"), readyVideo("b")], "platforms", "Facebook can take only one video in a post. Keep one video or turn off Facebook."],
     ["a Facebook text that is too long", { caption: "Hi", facebookCaption: "a".repeat(2300) }, [readyPhoto("a")], "facebook", "The Facebook text is 2,300 characters with the event details in it. Shorten it to 2,200."],
   ])("%s", (_name, extra, files, place, said) => { expect(sendBlock(words(extra), files, NOW)).toEqual({ place, words: said }); });
 
   it.each<[string, Partial<Words>, PostFile[]]>([
-    ["a Post", good, [readyPhoto("a"), readyVideo("b")]],
+    ["a Post for Instagram", { ...good, facebook: false }, [readyPhoto("a"), readyVideo("b")]],
+    ["a Post with one photo for both", good, [readyPhoto("a")]],
     ["a Reel", { ...good, type: "reel", date: "2027-01-08", time: "09:00" }, [readyVideo("b")]],
     ["a Story with a caption from before", { ...good, type: "story" }, [readyVideo("b")]],
   ])("nothing for %s that is ready", (_name, extra, files) => { expect(sendBlock(words(extra), files, NOW)).toBeNull(); });

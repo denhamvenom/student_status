@@ -216,6 +216,12 @@ export const bell = {
   published: (title: string) => `“${title}” was published`,
   partial: (title: string) => `“${title}” was only partly published`,
   failed: (title: string) => `“${title}” didn’t publish`,
+  /** To its author and the Reviewers, after someone took the approval back or it stopped counting. */
+  returned: (title: string) => `“${title}” is back in review and needs a new approval`,
+  /** To its author and the person who scheduled it. It is still approved. */
+  held: (title: string) => `“${title}” didn’t go out and needs a new date and time`,
+  /** To the Reviewers, from its author. */
+  retryAsked: (name: string, title: string) => `${name} asked you to try publishing “${title}” again`,
   /** About no post: `platform` is "Facebook" or "Instagram". */
   account: (platform: string) => `The team’s ${platform} account stopped working`,
 } as const;

@@ -1,12 +1,12 @@
 import { RateLimiter } from "@convex-dev/rate-limiter";
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
-import { chicagoDateString } from "../../shared/chicago-time";
 import { components } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { audit } from "../lib/access";
 import { requireMediaRole, shownName } from "../lib/mediaAccess";
+import { dayWordsRight, graphicDayRight } from "../lib/mediaDay";
 import { hasVisibleText } from "../lib/mediaFields";
 import { HOUR_MS } from "../lib/mediaUpload";
 import { postDecisionValidator, postPlatformValidator, postStatusValidator, postTypeValidator, type MediaRole } from "../lib/mediaValidators";
@@ -27,7 +27,6 @@ const MAX_NOTE = 1000;
 /** Of each kind of decision, so that approvals sent again and again never push a note out. */
 const MAX_DECISIONS = 40;
 const UNDO_MS = 10_000;
-const DAY_MS = 86_400_000;
 /** The latest moment a date can hold. */
 const MAX_TIME = 8_640_000_000_000_000;
 /** Library pictures inside graphics that one queue page looks up. Each costs two of the 4,096 reads Convex allows a request. */
@@ -45,7 +44,7 @@ type Item = Doc<"posts">["items"][number];
 // ---------- What needs a Reviewer's eye ----------
 
 /** One request's lookups: each photo, video, saved picture, stored file and Drive file is read once, however many posts use it. */
-function lookups(ctx: QueryCtx) {
+export function lookups(ctx: QueryCtx) {
   const once = <Key, Value>(load: (key: Key) => Promise<Value>) => {
     const kept = new Map<Key, Promise<Value>>();
     const get = (key: Key) => {
@@ -71,12 +70,9 @@ type Budget = { left: number };
  */
 const flagValidator = v.union(v.literal("drive_not_found"), v.literal("planned_passed"), v.literal("day_words_wrong"), v.literal("graphic_day_wrong"), v.literal("media_unusable"), v.literal("not_all_checked"));
 type Flag = Infer<typeof flagValidator>;
-/** The words a filled field leaves behind that are right on one day only. */
-const DAY_WORDS = /\b(?:today|tomorrow|in \d+ days?)\b/i;
-const daysBetween = (from: number, to: number) => Math.round((Date.parse(chicagoDateString(to)) - Date.parse(chicagoDateString(from))) / DAY_MS);
 
 /** The photo or video is ready, and a photo still has its saved picture and that picture its file. */
-async function usable(read: Lookups, item: Item): Promise<boolean> {
+export async function usable(read: Lookups, item: Item): Promise<boolean> {
   const asset = await read.asset(item.assetId);
   if (!asset || asset.state !== "ready") return false;
   if (asset.kind === "video") return asset.r2Key !== undefined;
@@ -99,33 +95,22 @@ async function inDrive(ctx: QueryCtx, read: Lookups, asset: Doc<"mediaAssets">, 
   return unchecked ? "unchecked" : "found";
 }
 
-/**
- * Only for a post that may still go out. The posting day is the planned day, or today when there is none or it has passed. The words were filled
- * for the planned day, or for the day of sending, and for the event as it was then. A finished graphic's day count is for one day and for the event's
- * day of then.
- */
+/** Only for a post that may still go out. The posting day is the planned day, or today when there is none or it has passed. The day rules are in `lib/mediaDay.ts`. */
 async function flagsOf(ctx: QueryCtx, read: Lookups, post: Doc<"posts">, kept: Kept, role: MediaRole, now: number, budget: Budget): Promise<Flag[]> {
   if (post.status !== "pending" && post.status !== "approved") return [];
-  const { plannedAt, event, instagramText, facebookText, items } = kept.snapshot;
+  const { plannedAt, event, items } = kept.snapshot;
   const postingAt = Math.max(plannedAt ?? now, now);
-  const filledFor = Math.max(plannedAt ?? kept.at, kept.at);
   const found = new Set<Flag>();
   const live = event ? await ctx.db.get(event.eventId) : null;
-  const eventGone = event !== null && (!live || live.cancelled === true);
-  const eventMoved = eventGone || (event !== null && chicagoDateString(live!.startsAt) !== chicagoDateString(event.startsAt));
   if (plannedAt !== null && plannedAt < now) found.add("planned_passed");
-  if ([instagramText, facebookText].some(text => text !== null && DAY_WORDS.test(text))) {
-    // Words that count to an event that is canceled or deleted are wrong on any day.
-    const stillRight = event ? !eventGone && daysBetween(postingAt, live!.startsAt) === daysBetween(filledFor, event.startsAt) : daysBetween(filledFor, postingAt) === 0;
-    if (!stillRight) found.add("day_words_wrong");
-  }
+  if (!dayWordsRight(kept, live, postingAt)) found.add("day_words_wrong");
   for (const item of items) {
     const asset = await read.asset(item.assetId);
     if (!(await usable(read, item))) found.add("media_unusable");
     if (!asset) continue;
     const drive = await inDrive(ctx, read, asset, role, budget);
     if (drive !== "found") found.add(drive === "missing" ? "drive_not_found" : "not_all_checked");
-    if (asset.countsFrom !== undefined && (asset.countsFrom !== chicagoDateString(postingAt) || eventMoved)) found.add("graphic_day_wrong");
+    if (!graphicDayRight(asset.countsFrom, event, live, postingAt)) found.add("graphic_day_wrong");
   }
   return [...found];
 }
@@ -138,7 +123,7 @@ function requireNow(now: number) {
  * A Coach or Mentor may approve their own post; Students and Parents may not. The stored role: a Parent's session may read as "mentor". Callers
  * already require Reviewer or Admin access (`requireMediaRole`).
  */
-const maySelfApprovePost = (user: Doc<"appUsers">, post: Doc<"posts">) => (user.role === "coach" || user.role === "mentor") && post.authorId === user._id;
+export const maySelfApprovePost = (user: Doc<"appUsers">, post: Doc<"posts">) => (user.role === "coach" || user.role === "mentor") && post.authorId === user._id;
 
 // ---------- Reading ----------
 

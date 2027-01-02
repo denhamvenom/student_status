@@ -9,7 +9,7 @@ import { authorTeamLabel, canUseAsset, requireMediaRole, shownName } from "../li
 import { hasVisibleText } from "../lib/mediaFields";
 import { fieldValues, type FieldValues } from "../lib/mediaFill";
 import { MAX_DRAFT_TEXT, MAX_POST_ITEMS, MAX_POST_TAGS, postTitle, sendCheck } from "../lib/mediaPost";
-import { postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator } from "../lib/mediaValidators";
+import { postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, type MediaFlags } from "../lib/mediaValidators";
 import { libraryError } from "../lib/mediaLibrary";
 import { HOUR_MS } from "../lib/mediaUpload";
 import { libraryTopId } from "./drive";
@@ -17,6 +17,7 @@ import { r2FromEnv } from "../lib/r2Env";
 import { canSeeEvent, eventForPost, isAllDay, latestSend, maySeePostEvents, titleWithoutEvent } from "./events";
 import { assetView, ownOrDrive, viewAsset } from "./library";
 import { notifyReviewers } from "./notifications";
+import { publishingFlags } from "./settings";
 
 // Posts (IMPLEMENTATION.md 3.5, 4, 7). A post is changed, sent and deleted only by its author, whatever anyone else's role: a Reviewer who wants
 // something different asks for it. Someone else's post, photo or saved picture gets the same answer as one that does not exist.
@@ -38,7 +39,7 @@ const MAX_PAGE = 50;
 /** The latest moment a date can hold. */
 const MAX_TIME = 8_640_000_000_000_000;
 
-const contentValidator = v.object({
+export const contentValidator = v.object({
   type: postTypeValidator, caption: v.string(), facebookCaption: v.union(v.string(), v.null()),
   items: v.array(postItemValidator), tags: v.array(postTagValidator), platforms: v.array(postPlatformValidator),
   eventId: v.union(v.id("events"), v.null()), sponsorOrgId: v.union(v.id("directoryOrgs"), v.null()),
@@ -49,13 +50,13 @@ type Snapshot = Infer<typeof postSnapshotValidator>;
 
 // ---------- Reading and checking content ----------
 
-const contentOf = (post: Doc<"posts">): Content => ({
+export const contentOf = (post: Doc<"posts">): Content => ({
   type: post.type, caption: post.caption, facebookCaption: post.facebookCaption ?? null, items: post.items, tags: post.tags, platforms: post.platforms,
   eventId: post.eventId ?? null, sponsorOrgId: post.sponsorOrgId ?? null, plannedAt: post.plannedAt ?? null, captionTemplateId: post.captionTemplateId ?? null,
 });
 
 /** The bounds every draft keeps, and one way to write the same content: what `get` returns, sent back as it was, compares equal to what is stored. */
-function tidyContent(content: Content): Content {
+export function tidyContent(content: Content): Content {
   if (content.caption.length > MAX_DRAFT_TEXT || (content.facebookCaption ?? "").length > MAX_DRAFT_TEXT) throw new ConvexError(`That text is too long to save. Shorten it to ${MAX_DRAFT_TEXT.toLocaleString("en-US")} characters.`);
   if (content.items.length > MAX_POST_ITEMS) throw new ConvexError(`A post can have up to ${MAX_POST_ITEMS} photos and videos. Remove some.`);
   if (content.tags.length > MAX_POST_TAGS) throw new ConvexError(`You can tag up to ${MAX_POST_TAGS} organizations. Remove some.`);
@@ -74,7 +75,7 @@ function tidyContent(content: Content): Content {
 type Loaded = { items: Array<{ asset: Doc<"mediaAssets">; picture: Doc<"mediaVariants"> | null }>; tags: Doc<"directoryOrgs">[]; event: Doc<"events"> | null; sponsor: Doc<"directoryOrgs"> | null };
 
 /** Everything the content points at, checked on every write: it exists, is current, and is the author's to use. */
-async function loadContent(ctx: QueryCtx, user: Doc<"appUsers">, content: Content): Promise<Loaded> {
+export async function loadContent(ctx: QueryCtx, user: Doc<"appUsers">, content: Content): Promise<Loaded> {
   const items = await Promise.all(content.items.map(async ({ assetId, variantIds, coverMs }) => {
     const asset = await ctx.db.get(assetId);
     if (!asset || !ownOrDrive(user, asset)) throw new ConvexError("We can’t find one of the photos or videos in this post. Remove it, then add it again from the Media library.");
@@ -107,9 +108,9 @@ const valuesFor = (content: Content, { event, sponsor }: Loaded, now: number): F
   fieldValues({ event: event ? eventDetails(event) : null, sponsorName: sponsor?.name ?? null, plannedAt: content.plannedAt, now });
 
 /** The content as it will be posted, or a refusal that says the first thing to fix. */
-function freeze(content: Content, loaded: Loaded, now: number): Snapshot {
+function freeze(content: Content, loaded: Loaded, now: number, flags: MediaFlags): Snapshot {
   const { problems, instagramText, facebookText } = sendCheck({
-    type: content.type, platforms: content.platforms, caption: content.caption, facebookCaption: content.facebookCaption, plannedAt: content.plannedAt, now, values: valuesFor(content, loaded, now),
+    type: content.type, platforms: content.platforms, caption: content.caption, facebookCaption: content.facebookCaption, plannedAt: content.plannedAt, now, values: valuesFor(content, loaded, now), flags,
     items: loaded.items.map(({ asset, picture }) => ({ kind: asset.kind, state: asset.state, bytes: asset.bytes, durationMs: asset.durationMs ?? null, pictureTarget: picture?.target ?? null })),
   });
   if (problems.length > 0) throw new ConvexError(problems[0].message);
@@ -130,7 +131,7 @@ function contentFields(content: Content, loaded: Loaded, now: number) {
 }
 
 /** The caller's own post in one of these states, at the revision the screen showed. */
-async function ownPost(ctx: MutationCtx, user: Doc<"appUsers">, args: { postId: Id<"posts">; expectedRevision: number }, allowed: ReadonlyArray<Doc<"posts">["status"]>, wrongState: string): Promise<Doc<"posts">> {
+export async function ownPost(ctx: MutationCtx, user: Doc<"appUsers">, args: { postId: Id<"posts">; expectedRevision: number }, allowed: ReadonlyArray<Doc<"posts">["status"]>, wrongState: string): Promise<Doc<"posts">> {
   const post = await ctx.db.get(args.postId);
   if (!post || post.authorId !== user._id) throw new ConvexError(notFoundMessage);
   if (post.revision !== args.expectedRevision) throw new ConvexError(staleMessage);
@@ -195,41 +196,60 @@ export const submit = mutation({
     const inReview = await ctx.db.query("posts").withIndex("by_authorId_and_status", q => q.eq("authorId", user._id).eq("status", "pending")).take(MAX_IN_REVIEW);
     if (inReview.length >= MAX_IN_REVIEW) throw new ConvexError(`You already have ${MAX_IN_REVIEW} posts in review. Wait until some of them have been reviewed, then send this one.`);
     const content = contentOf(post);
-    return await send(ctx, user, post, content, await loadContent(ctx, user, content));
+    return await send(ctx, user, post, content, await loadContent(ctx, user, content), { tellReviewers: true });
   },
 });
 
 /**
+ * Whether the last run of a failed post left nothing that is out or may be out: each platform it was for ended with nothing sent, or was refused. A
+ * failed post without any such record is not one this can be said of.
+ */
+export async function nothingIsOut(ctx: MutationCtx, postId: Id<"posts">): Promise<boolean> {
+  const targets = await Promise.all((["instagram", "facebook"] as const).map(platform => ctx.db.query("postTargets").withIndex("by_postId_and_platform", q => q.eq("postId", postId).eq("platform", platform)).unique()));
+  const made = targets.filter(target => target !== null);
+  return made.length > 0 && made.every(target => target.status === "failed" || target.status === "stopped");
+}
+
+/**
  * Saves an edit to a post that was already sent and sends it again: it needs approval again, whatever it had. Sending with nothing changed, neither the
- * content nor the words it fills in, leaves the post as it is, approval and all.
+ * content nor the words it fills in, leaves the post as it is, approval and all. A failed post can be edited while nothing of it is out.
  */
 export const resubmit = mutation({
   args: { postId: v.id("posts"), expectedRevision: v.number(), content: contentValidator },
   returns: revisionResult,
   handler: async (ctx, args) => {
     const { user } = await requireMediaRole(ctx, "editor");
-    const post = await ownPost(ctx, user, args, ["pending", "approved", "scheduled"], "This post can’t be edited now. Close it and open it again to see where it is.");
+    const closed = "This post can’t be edited now. Close it and open it again to see where it is.";
+    const post = await ownPost(ctx, user, args, ["pending", "approved", "scheduled", "failed"], closed);
+    if (post.status === "failed" && !(await nothingIsOut(ctx, post._id))) throw new ConvexError(closed);
     const content = tidyContent(args.content);
-    return await send(ctx, user, post, content, await loadContent(ctx, user, content));
+    return await send(ctx, user, post, content, await loadContent(ctx, user, content), { tellReviewers: true });
   },
 });
 
-async function send(ctx: MutationCtx, user: Doc<"appUsers">, post: Doc<"posts">, content: Content, loaded: Loaded): Promise<{ revision: number }> {
+/** What a post loses when its approval does: everything a Reviewer set, and what was waiting for the time it had. */
+export const APPROVAL_CLEARED = { reviewedRevision: undefined, approvedBy: undefined, scheduledBy: undefined, scheduledAt: undefined, scheduledJobId: undefined, held: undefined, retryAskedAt: undefined };
+
+/** Takes back the job that waits to publish a post. One that has started is past this: its own checks stop it. */
+export async function cancelPublishJob(ctx: MutationCtx, post: Doc<"posts">): Promise<void> {
+  if (!post.scheduledJobId) return;
+  const job = await ctx.db.system.get("_scheduled_functions", post.scheduledJobId);
+  if (job?.state.kind === "pending") await ctx.scheduler.cancel(post.scheduledJobId);
+}
+
+/** The one way a post is sent: checked, its copy kept, its revision raised. `tellReviewers` is false only for a post its author approves at the same time. */
+export async function send(ctx: MutationCtx, user: Doc<"appUsers">, post: Doc<"posts">, content: Content, loaded: Loaded, { tellReviewers }: { tellReviewers: boolean }): Promise<{ revision: number }> {
   const now = Date.now();
-  const snapshot = freeze(content, loaded, now);
+  const snapshot = freeze(content, loaded, now, await publishingFlags(ctx));
   if (post.status !== "draft" && post.status !== "changes" && same(content, contentOf(post)) && same(snapshot, (await latestSend(ctx, post._id))?.snapshot)) return { revision: post.revision };
   if (!(await limiter.limit(ctx, "mediaPostSends", { key: user._id })).ok) throw new ConvexError("You’ve reached your hourly limit for sending posts. Try again in an hour.");
   const revision = post.revision + 1;
-  if (post.scheduledJobId) {
-    const job = await ctx.db.system.get("_scheduled_functions", post.scheduledJobId);
-    if (job?.state.kind === "pending") await ctx.scheduler.cancel(post.scheduledJobId);
-  }
+  await cancelPublishJob(ctx, post);
   await ctx.db.patch(post._id, {
-    ...contentFields(content, loaded, now), status: "pending", revision, submittedAt: now, updatedAt: now,
-    reviewedRevision: undefined, approvedBy: undefined, scheduledBy: undefined, scheduledAt: undefined, scheduledJobId: undefined,
+    ...contentFields(content, loaded, now), status: "pending", revision, submittedAt: now, updatedAt: now, ...APPROVAL_CLEARED,
   });
   await ctx.db.insert("postReviews", { postId: post._id, revision, decision: "submitted", snapshot, by: user._id, at: now });
-  await notifyReviewers(ctx, [post._id]);
+  if (tellReviewers) await notifyReviewers(ctx, [post._id]);
   return { revision };
 }
 

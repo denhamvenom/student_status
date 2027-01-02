@@ -230,6 +230,9 @@ export const compose = {
   unchanged: "No changes to send",
   block: {
     platform: "Pick a platform",
+    facebookMix: "Facebook can’t take photos and a video in one post. Take out the video, take out the photos or turn off Facebook.",
+    facebookPhotos: "Facebook can take only one photo for now. Keep one photo or turn off Facebook.",
+    facebookVideos: "Facebook can take only one video in a post. Keep one video or turn off Facebook.",
     date: "Pick a date",
     time: "Pick a time",
     later: "Pick a later date or time",

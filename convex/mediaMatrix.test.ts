@@ -5,7 +5,7 @@ import rateLimiter from "@convex-dev/rate-limiter/test";
 import { makeFunctionReference, mutationGeneric } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { exportPKCS8, generateKeyPair } from "jose";
-import type { Id } from "./_generated/dataModel";
+import type { Id, TableNames } from "./_generated/dataModel";
 import schema from "./schema";
 import * as mediaAccessModule from "./mediaAccess";
 import { api } from "./_generated/api";
@@ -27,8 +27,10 @@ const RANK = { signedOut: 0, none: 1, editor: 2, studentEditor: 2, reviewer: 3, 
 type Persona = keyof typeof RANK;
 type MinPersona = Exclude<Persona, "studentEditor">;
 const PERSONAS = Object.keys(RANK) as Persona[];
-type Ids = { review: Id<"postReviews">; notice: Id<"mediaNotifications">; target: Id<"appUsers">; student: Id<"students">; session: Id<"uploadSessions">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates">; photo: Id<"mediaAssets">; limited: Id<"appUsers">; video: Id<"mediaAssets">; draft: Id<"posts">; sent: Id<"posts">; graphic: Id<"graphicTemplates">; archivedGraphic: Id<"graphicTemplates"> };
-type Entry = { min: MinPersona; args: (ids: Ids) => Record<string, unknown> };
+type Ids = { review: Id<"postReviews">; notice: Id<"mediaNotifications">; target: Id<"appUsers">; student: Id<"students">; session: Id<"uploadSessions">; org: Id<"directoryOrgs">; template: Id<"captionTemplates">; archivedOrg: Id<"directoryOrgs">; archivedTemplate: Id<"captionTemplates">; photo: Id<"mediaAssets">; limited: Id<"appUsers">; video: Id<"mediaAssets">; draft: Id<"posts">; sent: Id<"posts">; reviewers: Id<"posts">; graphic: Id<"graphicTemplates">; archivedGraphic: Id<"graphicTemplates"> };
+/** `notBuilt`: the function has its access checks and then refuses everyone in these words (media/schedule.ts). Whoever builds it takes the field out. */
+type Entry = { min: MinPersona; args: (ids: Ids) => Record<string, unknown>; notBuilt?: string };
+const NOT_BUILT = "Venom Media can’t publish posts yet. For now, post it in Instagram or Facebook yourself, or ask a Coach.";
 
 /** The access refusals a caller can get: viewer() sign-in checks, requireRole and requireMediaRole. Anything else (such as a bad-arguments error) is not a refusal. */
 const REFUSALS = [
@@ -119,6 +121,21 @@ const MATRIX: Record<string, Entry> = {
   // Meta accounts (M8). Meta is not set up in this file, so neither calls out; the rest is in convex/media/metaAccounts.test.ts.
   "media/metaAccounts:status": { min: "editor", args: () => ({}) },
   "media/metaAccounts:recheck": { min: "admin", args: () => ({}) },
+  // Publishing (M9). `reviewers` is the Reviewer persona's own draft. More about the access checks is in convex/media/scheduleAccess.test.ts.
+  "media/settings:get": { min: "admin", args: () => ({}) },
+  "media/settings:update": { min: "admin", args: () => ({ change: { setting: "publishingPaused", on: false }, expectedUpdatedAt: null }) },
+  "media/schedule:set": { min: "reviewer", notBuilt: NOT_BUILT, args: ids => ({ postId: ids.sent, expectedRevision: 2, expectedScheduledAt: null, at: 1000 }) },
+  "media/schedule:clear": { min: "reviewer", notBuilt: NOT_BUILT, args: ids => ({ postId: ids.sent, expectedScheduledAt: 1000 }) },
+  "media/schedule:publishNow": { min: "reviewer", notBuilt: NOT_BUILT, args: ids => ({ postId: ids.sent, expectedRevision: 2 }) },
+  "media/schedule:sendOwn": { min: "reviewer", notBuilt: NOT_BUILT, args: ids => ({ postId: ids.reviewers, expectedRevision: 1, content: null, when: "now" }) },
+  "media/schedule:takeBack": { min: "reviewer", notBuilt: NOT_BUILT, args: ids => ({ postId: ids.sent, expectedRevision: 2 }) },
+  "media/schedule:retry": { min: "reviewer", notBuilt: NOT_BUILT, args: ids => ({ postId: ids.sent }) },
+  "media/schedule:requestRetry": { min: "editor", notBuilt: NOT_BUILT, args: ids => ({ postId: ids.sent }) },
+  "media/schedule:settle": { min: "reviewer", notBuilt: NOT_BUILT, args: ids => ({ postId: ids.sent, platform: "facebook", posted: true }) },
+  "media/schedule:ready": { min: "reviewer", notBuilt: NOT_BUILT, args: () => page },
+  "media/schedule:attention": { min: "editor", notBuilt: NOT_BUILT, args: () => ({}) },
+  "media/schedule:detail": { min: "editor", notBuilt: NOT_BUILT, args: ids => ({ postId: ids.sent }) },
+  "media/schedule:options": { min: "editor", notBuilt: NOT_BUILT, args: () => ({}) },
 };
 
 // The upload and library functions call R2 and Google once the role check passes, so the whole file runs against the in-memory fakes and with
@@ -194,10 +211,10 @@ async function seed() {
   // A ready team Drive photo, to save a version of.
   const photo = await t.run(ctx => ctx.db.insert("mediaAssets", { source: "drive", name: "matrix.jpg", mimeType: "image/jpeg", kind: "image", bytes: 10, backend: "convex", state: "ready", createdBy: coach.userId, createdAt: Date.now() }));
   const video = await t.run(ctx => ctx.db.insert("mediaAssets", { source: "drive", name: "matrix.mp4", mimeType: "video/mp4", kind: "video", bytes: 10, backend: "r2", r2Key: "v/matrix", state: "ready", createdBy: coach.userId, createdAt: Date.now() }));
-  const post = (status: "draft" | "pending", revision: number) => t.run(ctx => ctx.db.insert("posts", {
-    authorId: editor.userId, type: "reel", title: "Matrix post", status, caption: "Go Venom", items: [{ assetId: video, variantIds: [] }], tags: [], platforms: ["instagram"], revision, createdAt: Date.now(), updatedAt: Date.now(),
+  const post = (status: "draft" | "pending", revision: number, authorId = editor.userId) => t.run(ctx => ctx.db.insert("posts", {
+    authorId, type: "reel", title: "Matrix post", status, caption: "Go Venom", items: [{ assetId: video, variantIds: [] }], tags: [], platforms: ["instagram"], revision, createdAt: Date.now(), updatedAt: Date.now(),
   }));
-  const draft = await post("draft", 1), sent = await post("pending", 2);
+  const draft = await post("draft", 1), sent = await post("pending", 2), reviewers = await post("draft", 1, reviewer.userId);
   const snapshot = { type: "reel" as const, event: null, instagramText: "Go Venom", facebookText: null, items: [{ assetId: video, variantIds: [] }], tags: [], platforms: ["instagram" as const], plannedAt: null };
   const review = await t.run(ctx => ctx.db.insert("postReviews", { postId: sent, revision: 2, decision: "submitted", snapshot, by: editor.userId, at: Date.now() }));
   const notice = await t.run(ctx => ctx.db.insert("mediaNotifications", { userId: editor.userId, kind: "approved", postId: sent, revision: 2, createdAt: Date.now() }));
@@ -208,7 +225,7 @@ async function seed() {
     return templateId;
   });
   const graphic = await graphicTemplate("Matrix graphic", false, 1), archivedGraphic = await graphicTemplate("Matrix archived graphic", true, 2);
-  return { t, clients, ids: { review, notice, video, draft, sent, graphic, archivedGraphic, target: target.userId, student: pupilRecord, session: started.sessionId, org, template, archivedOrg, archivedTemplate, photo, limited: editor.userId } };
+  return { t, clients, ids: { review, notice, video, draft, sent, reviewers, graphic, archivedGraphic, target: target.userId, student: pupilRecord, session: started.sessionId, org, template, archivedOrg, archivedTemplate, photo, limited: editor.userId } };
 }
 type Client = Record<"query" | "mutation" | "action", (ref: never, args: never) => Promise<unknown>>;
 const asClient = (client: unknown) => client as Client;
@@ -243,7 +260,7 @@ describe("Media authorization matrix", () => {
 
   it.each(refused)("$key refuses $persona", async ({ key, kind, persona, entry }) => {
     const { t, clients, ids } = await seed();
-    const stored = () => t.run(async ctx => ({ grants: await ctx.db.query("mediaAccess").take(50), limits: await ctx.db.query("mediaPictureLimits").take(50), posts: await ctx.db.query("posts").take(50), reviews: await ctx.db.query("postReviews").take(50), decisions: await ctx.db.query("postDecisions").take(50), notices: await ctx.db.query("mediaNotifications").take(50), prefs: await ctx.db.query("mediaNotificationPrefs").take(50), graphics: await ctx.db.query("graphicTemplates").take(50), audits: await ctx.db.query("audit").take(50) }));
+    const stored = () => t.run(async ctx => ({ grants: await ctx.db.query("mediaAccess").take(50), limits: await ctx.db.query("mediaPictureLimits").take(50), posts: await ctx.db.query("posts").take(50), reviews: await ctx.db.query("postReviews").take(50), decisions: await ctx.db.query("postDecisions").take(50), notices: await ctx.db.query("mediaNotifications").take(50), prefs: await ctx.db.query("mediaNotificationPrefs").take(50), graphics: await ctx.db.query("graphicTemplates").take(50), settings: await ctx.db.query("mediaSettings").take(50), targets: await ctx.db.query("postTargets").take(50), audits: await ctx.db.query("audit").take(50) }));
     const before = await stored();
     const call = () => asClient(clients[persona])[kind](makeFunctionReference<typeof kind>(key) as never, entry.args(ids) as never);
     // It must be an access refusal. A bad-arguments failure or any other error is not one.
@@ -280,9 +297,20 @@ describe("Media authorization matrix", () => {
   });
 
   // Every function also works at its lowest allowed role (each against a fresh seed, because mutations change it).
-  it.each(publicFunctions.map(fn => ({ key: fn.key, kind: fn.kind, min: MATRIX[fn.key]?.min })))("$key works for $min", async ({ key, kind, min }) => {
+  it.each(publicFunctions.filter(fn => !MATRIX[fn.key]?.notBuilt).map(fn => ({ key: fn.key, kind: fn.kind, min: MATRIX[fn.key]?.min })))("$key works for $min", async ({ key, kind, min }) => {
     const { clients, ids } = await seed();
     // A refusal or any other error rejects here and fails the test.
     await asClient(clients[min])[kind](makeFunctionReference<typeof kind>(key) as never, MATRIX[key].args(ids) as never);
+  });
+
+  // A function that is not built yet gets its lowest role past the access checks, says so and leaves everything as it was: no row, no scheduled job.
+  it.each(publicFunctions.filter(fn => MATRIX[fn.key]?.notBuilt).map(fn => ({ key: fn.key, kind: fn.kind, min: MATRIX[fn.key].min })))("$key tells $min that it is not built yet", async ({ key, kind, min }) => {
+    const { t, clients, ids } = await seed();
+    const everything = () => t.run(async ctx => [await Promise.all((Object.keys(schema.tables) as TableNames[]).map(table => ctx.db.query(table).take(100))), await ctx.db.system.query("_scheduled_functions").take(100)]);
+    const before = await everything();
+    const error = await asClient(clients[min])[kind](makeFunctionReference<typeof kind>(key) as never, MATRIX[key].args(ids) as never).then(() => null, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(ConvexError);
+    expect((error as ConvexError<string>).data).toBe(MATRIX[key].notBuilt);
+    expect(await everything()).toEqual(before);
   });
 });

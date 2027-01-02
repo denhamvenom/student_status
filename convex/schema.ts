@@ -8,8 +8,9 @@ import { adminContactTopicValidator } from "./lib/adminContact";
 import { answerValue, questionKind } from "./lib/eventSignupExtras";
 import { sheetFileKind, sheetFolder } from "./lib/sheetKinds";
 import {
-  directoryCategoryValidator, driveIndexErrorCodeValidator, graphicAspectValidator, graphicLayerValidator, mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaVariantTargetValidator, mediaMimeTypeValidator, mediaRoleValidator,
-  mediaNoticeKindValidator, metaCodeValidator, socialStatusValidator, postDecisionValidator, postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator, postTypeValidator, uploadSessionStateValidator,
+  directoryCategoryValidator, driveIndexErrorCodeValidator, graphicAspectValidator, graphicLayerValidator, mediaAssetErrorCodeValidator, mediaAssetStateValidator, mediaFlagsValidator, mediaVariantTargetValidator, mediaMimeTypeValidator, mediaRoleValidator,
+  mediaNoticeKindValidator, metaCodeValidator, socialStatusValidator, postDecisionValidator, postHeldReasonValidator, postItemValidator, postPlatformValidator, postSnapshotValidator, postStatusValidator, postTagValidator,
+  postTargetKindValidator, postTargetStatusValidator, postTypeValidator, publishErrorValidator, uploadSessionStateValidator,
 } from "./lib/mediaValidators";
 import { assistantApprovalValidator, assistantJobFields, assistantRequestStatusValidator, assistantScopesValidator, assistantStoredModeValidator } from "./lib/assistantKeyValidators";
 
@@ -547,12 +548,12 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   mediaPictureLimits: defineTable({ userId: v.id("appUsers"), picturesPerHour: v.optional(v.number()), megabytesPerDay: v.optional(v.number()), revision: v.number(), updatedBy: v.id("appUsers"), updatedAt: v.number() })
     .index("by_userId", ["userId"]),
   /**
-   * Venom Media team settings, one row (IMPLEMENTATION.md 4). The app only reads `phoneUpload` (Q24, enforced for photos and videos by `requirePhoneUpload` in `media/uploads.ts`; no row means "editors").
-   * The Coach-only `settings.update` that writes it, with an audit row, comes in a later milestone.
+   * Venom Media team settings, one row (IMPLEMENTATION.md 4), written only by `media/settings.ts`. No row means: publishing paused, every flag off, and phone uploads for "editors".
+   * `publishingPaused` is the gate; `metaAppLive` is only a label. `phoneUpload` (Q24, enforced for photos and videos by `requirePhoneUpload` in `media/uploads.ts`) is for a Coach to change, and nothing changes it yet.
    */
   mediaSettings: defineTable({
     key: v.literal("team"),
-    flags: v.object({ fbMultiPhoto: v.boolean(), fbStories: v.boolean(), fbMentionLinks: v.boolean() }),
+    flags: mediaFlagsValidator,
     publishingPaused: v.boolean(), metaAppLive: v.boolean(),
     phoneUpload: v.union(v.literal("editors"), v.literal("reviewers"), v.literal("adults")),
     updatedBy: v.id("appUsers"), updatedAt: v.number(),
@@ -583,6 +584,8 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     graphicTemplateVersionId: v.optional(v.id("graphicTemplateVersions")), madeFrom: v.optional(v.array(v.id("mediaAssets"))),
     /** Canvas rows only: the Central day (YYYY-MM-DD) on which the "Days to go" or "Time until" drawn into the graphic is right. A note for people; nothing checks it. */
     countsFrom: v.optional(v.string()),
+    /** For the cleanup of unused photos and videos: when something was last seen to use this one. Nothing writes or reads it yet. */
+    usedAt: v.optional(v.number()),
   }).index("by_createdBy_and_createdAt", ["createdBy", "createdAt"]).index("by_driveFileId_and_driveMd5", ["driveFileId", "driveMd5"]).index("by_state_and_deleteAfter", ["state", "deleteAfter"]).index("by_storageId", ["storageId"]),
   /**
    * One publishable version of an asset (IMPLEMENTATION.md 4). Image variants are canvas re-encodes kept in Convex storage (`storageId`);
@@ -662,6 +665,8 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   /**
    * Venom Media posts (IMPLEMENTATION.md 4, 7). Only the author changes one. `plannedAt` is the time the author asks for; `scheduledAt` and the other
    * approval and schedule fields are a Reviewer's (M7), and sending an edited post clears them. `authorTeamLabel` is set only for a Student author.
+   * Publishing (M9): `publishRun` counts the runs and only ever goes up, so that `r{revision}.{publishRun}` names one run. `held` says why an approved
+   * post did not go out and has no time anymore. `retryAskedAt` is when its author asked for another try.
    */
   posts: defineTable({
     authorId: v.id("appUsers"), type: postTypeValidator, title: v.string(), status: postStatusValidator,
@@ -669,11 +674,31 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     items: v.array(postItemValidator), tags: v.array(postTagValidator), platforms: v.array(postPlatformValidator), plannedAt: v.optional(v.number()),
     captionTemplateId: v.optional(v.id("captionTemplates")), revision: v.number(), reviewedRevision: v.optional(v.number()),
     approvedBy: v.optional(v.id("appUsers")), scheduledBy: v.optional(v.id("appUsers")), scheduledAt: v.optional(v.number()), scheduledJobId: v.optional(v.id("_scheduled_functions")),
+    publishRun: v.optional(v.number()), held: v.optional(v.object({ reason: postHeldReasonValidator, at: v.number() })), retryAskedAt: v.optional(v.number()),
     authorTeamLabel: v.optional(v.string()), submittedAt: v.optional(v.number()), createdAt: v.number(), updatedAt: v.number(),
   }).index("by_authorId_and_status", ["authorId", "status"]).index("by_authorId_and_updatedAt", ["authorId", "updatedAt"]).index("by_status_and_scheduledAt", ["status", "scheduledAt"])
     // The review queue, longest waiting first, and the calendar, where a post sits at scheduledAt, else at plannedAt (M7).
     .index("by_status_and_submittedAt", ["status", "submittedAt"]).index("by_status_and_authorTeamLabel_and_submittedAt", ["status", "authorTeamLabel", "submittedAt"])
     .index("by_status_and_scheduledAt_and_plannedAt", ["status", "scheduledAt", "plannedAt"]).index("by_authorId_and_status_and_scheduledAt_and_plannedAt", ["authorId", "status", "scheduledAt", "plannedAt"]),
+  /**
+   * One post on one platform (M9): one row for each pair, whatever the number of runs. The row is the lock that keeps a post from going out twice, so a
+   * `published` one is never reset. `revision`, `reviewId` and `accountId` are what the run was started for; `runKey` is that run (`posts.publishRun`).
+   * `lease` goes up at each claim and a worker with an older number changes nothing; `leaseUntil` is when another may claim it.
+   * `prepared` holds Meta's ID for each item that is ready, `publishId` the one that gets published, and `sentAt` is written before the publish call: from
+   * then on a lost answer is looked up, never sent again. `copyStorageIds` and `copyR2Keys` are the temporary copies Meta reads; server-only.
+   * No address, token or Meta message is stored. `permalink` is the public link to the post, checked before it is saved.
+   * `nextAttemptAt`, `leaseUntil` and `copyCreatedAt` are unset when there is nothing to wait for. Unset sorts first: read a range from `gt(0)`.
+   */
+  postTargets: defineTable({
+    postId: v.id("posts"), platform: postPlatformValidator, kind: postTargetKindValidator, revision: v.number(), reviewId: v.id("postReviews"), runKey: v.string(), accountId: v.string(),
+    status: postTargetStatusValidator,
+    prepared: v.array(v.object({ item: v.number(), id: v.string() })), publishId: v.optional(v.string()), sentAt: v.optional(v.number()),
+    externalId: v.optional(v.string()), permalink: v.optional(v.string()), publishedAt: v.optional(v.number()),
+    attempt: v.number(), nextAttemptAt: v.optional(v.number()), lease: v.number(), leaseUntil: v.optional(v.number()),
+    copyStorageIds: v.array(v.id("_storage")), copyR2Keys: v.array(v.string()), copyCreatedAt: v.optional(v.number()),
+    lastError: v.optional(publishErrorValidator), updatedAt: v.number(),
+  }).index("by_postId_and_platform", ["postId", "platform"]).index("by_status_and_nextAttemptAt", ["status", "nextAttemptAt"]).index("by_status_and_leaseUntil", ["status", "leaseUntil"])
+    .index("by_copyCreatedAt", ["copyCreatedAt"]).index("by_platform_and_publishedAt", ["platform", "publishedAt"]),
   /** Append-only. Each send adds a `submitted` row with the content as it read then; it is never changed. */
   postReviews: defineTable({
     postId: v.id("posts"), revision: v.number(), decision: postDecisionValidator, snapshot: postSnapshotValidator,

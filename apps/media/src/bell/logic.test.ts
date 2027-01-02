@@ -16,6 +16,9 @@ describe("a notice’s words", () => {
     expect(words("published", null)).toBe("“Meet the drive team” was published");
     expect(words("partial", null)).toBe("“Meet the drive team” was only partly published");
     expect(words("failed", null)).toBe("“Meet the drive team” didn’t publish");
+    expect(words("returned", null)).toBe("“Meet the drive team” is back in review and needs a new approval");
+    expect(words("held", null)).toBe("“Meet the drive team” didn’t go out and needs a new date and time");
+    expect(words("retry_asked", "Alex Example")).toBe("Alex Example asked you to try publishing “Meet the drive team” again");
     expect(noticeWords({ kind: "account", title: "Instagram", actorName: null })).toBe("The team’s Instagram account stopped working");
   });
 
@@ -39,6 +42,11 @@ describe("what a notice opens", () => {
     ["failed", false, "/review/p1"],
     ["published", false, "/review/p1"],
     ["account", false, "/settings"],
+    ["returned", true, "/compose?post=p1"],
+    ["returned", false, "/review/p1"],
+    ["held", true, "/compose?post=p1"],
+    ["held", false, "/review/p1"],
+    ["retry_asked", false, "/review/p1"],
   ] as const)("a %s notice (own post: %s) opens %s", (kind, mine, opens) => {
     expect(path(kind, mine)).toBe(opens);
   });
