@@ -234,7 +234,7 @@ describe("focus, when the button that was pressed goes away", () => {
     expect(focused()).toBe(button(copy.phone.add));
   });
 
-  it("is Add from library, once it is back, after a file is removed from a full Post", async () => {
+  it("is Add from Team Library, once it is back, after a file is removed from a full Post", async () => {
     const { store } = await server(true);
     await show(post(store, photos(10)));
     const remove = find(node => node.nodeName === "BUTTON" && node.textContent === copy.file.remove, tiles()[3])[0];
@@ -544,7 +544,7 @@ describe("the words of the buttons, by what is pressed with", () => {
   it("says phone for a finger and computer for a mouse, and follows a change", async () => {
     const { store } = await server(true);
     await show(post(store));
-    expect(button("Add from library")).toBeDefined();
+    expect(button("Add from Team Library")).toBeDefined();
     expect(button("Add from phone")).toBeDefined();
     expect(button("Add from computer")).toBeUndefined();
     expect(icon("Add from phone")).toContain("lucide-smartphone");
@@ -561,13 +561,13 @@ describe("the words of the buttons, by what is pressed with", () => {
     browser.media(TOUCH, false);
     const { store } = await server(true);
     await show(post(store, [readyPhoto("s")], { type: "story" }));
-    expect(button("Replace from library")).toBeDefined();
+    expect(button("Replace from Team Library")).toBeDefined();
     expect(button("Replace from computer")).toBeDefined();
     await act(async () => { browser.media(TOUCH, true); });
     expect(button("Replace from phone")).toBeDefined();
   });
 
-  it.each([[true, "New post from phone"], [false, "New post from computer"]])("is so for the Media library’s button (a finger: %s)", async (finger, words) => {
+  it.each([[true, "New post from phone"], [false, "New post from computer"]])("is so for the Team Library’s button (a finger: %s)", async (finger, words) => {
     browser.media(TOUCH, finger);
     await act(async () => { root.render(createElement(AddFromPhone, { multiple: true, says: "newPost", onFiles: () => {} })); });
     expect(find(node => node.nodeName === "BUTTON").map(node => node.textContent)).toEqual([words]);

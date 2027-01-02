@@ -10,7 +10,7 @@ import { TilesSkeleton } from "../Skeleton";
 import { useDebounced } from "../useDebounced";
 import { toggleChoice, whyBlocked, type Accept, type Blocked, type DriveChoice } from "./choosing";
 
-// The team library: search, folders, the pictures and what stands in their place, with choosing. The Media library screen and
+// The team library: search, folders, the pictures and what stands in their place, with choosing. The Team Library screen and
 // New post's picker both use it. It throws when the folder list cannot be read, so the caller puts it inside a ScreenBoundary.
 
 type LibraryBrowserProps = {

@@ -11,7 +11,7 @@ import { compose as copy } from "./copy";
 import type { Words } from "./post";
 import type { Session } from "./session";
 
-// New post and the Media library as their routes draw them, each inside its own screen boundary, when the server can't say who may upload.
+// New post and the Team Library as their routes draw them, each inside its own screen boundary, when the server can't say who may upload.
 const browser = await vi.hoisted(async () => (await import("../testDom")).installDom());
 
 /** The answer to `uploads.allowed`: undefined while it is asked, an Error when it failed. */
@@ -112,7 +112,7 @@ describe("when the server can’t say who may upload", () => {
     expect(button(copy.phone.add)).toBeUndefined();
   });
 
-  it("leaves the Media library and the button on the screen", async () => {
+  it("leaves the Team Library and the button on the screen", async () => {
     server.allowed = failed();
     await show(Library);
     expect(byClass("mtile")).toHaveLength(1);

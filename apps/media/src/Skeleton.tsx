@@ -1,6 +1,6 @@
 import { loading } from "./copy";
 
-/** Picture tiles in the final layout while the Media library loads, in as many columns as the results will use. */
+/** Picture tiles in the final layout while the Team Library loads, in as many columns as the results will use. */
 export function TilesSkeleton({ columns }: { columns: number }) {
   return (
     <div className="lib-grid" role="status" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
