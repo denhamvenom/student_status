@@ -46,18 +46,21 @@ export function metaWords(row: Pick<QueueRow, "mine" | "authorName" | "authorTea
 
 /** Each picked post with the revision it had when it was picked. */
 export type Selection = ReadonlyMap<Id<"posts">, number>;
-type Pickable = Pick<QueueRow, "id" | "revision" | "mine" | "flags" | "plannedAt">;
+type Pickable = Pick<QueueRow, "id" | "revision" | "mine" | "maySelfApprove" | "flags" | "plannedAt">;
+
+/** Anyone else’s post, and one’s own when the server says so. Nobody asks for changes on or rejects their own. */
+export const canApprove = (row: Pick<QueueRow, "mine" | "maySelfApprove">) => !row.mine || row.maySelfApprove;
 
 /** The picked posts that are still in the list and still as they were when picked. A post sent again has to be picked again. */
 export function chosen<Row extends Pickable>(selection: Selection, rows: readonly Row[]): Row[] {
-  return rows.filter(row => !row.mine && selection.get(row.id) === row.revision);
+  return rows.filter(row => canApprove(row) && selection.get(row.id) === row.revision);
 }
 
-/** Picks or drops one post. One's own post is never picked, and no more than 20 are. */
+/** Picks or drops one post. A post the reader may not approve is never picked, and no more than 20 are. */
 export function toggled(selection: Selection, rows: readonly Pickable[], row: Pickable): Selection {
   const next = new Map(chosen(selection, rows).map(item => [item.id, item.revision]));
   if (next.has(row.id)) next.delete(row.id);
-  else if (!row.mine && next.size < MAX_SELECTED) next.set(row.id, row.revision);
+  else if (canApprove(row) && next.size < MAX_SELECTED) next.set(row.id, row.revision);
   return next;
 }
 
@@ -65,14 +68,14 @@ export type LeftOut = { flagged: number; own: number; over: number };
 
 /**
  * What "Select all" picks: what is already picked, a flagged post ticked by hand included, then every post that may be picked without a second look,
- * longest waiting first: not flagged, not one's own, 20 at most in all.
+ * longest waiting first: not flagged, one the reader may approve, 20 at most in all.
  */
 export function allPicked(rows: readonly Pickable[], now: number, ticked: Selection = new Map()): { selection: Selection; leftOut: LeftOut } {
   const leftOut = { flagged: 0, own: 0, over: 0 };
   const selection = new Map<Id<"posts">, number>(chosen(ticked, rows).map(row => [row.id, row.revision]));
   for (const row of rows) {
     if (selection.has(row.id)) continue;
-    if (row.mine) leftOut.own += 1;
+    if (!canApprove(row)) leftOut.own += 1;
     else if (flagsNow(row.flags, row.plannedAt, now).length > 0) leftOut.flagged += 1;
     else if (selection.size >= MAX_SELECTED) leftOut.over += 1;
     else selection.set(row.id, row.revision);
@@ -100,9 +103,9 @@ export function afterDecision<Id extends string>(ids: readonly Id[], current: Id
 }
 
 /** From Review post: the next post this person can decide on, looking further down the queue first. */
-export function nextToReview(rows: ReadonlyArray<Pick<QueueRow, "id" | "mine">>, current: Id<"posts">): Id<"posts"> | null {
+export function nextToReview(rows: ReadonlyArray<Pick<QueueRow, "id" | "mine" | "maySelfApprove">>, current: Id<"posts">): Id<"posts"> | null {
   const at = rows.findIndex(row => row.id === current);
-  const open = (row: Pick<QueueRow, "id" | "mine">) => !row.mine && row.id !== current;
+  const open = (row: Pick<QueueRow, "id" | "mine" | "maySelfApprove">) => canApprove(row) && row.id !== current;
   return (rows.slice(at + 1).find(open) ?? rows.find(open))?.id ?? null;
 }
 

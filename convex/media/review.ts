@@ -17,8 +17,8 @@ import { dropSentNotices, notifyDecision, notifyReviewers, retractDecision } fro
 import { drivePreview, pictureView, savedPicture } from "./posts";
 
 // The review queue (IMPLEMENTATION.md 3.5, 7). Reviewers and Admins only. What is approved is the copy kept when the post was sent (`postReviews`),
-// never the post as it reads now. Nobody decides on their own post, except that a Coach may approve their own, with a reason that is audited. A post
-// about an event the reader may not see does not exist for them here. `revision` is the author's: a decision does not move it.
+// never the post as it reads now. A Coach or Mentor who may review may also approve their own post; nobody else may, and nobody asks for changes on or
+// rejects their own. A post about an event the reader may not see does not exist for them here. `revision` is the author's: a decision does not move it.
 
 /** The screens ask for 20. A page can grow to about twice that while posts arrive, which MAX_PAGE_SOURCES leaves room for. */
 const MAX_PAGE = 20;
@@ -134,8 +134,11 @@ function requireNow(now: number) {
   if (!(now >= 0 && now <= MAX_TIME)) throw new ConvexError(loadMessage);
 }
 
-/** Only a Coach may approve their own post. The stored role: a Parent's session may read as "mentor", and an Admin who is not a Coach does not count. */
-const maySelfApprovePost = (user: Doc<"appUsers">, post: Doc<"posts">) => user.role === "coach" && post.authorId === user._id;
+/**
+ * A Coach or Mentor may approve their own post; Students and Parents may not. The stored role: a Parent's session may read as "mentor". Callers
+ * already require Reviewer or Admin access (`requireMediaRole`).
+ */
+const maySelfApprovePost = (user: Doc<"appUsers">, post: Doc<"posts">) => (user.role === "coach" || user.role === "mentor") && post.authorId === user._id;
 
 // ---------- Reading ----------
 
@@ -256,7 +259,7 @@ export const get = query({
       items: await Promise.all(snapshot.items.map(item => viewItem(ctx, read, item, role))),
       flags: await flagsOf(ctx, read, post, kept, role, args.now, { left: Infinity }),
       decisions: await Promise.all((await historyFor(ctx, user, post)).map(async row => ({
-        // Why a Coach approved their own post is for Admins and for them.
+        // Older approvals of a post by its own Coach carry the reason they gave. It is for Admins and for the author.
         decision: row.decision, note: row.note ?? null, selfApprovalReason: role === "admin" || mine ? row.selfApprovalReason ?? null : null, at: row.at, byName: shownName(await ctx.db.get(row.by)),
       }))),
     };
@@ -292,14 +295,14 @@ type Decision = keyof typeof RESULT;
 const AUDITED: Record<Decision, string> = { approved: "approved", changes: "changesRequested", rejected: "rejected" };
 
 /** Sets the status, adds the row that says who decided, audits it and tells the author. */
-async function record(ctx: MutationCtx, user: Doc<"appUsers">, { post, kept }: { post: Doc<"posts">; kept: Kept }, decision: Decision, words: { note?: string; selfApprovalReason?: string }) {
+async function record(ctx: MutationCtx, user: Doc<"appUsers">, { post, kept }: { post: Doc<"posts">; kept: Kept }, decision: Decision, note?: string) {
   const at = Date.now();
   await ctx.db.patch(post._id, { status: RESULT[decision], updatedAt: at, ...(decision === "approved" ? { reviewedRevision: post.revision, approvedBy: user._id } : {}) });
-  const reviewId = await ctx.db.insert("postReviews", { postId: post._id, revision: post.revision, decision, snapshot: kept.snapshot, by: user._id, at, ...words });
+  const reviewId = await ctx.db.insert("postReviews", { postId: post._id, revision: post.revision, decision, snapshot: kept.snapshot, by: user._id, at, ...(note === undefined ? {} : { note }) });
   await ctx.db.insert("postDecisions", { postId: post._id, decision, reviewId, at });
-  // One row a decision. A Coach's approval of their own post keeps its reason there.
-  const own = words.selfApprovalReason !== undefined;
-  await audit(ctx, user, "posts", post._id, own ? "selfApproved" : AUDITED[decision], null, { revision: post.revision, reviewId }, words.selfApprovalReason);
+  // One row a decision. An approval by the post's own author says so.
+  const own = decision === "approved" && post.authorId === user._id;
+  await audit(ctx, user, "posts", post._id, own ? "selfApproved" : AUDITED[decision], null, { revision: post.revision, reviewId });
   await dropSentNotices(ctx, post._id);
   await notifyDecision(ctx, post, decision, { id: reviewId, by: user._id, at });
   return reviewId;
@@ -319,33 +322,27 @@ function requireBatch(ids: readonly string[], action: string) {
 
 const approveResult = v.union(
   v.object({ postId: v.id("posts"), ok: v.literal(true), reviewId: v.id("postReviews") }),
-  v.object({ postId: v.id("posts"), ok: v.literal(false), reason: v.union(v.literal("not_found"), v.literal("not_pending"), v.literal("changed"), v.literal("own_post"), v.literal("reason_required"), v.literal("media_unusable")) }),
+  v.object({ postId: v.id("posts"), ok: v.literal(false), reason: v.union(v.literal("not_found"), v.literal("not_pending"), v.literal("changed"), v.literal("own_post"), v.literal("media_unusable")) }),
 );
 
-/**
- * Approves up to 20 posts, each at the revision the screen showed. One that cannot be approved is skipped with its reason and the others go on.
- * `selfApprovalReason` is only for a Coach approving their own post, alone.
- */
+/** Approves up to 20 posts, each at the revision the screen showed. One that cannot be approved is skipped with its reason and the others go on. */
 export const approve = mutation({
-  args: { posts: v.array(v.object({ postId: v.id("posts"), expectedRevision: v.number() })), selfApprovalReason: v.optional(v.string()) },
+  args: { posts: v.array(v.object({ postId: v.id("posts"), expectedRevision: v.number() })) },
   returns: v.array(approveResult),
   handler: async (ctx, args): Promise<Array<Infer<typeof approveResult>>> => {
     const { user } = await requireMediaRole(ctx, "reviewer");
     requireBatch(args.posts.map(post => post.postId), "approve");
-    const reason = cleanWords(args.selfApprovalReason, `That reason is too long. Shorten it to ${MAX_NOTE.toLocaleString("en-US")} characters.`);
     await countDecisions(ctx, user, args.posts.length);
     const read = lookups(ctx);
     const results: Array<Infer<typeof approveResult>> = [];
     for (const { postId, expectedRevision } of args.posts) {
       const found = await waiting(ctx, user, postId, expectedRevision);
       if (!found.ok) { results.push({ postId, ok: false, reason: found.reason }); continue; }
-      const own = found.post.authorId === user._id;
-      if (own && !(maySelfApprovePost(user, found.post) && args.posts.length === 1)) { results.push({ postId, ok: false, reason: "own_post" }); continue; }
-      if (own && reason === undefined) { results.push({ postId, ok: false, reason: "reason_required" }); continue; }
+      if (found.post.authorId === user._id && !maySelfApprovePost(user, found.post)) { results.push({ postId, ok: false, reason: "own_post" }); continue; }
       let ready = true;
       for (const item of found.kept.snapshot.items) ready &&= await usable(read, item);
       if (!ready) { results.push({ postId, ok: false, reason: "media_unusable" }); continue; }
-      results.push({ postId, ok: true, reviewId: await record(ctx, user, found, "approved", own ? { selfApprovalReason: reason } : {}) });
+      results.push({ postId, ok: true, reviewId: await record(ctx, user, found, "approved") });
     }
     return results;
   },
@@ -357,7 +354,7 @@ async function sendBack(ctx: MutationCtx, user: Doc<"appUsers">, args: { postId:
   if (!found.ok) throw new ConvexError(refusalMessages[found.reason]);
   if (found.post.authorId === user._id) throw new ConvexError("You can’t review your own post. Ask another Reviewer to do it.");
   await countDecisions(ctx, user, 1);
-  return { reviewId: await record(ctx, user, found, decision, note === undefined ? {} : { note }) };
+  return { reviewId: await record(ctx, user, found, decision, note) };
 }
 
 const noteTooLong = `That note is too long. Shorten it to ${MAX_NOTE.toLocaleString("en-US")} characters.`;

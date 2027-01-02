@@ -113,11 +113,11 @@ describe("decisions", () => {
     expect((await stored(f)).filter(row => row.userId === f.ids.editor)).toEqual([]);
   });
 
-  it("does not tell a Coach about their own approval", async () => {
+  it.each(["coach", "reviewer"] as const)("does not tell %s about their own approval", async who => {
     const f = await mediaFixture(modules);
-    const post = await send(f, "coach");
-    await f.mutation("coach", "media/review:approve", { posts: [{ postId: post.postId, expectedRevision: post.revision }], selfApprovalReason: "Only me" });
-    expect((await stored(f)).filter(row => row.userId === f.ids.coach)).toEqual([]);
+    const post = await send(f, who);
+    expect(await f.mutation(who, "media/review:approve", { posts: [{ postId: post.postId, expectedRevision: post.revision }] })).toMatchObject([{ ok: true }]);
+    expect((await stored(f)).filter(row => row.userId === f.ids[who])).toEqual([]);
   });
 });
 

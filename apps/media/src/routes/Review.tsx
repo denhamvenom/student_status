@@ -11,7 +11,7 @@ import { Decide, targetOf } from "../review/Decide";
 import { useLeftNotice, useLoadedAt, useOffline, usePane, useShortcuts } from "../review/hooks";
 import { History, KeptDetails, KeptPreview } from "../review/KeptCopy";
 import type { KeyCommand } from "../review/keys";
-import { MAX_SELECTED, afterDecision, allPicked, anyLeftOut, chosen, flagsNow, metaWords, stepped, toggled, type LeftOut, type QueueRow, type Refused, type Selection } from "../review/logic";
+import { MAX_SELECTED, afterDecision, allPicked, anyLeftOut, canApprove, chosen, flagsNow, metaWords, stepped, toggled, type LeftOut, type QueueRow, type Refused, type Selection } from "../review/logic";
 import { DecisionButtons, Flags, Offline, useShortcutSheet } from "../review/parts";
 import { useDecisions } from "../review/useDecisions";
 import { ScreenBoundary } from "../ScreenBoundary";
@@ -33,6 +33,7 @@ function Row({ row, now, pane, to, current, picked, full, busy, onOpen, onPick, 
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   const { picture } = row;
   const Icon = TYPE_ICONS[row.type];
+  const approvable = canApprove(row);
   const body = (
     <>
       <span className="mine-pic">
@@ -48,8 +49,8 @@ function Row({ row, now, pane, to, current, picked, full, busy, onOpen, onPick, 
     </>
   );
   return (
-    <li className={["rq-row", picked ? "on" : "", current ? "cur" : "", row.mine ? "own" : ""].filter(Boolean).join(" ")}>
-      {row.mine ? <span aria-hidden="true" /> : (
+    <li className={["rq-row", picked ? "on" : "", current ? "cur" : "", !approvable ? "own" : row.mine ? "solo" : ""].filter(Boolean).join(" ")}>
+      {!approvable ? <span aria-hidden="true" /> : (
         <label className="rq-sel">
           <input type="checkbox" checked={picked} aria-disabled={full && !picked} onChange={onPick} />
           <span className="sr">{copy.select(row.title)}</span>
@@ -58,9 +59,9 @@ function Row({ row, now, pane, to, current, picked, full, busy, onOpen, onPick, 
       {pane
         ? <button type="button" className="rq-main" data-row={row.id} aria-current={current || undefined} onClick={onOpen}>{body}</button>
         : <Link className="rq-main" data-row={row.id} to={to}>{body}</Link>}
-      {row.mine ? null : (
+      {!approvable ? null : (
         <span className="rq-acts">
-          <DecisionButtons busy={busy} gold={false} small named={row.title} onApprove={onApprove} onChanges={onChanges} onReject={onReject} />
+          <DecisionButtons busy={busy} gold={false} small named={row.title} onApprove={onApprove} {...(row.mine ? {} : { onChanges, onReject })} />
         </span>
       )}
     </li>
@@ -87,7 +88,6 @@ function Pane({ postId, team, loadedAt, now, to, next, decisions, onBack }: Pane
         onApprove={() => void decisions.approve([target], next, false)}
         onChanges={() => decisions.open("changes", target, next)}
         onReject={() => decisions.open("reject", target, next)}
-        onApproveOwn={() => void decisions.approveOwn(target, next)}
       />
       <Flags flags={flagsNow(detail.flags, detail.plannedAt, now, detail.status)} heading />
       <KeptPreview detail={detail} now={now} />
@@ -184,9 +184,9 @@ function QueueScreen() {
       return;
     }
     const row = rows.find(item => item.id === openId);
-    if (!row || row.mine || decisions.busy) return;
-    if (command === "approve") void decisions.approve([targetOf(row)], nextTo(row.id), false);
-    else decisions.open("changes", targetOf(row), nextTo(row.id));
+    if (!row || decisions.busy) return;
+    if (command === "approve") { if (canApprove(row)) void decisions.approve([targetOf(row)], nextTo(row.id), false); }
+    else if (!row.mine) decisions.open("changes", targetOf(row), nextTo(row.id));
   }
   useShortcuts(run);
 

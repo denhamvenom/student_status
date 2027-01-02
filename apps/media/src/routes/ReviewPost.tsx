@@ -11,7 +11,7 @@ import { leaveNotice } from "../review/handoff";
 import { useLeftNotice, useLoadedAt, useOffline, useShortcuts } from "../review/hooks";
 import { History, KeptDetails, KeptPreview } from "../review/KeptCopy";
 import type { KeyCommand } from "../review/keys";
-import { flagsNow, metaWords, nextToReview, stepped } from "../review/logic";
+import { canApprove, flagsNow, metaWords, nextToReview, stepped } from "../review/logic";
 import { Flags, Offline, useShortcutSheet } from "../review/parts";
 import { useDecisions } from "../review/useDecisions";
 import { ScreenBoundary } from "../ScreenBoundary";
@@ -65,7 +65,7 @@ function PostScreen({ postId }: { postId: Id<"posts"> }) {
   });
 
   const target = detail ? targetOf(detail) : null;
-  const canDecide = detail?.status === "pending" && !detail.mine && !decisions.busy;
+  const canDecide = detail?.status === "pending" && !decisions.busy;
 
   function run(command: KeyCommand) {
     if (command === "help") return sheet.openSheet();
@@ -75,9 +75,9 @@ function PostScreen({ postId }: { postId: Id<"posts"> }) {
       if (id && id !== postId) void navigate(open(id), { replace: true });
       return;
     }
-    if (!canDecide || !target) return;
-    if (command === "approve") void decisions.approve([target], next, false);
-    else decisions.open("changes", target, next);
+    if (!canDecide || !detail || !target) return;
+    if (command === "approve") { if (canApprove(detail)) void decisions.approve([target], next, false); }
+    else if (!detail.mine) decisions.open("changes", target, next);
   }
   useShortcuts(run);
 
@@ -110,7 +110,6 @@ function PostScreen({ postId }: { postId: Id<"posts"> }) {
               onApprove={() => void decisions.approve([target], next, false)}
               onChanges={() => decisions.open("changes", target, next)}
               onReject={() => decisions.open("reject", target, next)}
-              onApproveOwn={() => void decisions.approveOwn(target, next)}
             />
             {phone ? null : flags}
             <KeptDetails detail={detail} now={now} />

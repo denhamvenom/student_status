@@ -958,7 +958,6 @@ body:has(.update-bar) .rq-pane { max-height: calc(100vh - 276px); }
 .rq-pane > * { flex: none; }
 .rv-title { overflow-wrap: anywhere; }
 .rv-acts { display: flex; flex-wrap: wrap; gap: 8px; }
-.rv-own { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .rv-decided { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
 .rv-decided .status { font-size: var(--fs-sm); color: var(--text); }
 .rv-flags { display: flex; flex-direction: column; gap: 4px; }
@@ -1005,6 +1004,8 @@ dialog.modal:has(.rv-keylist) { width: min(360px, calc(100% - 32px)); }
   .rq-acts .rv-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .rq-row:not(.own) .rq-text strong { padding-right: 112px; }
   .rq-row:not(.own) .rq-text strong + .mine-meta { padding-top: 6px; }
+  /* One’s own post has Approve only. */
+  .rq-row.solo .rq-text strong { padding-right: 40px; }
 }
 @media (max-width: 860px) {
   /* The filters keep to one row that scrolls sideways; the fade says there is more. */

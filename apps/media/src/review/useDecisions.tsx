@@ -16,7 +16,7 @@ import { useShortcutSetting } from "./keys";
 
 const MAX_NOTE = 1000;
 
-export type DialogKind = "changes" | "reject" | "own";
+export type DialogKind = "changes" | "reject";
 type Send = { status: "idle" } | { status: "sending" } | { status: "failed"; message: string };
 type Flow = { at: "idle" } | { at: "dialog"; kind: DialogKind; target: Target; next: Id<"posts"> | null; send: Send };
 
@@ -84,9 +84,6 @@ export function useDecisions({ offline, onDecided, onUndone }: { offline: boolea
     setFlow({ at: "dialog", kind, target, next, send: { status: "idle" } });
   };
 
-  /** A Coach's own post. The server has said the reader may (`maySelfApprove`), so the reason is asked straight away. */
-  const approveOwn = (target: Target, next: Id<"posts"> | null) => open("own", target, next);
-
   const submit = (kind: DialogKind, target: Target, next: Id<"posts"> | null, words: string) => once(async () => {
     if (offline) return;
     const fail = (message: string) => {
@@ -94,7 +91,7 @@ export function useDecisions({ offline, onDecided, onUndone }: { offline: boolea
       else show(message, "error");
     };
     const written = hasVisibleText(words) ? words.trim() : undefined;
-    if (written === undefined && kind !== "reject") return fail(kind === "own" ? copy.ownReasonMissing : copy.noteMissing);
+    if (written === undefined && kind !== "reject") return fail(copy.noteMissing);
     setFlow({ at: "dialog", kind, target, next, send: { status: "sending" } });
     setOut(true);
     const sentAt = Date.now();
@@ -105,13 +102,6 @@ export function useDecisions({ offline, onDecided, onUndone }: { offline: boolea
       switch (kind) {
         case "changes": ({ reviewId } = await changesMutation({ ...post, note: written! })); text = copy.changesSent(target.title); break;
         case "reject": ({ reviewId } = await rejectMutation({ ...post, ...(written === undefined ? {} : { note: written }) })); text = copy.rejected(target.title); break;
-        case "own": {
-          const [result] = await approveMutation({ posts: [post], selfApprovalReason: written });
-          if (!result.ok) return fail(result.reason === "own_post" ? copy.onlyCoach : copy.refusals[result.reason]);
-          reviewId = result.reviewId;
-          text = copy.approved(target.title);
-          break;
-        }
         default: return assertNever(kind);
       }
       // Only this post's dialog: the person may have closed it and be doing something else.
@@ -131,7 +121,7 @@ export function useDecisions({ offline, onDecided, onUndone }: { offline: boolea
   return {
     /** A request is out, so the buttons wait. */
     busy: offline || out,
-    approve, approveOwn, open, announce, show,
+    approve, open, announce, show,
     /** Z: the Undo of the toast on screen. */
     undoShown: runAction,
     /** The open dialog and the toasts, rendered once by the screen. */
@@ -142,9 +132,9 @@ export function useDecisions({ offline, onDecided, onUndone }: { offline: boolea
 function DecisionDialog({ flow, offline, onClose, onSubmit }: { flow: Extract<Flow, { at: "dialog" }>; offline: boolean; onClose: () => void; onSubmit: (words: string) => void }) {
   const [words, setWords] = useState("");
   const { kind, target, send } = flow;
-  const title = kind === "changes" ? copy.requestChanges : kind === "reject" ? copy.rejectTitle(target.title) : copy.ownTitle;
-  const label = kind === "changes" ? copy.noteTo(target.authorName) : kind === "reject" ? copy.noteOptional : copy.ownReason;
-  const action = kind === "changes" ? copy.sendTo(target.authorName) : kind === "reject" ? copy.reject : copy.approve;
+  const title = kind === "changes" ? copy.requestChanges : copy.rejectTitle(target.title);
+  const label = kind === "changes" ? copy.noteTo(target.authorName) : copy.noteOptional;
+  const action = kind === "changes" ? copy.sendTo(target.authorName) : copy.reject;
   const waiting = offline || send.status === "sending";
 
   return (
@@ -155,7 +145,7 @@ function DecisionDialog({ flow, offline, onClose, onSubmit }: { flow: Extract<Fl
           <div className="field">
             <label htmlFor="rv-words">{label}</label>
             <textarea
-              id="rv-words" className="inp rv-words" data-autofocus maxLength={MAX_NOTE} placeholder={kind === "own" ? copy.ownReasonHint : copy.notePlaceholder} value={words}
+              id="rv-words" className="inp rv-words" data-autofocus maxLength={MAX_NOTE} placeholder={copy.notePlaceholder} value={words}
               aria-invalid={send.status === "failed" || undefined} aria-describedby={send.status === "failed" ? "rv-words-error" : undefined}
               onChange={event => { setWords(event.target.value); setDirty(event.target.value.trim() !== ""); }}
             />

@@ -285,6 +285,89 @@ it("keeps the preview’s title below the page header at the end of the queue, w
   expect(px(/\nbody:has\(\.update-bar\) \.rq-pane \{ max-height: calc\(100vh - (\d+)px\); \}/)).toBeGreaterThanOrEqual(top + px(/\nbody:has\(\.update-bar\) \.content \{ padding-bottom: (\d+)px; \}/));
 });
 
+const OWN_MAY = "This is your post. You can approve it yourself or leave it for another Reviewer.";
+const OWN_MAY_NOT = "This is your post. Another Reviewer has to review it.";
+const dialogsOpen = () => all(host, node => node.nodeName === "DIALOG").length;
+const boxes = () => all(host, node => node.nodeName === "INPUT");
+
+describe("one’s own post", () => {
+  const mine = (more: object = {}) => ({ mine: true, maySelfApprove: true, ...more });
+  /** The queue with one post of one's own, open on Review post, or beside the list on a wide screen. */
+  const open = (more: object) => {
+    server.answers.set("media/review:queue", [row("p1", more), row("p2")]);
+    server.answers.set("media/review:get p1", detail("p1", more));
+    server.mutation("media/review:approve").mockResolvedValue([approved("p1")]);
+  };
+
+  it.each([["on Review post", ReviewPost, false], ["in the preview of the queue", Review, true]] as const)("has the normal Approve and no way to send it back or reject it, %s", async (_where, screen, pane) => {
+    extra.wide.pane = pane;
+    open(mine());
+    await mount(createElement(screen));
+    expect(shows()).toContain(OWN_MAY);
+    expect(button("Approve").getAttribute("title")).toBe("Approve · A");
+    // The other post's row is still in the queue; only the own post's buttons count.
+    expect([buttons("Request changes"), buttons("Reject"), buttons("Request changes on “Title p1”"), buttons("Reject “Title p1”"), buttons("Approve your own post")]).toEqual([[], [], [], [], []]);
+
+    await press("r");
+    expect(dialogsOpen()).toBe(0);
+    await press("a");
+    expect(server.mutation("media/review:approve")).toHaveBeenCalledWith({ posts: [{ postId: "p1", expectedRevision: 2 }] });
+    expect(dialogsOpen()).toBe(0);
+  });
+
+  it("is approved by the button at once, with no reason asked", async () => {
+    open(mine());
+    await mount(createElement(ReviewPost));
+    await click(button("Approve"));
+    expect(dialogsOpen()).toBe(0);
+    expect(server.mutation("media/review:approve")).toHaveBeenCalledWith({ posts: [{ postId: "p1", expectedRevision: 2 }] });
+    expect(server.navigate).toHaveBeenLastCalledWith("/review/p2", { replace: true });
+  });
+
+  it.each([["on Review post", ReviewPost, false], ["in the preview of the queue", Review, true]] as const)("has no decision when the reader may not approve it, %s", async (_where, screen, pane) => {
+    extra.wide.pane = pane;
+    open({ mine: true });
+    await mount(createElement(screen));
+    expect(shows()).toContain(OWN_MAY_NOT);
+    expect([buttons("Approve"), buttons("Request changes"), buttons("Reject")]).toEqual([[], [], []]);
+    await press("a");
+    await press("r");
+    expect(server.mutation("media/review:approve")).not.toHaveBeenCalled();
+    expect(dialogsOpen()).toBe(0);
+  });
+
+  it("has a tick and Approve in the queue when it may be approved, and goes in a group with other posts", async () => {
+    server.answers.set("media/review:queue", [row("p1", mine()), row("p2")]);
+    server.mutation("media/review:approve").mockResolvedValue([approved("p1"), approved("p2")]);
+    await mount(createElement(Review));
+    expect(button("Approve “Title p1”")).toBeDefined();
+    expect([buttons("Request changes on “Title p1”"), buttons("Reject “Title p1”")]).toEqual([[], []]);
+    await click(boxes()[0]);
+    await click(button("Select all"));
+    expect(shows()).not.toContain("Not selected");
+    await click(button("Approve 2 posts"));
+    expect(server.mutation("media/review:approve")).toHaveBeenCalledWith({ posts: [{ postId: "p1", expectedRevision: 2 }, { postId: "p2", expectedRevision: 2 }] });
+    expect(shows()).toContain("Approved 2 posts");
+  });
+
+  it("has no tick or buttons in the queue when it may not be approved, and Select all says it was left out", async () => {
+    server.answers.set("media/review:queue", [row("p1", { mine: true }), row("p2"), row("p3")]);
+    await mount(createElement(Review));
+    expect(boxes()).toHaveLength(2);
+    expect(buttons("Approve “Title p1”")).toEqual([]);
+    await click(boxes()[0]);
+    await click(button("Select all"));
+    expect(shows()).toContain("Not selected: 1 of yours");
+  });
+
+  it("still shows the reason kept with an earlier self-approval", async () => {
+    server.answers.set("media/review:queue", []);
+    server.answers.set("media/review:get p1", detail("p1", mine({ status: "approved", decisions: [{ decision: "approved", note: null, selfApprovalReason: "Nobody else is here", at: NOON, byName: "Ms. Alvarez" }] })));
+    await mount(createElement(ReviewPost));
+    expect(shows()).toContain("Reason: Nobody else is here");
+  });
+});
+
 describe("Review post", () => {
   const two = () => {
     server.answers.set("media/review:queue", [row("p1"), row("p2")]);

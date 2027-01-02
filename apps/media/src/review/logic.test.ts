@@ -82,9 +82,18 @@ describe("picking posts", () => {
     expect([...toggled(once, rows, rows[0]).keys()]).toEqual([]);
   });
 
-  it("never picks one's own post", () => {
+  it("never picks a post of one's own that one may not approve", () => {
     const rows = [row("a", { mine: true })];
     expect(toggled(new Map(), rows, rows[0]).size).toBe(0);
+    expect(chosen(picks("a"), rows)).toEqual([]);
+  });
+
+  it("picks one's own post when the server says it may be approved, also with Select all", () => {
+    const rows = [row("a", { mine: true, maySelfApprove: true }), row("b"), row("c", { mine: true })];
+    expect([...toggled(new Map(), rows, rows[0]).keys()]).toEqual(["a"]);
+    const result = allPicked(rows, NOW);
+    expect([...result.selection.keys()]).toEqual(["a", "b"]);
+    expect(result.leftOut).toEqual({ flagged: 0, own: 1, over: 0 });
   });
 
   it("does not pick a 21st post", () => {
@@ -119,8 +128,9 @@ describe("the next post", () => {
     expect(afterDecision(ids, id("a"), [id("c")])).toBe("a");
   });
 
-  it("on Review post, goes on to the next post that is not one's own", () => {
+  it("on Review post, goes on to the next post this person can decide on, their own when they may approve it", () => {
     const rows = [row("a"), row("b"), row("c", { mine: true }), row("d")];
+    expect(nextToReview([rows[0], row("b", { mine: true, maySelfApprove: true })], id("a"))).toBe("b");
     expect(nextToReview(rows, id("b"))).toBe("d");
     expect(nextToReview(rows, id("d"))).toBe("a");
     expect(nextToReview([row("a")], id("a"))).toBeNull();
@@ -145,7 +155,7 @@ describe("bulk answers", () => {
     ]);
   });
 
-  it.each(["not_found", "not_pending", "own_post", "reason_required"] as const)("has a sentence for %s", reason => {
+  it.each(["not_found", "not_pending", "own_post"] as const)("has a sentence for %s", reason => {
     const [refused] = approvalOutcome([{ postId: id("a"), ok: false, reason }], targets).refused;
     expect(refused.why.length).toBeGreaterThan(20);
     expect(refused.why).not.toContain("_");
