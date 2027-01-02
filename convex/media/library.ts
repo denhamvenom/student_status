@@ -315,7 +315,7 @@ async function viewIndexFile(ctx: QueryCtx, row: Doc<"driveFiles">): Promise<Inf
   };
 }
 function requireIndexPage({ numItems }: { numItems: number }) {
-  if (!Number.isInteger(numItems) || numItems < 1 || numItems > MAX_INDEX_PAGE) throw new ConvexError("The Media library could not load. Reload the page and try again.");
+  if (!Number.isInteger(numItems) || numItems < 1 || numItems > MAX_INDEX_PAGE) throw new ConvexError("The Team Library could not load. Reload the page and try again.");
 }
 
 /** The photos and videos in the team Drive folder, newest first. `folderId` is one of `folders`: what is directly in that folder. */

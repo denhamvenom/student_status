@@ -131,8 +131,8 @@ describe("Check now", () => {
   });
 
   it.each([
-    [new ConvexError({ code: "index_busy", message: "The library is already being updated." }), "The library is already being updated."],
-    [new Error("socket closed"), "The library couldn’t be updated. Check your connection and choose Check now again."],
+    [new ConvexError({ code: "index_busy", message: "The Team Library is already being updated." }), "The Team Library is already being updated."],
+    [new Error("socket closed"), "The Team Library couldn’t be updated. Check your connection and choose Check now again."],
   ])("shows why it did not work", async (error, words) => {
     mocks.role = "admin";
     mocks.refresh.mockRejectedValue(error);

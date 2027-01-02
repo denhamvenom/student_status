@@ -1,6 +1,6 @@
 # Release 2027-01-____: Venom Media phone upload (M6a)
 
-**Status: not merged and not deployed (PR ____).** Merging and the production deploy need the owner's approval. Media sign-in is off in production until M11, so nobody sees this there yet. Branch `feat/media-m6a-phone-upload`.
+**Status: not merged and not deployed (PR #194).** Merging and the production deploy need the owner's approval. Media sign-in is off in production until M11, so nobody sees this there yet. Branch `feat/media-m6a-phone-upload`.
 
 The sign-out fix it is built on ([PR #193](https://github.com/denhamvenom/student_status/pull/193)) is already merged and live in main (merge commit `3aef832`).
 
@@ -17,6 +17,7 @@ Commits on the branch: `d1a361a`, `bfd626c`, `04a9a2d`, `2970a2f`, `e82eb55`, `4
 What people will see:
 - **Add from phone** in New post, and **New post from phone** in the Team Library. With a mouse the buttons say **Add from computer** and **New post from computer**. A Reel or a Story that already has a file says **Replace from phone** or **Replace from computer**.
 - The button that opens the team Drive files in New post now says **Add from Team Library** (or **Replace from Team Library**).
+- Messages from the server call those files the **Team Library** too.
 - Each photo and video has its own tile: in line, preparing, uploading with a percent, checking, ready. One that fails says why and what to do.
 - The bar under a video shows how far it is.
 - While files are in line, being prepared or being sent, New post says "Keep Venom Media open until your files are added."
@@ -94,7 +95,7 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 ## Limits
 - A photo that was being sent when the connection dropped needs **Try again**.
 - Signing out during an upload stops it without a warning. The draft then says that the file isn't available.
-- Replacing the file of a Story or Reel keeps the good one until the new one is in the draft. If New post is closed while a new video is still being checked and the server then refuses it, the draft shows the failed video, and the old one has to be added again from the library.
+- Replacing the file of a Story or Reel keeps the good one until the new one is in the draft. If New post is closed while a new video is still being checked and the server then refuses it, the draft shows the failed video, and the old one has to be added again from the phone or the Team Library.
 - After a reload during a replacement video, the old file is still in the post. The half-sent video is listed under "Unfinished videos".
 - While a new video replaces a photo that is still in the draft, adding that photo again says it is already in the post, though it isn't on the screen. It can be added once the video is in.
 - In a Reel made from a Story, removing the video, or replacing one that has already uploaded, also gives up the Story's earlier photo. Undo right after a removal brings both back.
@@ -106,7 +107,7 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 - A video that was closed partway can be added again by mistake instead of carried on, because "Unfinished videos" is easy to miss. It happened once on the owner's iPhone. A known small point.
 - The app can't tell a video still uploading on another device from one that was cut off, so it says both and asks before removing.
 - If the answer to starting a video is lost, that video can show twice, once as failed and once as unfinished. The unfinished one can be removed.
-- A photo the connection was still holding when another window signed out can still be added to the library of the person who chose it, never to anyone else's.
+- A photo the connection was still holding when another window signed out can still be stored for the person who chose it, never for anyone else.
 - A graphic made from an uploaded photo would not be marked as an upload. No screen offers that today.
 - If the server stops between storing a photo and saving it, the stored file can stay behind, as for other pictures today.
 
@@ -119,7 +120,7 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 - **Share:** when a sign-out was cut off and the app starts again later, what was shared in between is deleted without a word. This is accepted.
 - **Share:** when a share fails while nobody is signed in, the sign-in page doesn't say so.
 - **Share:** if the phone's storage doesn't answer, the app gives up after about 10 seconds and says that the share didn't come through, or offers Try again. An update of the app waits for it 2 seconds at most.
-- **Share:** on the virtual Android phone, the second of two 300 MB videos in one share arrived empty, both times it was tried. This has not been tried on a real phone yet. The screen says that a file arrived empty and sends people to Add from phone.
+- **Share:** on the virtual Android phone, the second of two 300 MB videos in one share arrived empty, both times it was tried. This has not been tried on a real Android phone yet. The screen says that a file arrived empty and sends people to Add from phone.
 - **Share:** shared files can't go into a draft that already exists, only into a new post. In a draft, Add from phone does it.
 
 ## What the owner should know
@@ -157,13 +158,13 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 | Real browser check of the last changes (button words, offline sentence, Esc, long names) | On `68e1682`: button words (touch and mouse, 320 to 1440), sentences without a connection, Esc and long names all passed. On `ef67e70`: the "Keep Venom Media open" line and the upload bar passed (phone size, 320 px, 1440x900, light and dark, without a connection, reduced motion). Nothing High or Medium. Loss of connection was simulated |
 | Share: tests with the real service worker over a stand-in for the phone's storage | Limits, reasons, the hour, whose files they are, signing out, storage that doesn't answer, and Add. 74 times a fault was put into the code on purpose, one at a time, and each made a test fail |
 | Share on a **virtual** Android phone (not a real one), with the built app | First on `6f805fd`, 16 cases. Then on `5e3b9ef`: all repeated cases passed, except two 300 MB videos in one share, of which the second arrived empty. Also the app stopped by force right after a page load: still signed in, 3 of 3 |
-| Share on a real Android phone: first share, a share while the app is open, signed out, signing out, HEIC, a large video, a full phone | ____ |
+| Share on a real Android phone: first share, a share while the app is open, signed out, signing out, HEIC, a large video, a full phone | Not tested yet |
 | Share: real desktop browser at 390, 320 and 1440 px, light and dark, on `5e3b9ef` | All ten states passed. Nothing High or Medium, 6 Low. The files were put straight into the storage, and uploads were held |
 | Share on the virtual Android phone, last words, on `788b030`, January 1, 2027 | The changed words and the "Checking…" button: 3 of 3 passed |
 | Share: second desktop browser look, on `788b030`, January 1, 2027 | 7 of 7 points passed. 0 High, 0 Medium, 2 Low: one (someone whose uploads are off was still told to add) is fixed since, and one is accepted (at 320 px with all six reasons at once you scroll to see the files) |
 | Design score | Opus Reviewer, December 31, 2026, on `68e1682`: Modern 8, Avoids the AI-generic look 7, Judge-ready 7. Passed, each exactly at the minimum (8 / 7 / 7). Its one fault to fix at once, the sliding upload bar, is fixed in `ef67e70` |
 | Design score of the Share screens | January 1, 2027, on `5e3b9ef`: Modern 8, Avoids the AI-generic look 7, Judge-ready 7. Passed, each exactly at the minimum (8 / 7 / 7) |
-| Real Android phone | ____ |
+| Real Android phone | Not tested yet |
 | Real iPhone | January 1, 2027, the owner's iPhone, the built app of `bd6ccc8` (branch `fix/media-signout-record`, which contains this branch), opened from the Home Screen over a private address, on the development copy. Passed: sign in and install; ten photos at once (four were made smaller to 4096 pixels); a photo taken with location on (none of the 22 stored picture files had location or camera details); a 208 MB, 2 minute 11 second video with the phone locked in the middle; the same video with the app closed in the middle, carried on and finished as one upload, with a stored file identical to the uninterrupted ones; moving and resizing graphic layers by touch (the owner's word, nothing stored). The owner once added a closed video again instead of carrying it on (see the limits). HEIC: the iPhone handed over JPEG files |
 
 The iPhone has passed. This may not be merged until a real Android device passes too.
