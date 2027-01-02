@@ -137,6 +137,16 @@ describe("banned-words scan (DESIGN.md section 9.2)", () => {
     expect(problems).toEqual([]);
   });
 
+  it("calls the team’s files the Team Library, everywhere", () => {
+    // The server's messages are read on screen too. Between them the two readers see every sentence in a file: thrown ones and the rest.
+    const convex = join(APP, "..", "..", "convex");
+    const server = [...sourceFiles(join(convex, "media")), ...sourceFiles(join(convex, "lib")).filter(file => /[\\/](media|meta)[A-Za-z]*\.ts$/.test(file))]
+      .flatMap(file => [...userFacingStrings(file), ...wordsOutsideCopy(file)]);
+    expect(server.filter(item => item.text.includes("Team Library")).length).toBeGreaterThan(8);
+    const old = [...found, ...server].filter(item => /media library|from library/i.test(item.text));
+    expect(old.map(item => `${item.file}:${item.line} "${item.text.trim()}"`)).toEqual([]);
+  });
+
   it("keeps sentences out of plain .ts files: they belong in copy.ts", () => {
     const loose = files.filter(file => file.endsWith(".ts") && !/(^|[\\/])copy\.ts$/.test(file)).flatMap(wordsOutsideCopy);
     expect(loose.map(item => `${item.file}:${item.line} "${item.text}"`)).toEqual([]);

@@ -160,6 +160,20 @@ export function checkPictureShape(target: ImageTarget, size: { width: number; he
   }
 }
 
+/**
+ * What `library.uploadPhoto` takes, for the app to fit a phone photo to before it sends it. The whole photo is kept, uncropped, so it can still be
+ * cut for a Post, a Reel cover or a Story later.
+ * - `minShortSide`: 320 is the narrowest picture a Post may have (`checkPictureShape`). With at least 320 on the short side, a Post can be cut from
+ *   the photo in any direction without enlarging it, and so can a 9:16 Story or Reel cover from a photo that is itself 9:16. A 9:16 cut from a wider photo
+ *   may come out under 320 wide and is then enlarged a little, as for a team Drive photo; asking for more would refuse photos that make a good Post.
+ * - `maxLongSide`: more than any of them uses (1440 wide for a Post, 1080 by 1920 for a Story), with room to crop.
+ * - `maxBytes`: the same as for every saved picture.
+ */
+export const PHONE_PHOTO_LIMITS = { minShortSide: 320, maxLongSide: 4096, maxBytes: CANVAS_JPEG_MAX_BYTES } as const;
+
+export const phonePhotoFits = ({ width, height }: { width: number; height: number }) =>
+  Math.min(width, height) >= PHONE_PHOTO_LIMITS.minShortSide && Math.max(width, height) <= PHONE_PHOTO_LIMITS.maxLongSide;
+
 export type LibraryRefusalCode =
   | "drive_off" | "not_in_library" | "too_many_copies" | "daily_copy_limit"
   | "asset_not_found" | "bad_target" | "bad_dimensions" | "too_many_pictures" | "daily_picture_limit"
@@ -172,19 +186,19 @@ const PICTURE_MESSAGE = "That picture couldn’t be saved. Reload the page and t
 
 /** The asset codes are worded for a copy from the team Drive; a phone upload keeps its own wording (`assetMessage`). */
 const MESSAGES: Record<LibraryErrorCode, string> = {
-  drive_off: "Files can’t be added from the team Drive right now. Ask a Coach.",
-  not_in_library: "That file can’t be used from the team Drive. Choose another one, or ask a Coach.",
+  drive_off: "Files can’t be added from the Team Library right now. Ask a Coach.",
+  not_in_library: "That file can’t be used from the Team Library. Choose another one, or ask a Coach.",
   too_many_copies: "You’ve tried to add a lot of files this hour. Wait a little while, then try again.",
-  daily_copy_limit: "You’ve reached your daily limit for adding files from Drive. Try again in 24 hours.",
-  asset_not_found: "We can’t find that photo. Go back to the Media library and choose it again.",
+  daily_copy_limit: "You’ve reached your daily limit for adding files from the Team Library. Try again in 24 hours.",
+  asset_not_found: "We can’t find that photo. Go back to the Team Library and choose it again.",
   bad_target: PICTURE_MESSAGE,
   bad_dimensions: "That picture is the wrong shape or size for an Instagram post. Crop it again, then save.",
   too_many_pictures: "You’ve reached your hourly limit for saving pictures. Try again in an hour, or ask a Coach to raise it.",
   daily_picture_limit: "You’ve reached your daily limit for saving pictures. Try again in 24 hours, or ask a Coach to raise it.",
   index_off: "The team Drive isn’t connected to Venom Media yet, so there’s nothing to update. Ask the person who set up Venom Media to connect it.",
-  index_busy: "The library is already being updated. New files show up here when it’s done.",
-  index_limit: "Check now has been used too many times this hour. Try again in an hour; the library also updates by itself.",
-  video_not_found: "We can’t find that video. Go back to the Media library and choose it again.",
+  index_busy: "The Team Library is already being updated. New files show up here when it’s done.",
+  index_limit: "Check now has been used too many times this hour. Try again in an hour; the Team Library also updates by itself.",
+  video_not_found: "We can’t find that video. Go back to the Team Library and choose it again.",
   video_not_ready: "That video isn’t ready to play. If it’s still being added, wait a few minutes, then try again.",
   video_preview_off: "The video can’t be played right now. Try again in a few minutes. If it keeps happening, contact a Coach.",
   type_not_allowed: "That kind of file can’t be used. Choose a JPG or PNG photo, or an MP4 or MOV video.",
@@ -221,6 +235,21 @@ export function pictureLimitError(code: keyof typeof COACH_LIMIT_MESSAGES, forCo
 export function pictureError(code: LibraryErrorCode): ConvexError<LibraryErrorData> {
   const notTheirs = code === "type_not_allowed" || code === "too_large" || code === "bad_header" || code === "metadata_found" || code === "unknown";
   return notTheirs ? new ConvexError({ code, message: PICTURE_MESSAGE }) : libraryError(code);
+}
+
+/** Why a picture's bytes were refused. */
+export type PictureRejection = "too_large" | "bad_header" | "metadata_found" | "bad_dimensions";
+
+/**
+ * A phone photo that was not added. The app makes the JPEG and fits it to `PHONE_PHOTO_LIMITS`, so the only thing the person can put right is a photo
+ * that cannot be made to fit; anything else is worth one more try.
+ */
+export function phonePhotoError(code: PictureRejection | "unknown"): ConvexError<LibraryErrorData> {
+  // A tile offers Try again for what may work next time, and only Remove for bytes that will be refused again.
+  const message = code === "bad_dimensions" ? "This photo is too small, or too long and narrow, to use in a post. Remove it, then add another one."
+    : code === "too_large" || code === "bad_header" ? "This photo couldn’t be added. Remove it, then add it again. If it keeps happening, contact a Coach."
+    : "This photo couldn’t be added. Try again. If it keeps happening, contact a Coach.";
+  return new ConvexError({ code, message });
 }
 
 /** What a finished graphic is called in the library: one clean line. Never empty. */

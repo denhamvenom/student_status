@@ -547,7 +547,7 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
   mediaPictureLimits: defineTable({ userId: v.id("appUsers"), picturesPerHour: v.optional(v.number()), megabytesPerDay: v.optional(v.number()), revision: v.number(), updatedBy: v.id("appUsers"), updatedAt: v.number() })
     .index("by_userId", ["userId"]),
   /**
-   * Venom Media team settings, one row (IMPLEMENTATION.md 4). M4a only reads `phoneUpload` (Q24, enforced in `uploads.start`; no row means "editors").
+   * Venom Media team settings, one row (IMPLEMENTATION.md 4). The app only reads `phoneUpload` (Q24, enforced for photos and videos by `requirePhoneUpload` in `media/uploads.ts`; no row means "editors").
    * The Coach-only `settings.update` that writes it, with an audit row, comes in a later milestone.
    */
   mediaSettings: defineTable({
@@ -558,12 +558,12 @@ events: defineTable({ seasonId: v.id("seasons"), name: v.string(), type: v.union
     updatedBy: v.id("appUsers"), updatedAt: v.number(),
   }).index("by_key", ["key"]),
   /**
-   * Venom Media assets (IMPLEMENTATION.md 4). Phone uploads are `source: "upload"` video rows in R2 (`backend: "r2"`). Copies taken from the team
+   * Venom Media assets (IMPLEMENTATION.md 4). Phone uploads are `source: "upload"` rows: videos in R2 (`backend: "r2"`), photos in Convex storage (`storageId`, `backend: "convex"`). Copies taken from the team
    * Shared Drive are `source: "drive"`: images in Convex storage (`storageId`), videos in R2 (`r2Key`).
    * A finished graphic is `source: "canvas"`, owned by its maker, and shares its file with its one variant. `madeFrom` lists the library pictures in it
    * as the browser reported them: for the "removed from Drive" note, never for access.
    * `r2Key` and `r2UploadId` are server-only: never returned to a client, never logged, never in an audit row or an error.
-   * `r2UploadId` is set only while a Drive video is being copied into R2 (a phone upload keeps its id in `uploadSessions`).
+   * `r2UploadId` is set only while a Drive video is being copied into R2 (a phone video keeps its id in `uploadSessions`).
    * `sha256` is computed by the server, so it is unset until the asset is `ready`. `deleteAfter` is the time the sweeper acts on the row:
    * an `uploading` asset past it (its session expired and was never closed) or a `checking` asset past it is failed and its object deleted; a `failed` asset that still has `r2Key` has its object deleted.
    * A failed delete adds to `sweepFailures` and moves `deleteAfter` out with a growing wait. Every way an upload fails keeps `r2Key`

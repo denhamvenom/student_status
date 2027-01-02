@@ -904,7 +904,7 @@ describe("myAssets", () => {
     await asset(f, f.ids.other, { createdAt: 4 });
     const page = await f.clients.editor.query(api.media.library.myAssets, { paginationOpts: { numItems: 10, cursor: null } });
     expect(page.page.map(item => item.createdAt)).toEqual([3, 2, 1]);
-    expect(Object.keys(page.page[2]).sort()).toEqual(["bytes", "countsFrom", "createdAt", "durationMs", "height", "id", "kind", "message", "mimeType", "name", "previewUrl", "source", "state", "width"]);
+    expect(Object.keys(page.page[2]).sort()).toEqual(["bytes", "countsFrom", "createdAt", "durationMs", "height", "id", "kind", "message", "mimeType", "name", "phoneUpload", "previewUrl", "source", "state", "width"]);
     expect(page.page.map(item => item.message)).toEqual([libraryError("location_found").data.message, uploadMessage("location_found"), null]);
     expect(page.page[2].previewUrl).toEqual(expect.any(String));
     expect(page.page.slice(0, 2).map(item => item.previewUrl)).toEqual([null, null]);
@@ -930,11 +930,11 @@ describe("myAssets", () => {
 describe("what a refusal says", () => {
   const PICTURE = "That picture couldn’t be saved. Reload the page and try again. If it keeps happening, contact a Coach.";
   it.each<[LibraryErrorCode, string]>([
-    ["drive_off", "Files can’t be added from the team Drive right now. Ask a Coach."],
-    ["not_in_library", "That file can’t be used from the team Drive. Choose another one, or ask a Coach."],
+    ["drive_off", "Files can’t be added from the Team Library right now. Ask a Coach."],
+    ["not_in_library", "That file can’t be used from the Team Library. Choose another one, or ask a Coach."],
     ["too_many_copies", "You’ve tried to add a lot of files this hour. Wait a little while, then try again."],
     ["too_many_pictures", "You’ve reached your hourly limit for saving pictures. Try again in an hour, or ask a Coach to raise it."],
-    ["daily_copy_limit", "You’ve reached your daily limit for adding files from Drive. Try again in 24 hours."],
+    ["daily_copy_limit", "You’ve reached your daily limit for adding files from the Team Library. Try again in 24 hours."],
     ["daily_picture_limit", "You’ve reached your daily limit for saving pictures. Try again in 24 hours, or ask a Coach to raise it."],
     ["bad_target", PICTURE],
     ["too_large", "That file is too big (photos up to 25 MB, videos up to 300 MB). Choose a smaller one, or ask a Coach."],

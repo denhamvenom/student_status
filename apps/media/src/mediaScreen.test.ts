@@ -19,7 +19,12 @@ const mocks = vi.hoisted(() => ({
   role: "editor", status: undefined as unknown, asked: [] as unknown[],
   page: (() => undefined) as (args: unknown) => unknown,
   refresh: vi.fn(), loadMore: vi.fn(), folders: vi.fn(), navigate: vi.fn(),
+  /** What the screen does with photos chosen on the phone. */
+  fromPhone: (() => undefined) as (files: File[]) => void,
+  /** Which words its button is asked to use. */
+  says: "" as string | undefined,
 }));
+vi.mock("./compose/PhoneButtons", () => ({ AddFromPhone: ({ says, onFiles }: { says?: string; onFiles: (files: File[]) => void }) => { mocks.says = says; mocks.fromPhone = onFiles; return null; } }));
 vi.mock("convex/react", () => {
   const convex = { query: () => mocks.folders() as Promise<unknown> };
   return {
@@ -89,6 +94,20 @@ afterEach(async () => {
   browser.document.body.removeChild(container);
 });
 
+describe("Add from phone", () => {
+  it("says that it makes a new post", async () => {
+    await show();
+    expect(mocks.says).toBe("newPost");
+  });
+
+  it("takes what is already chosen in the library along to New post", async () => {
+    await show();
+    await click(pick("a.jpg"));
+    await act(async () => { mocks.fromPhone([new File(["x"], "p.jpg", { type: "image/jpeg" })]); });
+    expect(mocks.navigate).toHaveBeenCalledWith("/compose", { state: { compose: { driveFiles: [{ driveFileId: "a", name: "a.jpg", kind: "image" }], phone: expect.any(String) } } });
+  });
+});
+
 describe("Check now", () => {
   it.each(["editor", "reviewer"] as StaffRole[])("is not offered to a %s", async role => {
     mocks.role = role;
@@ -112,8 +131,8 @@ describe("Check now", () => {
   });
 
   it.each([
-    [new ConvexError({ code: "index_busy", message: "The library is already being updated." }), "The library is already being updated."],
-    [new Error("socket closed"), "The library couldn’t be updated. Check your connection and choose Check now again."],
+    [new ConvexError({ code: "index_busy", message: "The Team Library is already being updated." }), "The Team Library is already being updated."],
+    [new Error("socket closed"), "The Team Library couldn’t be updated. Check your connection and choose Check now again."],
   ])("shows why it did not work", async (error, words) => {
     mocks.role = "admin";
     mocks.refresh.mockRejectedValue(error);

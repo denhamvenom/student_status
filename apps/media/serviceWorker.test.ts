@@ -1,7 +1,14 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isSourceType, sourceKind, type SourceType } from "../../convex/lib/mediaLibrary";
+import { MAX_POST_ITEMS } from "../../convex/lib/mediaPost";
+import { IMAGE_SOURCE_MAX_BYTES } from "../../convex/lib/mediaSpec";
+import { MAX_VIDEO_BYTES } from "../../convex/lib/mediaUpload";
+import { PHONE_TYPES } from "./src/compose/PhoneButtons";
+import { INBOX_NAME } from "./src/share/inboxStore";
+import { fakeInboxDatabase, shareWorker, sized } from "./src/share/testing";
 
 // These tests run the real public/sw.js and killSwitchSw.js in a sandbox with a fake worker scope, so what is checked is the
 // code that ships, not a copy of it.
@@ -72,7 +79,14 @@ describe("public/sw.js request rules", () => {
     ["a same-origin file the build did not list", "GET", `${ORIGIN}/assets/other.js`, "cors", false, "ignore"],
     ["a listed file with a query string", "GET", `${ORIGIN}/assets/index-1a2b3c4d.js?x=1`, "cors", false, "ignore"],
     ["the worker script itself", "GET", `${ORIGIN}/sw.js`, "cors", false, "ignore"],
-    ["a POST to /share (the share target is M6a)", "POST", `${ORIGIN}/share`, "navigate", false, "ignore"],
+    ["files shared from another app", "POST", `${ORIGIN}/share`, "navigate", false, "share"],
+    ["a POST to /share that opens no page", "POST", `${ORIGIN}/share`, "cors", false, "ignore"],
+    ["a POST to /share with a query", "POST", `${ORIGIN}/share?x=1`, "navigate", false, "ignore"],
+    ["a POST under /share", "POST", `${ORIGIN}/share/more`, "navigate", false, "ignore"],
+    ["a POST to another page", "POST", `${ORIGIN}/compose/shared`, "navigate", false, "ignore"],
+    ["a POST to /share of another site", "POST", "https://elsewhere.example/share", "navigate", false, "ignore"],
+    ["a PUT to /share", "PUT", `${ORIGIN}/share`, "navigate", false, "ignore"],
+    ["the address /share typed in", "GET", `${ORIGIN}/share`, "navigate", false, "navigate"],
     ["a POST to any page", "POST", `${ORIGIN}/`, "cors", false, "ignore"],
     ["a PUT", "PUT", `${ORIGIN}/assets/index-1a2b3c4d.js`, "cors", false, "ignore"],
     ["a DELETE", "DELETE", `${ORIGIN}/`, "cors", false, "ignore"],
@@ -95,7 +109,8 @@ describe("public/sw.js behavior", () => {
     const ignored: [string, Parameters<typeof fetchEvent>[1]][] = [
       ["https://sample-animal-123.convex.cloud/api/storage/abc", {}],
       ["https://0123abcd.r2.cloudflarestorage.com/media/video.mp4", { range: true }],
-      [`${ORIGIN}/share`, { method: "POST", mode: "navigate" }],
+      [`${ORIGIN}/share`, { method: "POST", mode: "cors" }],
+      [`${ORIGIN}/compose`, { method: "POST", mode: "navigate" }],
       [`${ORIGIN}/assets/video.mp4`, { range: true }],
     ];
     for (const [url, options] of ignored) {
@@ -186,10 +201,182 @@ describe("public/sw.js behavior", () => {
     expect(sw.self.skipWaiting).toHaveBeenCalledOnce();
   });
 
-  it("has no push or notification handlers and no POST handling", () => {
+  it("has no push or notification handlers, and loads no other script", () => {
     const sw = load("public/sw.js");
     expect([...sw.listeners.keys()].sort()).toEqual(["activate", "fetch", "install", "message"]);
-    expect(read("public/sw.js")).not.toMatch(/showNotification|blob:|importScripts|indexedDB/);
+    expect(read("public/sw.js")).not.toMatch(/showNotification|blob:|importScripts/);
+  });
+});
+
+describe("files shared from another app", () => {
+  type Row = { id: number; arrivedAt: number; owner: string | null; signedOut: boolean; file: File };
+  const HOUR = 60 * 60 * 1000;
+  const NONE = { heic: 0, kind: 0, empty: 0, large: 0, many: 0, full: 0 };
+  const photo = (name: string, size = 1000) => sized(name, "image/jpeg", size);
+  const video = (name: string, size = 1000) => sized(name, "video/mp4", size);
+  function setup() {
+    const clock = { now: 10 * HOUR };
+    const inbox = fakeInboxDatabase();
+    const worker = shareWorker(inbox, () => clock.now);
+    return { clock, inbox, worker, names: () => inbox.rows<Row>("files").map(row => row.file.name), last: () => inbox.fact<{ arrived: number; leftOut: typeof NONE }>("leftOut") };
+  }
+
+  it("keeps them, then opens the screen that shows them", async () => {
+    const { clock, inbox, worker, last } = setup();
+    expect(await worker.post({ files: [photo("a.jpg"), video("b.mp4")] })).toMatchObject({ status: 303, to: "/compose/shared" });
+    expect(inbox.rows<Row>("files").map(({ file, ...row }) => ({ ...row, name: file.name }))).toEqual([
+      { id: 1, arrivedAt: clock.now, owner: null, signedOut: true, name: "a.jpg" },
+      { id: 2, arrivedAt: clock.now, owner: null, signedOut: true, name: "b.mp4" },
+    ]);
+    expect(last()).toMatchObject({ arrived: 2, leftOut: NONE });
+  });
+
+  it("reads the files and never the title, the text or the link", async () => {
+    const { worker, names } = setup();
+    const answer = await worker.post({ files: ["a word under the same name", photo("a.jpg")] });
+    expect(answer?.read).toEqual(["getAll files"]);
+    expect(names()).toEqual(["a.jpg"]);
+  });
+
+  it("has the limits and the kinds that the app and the server have", () => {
+    const { worker } = setup();
+    const kinds = [...worker.value<Map<string, number>>("SHARE_KINDS")];
+    expect(kinds.map(([type]) => type)).toEqual(PHONE_TYPES.split(","));
+    for (const [type, most] of kinds) {
+      expect(isSourceType(type)).toBe(true);
+      expect(most).toBe(sourceKind(type as SourceType) === "video" ? MAX_VIDEO_BYTES : IMAGE_SOURCE_MAX_BYTES);
+    }
+    expect(worker.value("SHARE_MAX_FILES")).toBe(MAX_POST_ITEMS);
+    expect(worker.value("SHARE_MAX_BYTES")).toBe(600_000_000);
+    expect(worker.value("INBOX_NAME")).toBe(INBOX_NAME);
+  });
+
+  it.each([
+    ["another kind", [sized("a.gif", "image/gif", 5)], { kind: 1 }],
+    ["a page", [sized("a.html", "text/html", 5)], { kind: 1 }],
+    ["a file that says no kind", [sized("a", "", 5)], { kind: 1 }],
+    ["an empty photo and an empty video", [photo("a.jpg", 0), video("a.mp4", 0)], { empty: 2 }],
+    ["a photo over 25 MB", [photo("a.jpg", 25_000_001)], { large: 1 }],
+    ["a video over 300 MB", [video("a.mp4", 300_000_001)], { large: 1 }],
+  ])("leaves out %s and counts it", async (_what, files, leftOut) => {
+    const { worker, names, last } = setup();
+    await worker.post({ files: [photo("good.jpg", 25_000_000), ...files] });
+    expect(names()).toEqual(["good.jpg"]);
+    expect(last()).toMatchObject({ arrived: 1 + files.length, leftOut: { ...NONE, ...leftOut } });
+  });
+
+  it("keeps neither the bytes nor the name of a HEIC photo", async () => {
+    const { inbox, worker, last } = setup();
+    await worker.post({ files: [sized("IMG_secret.heic", "image/heic", 5), sized("IMG_secret.heif", "image/heif", 5)] });
+    expect(inbox.rows("files")).toEqual([]);
+    expect(JSON.stringify(inbox.rows("facts"))).not.toContain("secret");
+    expect(last()?.leftOut).toEqual({ ...NONE, heic: 2 });
+  });
+
+  it("adds shares up to one limit of ten files, and leaves the earlier ones as they were", async () => {
+    const { clock, inbox, worker, names, last } = setup();
+    await worker.post({ files: Array.from({ length: 7 }, (_, n) => photo(`first-${n}.jpg`)) });
+    const before = inbox.rows<Row>("files");
+    clock.now += 5;
+    await worker.post({ files: Array.from({ length: 5 }, (_, n) => photo(`second-${n}.jpg`)) });
+    expect(names()).toHaveLength(10);
+    expect(inbox.rows<Row>("files").slice(0, 7)).toEqual(before);
+    expect(inbox.rows<Row>("files").slice(7).map(row => row.arrivedAt)).toEqual([clock.now, clock.now, clock.now]);
+    expect(last()).toMatchObject({ arrived: 5, leftOut: { ...NONE, many: 2 } });
+  });
+
+  it("holds 600 MB over all shares, and still takes a smaller file that fits", async () => {
+    const { worker, names, last } = setup();
+    await worker.post({ files: [video("a.mp4", 300_000_000)] });
+    await worker.post({ files: [video("b.mp4", 290_000_000), video("c.mp4", 10_000_001), photo("d.jpg", 10_000_000)] });
+    expect(names()).toEqual(["a.mp4", "b.mp4", "d.jpg"]);
+    expect(last()?.leftOut).toEqual({ ...NONE, full: 1 });
+  });
+
+  it("keeps to the limit when two shares arrive at once", async () => {
+    const { worker, names } = setup();
+    const ten = (from: string) => ({ files: Array.from({ length: 8 }, (_, n) => photo(`${from}${n}.jpg`)) });
+    await Promise.all([worker.post(ten("a")), worker.post(ten("b"))]);
+    expect(names()).toHaveLength(10);
+  });
+
+  it.each([["an hour has passed", HOUR], ["the clock was set back", -1]])("deletes earlier files on a new share when %s, and makes room", async (_when, later) => {
+    const { clock, worker, names } = setup();
+    await worker.post({ files: Array.from({ length: 10 }, (_, n) => photo(`old-${n}.jpg`)) });
+    clock.now += later;
+    await worker.post({ files: [photo("new.jpg")] });
+    expect(names()).toEqual(["new.jpg"]);
+  });
+
+  it("does not give earlier files more time when more are shared", async () => {
+    const { clock, worker, names } = setup();
+    await worker.post({ files: [photo("old.jpg")] });
+    clock.now += HOUR - 1;
+    await worker.post({ files: [photo("new.jpg")] });
+    expect(names()).toEqual(["old.jpg", "new.jpg"]);
+    clock.now += 1;
+    await worker.activate();
+    expect(names()).toEqual(["new.jpg"]);
+  });
+
+  it("reads whose the inbox is and writes the files in one transaction, so a person named meanwhile is not missed", async () => {
+    const { inbox, worker } = setup();
+    await worker.post({ files: [photo("a.jpg")] });
+    expect(inbox.events.filter(event => event === "completed")).toHaveLength(1);
+  });
+
+  describe("when storage doesn’t answer", () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+    afterEach(() => { vi.useRealTimers(); });
+    const waits = (work: Promise<unknown>) => Promise.race([work.then(() => "ended"), new Promise(resolve => { setImmediate(() => resolve("waiting")); })]);
+
+    it("ends its activation after two seconds, so pages are answered", async () => {
+      const { inbox, worker } = setup();
+      inbox.becomes("hangs");
+      const activated = worker.activate();
+      await inbox.settle();
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(await waits(activated)).toBe("waiting");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await waits(activated)).toBe("ended");
+      inbox.letGo();
+      expect(inbox.open()).toBe(0);
+    });
+
+    it("opens the screen after ten seconds and says so, and keeps nothing if it answers later", async () => {
+      const { inbox, worker, names } = setup();
+      inbox.becomes("hangs");
+      const answer = worker.post({ files: [photo("a.jpg")] });
+      await inbox.settle();
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(await waits(answer)).toBe("waiting");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await answer).toMatchObject({ status: 303, to: "/compose/shared?share=failed" });
+      inbox.letGo();
+      await inbox.settle();
+      expect([inbox.open(), names()]).toEqual([0, []]);
+    });
+  });
+
+  it("opens the screen and says so when the share can’t be read", async () => {
+    const { inbox, worker } = setup();
+    expect(await worker.post(new TypeError("not a form"))).toMatchObject({ status: 303, to: "/compose/shared?share=failed" });
+    expect(inbox.rows("files")).toEqual([]);
+  });
+
+  it.each(["full", "blocked", "missing"] as const)("opens the screen and says so when storage is %s, and keeps what was there", async trouble => {
+    const { clock, inbox, worker, names } = setup();
+    await worker.post({ files: [photo("old.jpg")] });
+    inbox.becomes(trouble);
+    clock.now += 1;
+    expect(await worker.post({ files: [photo("new.jpg")] })).toMatchObject({ status: 303, to: "/compose/shared?share=failed" });
+    expect(names()).toEqual(["old.jpg"]);
+  });
+
+  it("becomes active though storage is blocked", async () => {
+    const { inbox, worker } = setup();
+    inbox.becomes("blocked");
+    await expect(worker.activate()).resolves.toBeUndefined();
   });
 });
 
@@ -205,6 +392,7 @@ describe("killSwitchSw.js (A-L1)", () => {
     };
     return { ...sw, deleted, client };
   }
+  const listless = (sw: ReturnType<typeof kill>) => { delete (sw.context.indexedDB as { databases?: unknown }).databases; return sw; };
   const run = async (sw: ReturnType<typeof kill>) => {
     let done: Promise<unknown> = Promise.resolve();
     sw.listeners.get("activate")!({ waitUntil: (work: Promise<unknown>) => { done = work; } });
@@ -224,6 +412,27 @@ describe("killSwitchSw.js (A-L1)", () => {
     expect(sw.deleted).toEqual(["venom-media-share"]);
     expect(sw.registration.unregister).toHaveBeenCalledOnce();
     expect(sw.client.navigate).toHaveBeenCalledWith(`${ORIGIN}/calendar`);
+  });
+
+  it("deletes the share inbox without a reload when there are no saved pages: every page makes it again, so a reload would never end", async () => {
+    const sw = kill({ caches: {}, databases: [INBOX_NAME] });
+    for (let load = 0; load < 3; load++) await run(sw);
+    expect(sw.deleted).toEqual([INBOX_NAME, INBOX_NAME, INBOX_NAME]);
+    expect(sw.client.navigate).not.toHaveBeenCalled();
+  });
+
+  it("deletes the share inbox by its name in a browser that can’t list what it holds", async () => {
+    const sw = listless(kill({ caches: {} }));
+    await run(sw);
+    expect(sw.deleted).toEqual([INBOX_NAME]);
+  });
+
+  it("still goes, and reloads the tabs, when storage is blocked", async () => {
+    const sw = kill({ caches: { "venom-media-shell-abc": ["/"] } });
+    sw.context.indexedDB = { databases: async () => { throw new Error("blocked"); } };
+    await run(sw);
+    expect(sw.registration.unregister).toHaveBeenCalledOnce();
+    expect(sw.client.navigate).toHaveBeenCalledOnce();
   });
 
   it("does not reload tabs when there was nothing to clear, so a page that registers it again cannot loop", async () => {

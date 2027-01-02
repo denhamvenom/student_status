@@ -10,7 +10,7 @@ import { TilesSkeleton } from "../Skeleton";
 import { useDebounced } from "../useDebounced";
 import { toggleChoice, whyBlocked, type Accept, type Blocked, type DriveChoice } from "./choosing";
 
-// The team library: search, folders, the pictures and what stands in their place, with choosing. The Media library screen and
+// The team library: search, folders, the pictures and what stands in their place, with choosing. The Team Library screen and
 // New post's picker both use it. It throws when the folder list cannot be read, so the caller puts it inside a ScreenBoundary.
 
 type LibraryBrowserProps = {
@@ -75,7 +75,7 @@ function Tile({ file, choosing: { accept, max, chosen, onChange, onBlocked } }: 
           {on ? <span className="mcheck" aria-hidden="true"><Check strokeWidth={3} /></span> : null}
         </span>
         <span className="mtile-b">
-          <strong>{file.name}</strong>
+          <strong title={file.name}>{file.name}</strong>
           <span><span className="mtile-size">{sizeInWords(file.bytes)}</span>{file.folder ? ` · ${file.folder}` : ""}</span>
           {blocked ? <span className="mtile-why">{blockedWords(blocked, max)}</span> : null}
         </span>

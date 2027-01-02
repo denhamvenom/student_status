@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { brand } from "./copy";
 
 /** The small wasp mark above an empty state: the black-text logo on light surfaces, the white-text one on dark. */
-function Wasp() {
+export function Wasp() {
   return (
     <span className="wasp" aria-hidden="true">
       <img className="on-light" src="/assets/logos/logo-mark-black-text.png" alt="" />

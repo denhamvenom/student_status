@@ -11,10 +11,16 @@ export const signIn = {
   documentTitle: "Sign in · Venom Media",
   button: "Sign in with Google",
   starting: "Signing in…",
+  sharedFiles: "Sign in to see what you shared. Files stay on this phone for up to an hour.",
   failed: "Sign-in could not start. Try again. If it keeps happening, contact a Coach.",
 } as const;
 
 export const loading = "Loading…";
+/** The button in New post. Other sentences send people to it. */
+export const addFromPhone = "Add from phone";
+export const noConnection = "No connection. Check your signal.";
+/** Under the above when the app was opened by a share. */
+export const sharedFilesStay = "The files you shared stay on this phone for up to an hour.";
 
 export const noAccess = {
   documentTitle: "No access · Venom Media",
@@ -51,9 +57,10 @@ export const pages = {
   calendar: { title: "Calendar", nav: "Calendar", tab: "Calendar" },
   mine: { title: "My posts", nav: "My posts", tab: "My posts" },
   compose: { title: "New post", nav: "New post", tab: "New post" },
+  composeShared: { title: "Shared files" },
   review: { title: "Review queue", nav: "Review queue", tab: "Review" },
   reviewPost: { title: "Review post", nav: "Review queue", tab: "Review" },
-  media: { title: "Media library", nav: "Media", tab: "Media" },
+  media: { title: "Team Library", nav: "Media", tab: "Media" },
   directory: { title: "Directory", nav: "Directory", tab: "Directory" },
   templates: { title: "Templates", nav: "Templates", tab: "Templates" },
   settings: { title: "Settings", nav: "Settings", tab: "Settings" },
@@ -65,13 +72,12 @@ export const sentPostTitle = "Post";
 export const empty = {
   calendar: "No posts",
   mine: "No posts yet",
-  composeShared: "No media",
   review: "Nothing to review",
   reviewPost: "Post not found",
   media: "No media",
 } as const;
 
-/** The Media library: the team Drive folder's photos and videos (convex/media/library.ts). Refusals of Check now are the server's own words. */
+/** The Team Library: the team Drive folder's photos and videos (convex/media/library.ts). Refusals of Check now are the server's own words. */
 export const mediaLibrary = {
   drive: "Team Shared Drive",
   openDrive: "Open Shared Drive",
@@ -81,8 +87,8 @@ export const mediaLibrary = {
   hoursAgo: (count: number) => `${count} hr ago`,
   daysAgo: (count: number) => (count === 1 ? "1 day ago" : `${count} days ago`),
   checkNow: "Check now",
-  updating: "Updating the library…",
-  checkFailed: "The library couldn’t be updated. Check your connection and choose Check now again.",
+  updating: "Updating the Team Library…",
+  checkFailed: "The Team Library couldn’t be updated. Check your connection and choose Check now again.",
   searchLabel: "Search media",
   searchPlaceholder: "Search…",
   folders: "Folders",
@@ -112,7 +118,7 @@ export const mediaLibrary = {
   updateFailed: "The last update didn’t finish, so new files may be missing. It tries again by itself; if this is still here tomorrow, contact a Coach.",
   updateFailedAdmin: "The last update didn’t finish, so new files may be missing. It tries again by itself; if this is still here tomorrow, ask the person who set up Venom Media.",
   stillReading: "Still reading the team Drive. More files are on the way.",
-  loadFailed: "Media library could not load. Try again. If it keeps happening, contact a Coach.",
+  loadFailed: "The Team Library could not load. Try again. If it keeps happening, contact a Coach.",
   selected: (count: number) => `${count} selected`,
   selectionLabel: "Selected files",
   clear: "Clear",
@@ -420,9 +426,9 @@ export const review = {
 
 // Phone video upload (convex/media/uploads.ts). The server sends its own plain message with every refusal; these are the ones only the browser knows.
 export const upload = {
-  connectionLost: "The connection was lost. Choose the same video to pick up where it stopped.",
-  wrongFile: "This isn’t the video you started with. Choose the same video to pick up where it stopped.",
-  stopped: "The upload was stopped. Choose the video to start again.",
+  connectionLost: "The connection was lost. Check your signal, then try again.",
+  wrongFile: "That’s a different video. Choose the one you started with.",
+  stopped: "This video’s upload was stopped. Try again.",
   /** The same words as the server's `unknown` message (convex/lib/mediaUpload.ts); multipart.test.ts checks they match. */
   failed: "The upload failed. Try again. If it keeps happening, contact a Coach.",
 } as const;

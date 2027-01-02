@@ -23,6 +23,8 @@ export const CHECK_BUDGET_MS = 8 * 60 * 1000;
 /** After this a `checking` asset is treated as crashed or timed out by the sweeper. */
 export const CHECK_STALE_MS = 15 * 60 * 1000;
 export const MAX_NAME_LENGTH = 120;
+/** What `library.uploadPhoto` keeps of a file name before it does anything with it: far more than any file name has. */
+export const MAX_SENT_NAME_LENGTH = 1_000;
 export const MAX_ETAG_LENGTH = 128;
 /** Failed abort attempts before the sweeper gives up on a session (R2's lifecycle rule then removes it). */
 export const MAX_SWEEP_FAILURES = 5;
@@ -49,35 +51,35 @@ export function partLength(bytes: number, partNumber: number): number {
 /** The first `max` characters, never half of one. */
 export const cutText = (text: string, max: number) => Array.from(text).slice(0, max).join("");
 
-/** A display name from a file name: no folders, one clean line (`visibleText`), at most 120 characters. Never empty. */
-export function cleanAssetName(raw: string): string {
-  return cutText(visibleText(raw.split(/[\\/]/).pop()!) || "Video", MAX_NAME_LENGTH);
+/** A display name from a file name: no folders, one clean line (`visibleText`), at most 120 characters. Never empty: `unnamed` stands in. */
+export function cleanAssetName(raw: string, unnamed: "Video" | "Photo" = "Video"): string {
+  return cutText(visibleText(raw.split(/[\\/]/).pop()!) || unnamed, MAX_NAME_LENGTH);
 }
 
 export type UploadRefusalCode = "phone_upload_off" | "too_many_open" | "daily_limit" | "too_many_starts" | "bad_part" | "session_not_found" | "session_closed";
 export type UploadErrorCode = MediaAssetErrorCode | UploadRefusalCode;
 
-const NOT_ADDED_MESSAGE = "This video wasn’t added. Choose it again.";
+const NOT_ADDED_MESSAGE = "This video wasn’t added. Remove it, then add it again.";
 
 const MESSAGES: Record<UploadErrorCode, string> = {
-  type_not_allowed: "That file type can’t be uploaded. Choose an MP4 or MOV video.",
-  too_large: "This video is over 300 MB. Choose a shorter one or save it at a lower quality.",
-  size_mismatch: "The upload didn’t match the video you chose. Choose the video again to start over.",
-  bad_header: "That file isn’t a video we can use. Choose an MP4 or MOV video.",
+  type_not_allowed: "That file type can’t be uploaded. Remove it, then add an MP4 or MOV video.",
+  too_large: "This video is over 300 MB. Remove it, then add a shorter one or one saved at a lower quality.",
+  size_mismatch: "The upload didn’t match the video you chose. Try again to start over.",
+  bad_header: "That file isn’t a video we can use. Remove it, then add an MP4 or MOV video.",
   // Neither is set on a phone upload. `location_found` is on rows stored before location stopped refusing files.
   metadata_found: NOT_ADDED_MESSAGE,
   location_found: NOT_ADDED_MESSAGE,
-  upload_expired: "This upload ran out of time. Choose the video again to start over.",
+  upload_expired: "This upload ran out of time. Try again to start over.",
   storage: "Videos can’t be saved right now. Try again in a few minutes. If it keeps happening, contact a Coach.",
   network: "The connection dropped. Check your signal and try again.",
   unknown: "The upload failed. Try again. If it keeps happening, contact a Coach.",
   phone_upload_off: "Phone uploads aren’t turned on for you. Ask a Coach.",
-  too_many_open: "You already have two uploads going. Finish or cancel one, then try again.",
+  too_many_open: "You already have two unfinished videos. Finish or remove one, then try again.",
   daily_limit: "You’ve reached your daily upload limit. Try again in 24 hours.",
   too_many_starts: "You’ve started a lot of uploads this hour. Wait a little while, then try again.",
-  bad_part: "Some of the video didn’t upload. Reload the page and choose the video again.",
-  session_not_found: "We can’t find this upload. Choose the video again to start over.",
-  session_closed: "This upload already finished or was stopped. Check the Media library, or choose the video again.",
+  bad_part: "Some of the video didn’t upload. Try again. If it keeps happening, reload the page.",
+  session_not_found: "We can’t find this upload. Try again to start over.",
+  session_closed: "This upload already ended. Remove it, then add the video again.",
 };
 
 export const uploadMessage = (code: UploadErrorCode) => MESSAGES[code];

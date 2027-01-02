@@ -1,5 +1,6 @@
 import type { Location } from "react-router";
 import { isSigningOut } from "../session";
+import { compose as copy } from "./copy";
 import type { Session } from "./session";
 
 // Leaving New post, and the address it has. A new draft gets its own address once it is made, which is not leaving. While the person is on the way to
@@ -10,7 +11,7 @@ const postIn = ({ search }: Place) => new URLSearchParams(search).get("post");
 
 export type Leaving = ReturnType<typeof createLeaving>;
 
-export function createLeaving(session: Pick<Session, "store" | "unsettled" | "editing" | "flush">) {
+export function createLeaving(session: Pick<Session, "store" | "unsettled" | "editing" | "flush" | "waitingFiles" | "unsavedWords" | "abandon">) {
   /** Set the moment another screen is asked for, before the router or React says so. */
   let going = false;
   return {
@@ -23,6 +24,15 @@ export function createLeaving(session: Pick<Session, "store" | "unsettled" | "ed
     /** Whether closing the page has to be asked about, in the browser's own words. */
     holdsPage: () => !isSigningOut() && session.unsettled(),
     going: () => going,
+    /** What the question says: the words that are not saved, the files that are not in the post yet, or both. */
+    question(): { title: string; notes: string[] } {
+      if (session.store.getState().sending) return { title: copy.leave.sendingTitle, notes: [copy.leave.sendingNote] };
+      const usual = session.editing() === "sent" ? { title: copy.leave.sentTitle, notes: [copy.leave.sentNote] } : { title: copy.leave.title, notes: [copy.leave.note] };
+      if (!session.waitingFiles()) return usual;
+      return session.unsavedWords() ? { title: usual.title, notes: [...usual.notes, copy.leave.filesNote] } : { title: copy.leave.filesTitle, notes: [copy.leave.filesNote] };
+    },
+    /** The person chose to leave. */
+    leave() { session.abandon(); },
     /** The person chose to stay. */
     stay() { going = false; },
     /** What to do while someone waits to leave. Null: wait, or ask. */

@@ -13,6 +13,8 @@ export type PictureUse = "photo" | "cutout";
 
 export type Job =
   | { kind: "photo"; photo: Blob; target: PhotoTarget }
+  /** A whole phone photo, re-encoded for `library.uploadPhoto`. */
+  | { kind: "phone"; photo: Blob }
   /** `pictures` by asset id. */
   | { kind: "graphic"; graphic: Graphic; pictures: ReadonlyMap<string, Blob> }
   | { kind: "preview"; picture: Blob; use: PictureUse };
@@ -34,6 +36,8 @@ export type GraphicsErrorCode =
   | "file_too_large"
   /** Over `MAX_SOURCE_PIXELS`. */
   | "too_many_pixels"
+  /** A phone photo that can't fit what `library.uploadPhoto` takes: under 320 on the short side once it is at most 4096 long. */
+  | "bad_dimensions"
   /** Not a JPEG or PNG, or damaged. */
   | "unreadable"
   /** A font, a logo or the engine itself did not load. Trying again can help. */

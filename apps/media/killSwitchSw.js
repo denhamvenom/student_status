@@ -9,8 +9,9 @@
 //   1. install: take over at once (skipWaiting), so the old worker does not keep serving a broken shell.
 //   2. activate: delete every venom-media-* cache and every venom-media-* IndexedDB database (the device-local share inbox
 //      lives there, M6a), unregister itself, and reload the open Venom Media tabs so they load fresh from the network.
-// Tabs are reloaded only when this device actually held saved data from the old worker. That stops a loop: the page registers
-// /sw.js again on load, and the second activation finds nothing to clear and leaves the tab alone.
+// Tabs are reloaded only when this device held saved pages (caches) from the old worker. That stops a loop: the page registers
+// /sw.js again on load, and the second activation finds none and leaves the tab alone. The share inbox does not count: every page
+// makes it again on load, so reloading for it would never end.
 //
 // To end the kill switch for good, ship a build that no longer registers a worker (remove the call in src/main.tsx), then ship
 // the normal worker again later if wanted.
@@ -19,23 +20,26 @@ const PREFIX = "venom-media-";
 self.addEventListener("install", () => { self.skipWaiting(); });
 
 async function clearDatabases() {
-  // Browsers without databases() (older Firefox) leave the inbox for its own one-hour expiry; it holds nothing sign-in related.
-  const list = typeof indexedDB.databases === "function" ? await indexedDB.databases() : [];
+  // Browsers without databases() (older Firefox) can't list them, so there the inbox goes by its name.
+  const list = typeof indexedDB.databases === "function" ? await indexedDB.databases() : [{ name: "venom-media-share" }];
   const names = list.map(database => database.name).filter(name => typeof name === "string" && name.startsWith(PREFIX));
   await Promise.all(names.map(name => new Promise(resolve => {
     const request = indexedDB.deleteDatabase(name);
     request.onsuccess = request.onerror = request.onblocked = () => resolve(undefined);
   })));
-  return names.length;
 }
 
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
     const caught = (await caches.keys()).filter(key => key.startsWith(PREFIX));
     await Promise.all(caught.map(key => caches.delete(key)));
-    const databases = await clearDatabases();
+    try {
+      await clearDatabases();
+    } catch {
+      // Blocked storage holds nothing, and must not keep the old worker here.
+    }
     await self.registration.unregister();
-    if (caught.length === 0 && databases === 0) return;
+    if (caught.length === 0) return;
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     await Promise.all(windows.map(client => client.navigate(client.url).catch(() => undefined)));
   })());

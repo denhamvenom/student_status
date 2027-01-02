@@ -85,6 +85,10 @@ const MATRIX: Record<string, Entry> = {
   "media/library:asset": { min: "editor", args: ids => ({ assetId: ids.photo }) },
   "media/library:videoPreview": { min: "editor", args: ids => ({ assetId: ids.video }) },
   "media/library:uploadGraphic": { min: "editor", args: ids => ({ versionId: null, name: "Matrix graphic", target: "ig_feed", madeFrom: [ids.photo], countsFrom: null, image: Uint8Array.from(canvasJpeg(1080, 1350)).buffer }) },
+  // Add from phone (M6a). Who the phone-upload setting allows is in convex/mediaUploadPhoto.test.ts; "own uploads only" is in convex/mediaUploadsMine.test.ts.
+  "media/library:uploadPhoto": { min: "editor", args: () => ({ name: "photo.jpg", uploadedVia: "picker", image: Uint8Array.from(canvasJpeg(1080, 1350)).buffer }) },
+  "media/uploads:mine": { min: "editor", args: () => ({}) },
+  "media/uploads:allowed": { min: "editor", args: () => ({}) },
   "media/events:forMedia": { min: "editor", args: () => ({ now: 0 }) },
   "media/posts:create": { min: "editor", args: ids => ({ content: reel(ids.video, "Matrix check") }) },
   "media/posts:updateDraft": { min: "editor", args: ids => ({ postId: ids.draft, expectedRevision: 1, content: reel(ids.video, "Matrix check") }) },

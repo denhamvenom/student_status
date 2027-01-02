@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 const read = (path: string) => readFileSync(new URL(path, import.meta.url));
 const manifest = JSON.parse(read("public/manifest.webmanifest").toString("utf8")) as {
   id: string; name: string; short_name: string; start_url: string; scope: string; display: string; theme_color: string; background_color: string;
-  icons: { src: string; sizes: string; type: string; purpose: string }[]; share_target?: unknown;
+  icons: { src: string; sizes: string; type: string; purpose: string }[]; share_target: unknown;
 };
 
 /** Width and height from a PNG's header: an 8-byte signature, then the IHDR chunk. */
@@ -31,8 +31,13 @@ describe("manifest.webmanifest", () => {
     }
   });
 
-  it("has no share target yet: that, and the inbox behind it, arrive with M6a", () => {
-    expect(manifest.share_target).toBeUndefined();
+  // An installed app keeps what it was installed with for a long time, so this is compared as a whole. HEIC is listed so that it arrives and can be
+  // spoken about: Android drops what is not listed without a word.
+  it("takes files shared from other apps: photos and videos of these kinds, and nothing else of the share", () => {
+    expect(manifest.share_target).toEqual({
+      action: "/share", method: "POST", enctype: "multipart/form-data",
+      params: { files: [{ name: "files", accept: ["image/jpeg", "image/png", "image/heic", "image/heif", "video/mp4", "video/quicktime"] }] },
+    });
   });
 });
 

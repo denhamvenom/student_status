@@ -132,6 +132,8 @@ button { font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer
 [data-theme="dark"] .on-dark { display: block; }
 [data-theme="dark"] .on-light { display: none; }
 .boot { min-height: 100vh; padding: 32px; max-width: 640px; }
+.boot-words { display: grid; place-items: center; max-width: none; }
+.boot-app { margin-bottom: 24px; color: var(--muted); font-weight: 500; }
 .skel { height: 56px; background: var(--surface2); border-radius: 6px; margin-bottom: 8px; }
 .notice { max-width: 480px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 32px 24px; }
 .notice h1 { font-size: var(--fs-xl); }
@@ -392,7 +394,7 @@ body:has(.update-bar) .content { padding-bottom: 180px; }
   body:has(.update-bar) .content { padding-bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 230px); }
 }
 
-/* Media library: the team Drive folder's photos and videos. The folder chips become a list at the left once there is room for it. */
+/* Team Library: the team Drive folder's photos and videos. The folder chips become a list at the left once there is room for it. */
 .lib-top { position: relative; margin-bottom: 16px; }
 .lib-top .btn[aria-disabled="true"], .lib-main .btn[aria-disabled="true"] { opacity: .6; cursor: default; }
 .lib-when { font-variant-numeric: tabular-nums; }
@@ -430,7 +432,8 @@ body:has(.update-bar) .content { padding-bottom: 180px; }
 .mtile-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .mtile-none { width: 32px; height: 32px; color: var(--muted); }
 .mtile-b { display: flex; flex-direction: column; gap: 4px; padding: 12px 40px 12px 12px; }
-.mtile-b strong { font-size: var(--fs-sm); font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+/* A very long name is cut after three lines. All of it stays in the page for screen readers, and shows on hover. */
+.mtile-b strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; font-size: var(--fs-sm); font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
 .mtile-b > span { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 /* Figures only: tabular figures on the whole line would space out the hyphens in folder names. */
 .mtile-size { font-variant-numeric: tabular-nums; }
@@ -470,7 +473,7 @@ body:has(.update-bar) .content { padding-bottom: 180px; }
   .lib-folders .fchip { scroll-margin-inline: 40px; }
 }
 
-/* Choosing on the Media library screen (demo: .selbar). The bar is in the page's flow after the files, so it never covers the last row. */
+/* Choosing on the Team Library screen (demo: .selbar). The bar is in the page's flow after the files, so it never covers the last row. */
 .lib-screen:focus { outline: none; }
 .selbar { position: sticky; bottom: 24px; z-index: 15; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 24px; padding: 8px 8px 8px 16px; background: #222; color: #fff; border: 1px solid #222; border-radius: var(--r-card); box-shadow: var(--pop); font-weight: 600; font-variant-numeric: tabular-nums; --focus: #CDB8F5; }
 [data-theme="dark"] .selbar { background: #2C2C31; border-color: var(--line2); }
@@ -544,6 +547,7 @@ body:has(.mine-fix) .fab { background: var(--surface); color: var(--text); borde
 .np-head { font: 600 var(--fs-md) / 1.3 Inter, system-ui, sans-serif; letter-spacing: -.01em; }
 .np-part { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
 .np-part > .btn { align-self: flex-start; }
+#np-media { scroll-margin-top: 80px; }
 .np-quiet { color: var(--muted); font-size: 13px; }
 
 .np-caption { display: flex; flex-direction: column; gap: 16px; }
@@ -594,8 +598,7 @@ body:has(.mine-fix) .fab { background: var(--surface); color: var(--text); borde
 .np-tile-pic { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 5; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface2); }
 .np-tile-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .np-tile-icon { width: 32px; height: 32px; color: var(--muted); }
-.np-busy::after { content: ""; position: absolute; left: 0; bottom: 0; width: 40%; height: 3px; background: var(--accent); animation: np-busy 1.4s ease-in-out infinite; }
-@keyframes np-busy { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+.np-progress { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); transition: width .18s ease-out; }
 .np-tile-failed .np-tile-pic { border-color: var(--c-failed); }
 /* The controls sit under the picture, not on it: nothing covers the photo. */
 .np-tile-tools { display: flex; justify-content: space-between; min-height: 40px; }
@@ -618,6 +621,12 @@ body:has(.mine-fix) .fab { background: var(--surface); color: var(--text); borde
 .np-tile-state, .np-tile-why { min-height: 18px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .np-tile-why { color: var(--t-failed); overflow-wrap: anywhere; }
 .np-tile-fix { margin-top: 6px; }
+/* Photos and videos from the phone. */
+.np-tile-state { font-variant-numeric: tabular-nums; }
+.np-unfinished { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.np-unfinished ul { list-style: none; margin: 0; padding: 0; }
+.np-unfinished .row .np-tile-name { flex: 1 1 140px; min-width: 0; }
+.np-unfinished p { margin: 0; }
 
 .np-cover { display: flex; flex-direction: column; gap: 8px; max-width: 480px; }
 .np-frames { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
@@ -704,7 +713,7 @@ dialog.modal:has(.np-pick) { width: min(960px, calc(100% - 32px)); }
 /* Every finger gets 44px, also on a wide tablet. */
 @media (pointer: coarse), (max-width: 860px) {
   .seg button, .np-link { min-height: 44px; }
-  .np-text .insfield summary, .np-missing .btn, .np-tile-fix .btn, .np-cover-off .btn, .np-frame-off .btn, .np-bar-save .btn, .np-post .iconbtn { height: 44px; min-height: 44px; }
+  .np-text .insfield summary, .np-missing .btn, .np-tile-fix .btn, .np-unfinished .btn, .np-cover-off .btn, .np-frame-off .btn, .np-bar-save .btn, .np-post .iconbtn { height: 44px; min-height: 44px; }
   .np-post .iconbtn { width: 44px; }
   .np .btn, .np .inp:not(.tokfield), .np-pick .btn { min-height: 44px; }
   .np-grip, .np-tile-remove, .np-tile-menu summary { width: 44px; height: 44px; }
@@ -1176,4 +1185,34 @@ a.cal-chip:hover { background: var(--hover); }
   .cal-dots i .status-shape { width: 7px; height: 7px; font-size: 9px; line-height: 7px; }
   .cal-dots small { color: var(--muted); font-size: 10px; }
   .cal-dot-event { width: 7px; height: 3px; border-radius: 1px; background: var(--gold); }
+}
+
+/* Files shared from another app: the line in the app frame, and the screen (src/share). */
+.sh-notice { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 48px; padding: 4px 32px; border-bottom: 1px solid var(--line); background: var(--surface); font-variant-numeric: tabular-nums; }
+.sh-notice .btn { flex: none; }
+.sh { display: flex; flex-direction: column; gap: 16px; max-width: 720px; }
+.sh .btn[aria-disabled="true"] { opacity: .6; cursor: default; }
+/* Gold seen through is too pale to read on, and gold at all looks ready to press. */
+.sh .btn.primary[aria-disabled="true"] { opacity: 1; border-color: var(--line2); background: var(--surface2); color: var(--muted); }
+.sh-last { margin-top: 8px; }
+.sh-last ul { margin: 8px 0 0; padding-left: 20px; list-style: disc; }
+.sh-last li + li { margin-top: 4px; }
+.sh-check { margin-top: 4px; font-weight: 500; }
+.sh-files { list-style: none; margin: 8px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.sh-files li { display: flex; align-items: center; gap: 12px; min-height: 88px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.sh-files .btn { flex: none; }
+.sh-thumb { position: relative; display: grid; place-items: center; flex: none; width: 64px; height: 64px; overflow: hidden; border-radius: var(--r); background: var(--surface2); color: var(--muted); }
+.sh-thumb svg { width: 24px; height: 24px; }
+.sh-thumb img, .sh-thumb video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.sh-name { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.sh-name span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-weight: 500; overflow-wrap: anywhere; }
+.sh-name small, .sh-note { color: var(--muted); font-size: 13px; }
+.sh-name small { font-variant-numeric: tabular-nums; }
+.sh-bar { position: sticky; bottom: 0; z-index: 25; display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); background: var(--bg); }
+.sh-actions { display: flex; justify-content: flex-end; gap: 12px; }
+@media (max-width: 860px) {
+  .sh-notice { padding: 2px 16px; }
+  .content:has(.sh-bar) { padding-bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px) + 150px); }
+  .sh-bar { position: fixed; left: 0; right: 0; bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px)); padding: 10px 16px; background: var(--surface); }
+  .sh-actions .primary { flex: 1; }
 }

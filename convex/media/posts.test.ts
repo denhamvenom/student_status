@@ -23,7 +23,7 @@ const empty: Content = { type: "post", caption: "", facebookCaption: null, items
 
 const NOT_FOUND = "We can’t find that post. Go back to My posts and open it again.";
 const STALE = "This post changed since you opened it. Close it and open it again, then redo your change.";
-const ASSET = "We can’t find one of the photos or videos in this post. Remove it, then add it again from the Media library.";
+const ASSET = "We can’t find one of the photos or videos in this post. Remove it, then add it again from the Team Library.";
 const PICTURE = "We can’t find the saved picture for one of the photos. Remove the photo, then add it again.";
 const EVENT = "That event isn’t available anymore. Choose another one.";
 const TAG = "An organization you tagged is no longer in the directory. Remove the tag.";

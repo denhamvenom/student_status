@@ -52,16 +52,16 @@ export function LeaveGuard({ session, leaving, onAddress }: { session: Session; 
   }, [leaving, session]);
 
   if (!asking) return null;
-  const words = state.sending ? { title: copy.leave.sendingTitle, note: copy.leave.sendingNote } : sent ? { title: copy.leave.sentTitle, note: copy.leave.sentNote } : { title: copy.leave.title, note: copy.leave.note };
+  const words = leaving.question();
   const stay = () => { leaving.stay(); blocker.reset?.(); };
   return (
     <Dialog title={words.title} onClose={stay}>
       {() => (
         <>
-          <p className="muted">{words.note}</p>
+          {words.notes.map(note => <p key={note} className="muted">{note}</p>)}
           <div className="row">
             <button type="button" className="btn" data-autofocus onClick={stay}>{copy.leave.stay}</button>
-            <button type="button" className="btn quiet-danger" onClick={() => blocker.proceed?.()}>{copy.leave.leave}</button>
+            <button type="button" className="btn quiet-danger" onClick={() => { leaving.leave(); blocker.proceed?.(); }}>{copy.leave.leave}</button>
           </div>
         </>
       )}

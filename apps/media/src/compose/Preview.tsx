@@ -32,6 +32,8 @@ type Props = { words: Words; files: readonly PostFile[]; now: number; videos: Vi
 
 function Card({ platform, words, files, now, videos }: Props & { platform: PostPlatform }) {
   const [slide, setSlide] = useState(0);
+  /** Read out when the person changes the picture, and not when pictures arrive. */
+  const [said, setSaid] = useState("");
   const { type, tags } = words;
   const stages = files.map(file => stageOf(file, type).at);
   const nothingYet = stages.includes("adding") ? copy.block.adding : stages.includes("preparing") ? copy.block.preparing : copy.noMedia;
@@ -39,6 +41,7 @@ function Card({ platform, words, files, now, videos }: Props & { platform: PostP
   const at = Math.min(slide, Math.max(ready.length - 1, 0));
   const file = ready.at(at);
   const picture = file?.pictures[pictureTargetFor(type)];
+  const show = (place: number) => { setSlide(place); setSaid(copy.picturePlace(place + 1, ready.length)); };
   const raw = platform === "facebook" && words.facebookCaption !== null && hasVisibleText(words.facebookCaption) ? words.facebookCaption : words.caption;
   const pieces = type === "story" ? [] : previewPieces(raw.trim(), platform, tags, valuesFor(words, now));
   const marked = canTagInPhoto(type, files) ? tags.filter(tag => tag.inPhoto) : [];
@@ -55,10 +58,10 @@ function Card({ platform, words, files, now, videos }: Props & { platform: PostP
       </div>
       {ready.length > 1 ? (
         <div className="np-carousel">
-          <button type="button" className="btn iconbtn" aria-label={copy.previousPicture} aria-disabled={at === 0} onClick={() => setSlide(Math.max(at - 1, 0))}><ChevronLeft aria-hidden="true" strokeWidth={1.75} /></button>
+          <button type="button" className="btn iconbtn" aria-label={copy.previousPicture} aria-disabled={at === 0} onClick={() => show(Math.max(at - 1, 0))}><ChevronLeft aria-hidden="true" strokeWidth={1.75} /></button>
           <span className="np-dots" aria-hidden="true">{ready.map((item, place) => <i key={item.key} className={place === at ? "on" : undefined} />)}</span>
-          <span className="sr" role="status">{copy.picturePlace(at + 1, ready.length)}</span>
-          <button type="button" className="btn iconbtn" aria-label={copy.nextPicture} aria-disabled={at === ready.length - 1} onClick={() => setSlide(Math.min(at + 1, ready.length - 1))}><ChevronRight aria-hidden="true" strokeWidth={1.75} /></button>
+          <span className="sr" role="status">{said}</span>
+          <button type="button" className="btn iconbtn" aria-label={copy.nextPicture} aria-disabled={at === ready.length - 1} onClick={() => show(Math.min(at + 1, ready.length - 1))}><ChevronRight aria-hidden="true" strokeWidth={1.75} /></button>
         </div>
       ) : null}
       {type === "story" ? null : (

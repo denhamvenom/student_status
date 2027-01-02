@@ -2,7 +2,7 @@ import { upload as words } from "../copy";
 
 // Browser side of the R2 multipart upload (IMPLEMENTATION.md 6.7 steps 2 and 3). It talks only to the five `uploads.*` functions, passed in as `UploadApi`,
 // and PUTs each part to the presigned URL the server gave for exactly that part. The server decides everything that matters: sizes, part numbers,
-// which parts count and when the upload is complete. What this saves for resuming is a hint only. No screen yet; M6a binds it to the compose route.
+// which parts count and when the upload is complete. What this saves for resuming is a hint only. Screens use it through phoneUploads.ts.
 //
 // R2 sends no CORS headers on an error, so the browser cannot read why a PUT failed. A failed PUT is just "try that part again".
 
@@ -17,7 +17,7 @@ export type PartUrl = { partNumber: number; url: string; contentLength: number; 
 
 // Method syntax (not property syntax), so the Convex-typed functions, whose ids are branded strings, fit.
 export type UploadApi = {
-  start(args: { name: string; mimeType: string; bytes: number; uploadedVia?: "share_target" | "picker" }): Promise<StartResult>;
+  start(args: { name: string; mimeType: string; bytes: number; uploadedVia?: "share_target" | "picker"; as?: string }): Promise<StartResult>;
   partUrls(args: { sessionId: string; partNumbers: number[] }): Promise<{ urls: PartUrl[]; savedParts: number[] }>;
   recordPart(args: { sessionId: string; partNumber: number; etag: string }): Promise<null>;
   complete(args: { sessionId: string }): Promise<{ assetId: string; state: "checking" }>;
@@ -41,6 +41,8 @@ export type UploadResult = { ok: true; assetId: string } | { ok: false; code: Up
 
 export type UploadOptions = {
   uploadedVia?: "share_target" | "picker";
+  /** The person it is for. The server refuses it when it arrives as somebody else's. */
+  as?: string;
   /** Continue an earlier upload of the same file. The file must match what was saved. */
   resume?: SavedUpload;
   /** Called as soon as the server has a session, so the caller can keep it for a resume. */
@@ -95,7 +97,7 @@ export async function uploadVideo(file: File, api: UploadApi, options: UploadOpt
       if (saved.name !== file.name || saved.size !== file.size || saved.firstPartHash !== await firstPartHash(file, saved.partSize)) return fail("wrong_file", words.wrongFile);
       session = { sessionId: saved.sessionId, assetId: saved.assetId, partSize: saved.partSize, partCount: saved.partCount };
     } else {
-      session = await api.start({ name: file.name, mimeType: file.type, bytes: file.size, uploadedVia: options.uploadedVia });
+      session = await api.start({ name: file.name, mimeType: file.type, bytes: file.size, uploadedVia: options.uploadedVia, as: options.as });
       saved = { sessionId: session.sessionId, assetId: session.assetId, partSize: session.partSize, partCount: session.partCount, name: file.name, size: file.size, firstPartHash: await firstPartHash(file, session.partSize) };
       options.onSaved?.(saved);
     }
@@ -129,17 +131,20 @@ export async function uploadVideo(file: File, api: UploadApi, options: UploadOpt
           // The address may have expired during a long wait: ask for a fresh one before the next try.
           urls = (await api.partUrls({ sessionId: session.sessionId, partNumbers: [partNumber] })).urls;
         }
+        checkStopped(); // a PUT that ended after the stop counts for nothing
         if (etag) await api.recordPart({ sessionId: session.sessionId, partNumber, etag });
         sent++;
         set({ status: "sending", sentParts: sent, totalParts: session.partCount });
       }
     }
+    checkStopped(); // once completing has started the video is added, so this is the last moment to stop
     set({ status: "finishing" });
     const done = await api.complete({ sessionId: session.sessionId });
     set({ status: "checking", assetId: done.assetId });
     return { ok: true, assetId: done.assetId };
   } catch (error) {
-    if (error instanceof Stop) {
+    // A call that fails after a stop is part of the stop: the session must not be left open.
+    if (error instanceof Stop || options.signal?.aborted) {
       if (saved) {
         // Best effort: the server's sweeper aborts anything left open, so a failure here changes nothing the user can act on.
         try { await api.abort({ sessionId: saved.sessionId }); } catch { saved = null; }

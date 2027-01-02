@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQueries, useQuery, type RequestForQueries } from "convex/react";
 import { Check, ChevronDown } from "lucide-react";
 import { api } from "../../../../convex/_generated/api";
@@ -19,9 +19,18 @@ type RowProps = { row: ChooserId; label: string; value: string; open: boolean; o
 
 export function ChooserRow({ row, label, value, open, onOpen, failed, children }: RowProps) {
   const panel = useId();
+  const top = useRef<HTMLButtonElement>(null);
+  /** Esc closes this list and nothing else: not what is around it, and not the words in its search box. */
+  function close(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onOpen(false);
+    top.current?.focus();
+  }
   return (
-    <div className="np-row">
-      <button id={`np-${row}`} type="button" className="np-row-top" aria-expanded={open} aria-controls={panel} onClick={() => onOpen(!open)}>
+    <div className="np-row" onKeyDown={close}>
+      <button ref={top} id={`np-${row}`} type="button" className="np-row-top" aria-expanded={open} aria-controls={panel} onClick={() => onOpen(!open)}>
         <span className="np-row-name">{label}</span>
         <span className="np-row-value">{value}</span>
         <ChevronDown aria-hidden="true" strokeWidth={1.75} />

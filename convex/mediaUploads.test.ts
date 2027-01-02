@@ -150,6 +150,27 @@ describe("uploads.start", () => {
     await defaults.clients.kid.action(api.media.uploads.start, video());
   });
 
+  it("lets a person end their own upload after phone uploads were turned off for them, and nothing more", async () => {
+    const f = await fixture("editors");
+    const opened = await f.clients.kid.action(api.media.uploads.start, video());
+    await f.t.run(async ctx => {
+      const settings = (await ctx.db.query("mediaSettings").first())!;
+      await ctx.db.patch(settings._id, { phoneUpload: "adults" });
+    });
+    expect(await errorData(f.clients.kid.action(api.media.uploads.partUrls, { sessionId: opened.sessionId, partNumbers: [1] }))).toMatchObject({ code: "phone_upload_off" });
+    expect(await errorData(f.clients.other.action(api.media.uploads.abort, { sessionId: opened.sessionId }))).toMatchObject({ code: "session_not_found" });
+    await f.clients.kid.action(api.media.uploads.abort, { sessionId: opened.sessionId });
+    expect(await sessionRow(f, opened.sessionId)).toMatchObject({ state: "aborted" });
+    expect(fake.openUploadCount()).toBe(0);
+  });
+
+  it("cuts a huge name before anything else reads it", async () => {
+    const f = await fixture();
+    // Read whole, the folders would be stripped and the file would be called "real.mp4".
+    const opened = await f.clients.editor.action(api.media.uploads.start, video(`${"a".repeat(1100)}/real.mp4`));
+    expect((await assetRow(f, opened.assetId))!.name).toBe("a".repeat(120));
+  });
+
   it("allows two open sessions and refuses the third, leaving no stray R2 upload", async () => {
     const f = await fixture();
     for (let i = 0; i < MAX_OPEN_SESSIONS; i++) await begin(f);

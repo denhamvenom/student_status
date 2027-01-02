@@ -71,7 +71,7 @@ describe("uploadVideo", () => {
   it("gives up after the allowed tries, keeps what is needed to resume, and never completes", async () => {
     const { api, names } = fakeApi();
     const result = await uploadVideo(fileOf(2 * PART), api, { fetchFn: async () => { throw new TypeError("Failed to fetch https://secret.example.invalid/?X-Amz-Signature=abc"); }, sleep: instant, attempts: 3 });
-    expect(result).toMatchObject({ ok: false, code: "connection_lost", message: "The connection was lost. Choose the same video to pick up where it stopped." });
+    expect(result).toMatchObject({ ok: false, code: "connection_lost", message: "The connection was lost. Check your signal, then try again." });
     expect(JSON.stringify(result)).not.toMatch(/X-Amz|secret\.example/);
     if (!result.ok) expect(result.saved).toMatchObject({ sessionId: "session-1", partSize: PART, partCount: 2, name: "clip.mp4", size: 2 * PART });
     expect(names()).not.toContain("complete");
@@ -137,8 +137,26 @@ describe("uploadVideo", () => {
     expect(result).toMatchObject({ ok: false, saved: null });
     expect(names()).toContain("abort");
     expect(names()).not.toContain("complete");
-    expect(states.at(-1)).toEqual({ status: "stopped", message: "The upload was stopped. Choose the video to start again." });
+    expect(states.at(-1)).toEqual({ status: "stopped", message: "This video’s upload was stopped. Try again." });
     expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("uploadVideo, stopped late", () => {
+  it("does not complete when the stop comes while the last part is being sent", async () => {
+    const { api, names } = fakeApi();
+    const controller = new AbortController();
+    const fetchFn = async () => { controller.abort(); return { ok: true, headers: new Headers({ etag: '"e"' }) }; };
+    expect(await uploadVideo(fileOf(PART), api, { fetchFn, sleep: instant, signal: controller.signal })).toMatchObject({ ok: false, saved: null });
+    expect(names()).toEqual(["start", "partUrls", "abort"]);
+  });
+
+  it("stops the session when a call fails after the stop", async () => {
+    const { api, names } = fakeApi();
+    const controller = new AbortController();
+    api.recordPart = async () => { controller.abort(); throw new Error("signed out"); };
+    expect(await uploadVideo(fileOf(PART), api, { fetchFn: okPut([]), sleep: instant, signal: controller.signal })).toMatchObject({ ok: false, saved: null });
+    expect(names().at(-1)).toBe("abort");
   });
 });
 
