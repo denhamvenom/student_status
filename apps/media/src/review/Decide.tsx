@@ -5,7 +5,7 @@ import { DecisionButtons } from "./parts";
 
 // What can be done with the open post. It follows the post's status, so a decision made elsewhere takes the buttons away.
 
-export const targetOf = ({ id, revision, title, authorName }: Target): Target => ({ id, revision, title, authorName });
+export const targetOf = ({ id, revision, title, authorName, mine }: Target): Target => ({ id, revision, title, authorName, mine });
 
 type Props = {
   detail: ReviewDetail; now: number; busy: boolean;

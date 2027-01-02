@@ -357,6 +357,9 @@ export const review = {
     own_post: "It’s your own post. Ask another Reviewer to review it.",
     media_unusable: "Its photo or video isn’t ready to post. Request changes instead.",
   },
+  /** One’s own post has no Request changes: its author changes the file and sends it again. */
+  ownUnusable: "Its photo or video isn’t ready to post. Edit the post and choose another one.",
+  ownMissingFile: "This file is gone. Edit the post and choose another one.",
   sendFailed: "That didn’t go through. Check the post’s status, then try again.",
   cantUndo: (why: string) => `Can’t undo. ${why}`,
   cantUndoSome: (count: number, why: string) => `Can’t undo ${count === 1 ? "1 post" : `${count} posts`}. ${why}`,

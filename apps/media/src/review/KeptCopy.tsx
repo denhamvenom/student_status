@@ -23,11 +23,11 @@ function Player({ videos, assetId, name, start }: { videos: VideoAddresses; asse
   return <video key={video.url} ref={takeFocus} src={`${video.url}#t=${Math.max(start / 1000, 0.01).toFixed(2)}`} controls autoPlay playsInline aria-label={name} onError={video.onError} />;
 }
 
-function Frame({ item, videos }: { item: Item; videos: VideoAddresses }) {
+function Frame({ item, videos, mine }: { item: Item; videos: VideoAddresses; mine: boolean }) {
   const [playing, setPlaying] = useState(false);
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   const { file, picture, preview } = item;
-  if (!file) return <span className="np-frame-off">{copy.missingFile}</span>;
+  if (!file) return <span className="np-frame-off">{mine ? copy.ownMissingFile : copy.missingFile}</span>;
   const name = fileLabel(file);
   if (file.kind === "video") {
     if (playing) return <Player videos={videos} assetId={item.assetId} name={name} start={item.coverMs ?? 0} />;
@@ -58,7 +58,7 @@ function Files({ detail, videos }: { detail: ReviewDetail; videos: VideoAddresse
   return (
     <>
       <div className="np-frame-box rv-frame" style={{ aspectRatio: shapeOf(detail) }}>
-        <Frame key={`${at} ${item.assetId}`} item={item} videos={videos} />
+        <Frame key={`${at} ${item.assetId}`} item={item} videos={videos} mine={detail.mine} />
         {detail.type === "story" && detail.tags.length > 0 ? <div className="np-stickers">{detail.tags.map(tag => <span key={tag.orgId}>{tag.name}</span>)}</div> : null}
       </div>
       {count > 1 ? (

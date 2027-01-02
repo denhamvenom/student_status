@@ -1,6 +1,6 @@
 # Release 2027-01: Venom Media, approving your own post
 
-**Status: built, not merged (January 1, 2027).** Pull request `____`, merge commit `____`. Media sign-in is off in production until M11, so nobody sees this there yet. Branch `feat/media-own-approval`.
+**Status: built, not merged (January 1, 2027).** Pull request #210, merge commit `____`. Media sign-in is off in production until M11, so nobody sees this there yet. Branch `feat/media-own-approval`.
 
 Commits on the branch: `____`. Final head: `____`.
 
@@ -14,7 +14,8 @@ What people will see:
 - A Coach or Mentor who may review (Reviewer or Admin access) sees the normal **Approve** button on their own post, with the sentence "This is your post. You can approve it yourself or leave it for another Reviewer." The A key and Undo work as for any post.
 - In the Review queue their own post can be ticked and approved together with other posts, and "Select all" includes it.
 - No reason is asked. The reason box and the "Approve your own post" button are gone.
-- Everyone else sees, on their own post, "This is your post. Another Reviewer has to review it." and no decision buttons.
+- When the file of their own post is gone or not ready, the author is told to edit the post and choose another one, not to request changes.
+- A Student or Parent with Reviewer access sees, on their own post, "This is your post. Another Reviewer has to review it." and no decision buttons.
 
 Code: `convex/media/review.ts`, `apps/media/src/review/`, `apps/media/src/routes/Review.tsx` and `ReviewPost.tsx`, `apps/media/src/copy.ts`, `apps/media/src/index.css`, and their tests.
 
@@ -24,7 +25,7 @@ Code: `convex/media/review.ts`, `apps/media/src/review/`, `apps/media/src/routes
 - The audit record of such an approval says `selfApproved`. It is worked out from who wrote the post and who decided.
 
 ## Who can't
-- Students, also as Reviewers.
+- Students, including those with Reviewer access.
 - Parents, also with staff access and after switching to Mentor: the stored account role counts, not the role of the session.
 - Editors of any role, who can't approve anything.
 - Nobody requests changes on or rejects their own post.
@@ -34,21 +35,30 @@ Code: `convex/media/review.ts`, `apps/media/src/review/`, `apps/media/src/routes
 - The other limits of the review queue are unchanged: 20 posts in one approval, 600 decisions in an hour, 10 seconds to undo.
 - Reasons given for earlier self-approvals stay stored and are shown to Admins and the author, as before.
 - Nothing is published yet. An approved post stays "Approved".
+- The screen shows the same name as author and approver but has no separate "own post" mark. The stored record has it.
 
 ## Validation
 
 | Check | Result |
 | --- | --- |
-| Media server tests and access rules (`convex/media`, `mediaMatrix`, `mediaAccessPolicy`, `mediaAccess`) | 19 files, 1664 passed (January 1, 2027, before commit) |
-| App tests (`apps/media`) | 54 files, 1025 passed |
+| All Media tests and access rules (`apps/media`, `convex/media*`, `convex/lib/media*`, `src/lib/media-access`) | 79 files, 3199 passed (January 1, 2027, before commit) |
+| App tests in `check:media` | 54 files, 1033 passed |
 | Lint and type checks | Passed |
 | `check:media` | Passed (placeholder Convex address) |
 | GitHub `check` | `____` |
-| Faults put into the rule one at a time | 14 of 14 made a test fail |
+| Faults put into the rule one at a time | 20 of 20 made a test fail (14 in the rule, 6 in the later words and access test) |
 | Browser and phone | Not tried |
 
 ## Reviews
-`____`
+| Review | Result |
+| --- | --- |
+| Correctness (Opus), on `b6f202f` | 0 High, 0 Medium |
+| Security (Opus Reviewer), on `b6f202f` | 0 High, 0 Medium |
+| Wording (Sonnet) | 1 High and 1 Medium, about the words on an own post with an unusable file. Both changed here |
+
+## Decisions I made
+For the owner to overrule.
+- "Select all" also ticks a Coach's or Mentor's own posts, so they can be approved together without opening each one. Posts with a warning stay out.
 
 ## Production impact
 - No database change. The Convex deploy changes one function's arguments and answers. No Media site is published, so no old client calls it.

@@ -277,6 +277,16 @@ describe("one’s own post", () => {
     expect(await written(f)).toEqual(before);
   });
 
+  it("is not approved once its Mentor is lowered from Reviewer to Editor, and nothing is written", async () => {
+    const f = await mediaFixture(modules);
+    const post = await send(f, {}, "reviewer");
+    const grant = (await f.rows("mediaAccess")).find(row => row.userId === f.ids.reviewer)!;
+    await f.patch(grant._id, { role: "editor" });
+    const before = await written(f);
+    expect(await refusalOf(approve(f, [post]))).toBe("You do not have access to this. Ask a Coach.");
+    expect(await written(f)).toEqual(before);
+  });
+
   it.each<Who>(["coach", "reviewer", "admin"])("is never sent back or rejected by %s", async who => {
     const f = await mediaFixture(modules);
     const post = await send(f, {}, who);
