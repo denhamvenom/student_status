@@ -5,6 +5,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { FAKE_DRIVE } from "../../testDriveFake";
 import { FAKE_R2_ENV } from "../../testR2Fake";
 import { mediaFixture, refusalOf, type MediaFixture, type Who } from "../../testMediaFixture";
+import { viewer } from "../lib/access";
 
 // The rules are IMPLEMENTATION.md 3.5 and the M7 card. The clock is fixed: Friday, January 1, 2027, noon Central.
 const modules = import.meta.glob("/convex/**/*.ts");
@@ -35,8 +36,7 @@ async function send(f: MediaFixture, extra: Record<string, unknown> = {}, who: W
   return { postId: draft.postId, revision };
 }
 const item = (post: Ref) => ({ postId: post.postId, expectedRevision: post.revision });
-const approve = (f: MediaFixture, posts: Ref[], who: Who = "reviewer", selfApprovalReason?: string) =>
-  f.mutation<Approval[]>(who, "media/review:approve", { posts: posts.map(item), ...(selfApprovalReason === undefined ? {} : { selfApprovalReason }) });
+const approve = (f: MediaFixture, posts: Ref[], who: Who = "reviewer") => f.mutation<Approval[]>(who, "media/review:approve", { posts: posts.map(item) });
 const changes = (f: MediaFixture, post: Ref, who: Who = "reviewer", note = "Use the other clip") => f.mutation<{ reviewId: Id<"postReviews"> }>(who, "media/review:requestChanges", { ...item(post), note });
 const reject = (f: MediaFixture, post: Ref, who: Who = "reviewer", note?: string) => f.mutation<{ reviewId: Id<"postReviews"> }>(who, "media/review:reject", { ...item(post), ...(note === undefined ? {} : { note }) });
 const undo = (f: MediaFixture, reviewIds: Id<"postReviews">[], who: Who = "reviewer") => f.mutation<Undone[]>(who, "media/review:undo", { reviewIds });
@@ -50,6 +50,26 @@ async function studentReviewer(f: MediaFixture) {
   const grant = (await f.rows("mediaAccess")).find(row => row.userId === f.ids.kid)!;
   await f.patch(grant._id, { role: "reviewer" });
 }
+async function parentReviewer(f: MediaFixture) {
+  const grant = (await f.rows("mediaAccess")).find(row => row.userId === f.ids.parent)!;
+  await f.patch(grant._id, { role: "reviewer" });
+}
+/** The Parent, a Reviewer, after switching to Mentor: this session reads as "mentor", the account stays a Parent's. Its own post is already sent. */
+async function switchedParent(f: MediaFixture) {
+  await parentReviewer(f);
+  const post = await send(f, {}, "parent");
+  const { authUserId } = (await f.row(f.ids.parent))!;
+  const sessionId = await f.t.run(ctx => ctx.db.insert("authSessions", { userId: authUserId, expirationTime: NOW + DAY }));
+  await f.t.run(ctx => ctx.db.insert("operatingRoles", { sessionId, userId: f.ids.parent, role: "mentor", accessRevision: 0 }));
+  const client = f.t.withIdentity({ subject: `${authUserId}|${sessionId}` });
+  expect((await client.run(ctx => viewer(ctx))).role).toBe("mentor");
+  const call = <Result>(name: string, args: Record<string, unknown>) => client.mutation(makeFunctionReference<"mutation">(name), args) as Promise<Result>;
+  const ask = <Result>(name: string, args: Record<string, unknown>) => client.query(makeFunctionReference<"query">(name), args) as Promise<Result>;
+  return { post, mutation: call, query: ask };
+}
+/** Everything a decision writes. */
+const written = async (f: MediaFixture) => [await f.rows("posts"), await rows(f), await f.rows("postDecisions"), await f.rows("audit"), await f.rows("mediaNotifications")];
+const own = "You can’t review your own post. Ask another Reviewer to do it.";
 
 describe("who may review", () => {
   it.each<Who>(["editor", "other", "kid", "parent", "none"])("refuses %s in every function", async who => {
@@ -201,40 +221,107 @@ describe("approving", () => {
     expect(await refusalOf(approve(f, posts))).toBe("Choose 1 to 20 posts, then approve again.");
     expect(await refusalOf(approve(f, []))).toBe("Choose 1 to 20 posts, then approve again.");
     expect(await refusalOf(approve(f, [posts[0], posts[0]]))).toBe("The same post is chosen twice. Reload the page and try again.");
-    const own = await send(f, {}, "reviewer");
+    const broken = await video(f);
+    const unready = await send(f, {}, "editor", broken);
+    await f.patch(broken, { state: "failed" });
     await approve(f, [posts[1]], "admin");
-    const chosen = [posts[0], posts[1], { ...posts[2], revision: 1 }, own, ...posts.slice(3, 19)];
+    const chosen = [posts[0], posts[1], { ...posts[2], revision: 1 }, unready, ...posts.slice(3, 19)];
     expect(chosen).toHaveLength(20);
     const results = await approve(f, chosen);
-    expect(results.slice(0, 4)).toMatchObject([{ ok: true }, { ok: false, reason: "not_pending" }, { ok: false, reason: "changed" }, { ok: false, reason: "own_post" }]);
+    expect(results.slice(0, 4)).toMatchObject([{ ok: true }, { ok: false, reason: "not_pending" }, { ok: false, reason: "changed" }, { ok: false, reason: "media_unusable" }]);
     expect(results.slice(4).every(result => result.ok)).toBe(true);
-    expect(await status(f, own)).toBe("pending");
+    expect(await status(f, unready)).toBe("pending");
     expect(await status(f, posts[2])).toBe("pending");
   });
 });
 
 describe("one’s own post", () => {
-  it.each<Who>(["reviewer", "admin"])("cannot be decided by %s, reason or not", async who => {
+  // "reviewer" and "admin" are Mentors with that Media access.
+  it.each<Who>(["coach", "reviewer", "admin"])("is approved by %s like any other, with no reason, and the audit says it was their own", async who => {
     const f = await mediaFixture(modules);
     const post = await send(f, {}, who);
-    expect(await approve(f, [post], who, "I am sure")).toEqual([{ postId: post.postId, ok: false, reason: "own_post" }]);
-    for (const call of [changes(f, post, who), reject(f, post, who)]) expect(await refusalOf(call)).toBe("You can’t review your own post. Ask another Reviewer to do it.");
-    expect(await status(f, post)).toBe("pending");
-    expect(await f.rows("audit")).toEqual([]);
+    const [{ reviewId }] = await approve(f, [post], who);
+    expect(await f.row(post.postId)).toMatchObject({ status: "approved", reviewedRevision: post.revision, approvedBy: f.ids[who] });
+    const kept = (await f.row(reviewId))!;
+    expect(kept).toMatchObject({ decision: "approved", revision: post.revision, by: f.ids[who], snapshot: { instagramText: "Go Venom" } });
+    expect(kept).not.toHaveProperty("selfApprovalReason");
+    const audit = await f.rows("audit");
+    expect(audit.map(row => [row.actorId, row.entityId, row.action, row.reason, JSON.parse(row.afterJson!)])).toEqual([[f.ids[who], post.postId, "selfApproved", undefined, { revision: post.revision, reviewId }]]);
   });
 
-  it("can be approved by a Coach alone, with a reason, which is kept and audited", async () => {
+  it.each<[string, Who, (f: MediaFixture) => Promise<unknown>]>([
+    ["a Student Reviewer", "kid", studentReviewer],
+    ["a Parent Reviewer", "parent", parentReviewer],
+  ])("is not approved by %s, and nothing is written", async (_name, who, grant) => {
     const f = await mediaFixture(modules);
-    const post = await send(f, {}, "coach"), other = await send(f);
-    expect(await approve(f, [post], "coach")).toEqual([{ postId: post.postId, ok: false, reason: "reason_required" }]);
-    expect(await approve(f, [post], "coach", " \u200b ")).toEqual([{ postId: post.postId, ok: false, reason: "reason_required" }]);
-    expect(await refusalOf(approve(f, [post], "coach", "a".repeat(1001)))).toBe("That reason is too long. Shorten it to 1,000 characters.");
-    expect((await approve(f, [post, other], "coach", "Nobody else is here"))[0]).toEqual({ postId: post.postId, ok: false, reason: "own_post" });
-    expect(await refusalOf(changes(f, post, "coach"))).toBe("You can’t review your own post. Ask another Reviewer to do it.");
-    const [{ reviewId }] = await approve(f, [post], "coach", " Nobody else is here ");
-    expect(await f.row(reviewId)).toMatchObject({ decision: "approved", selfApprovalReason: "Nobody else is here" });
-    // The other post's approval has its own row; the self-approval has one row, with its reason.
-    expect((await f.rows("audit")).map(row => [row.entityId, row.action, row.reason])).toEqual([[other.postId, "approved", undefined], [post.postId, "selfApproved", "Nobody else is here"]]);
+    await grant(f);
+    const post = await send(f, {}, who);
+    const before = await written(f);
+    expect(await approve(f, [post], who)).toEqual([{ postId: post.postId, ok: false, reason: "own_post" }]);
+    expect(await written(f)).toEqual(before);
+  });
+
+  it("is not approved by a Parent whose session reads as Mentor, and nothing is written", async () => {
+    const f = await mediaFixture(modules);
+    const parent = await switchedParent(f);
+    const before = await written(f);
+    expect(await parent.mutation("media/review:approve", { posts: [item(parent.post)] })).toEqual([{ postId: parent.post.postId, ok: false, reason: "own_post" }]);
+    expect(await written(f)).toEqual(before);
+  });
+
+  it("is not approved by a Mentor who is only an Editor, and nothing is written", async () => {
+    const f = await mediaFixture(modules);
+    const post = await send(f);
+    const before = await written(f);
+    expect(await refusalOf(approve(f, [post], "editor"))).toBe("You do not have access to this. Ask a Coach.");
+    expect(await written(f)).toEqual(before);
+  });
+
+  it.each<Who>(["coach", "reviewer", "admin"])("is never sent back or rejected by %s", async who => {
+    const f = await mediaFixture(modules);
+    const post = await send(f, {}, who);
+    const before = await written(f);
+    for (const call of [changes(f, post, who), reject(f, post, who)]) expect(await refusalOf(call)).toBe(own);
+    expect(await written(f)).toEqual(before);
+  });
+
+  it("is approved in one group with other people’s posts, each with its own audit row", async () => {
+    const f = await mediaFixture(modules);
+    const mine = await send(f, {}, "reviewer"), theirs = await send(f), alsoMine = await send(f, {}, "reviewer");
+    expect(await approve(f, [theirs, mine, alsoMine])).toMatchObject([{ ok: true }, { ok: true }, { ok: true }]);
+    for (const post of [mine, theirs, alsoMine]) expect(await status(f, post)).toBe("approved");
+    expect((await f.rows("audit")).map(row => [row.entityId, row.action])).toEqual([[theirs.postId, "approved"], [mine.postId, "selfApproved"], [alsoMine.postId, "selfApproved"]]);
+  });
+
+  it("is refused on its own in a group a Student chose, and the others go on", async () => {
+    const f = await mediaFixture(modules);
+    await studentReviewer(f);
+    const mine = await send(f, {}, "kid"), theirs = await send(f);
+    expect(await approve(f, [mine, theirs], "kid")).toMatchObject([{ ok: false, reason: "own_post" }, { ok: true }]);
+    expect([await status(f, mine), await status(f, theirs)]).toEqual(["pending", "approved"]);
+  });
+
+  it("is refused at a revision the screen no longer shows", async () => {
+    const f = await mediaFixture(modules);
+    const assetId = await video(f, "coach");
+    const old = await send(f, {}, "coach", assetId);
+    await f.mutation("coach", "media/posts:resubmit", { postId: old.postId, expectedRevision: old.revision, content: reel(assetId, { caption: "New words" }) });
+    const before = await written(f);
+    expect(await approve(f, [old], "coach")).toEqual([{ postId: old.postId, ok: false, reason: "changed" }]);
+    expect(await written(f)).toEqual(before);
+    expect(await approve(f, [{ postId: old.postId, revision: old.revision + 1 }], "coach")).toMatchObject([{ ok: true }]);
+  });
+
+  it("can be taken back with Undo, and then waits for review again", async () => {
+    const f = await mediaFixture(modules);
+    const post = await send(f, {}, "reviewer");
+    const [{ reviewId }] = await approve(f, [post]);
+    expect(await undo(f, [reviewId])).toEqual([{ reviewId, ok: true, postId: post.postId }]);
+    const restored = (await f.row(post.postId))!;
+    expect([restored.status, restored.approvedBy, restored.reviewedRevision]).toEqual(["pending", undefined, undefined]);
+    expect((await f.rows("audit")).map(row => row.action)).toEqual(["selfApproved", "decisionUndone"]);
+    expect((await detail(f, post))!.maySelfApprove).toBe(true);
+    expect((await detail(f, post))!.decisions).toEqual([]);
   });
 });
 
@@ -446,11 +533,13 @@ describe("the history", () => {
     expect((await detail(f, post))!.decisions.map(row => [row.decision, row.note])).toEqual([["changes", "The first note"]]);
   });
 
-  it("shows why a Coach approved their own post to Admins and the Coach only", async () => {
+  it("still shows the reason kept with an earlier self-approval to Admins and its author only", async () => {
     const f = await mediaFixture(modules);
     await studentReviewer(f);
     const post = await send(f, {}, "coach");
-    await approve(f, [post], "coach", "Nobody else is here");
+    const [{ reviewId }] = await approve(f, [post], "coach");
+    // As a Coach's approval was stored while it asked for a reason.
+    await f.patch(reviewId, { selfApprovalReason: "Nobody else is here" });
     const reasons = async (who: Who) => (await detail(f, post, who))!.decisions.map(row => row.selfApprovalReason);
     expect([await reasons("coach"), await reasons("admin"), await reasons("reviewer"), await reasons("kid")]).toEqual([["Nobody else is here"], ["Nobody else is here"], [null], [null]]);
   });
@@ -530,25 +619,39 @@ describe("a graphic that counts the days to an event", () => {
 });
 
 describe("who may approve their own post", () => {
-  it("is said on the queue and the review page: a Coach, of their own post only", async () => {
+  type Said = { page: Array<{ id: Id<"posts">; maySelfApprove: boolean }> };
+  const page = { paginationOpts: { numItems: 20, cursor: null }, now: NOW };
+  const byId = (said: Said) => Object.fromEntries(said.page.map(row => [row.id, row.maySelfApprove]));
+
+  it("is said on the queue and the review page: a Coach or Mentor, of their own post only", async () => {
     const f = await mediaFixture(modules);
-    const mine = await send(f, {}, "coach"), admins = await send(f, {}, "admin"), theirs = await send(f);
-    const may = async (who: Who) => Object.fromEntries((await f.query<{ page: Array<{ id: Id<"posts">; maySelfApprove: boolean }> }>(who, "media/review:queue", { paginationOpts: { numItems: 20, cursor: null }, now: NOW })).page.map(row => [row.id, row.maySelfApprove]));
-    expect(await may("coach")).toEqual({ [mine.postId]: true, [admins.postId]: false, [theirs.postId]: false });
-    expect(await may("admin")).toEqual({ [mine.postId]: false, [admins.postId]: false, [theirs.postId]: false });
-    expect([(await detail(f, mine, "coach"))!.maySelfApprove, (await detail(f, theirs, "coach"))!.maySelfApprove, (await detail(f, admins, "admin"))!.maySelfApprove]).toEqual([true, false, false]);
+    await studentReviewer(f);
+    await parentReviewer(f);
+    const posts = { coach: await send(f, {}, "coach"), reviewer: await send(f, {}, "reviewer"), admin: await send(f, {}, "admin"), editor: await send(f), kid: await send(f, {}, "kid"), parent: await send(f, {}, "parent") };
+    // What each reader may approve of their own, and never anyone else’s.
+    for (const [who, mayOwn] of [["coach", true], ["reviewer", true], ["admin", true], ["kid", false], ["parent", false]] as const) {
+      const expected = Object.fromEntries(Object.entries(posts).map(([author, post]) => [post.postId, author === who && mayOwn]));
+      expect(byId(await f.query<Said>(who, "media/review:queue", page))).toEqual(expected);
+      for (const [author, post] of Object.entries(posts)) expect((await detail(f, post, who))!.maySelfApprove).toBe(author === who && mayOwn);
+    }
+  });
+
+  it("is not said to a Parent whose session reads as Mentor", async () => {
+    const f = await mediaFixture(modules);
+    const parent = await switchedParent(f);
+    expect(byId(await parent.query<Said>("media/review:queue", page))).toEqual({ [parent.post.postId]: false });
+    expect(await parent.query("media/review:get", { postId: parent.post.postId, now: NOW })).toMatchObject({ mine: true, maySelfApprove: false });
   });
 });
 
 describe("a Parent Reviewer", () => {
   it("reviews like any adult Reviewer, a Mentors-only event included, and not their own post", async () => {
     const f = await mediaFixture(modules);
-    const grant = (await f.rows("mediaAccess")).find(row => row.userId === f.ids.parent)!;
-    await f.patch(grant._id, { role: "reviewer" });
+    await parentReviewer(f);
     const eventId = await f.event({ audienceKind: "mentorsOnly" });
-    const post = await send(f, { eventId }), own = await send(f, {}, "parent");
-    expect((await queue(f, "parent")).map(row => row.id)).toEqual([post.postId, own.postId]);
-    expect(await approve(f, [post, own], "parent", "Only me")).toMatchObject([{ ok: true }, { ok: false, reason: "own_post" }]);
+    const post = await send(f, { eventId }), mine = await send(f, {}, "parent");
+    expect((await queue(f, "parent")).map(row => row.id)).toEqual([post.postId, mine.postId]);
+    expect(await approve(f, [post, mine], "parent")).toMatchObject([{ ok: true }, { ok: false, reason: "own_post" }]);
     expect((await detail(f, post, "parent"))!.status).toBe("approved");
   });
 });
