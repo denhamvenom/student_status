@@ -9,7 +9,7 @@ import { UpdatePrompt } from "./pwa/UpdatePrompt";
 import { captureInstallPrompt } from "./pwa/useInstallPrompt";
 import { registerServiceWorker } from "./pwa/register";
 import { router } from "./router";
-import { guardSignOut, useIsSigningOut } from "./session";
+import { guardSignOut, startAfterRecord, useIsSigningOut } from "./session";
 import "./theme";
 import "./index.css";
 
@@ -31,12 +31,15 @@ if (!convexUrl) {
   registerServiceWorker();
   // On a shared device nothing may hold up signing out, so Convex's own "leave this page?" question is off. New post and the graphic editor ask by themselves.
   const client = new ConvexReactClient(convexUrl, { unsavedChangesWarning: false });
-  guardSignOut(); // Before the app renders, so it hears "beforeunload" before the sign-in library does.
-  createRoot(root).render(
-    <StrictMode>
-      <ConvexAuthProvider client={client} storageNamespace={`media:${convexUrl}`}>
-        <Screens />
-      </ConvexAuthProvider>
-    </StrictMode>,
-  );
+  // Most starts get their answer in a few milliseconds. Until then the page is empty, as it is while the first screen's code loads.
+  startAfterRecord(() => {
+    guardSignOut(); // Before the app renders, so it hears "beforeunload" before the sign-in library does.
+    createRoot(root).render(
+      <StrictMode>
+        <ConvexAuthProvider client={client} storageNamespace={`media:${convexUrl}`}>
+          <Screens />
+        </ConvexAuthProvider>
+      </StrictMode>,
+    );
+  });
 }

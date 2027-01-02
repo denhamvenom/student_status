@@ -35,6 +35,7 @@ Code: `apps/media/src/session.ts`, `apps/media/src/main.tsx` and their tests.
 - On January 1, 2027, a virtual-phone run (connection off) swiped the app away and ended Chrome about a second after the tap, as Android can. The person stayed signed in; no proof was saved that the page took the tap.
 - Security: Low at the merge, Medium on the installed Android app after that run. It doesn't stop M6a. Its own pull request must fix it before students get the app (M11).
 - Its tests replace 10 swipes a phone: 10 virtual-phone runs that end Chrome, 3 ordinary swipes there that take the app off recent apps, then in the installed app 1 on a real Android and 5 on the iPhone. If the earlier person returns once, that fix doesn't merge.
+- The stronger safeguard for this limit is described in [RELEASE_2027-01_MEDIA_SIGN_OUT_RECORD.md](RELEASE_2027-01_MEDIA_SIGN_OUT_RECORD.md).
 
 Other limits:
 - After a crash, a second window that was already open stays signed in until the app is next opened in that browser.
@@ -81,7 +82,7 @@ Other limits:
 | Same phone: force-stop Chrome 3 seconds after going Home | Signed out, 2 of 2 |
 
 - The phone results come from the tester's report. No log file of those runs was kept.
-- **Not tried:** a real Android device, a real iPhone, the installed app, and Google sign-in in these runs. The phones follow with M6a, before M6a merges.
+- **Not tried:** a real Android device, a real iPhone, the installed app, and Google sign-in in these runs. The phones follow with the sign-out record (see that note), before it merges.
 - **Also not tried:** the built app with its saved offline copy. The browser runs used the development server.
 
 ## Reviews

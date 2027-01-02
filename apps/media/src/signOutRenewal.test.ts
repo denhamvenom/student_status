@@ -8,6 +8,8 @@ import "./graphicEditor/LeaveQuestion";
 import "./session";
 import type { Page } from "./session";
 import { CLEAR_KEY } from "./share/inboxStore";
+import { fakeInboxDatabase } from "./share/testing";
+import { RECORD_NAME } from "./signOutRecord";
 
 // Signing out while the sign-in library is renewing the sign-in, in one window and in two. A renewal ends when the test says so.
 
@@ -19,6 +21,8 @@ const THEME = "venom-media:theme";
 const MARK = "venom-media:signed-out";
 const FLAG = "venom-media:signing-out";
 const SLOW_MS = 60_000;
+/** Two sign-ins of one person, and one of another: every sign-in has a session of its own. */
+const [ANA, ANA_AGAIN, BEN] = ["token1|session1", "token2|session2", "token3|session3"];
 
 function deferred() {
   let resolve!: () => void;
@@ -61,8 +65,8 @@ function lockManager() {
 }
 
 /** What every window of one browser shares: localStorage, with its events to the other windows, and the Web Locks. */
-function browser({ webLocks = true, blockedStorage = false } = {}) {
-  const data = new Map([[JWT, "old"], [REFRESH, "old"], [THEME, "dark"]]);
+function browser({ webLocks = true, blockedStorage = false, signedIn = "old" } = {}) {
+  const data = new Map([[JWT, signedIn], [REFRESH, signedIn], [THEME, "dark"]]);
   const locks = lockManager();
   const windows = new Map<object, (key: string, newValue: string | null) => void>();
   let markWrites = 0;
@@ -131,7 +135,10 @@ function browser({ webLocks = true, blockedStorage = false } = {}) {
       };
       windows.set(id, hear);
       page.sessionStorage.setItem(session.DEV_KEY_STORAGE, "typed"); // before the guard, which may have to remove it
-      session.guardSignOut(page);
+      // As main.tsx does. Without a database, or with nobody signed in, this starts at once.
+      let started = false;
+      const start = () => { started = true; session.guardSignOut(page); };
+      session.startAfterRecord(() => { if (!closed) start(); }, page);
 
       const kill = () => {
         closed = true;
@@ -146,6 +153,7 @@ function browser({ webLocks = true, blockedStorage = false } = {}) {
         loads,
         kill,
         pageHides,
+        started: () => started,
         address: () => address,
         refuseAddressChanges() { refusing = true; },
         refusals: () => refusals,
@@ -183,14 +191,14 @@ function browser({ webLocks = true, blockedStorage = false } = {}) {
           };
         },
         /** A renewal as the library does it: it holds its lock until the server answers, then writes both keys, or nothing if it fails. */
-        startRenewal() {
+        startRenewal(token = "renewed") {
           const answer = deferred();
           let failed = false;
           const renew = async () => {
             await answer.promise;
             if (failed) return;
-            storage.setItem(JWT, "renewed");
-            storage.setItem(REFRESH, "renewed");
+            storage.setItem(JWT, token);
+            storage.setItem(REFRESH, token);
           };
           if (webLocks) locks.request(id, LIBRARY_LOCK, renew); else void renew();
           return async ({ fails = false } = {}) => { failed = fails; answer.resolve(); await flush(); };
@@ -223,7 +231,7 @@ const endings: [string, (tap: Tap) => Promise<unknown>][] = [
 const locking = [["with Web Locks", true], ["without Web Locks", false]] as const;
 
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe.each(endings)("a sign-in renewal during a sign-out where %s", (_name, finish) => {
   it("leaves no sign-in key when it ends before the server sign-out does", async () => {
@@ -733,4 +741,362 @@ it("still matches the lock and key names of the installed sign-in library", asyn
   // There is no database here, so the shared files could not be cleared, and the next load still has to.
   expect([...shared.data.keys()].sort()).toEqual([CLEAR_KEY, MARK]);
   expect(shared.locks.names).toContain(lock);
+});
+
+describe("the record of the last sign-out, where localStorage was not saved in time", () => {
+  /** A phone with its database. `signedOutAndEnded` is the fault: the app ends right after the tap, and localStorage is as it was before it. */
+  function phone(options: Parameters<typeof browser>[0] = {}) {
+    const shared = browser({ signedIn: ANA, ...options });
+    const disk = fakeInboxDatabase();
+    const becomes = (mode: Parameters<typeof disk.becomes>[0]) => { disk.becomes(mode); vi.stubGlobal("indexedDB", disk.indexedDB); };
+    becomes("works");
+    const open = async () => { const app = await shared.open(); await disk.settle(); return app; };
+    const restore = (saved: Map<string, string>) => { shared.data.clear(); for (const [key, value] of saved) shared.data.set(key, value); };
+    return {
+      ...shared, disk, becomes, open,
+      /** The start as it is before the database has answered. */
+      openWithoutAnswer: shared.open,
+      recorded: () => disk.held(RECORD_NAME, "record", "session"),
+      refresh: () => shared.data.get(REFRESH),
+      async signedOutAndEnded(app: App) {
+        const saved = new Map(shared.data);
+        app.tapSignOut();
+        await disk.settle();
+        app.kill();
+        restore(saved);
+        await flush();
+      },
+    };
+  }
+  /** What a start leaves that found a sign-out to finish: nobody signed in, no flag, the other windows told. */
+  const signedOut = (shared: ReturnType<typeof phone>, app: App) => [shared.authKeys(), shared.data.has(FLAG), shared.data.has(MARK), app.started(), app.devKey(), app.loads];
+  const SIGNED_OUT = [[], false, true, true, null, []];
+  const recordTries = (shared: ReturnType<typeof phone>) => shared.disk.writing.filter(entry => entry.startsWith(RECORD_NAME)).length;
+
+  it("signs the person out at the next start", async () => {
+    const shared = phone();
+    await shared.signedOutAndEnded(await shared.open());
+    expect([shared.refresh(), shared.data.has(FLAG), shared.data.has(MARK)]).toEqual([ANA, false, false]);
+    shared.disk.events.length = 0;
+    const next = await shared.open();
+    await flush();
+    expect(signedOut(shared, next)).toEqual(SIGNED_OUT);
+    expect(shared.disk.events).toContain("files clear"); // what was shared to the app goes too
+  });
+
+  it("holds the session ID and nothing else, asked to be safe on the disk, before anything else is done", async () => {
+    const shared = phone();
+    const app = await shared.open();
+    shared.disk.writing.length = 0;
+    const order: string[] = [];
+    const flagged = app.storage.setItem;
+    app.storage.setItem = (key, value) => { order.push(key, String(shared.disk.writing.length)); flagged(key, value); };
+    app.tapSignOut();
+    expect(order.slice(0, 2)).toEqual([FLAG, "1"]);
+    expect([shared.disk.writing[0], shared.disk.commits]).toEqual([`${RECORD_NAME} strict`, [RECORD_NAME]]);
+    await shared.disk.settle();
+    expect(shared.recorded()).toBe("session1");
+  });
+
+  it("does nothing more at the starts after that", async () => {
+    const shared = phone();
+    await shared.signedOutAndEnded(await shared.open());
+    (await shared.open()).close();
+    const again = await shared.open();
+    await flush();
+    expect([again.started(), again.loads, shared.markWrites()]).toEqual([true, [], 1]);
+  });
+
+  it.each([["the same person", ANA_AGAIN], ["another person", BEN]])("leaves %s signed in who signs in afterwards", async (_who, token) => {
+    const shared = phone();
+    await shared.signedOutAndEnded(await shared.open());
+    (await shared.open()).close();
+    shared.signIn(token);
+    for (let start = 0; start < 2; start++) {
+      const app = await shared.open();
+      await flush();
+      expect([app.started(), app.session.isSigningOut(), app.loads, shared.refresh()]).toEqual([true, false, [], token]);
+      app.close();
+    }
+    expect(shared.recorded()).toBe("session1");
+  });
+
+  it("is replaced by the next sign-out", async () => {
+    const shared = phone();
+    await shared.signedOutAndEnded(await shared.open());
+    (await shared.open()).close();
+    shared.signIn(BEN);
+    await shared.signedOutAndEnded(await shared.open());
+    expect(shared.recorded()).toBe("session3");
+    await shared.open();
+    await flush();
+    expect(shared.authKeys()).toEqual([]);
+  });
+
+  it("knows the sign-in again after a renewal that was under way at the tap had written its keys", async () => {
+    const shared = phone();
+    const app = await shared.open();
+    const renewalEnds = app.startRenewal("token9|session1");
+    app.tapSignOut();
+    await shared.disk.settle();
+    await renewalEnds();
+    app.kill();
+    shared.data.delete(FLAG); // the renewal's keys were saved, the flag was not
+    expect(shared.refresh()).toBe("token9|session1");
+    const next = await shared.open();
+    await flush();
+    expect(signedOut(shared, next)).toEqual(SIGNED_OUT);
+  });
+
+  it("leaves a new sign-in alone that came after a renewal under way at the tap", async () => {
+    const shared = phone();
+    const app = await shared.open();
+    const renewalEnds = app.startRenewal("token9|session1");
+    const tap = app.tapSignOut();
+    await renewalEnds();
+    await tap.serverAnswers();
+    app.close();
+    await shared.disk.settle();
+    shared.signIn(ANA_AGAIN);
+    const next = await shared.open();
+    await flush();
+    expect([next.loads, next.session.isSigningOut(), shared.refresh()]).toEqual([[], false, ANA_AGAIN]);
+  });
+
+  it("does not hold up a start with nobody signed in, or one that finds the flag", async () => {
+    const shared = phone();
+    shared.becomes("hangs");
+    shared.data.set(FLAG, "1");
+    expect((await shared.openWithoutAnswer()).started()).toBe(true);
+    await flush();
+    expect(shared.authKeys()).toEqual([]);
+    expect((await shared.openWithoutAnswer()).started()).toBe(true);
+  });
+
+  it("waits for a storage that hangs, but for a second at most, and then leaves the person signed in", async () => {
+    const shared = phone();
+    shared.becomes("hangs");
+    const app = await shared.openWithoutAnswer();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(app.started()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([app.started(), app.loads, shared.refresh()]).toEqual([true, [], ANA]);
+  });
+
+  it.each(["blocked", "missing"] as const)("starts at once where the database is %s, and signs out as before", async mode => {
+    const shared = phone();
+    shared.becomes(mode);
+    const app = await shared.openWithoutAnswer();
+    expect([app.started(), shared.refresh()]).toEqual([true, ANA]);
+    await app.tapSignOut().serverAnswers();
+    expect([shared.authKeys(), app.loads]).toEqual([[], ["/"]]);
+  });
+
+  describe("when the answer comes after the second", () => {
+    async function late(signsInMeanwhile?: string, before: (shared: ReturnType<typeof phone>) => Promise<void> = async shared => { await shared.signedOutAndEnded(await shared.open()); }) {
+      const shared = phone();
+      await before(shared);
+      shared.becomes("hangs");
+      const app = await shared.openWithoutAnswer();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect([app.started(), app.session.isSigningOut(), shared.refresh()]).toEqual([true, false, ANA]);
+      if (signsInMeanwhile) shared.signIn(signsInMeanwhile);
+      shared.disk.letGo();
+      await shared.disk.settle();
+      return { shared, app };
+    }
+
+    it("hides the app and loads the start page, which finishes the sign-out without a wait", async () => {
+      const { shared, app } = await late();
+      expect([app.session.isSigningOut(), app.loads, shared.data.get(FLAG)]).toEqual([true, ["/"], "1"]);
+      expect(app.leaveAttempt().defaultPrevented).toBe(false);
+      app.kill();
+      shared.becomes("hangs");
+      const next = await shared.openWithoutAnswer();
+      await flush();
+      expect(signedOut(shared, next)).toEqual(SIGNED_OUT);
+    });
+
+    it("changes nothing if it is about another sign-in", async () => {
+      const { shared, app } = await late(undefined, async () => {});
+      expect([app.session.isSigningOut(), app.loads, shared.refresh(), shared.data.has(FLAG)]).toEqual([false, [], ANA, false]);
+    });
+
+    it("changes nothing for someone who has signed in meanwhile", async () => {
+      const { shared, app } = await late(BEN);
+      expect([app.session.isSigningOut(), app.loads, shared.refresh(), shared.data.has(FLAG)]).toEqual([false, [], BEN, false]);
+    });
+
+    it("changes nothing in a page that is signing out by then", async () => {
+      const shared = phone();
+      await shared.signedOutAndEnded(await shared.open());
+      shared.becomes("hangs");
+      const app = await shared.openWithoutAnswer();
+      await vi.advanceTimersByTimeAsync(1000);
+      const tap = app.tapSignOut();
+      shared.disk.letGo();
+      await shared.disk.settle();
+      expect(app.loads).toEqual([]);
+      await tap.serverAnswers();
+      expect([app.loads, shared.markWrites()]).toEqual([["/"], 1]);
+    });
+  });
+
+  it("is still written when the tap comes before the database has opened", async () => {
+    const shared = phone();
+    shared.becomes("hangs");
+    const app = await shared.openWithoutAnswer();
+    await vi.advanceTimersByTimeAsync(1000);
+    app.tapSignOut();
+    shared.disk.letGo();
+    await shared.disk.settle();
+    expect(shared.recorded()).toBe("session1");
+  });
+
+  it("is written through a new connection when the browser has closed the one from the start", async () => {
+    const shared = phone();
+    const app = await shared.open();
+    const deleted = new Promise(resolve => {
+      const request = shared.disk.indexedDB.deleteDatabase(RECORD_NAME);
+      request.onsuccess = () => resolve("deleted");
+      request.onblocked = () => resolve("blocked");
+    });
+    expect(await deleted).toBe("deleted");
+    app.tapSignOut();
+    await shared.disk.settle();
+    expect(shared.recorded()).toBe("session1");
+  });
+
+  it.each([["has heard so", true], ["has not heard so yet", false]])("is written through a new connection when the browser dropped the old one and the page %s", async (_case, heard) => {
+    const shared = phone();
+    const app = await shared.open();
+    shared.disk.writing.length = 0;
+    shared.disk.drop(RECORD_NAME, { heard });
+    await shared.signedOutAndEnded(app);
+    expect([shared.recorded(), recordTries(shared)]).toEqual(["session1", heard ? 1 : 2]);
+    const next = await shared.open();
+    await flush();
+    expect(signedOut(shared, next)).toEqual(SIGNED_OUT);
+  });
+
+  it("is written again when the browser takes the write back after the commit", async () => {
+    const shared = phone();
+    const app = await shared.open();
+    shared.disk.writing.length = 0;
+    shared.disk.fails(RECORD_NAME, "aborts", 1);
+    app.tapSignOut();
+    await shared.disk.settle();
+    expect([shared.recorded(), recordTries(shared)]).toEqual(["session1", 2]);
+  });
+
+  it.each(["throws", "aborts"] as const)("is tried twice and no more when every write %s, and signing out goes on", async fault => {
+    const shared = phone();
+    const app = await shared.open();
+    shared.disk.writing.length = 0;
+    shared.disk.fails(RECORD_NAME, fault, Infinity);
+    const tap = app.tapSignOut();
+    expect([app.session.isSigningOut(), shared.data.get(FLAG)]).toEqual([true, "1"]);
+    await shared.disk.settle();
+    await tap.serverAnswers();
+    await shared.disk.settle();
+    expect([recordTries(shared), shared.recorded(), shared.authKeys(), app.loads]).toEqual([2, undefined, [], ["/"]]);
+  });
+
+  it("gives every sign-out a second try of its own", async () => {
+    const shared = phone();
+    await shared.open();
+    const { recordSignOut } = await import("./signOutRecord"); // the one this page uses
+    shared.disk.writing.length = 0;
+    shared.disk.fails(RECORD_NAME, "throws", 2);
+    recordSignOut("session1");
+    await shared.disk.settle();
+    expect([shared.recorded(), recordTries(shared)]).toEqual([undefined, 2]);
+    shared.disk.fails(RECORD_NAME, "throws", 1);
+    recordSignOut("session3");
+    await shared.disk.settle();
+    expect([shared.recorded(), recordTries(shared)]).toEqual(["session3", 4]);
+  });
+
+  it("does not hold up the start when the database opens but can’t be read", async () => {
+    const shared = phone();
+    await shared.signedOutAndEnded(await shared.open());
+    shared.disk.fails(RECORD_NAME, "unreadable", 1);
+    const app = await shared.open(); // no time passes on the clock
+    expect([app.started(), app.loads, shared.refresh()]).toEqual([true, [], ANA]);
+  });
+
+  it("names every session when the browser holds the keys of two servers", async () => {
+    const shared = phone();
+    shared.data.set("__convexAuthRefreshToken_other", BEN);
+    await shared.signedOutAndEnded(await shared.open());
+    expect(shared.recorded()).toBe("session1,session3");
+    const next = await shared.open();
+    await flush();
+    expect(signedOut(shared, next)).toEqual(SIGNED_OUT);
+  });
+
+  it("is left alone by a sign-in whose token names no session, which also does not wait", async () => {
+    const shared = phone({ signedIn: "token1" });
+    shared.becomes("hangs");
+    const app = await shared.openWithoutAnswer();
+    expect(app.started()).toBe(true);
+    shared.disk.letGo();
+    await shared.disk.settle();
+    shared.disk.writing.length = 0;
+    await app.tapSignOut().serverAnswers();
+    await shared.disk.settle();
+    expect([recordTries(shared), shared.recorded(), shared.authKeys(), app.loads]).toEqual([0, undefined, [], ["/"]]);
+  });
+
+  it("does not stop signing out when it can’t be written", async () => {
+    const shared = phone();
+    const app = await shared.open();
+    shared.becomes("full");
+    const tap = app.tapSignOut();
+    await shared.disk.settle();
+    await tap.serverAnswers();
+    expect([shared.recorded(), shared.authKeys(), app.loads]).toEqual([undefined, [], ["/"]]);
+  });
+
+  it("is written only by the window where Sign out was tapped", async () => {
+    const shared = phone();
+    const one = await shared.open();
+    const two = await shared.open();
+    shared.disk.writing.length = 0;
+    await one.tapSignOut().serverAnswers();
+    await shared.disk.settle();
+    expect([one.loads, two.loads]).toEqual([["/"], ["/"]]);
+    expect(recordTries(shared)).toBe(1);
+  });
+
+  it("signs out two windows that the browser opens again together", async () => {
+    const shared = phone();
+    const app = await shared.open();
+    const other = await shared.open();
+    other.kill();
+    await shared.signedOutAndEnded(app);
+    const [one, two] = [await shared.openWithoutAnswer(), await shared.openWithoutAnswer()];
+    await shared.disk.settle();
+    await flush();
+    expect([one.started(), two.started(), shared.authKeys(), shared.data.has(FLAG)]).toEqual([true, true, [], false]);
+  });
+});
+
+it("still finds the session ID where the installed sign-in library puts it", async () => {
+  const entry = createRequire(import.meta.url).resolve("@convex-dev/auth/react");
+  const read = (...path: string[]) => readFileSync(join(dirname(entry), "..", "server", "implementation", ...path), "utf8");
+  // A refresh token is "<its own ID>|<session ID>".
+  expect(read("utils.js")).toContain('REFRESH_TOKEN_DIVIDER = "|"');
+  const tokens = read("refreshTokens.js");
+  expect(tokens).toContain("return `${refreshTokenId}${REFRESH_TOKEN_DIVIDER}${sessionId}`");
+  expect(tokens).toContain("const [refreshTokenId, sessionId] = refreshToken.split(REFRESH_TOKEN_DIVIDER)");
+  // A renewal gives every new token the session it found, and makes none.
+  const renewal = read("mutations", "refreshSession.js");
+  expect(renewal).toContain("const sessionId = session._id;");
+  expect([...renewal.matchAll(/generateTokensForSession\(ctx, config, \{\s+userId,\s+sessionId,/g)]).toHaveLength(3);
+  expect(renewal).not.toContain("createNewAndDeleteExistingSession");
+  // A sign-in makes a new session, unless a provider names one. Ours do not.
+  for (const file of ["signIn.js", "verifyCodeAndSignIn.js"]) expect(read("mutations", file)).toContain("createNewAndDeleteExistingSession(ctx, config, userId)");
+  expect(read("sessions.js")).toContain('ctx.db.insert("authSessions"');
+  expect(readFileSync(new URL("../../../convex/auth.ts", import.meta.url), "utf8")).not.toContain("sessionId");
 });

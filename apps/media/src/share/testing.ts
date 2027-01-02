@@ -19,6 +19,9 @@ type Store = { keyPath: string | null; next: number; rows: Rows };
 type Ask = { run: () => unknown; request: Record<string, unknown> };
 type Mode = "works" | "missing" | "blocked" | "full" | "hangs";
 
+/** A writing transaction that can't be begun, one that aborts when everything in it went well, and a read that fails. */
+type Fault = "throws" | "aborts" | "unreadable";
+
 const copyOf = (value: unknown) => (value !== null && typeof value === "object" ? { ...value } : value);
 
 export function fakeInboxDatabase() {
@@ -28,10 +31,22 @@ export function fakeInboxDatabase() {
   let mode: Mode = "works";
   /** Every deletion and write that was asked for, and when a transaction completed, in order. */
   const events: string[] = [];
+  /** Every writing transaction that was asked for, with how safely it is to be written. */
+  const writing: string[] = [];
+  /** The databases of the transactions that were told to commit at once. */
+  const commits: string[] = [];
+  /** Connections the browser has dropped. */
+  const dead = new Set<Record<string, unknown>>();
+  const faults = new Map<string, number>();
+  const faulty = (name: string, fault: Fault) => {
+    const left = faults.get(`${name} ${fault}`) ?? 0;
+    if (left > 0) faults.set(`${name} ${fault}`, left - 1);
+    return left > 0;
+  };
   let release: (() => void)[] = [];
   let hearsRead = () => {};
 
-  function transaction(name: string, storeNames: string[]) {
+  function transaction(name: string, storeNames: string[], writes: boolean) {
     const live = databases.get(name)!;
     const draft = new Map(storeNames.map(key => { const { keyPath, next, rows } = live.get(key)!; return [key, { keyPath, next, rows: new Map(rows) }]; }));
     const asks: Ask[] = [];
@@ -58,7 +73,7 @@ export function fakeInboxDatabase() {
       };
       return {
         getAll: () => ask(() => { const all = [...store().rows.values()].map(copyOf); hearsRead(); return all; }),
-        get: (at: IDBValidKey) => ask(() => copyOf(store().rows.get(at))),
+        get: (at: IDBValidKey) => ask(() => { if (faulty(name, "unreadable")) throw new DOMException("failed", "UnknownError"); return copyOf(store().rows.get(at)); }),
         add: (value: Record<string, unknown>) => ask(() => write(value)),
         put: (value: Record<string, unknown>, at?: IDBValidKey) => ask(() => write(value, at)),
         delete: (at: IDBValidKey) => ask(() => { events.push(`${key} delete`); store().rows.delete(at); }),
@@ -83,6 +98,7 @@ export function fakeInboxDatabase() {
         await new Promise<void>(resolve => { soon(resolve); });
       }
       if (state !== "open") return;
+      if (writes && faulty(name, "aborts")) { end("onabort"); return; }
       for (const [key, store] of draft) live.set(key, store);
       end("oncomplete");
     };
@@ -98,13 +114,17 @@ export function fakeInboxDatabase() {
         const database: Record<string, unknown> = {
           createObjectStore: (key: string, options?: { keyPath: string }) => { databases.get(name)!.set(key, { keyPath: options?.keyPath ?? null, next: 1, rows: new Map() }); },
           close: () => { connections.get(name)?.delete(database); },
-          transaction: (keys: string[]) => {
+          transaction: (keys: string[], access?: IDBTransactionMode, options?: IDBTransactionOptions) => {
+            const writes = access === "readwrite";
+            if (writes) writing.push(`${name} ${options?.durability ?? "default"}`);
+            if (dead.has(database) || (writes && faulty(name, "throws"))) throw new DOMException("closing", "InvalidStateError");
             // A draft is read when its turn comes, so it sees what the one before it wrote.
             const before = queues.get(name) ?? Promise.resolve();
             const waiting: [string, string, unknown[], Record<string, unknown>][] = [];
             let real: ReturnType<typeof transaction> | null = null;
             const outer: Record<string, unknown> = {
               get error() { return real?.tx.error ?? null; },
+              commit: () => { commits.push(name); },
               abort: () => { if (real) (real.tx.abort as () => void)(); },
               objectStore: (key: string) => new Proxy({}, {
                 get: (_target, method: string) => (...args: unknown[]) => {
@@ -116,7 +136,7 @@ export function fakeInboxDatabase() {
               }),
             };
             queues.set(name, before.then(async () => {
-              real = transaction(name, keys);
+              real = transaction(name, keys, writes);
               real.tx.oncomplete = () => { (outer.oncomplete as (() => void) | undefined)?.(); };
               real.tx.onabort = () => { (outer.onabort as (() => void) | undefined)?.(); };
               for (const [key, method, args, early] of waiting) {
@@ -151,6 +171,20 @@ export function fakeInboxDatabase() {
 
   return {
     events,
+    writing,
+    commits,
+    /** The browser drops every open connection to a database. The page hears of it now, or has not yet. */
+    drop(name: string, { heard }: { heard: boolean }) {
+      for (const connection of connections.get(name) ?? []) {
+        dead.add(connection);
+        if (heard) (connection.onclose as (() => void) | undefined)?.();
+      }
+      connections.delete(name);
+    },
+    /** The next so many tries on a database go wrong like this. */
+    fails(name: string, fault: Fault, times: number) { faults.set(`${name} ${fault}`, times); },
+    /** What one store of one database holds under a key. */
+    held: (name: string, store: string, key: string) => databases.get(name)?.get(store)?.rows.get(key),
     names: () => [...databases.keys()],
     /** Connections that are open. While there is one the database can't be deleted. */
     open: () => [...connections.values()].reduce((sum, open) => sum + open.size, 0),

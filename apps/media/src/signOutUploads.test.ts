@@ -181,8 +181,8 @@ function loadedWith(entry: string, later: boolean) {
 
 it("adds no picture, compose or upload-store code to the first screen", () => {
   const { local, outside } = loadedWith("session.ts", true);
-  // The share inbox only as far as signing out needs it: emptying it.
-  expect(local).toEqual(["session.ts", "share/inboxStore.ts", "upload/liveUploads.ts"]);
+  // The share inbox only as far as signing out needs it: emptying it. The record is the small one of the last sign-out.
+  expect(local).toEqual(["session.ts", "share/inboxStore.ts", "signOutRecord.ts", "upload/liveUploads.ts"]);
   expect(outside).toEqual(["@convex-dev/auth/react", "react"]);
 });
 

@@ -8,6 +8,7 @@ import { IMAGE_SOURCE_MAX_BYTES } from "../../convex/lib/mediaSpec";
 import { MAX_VIDEO_BYTES } from "../../convex/lib/mediaUpload";
 import { PHONE_TYPES } from "./src/compose/PhoneButtons";
 import { INBOX_NAME } from "./src/share/inboxStore";
+import { RECORD_NAME } from "./src/signOutRecord";
 import { fakeInboxDatabase, shareWorker, sized } from "./src/share/testing";
 
 // These tests run the real public/sw.js and killSwitchSw.js in a sandbox with a fake worker scope, so what is checked is the
@@ -419,6 +420,12 @@ describe("killSwitchSw.js (A-L1)", () => {
     for (let load = 0; load < 3; load++) await run(sw);
     expect(sw.deleted).toEqual([INBOX_NAME, INBOX_NAME, INBOX_NAME]);
     expect(sw.client.navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([["lists", (sw: ReturnType<typeof kill>) => sw], ["can’t list", listless]])("leaves the record of the last sign-out in a browser that %s what it holds", async (_case, given) => {
+    const sw = given(kill({ caches: { "venom-media-shell-abc": ["/"] }, databases: [INBOX_NAME, RECORD_NAME] }));
+    await run(sw);
+    expect(sw.deleted).toEqual([INBOX_NAME]);
   });
 
   it("deletes the share inbox by its name in a browser that can’t list what it holds", async () => {

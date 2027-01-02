@@ -111,7 +111,7 @@ From M11 on, **take the Media app back first**, then Convex. The other way round
 - A graphic made from an uploaded photo would not be marked as an upload. No screen offers that today.
 - If the server stops between storing a photo and saving it, the stored file can stay behind, as for other pictures today.
 
-- On the installed Android app, signing out without a connection and swiping the app away about a second later can bring the sign-in back at the next start. Seen once on the virtual phone, in a run harsher than an ordinary swipe (the process was also ended by a command). It gets its own fix, separate from this release and required before the Media site opens (M11).
+- On the installed Android app, signing out without a connection and swiping the app away about a second later can bring the sign-in back at the next start. Seen once on the virtual phone, in a run harsher than an ordinary swipe (the process was also ended by a command). Its own fix is pull request #208, separate from this release and required before the Media site opens (M11). That fix held in 10 of 10 runs on the virtual phone.
 - **Share:** the app has to be installed from Chrome on Android, and opened once before the first share. Without that, or with the phone's storage blocked or full, Share doesn't work and the rest of the app does.
 - **Share:** an app that is already installed can take a day or more to show up as a place to share to, or to learn of a change to the kinds of files. Installing it again is faster.
 - **Share:** any website can open the Shared files screen with files of its own. That is why it says where files came from, and why nothing is uploaded before Add. Such files also count toward the 10.
